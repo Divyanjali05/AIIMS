@@ -467,6 +467,17 @@ async function runTestSuite() {
   // TEST 13: No AC / XP rewards awarded when evaluation fails
   // ---------------------------------------------------------------------------
   const test13AsgnId = 'asgn-test-clarity-rewards-13';
+  await prisma.user.create({
+    data: {
+      id: 'learner-clarity-13',
+      name: 'Test Learner 13',
+      email: 'learner13@test.aiims.com',
+      password: 'test_password_hash',
+      aiimsCredits: 75,
+      xpPoints: 200,
+    },
+  });
+
   await prisma.questionAssignment.create({
     data: {
       assignmentId: test13AsgnId,

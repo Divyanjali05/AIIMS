@@ -514,7 +514,7 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
         learnerAnswer: cleanAnswer,
       });
     } catch (evalErr: any) {
-      if (evalErr.code === 'PROVIDER_UNAVAILABLE' || evalErr.code === 'PROVIDER_CALL_FAILED') {
+      if (evalErr.code === 'PROVIDER_UNAVAILABLE') {
         console.warn(
           `[ClarityController] Live AI provider unavailable (${evalErr.message}). Falling back to structural prompt evaluation.`
         );
@@ -549,7 +549,7 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
         // Automatic refund if credits were charged before the evaluation failed
         if (submissionCost > 0) {
           try {
-            await creditsLedgerService.executeTransaction({
+            const refundRes = await creditsLedgerService.executeTransaction({
               userId: learnerId,
               type: 'REFUND',
               category: 'REFUND',
@@ -561,6 +561,11 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
               relatedTaskId: assignmentId,
               metadata: { originalError: evalErr.message },
             });
+            if (refundRes && typeof refundRes.newBalance === 'number' && req.user) {
+              req.user.aiimsCredits = refundRes.newBalance;
+            } else if (refundRes && typeof refundRes.balance === 'number' && req.user) {
+              req.user.aiimsCredits = refundRes.balance;
+            }
           } catch (refundErr: any) {
             console.error(
               `[ClarityController] Failed to execute automatic refund for ${assignmentId}:`,
@@ -577,6 +582,8 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
           }`,
           code: evalErr.code || 'RUBRIC_EVALUATION_FAILED',
           details: evalErr.message,
+          canRetry: true,
+          savedAnswer: cleanAnswer,
           refunded: submissionCost > 0,
           refundAmount: submissionCost,
         });

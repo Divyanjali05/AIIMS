@@ -23,6 +23,7 @@ import {
   userRecordToIUser,
 } from '../utils/userMapper';
 import { isValidId, toRecord, withLegacyId } from '../utils/id';
+import { creditsLedgerService } from '../services/creditsLedger.service';
 
 /**
  * GET /learner/state - Authoritative learner state retrieval
@@ -31,7 +32,8 @@ export const getLearnerState = async (req: AuthenticatedRequest, res: Response) 
   const userId = String(req.user?.id || req.user?._id || '');
   if (isValidId(userId) && isDatabaseConnected()) {
     try {
-      const [attemptCount, progressionCount, attempts] = await Promise.all([
+      const [authoritativeBalance, attemptCount, progressionCount, attempts] = await Promise.all([
+        creditsLedgerService.getBalance(userId),
         prisma.questionAttempt.count({ where: { learnerId: userId } }),
         prisma.learnerClarityProgression.count({ where: { learnerId: userId } }),
         prisma.questionAttempt.findMany({
@@ -39,6 +41,10 @@ export const getLearnerState = async (req: AuthenticatedRequest, res: Response) 
           select: { questionId: true, topic: true, track: true },
         }),
       ]);
+
+      if (typeof authoritativeBalance === 'number' && req.user) {
+        req.user.aiimsCredits = authoritativeBalance;
+      }
 
       const completedQuestionIds = Array.from(
         new Set(attempts.map((a) => a.questionId).filter((id): id is string => Boolean(id)))

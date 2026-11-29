@@ -76,6 +76,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
     saveClarityTaskResult,
     completeFocusTask,
     refreshLearnerState,
+    refreshCredits,
     setAuthoritativeBalance,
   } = (useLearner() as any) || {};
 
@@ -361,18 +362,48 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
           localStorage.removeItem(storageDraftKey);
         } catch {}
 
-        // Module-specific submission synchronization when active assignment exists
-        if (assignmentId) {
+        // Module-specific submission synchronization when active assignment exists or auto-initialized
+        let activeAsg = assignmentId;
+        if (!activeAsg) {
+          if (module === 'Clarity') {
+            try {
+              const startRes = await apiClient.startClarityAttempt(questionId);
+              if (startRes && startRes.success && startRes.assignmentId) {
+                activeAsg = startRes.assignmentId;
+              }
+            } catch (sErr: any) {
+              console.warn('[QuestionWorkbench] Auto-start clarity attempt notice:', sErr?.message);
+            }
+          } else if (module === 'Focus') {
+            try {
+              const startRes = await apiClient.startFocusTask(
+                topicTitle || 'Prompt Engineering',
+                difficulty,
+                questionId
+              );
+              if (startRes && startRes.success && startRes.assignmentId) {
+                activeAsg = startRes.assignmentId;
+              }
+            } catch (fErr: any) {
+              console.warn('[QuestionWorkbench] Auto-start focus attempt notice:', fErr?.message);
+            }
+          }
+        }
+
+        if (activeAsg) {
           if (module === 'Clarity') {
             try {
               const clarityRes = await apiClient.submitClarityAttemptPhase4({
-                assignmentId,
+                assignmentId: activeAsg,
                 answer: finalPrompt,
                 timeTakenSeconds: 60,
               });
               if (clarityRes && clarityRes.success) {
                 if (typeof clarityRes.currentBalance === 'number' && setAuthoritativeBalance) {
                   setAuthoritativeBalance(clarityRes.currentBalance);
+                }
+                if (refreshCredits) {
+                  await refreshCredits();
                 }
                 if (saveClarityTaskResult) {
                   saveClarityTaskResult(
@@ -398,13 +429,16 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
           } else if (module === 'Focus') {
             try {
               const focusRes = await apiClient.submitFocusTask({
-                assignmentId,
+                assignmentId: activeAsg,
                 answer: finalPrompt,
                 timeTakenSeconds: 60,
               });
               if (focusRes && focusRes.success) {
                 if (typeof focusRes.currentBalance === 'number' && setAuthoritativeBalance) {
                   setAuthoritativeBalance(focusRes.currentBalance);
+                }
+                if (refreshCredits) {
+                  await refreshCredits();
                 }
                 if (completeFocusTask) {
                   completeFocusTask(questionId, topicTitle || topicId);

@@ -121,6 +121,7 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
   const [result, setResult] = useState<FocusAttemptResult | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [canRetry, setCanRetry] = useState(false);
 
   // Warning thresholds triggers
   const [warned5Min, setWarned5Min] = useState(false);
@@ -497,6 +498,7 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
 
     setIsSubmitting(true);
     setErrorMessage(null);
+    setCanRetry(false);
     setShowConfirmModal(false);
 
     try {
@@ -529,6 +531,7 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
         setResult(res);
         setIsLocked(true);
         setIsTimerRunning(false);
+        setCanRetry(false);
         localStorage.removeItem(draftKey);
 
         if (typeof res.currentBalance === 'number' && setAuthoritativeBalance) {
@@ -545,6 +548,9 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
         if (onSubmitSuccess) onSubmitSuccess();
       } else {
         setErrorMessage(res?.error || 'Submission failed.');
+        if (res?.canRetry !== false) {
+          setCanRetry(true);
+        }
       }
     } catch (err: any) {
       if (err.status === 410 || err.code === 'TASK_EXPIRED') {
@@ -557,6 +563,7 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
         );
       } else {
         setErrorMessage(err.message || 'Submission failed.');
+        setCanRetry(true);
       }
     } finally {
       setIsSubmitting(false);
@@ -805,11 +812,52 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
             fontWeight: 700,
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
+            justifyContent: 'space-between',
+            gap: '12px',
+            flexWrap: 'wrap',
           }}
         >
-          <AlertTriangle size={16} />
-          <span>{errorMessage}</span>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              flex: 1,
+              minWidth: '220px',
+            }}
+          >
+            <AlertTriangle size={16} />
+            <span>{errorMessage}</span>
+          </div>
+          {canRetry && !isLocked && !isExpired && (
+            <button
+              type="button"
+              onClick={handleConfirmSubmit}
+              disabled={isSubmitting}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '6px 14px',
+                borderRadius: '6px',
+                border: 'none',
+                backgroundColor: '#dc2626',
+                color: '#ffffff',
+                fontSize: '12.5px',
+                fontWeight: 700,
+                cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
+                transition: 'opacity 0.2s',
+              }}
+            >
+              {isSubmitting ? (
+                <Loader2 size={13} className="animate-spin" />
+              ) : (
+                <RotateCcw size={13} />
+              )}
+              <span>{isSubmitting ? 'Retrying Evaluation...' : 'Retry Evaluation'}</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -1454,38 +1502,70 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
             <span>{isRunning ? 'Running Execution...' : 'Run / Test Execution'}</span>
           </button>
 
-          <button
-            type="button"
-            disabled={isLocked || isSubmitting || answer.trim().length < 15 || isExpired}
-            onClick={() => setShowConfirmModal(true)}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '9px 22px',
-              borderRadius: '8px',
-              border: 'none',
-              backgroundColor: isLocked || isExpired ? '#94a3b8' : '#0f172a',
-              color: '#ffffff',
-              fontSize: '13px',
-              fontWeight: 700,
-              cursor:
-                isLocked || isSubmitting || answer.trim().length < 15 || isExpired
-                  ? 'not-allowed'
-                  : 'pointer',
-              opacity: isLocked || isSubmitting || answer.trim().length < 15 || isExpired ? 0.6 : 1,
-              boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
-            }}
-          >
-            {isSubmitting ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-            <span>
-              {isLocked
-                ? 'Challenge Submitted'
-                : isExpired
-                  ? 'Time Limit Expired'
-                  : 'Submit Solution'}
-            </span>
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            {canRetry && !isLocked && !isExpired && (
+              <button
+                type="button"
+                disabled={isSubmitting || answer.trim().length < 15}
+                onClick={handleConfirmSubmit}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '9px 18px',
+                  borderRadius: '8px',
+                  border: '1px solid #dc2626',
+                  backgroundColor: '#fef2f2',
+                  color: '#dc2626',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: isSubmitting || answer.trim().length < 15 ? 'not-allowed' : 'pointer',
+                  opacity: isSubmitting || answer.trim().length < 15 ? 0.6 : 1,
+                }}
+              >
+                {isSubmitting ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <RotateCcw size={14} />
+                )}
+                <span>Retry Evaluation</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={isLocked || isSubmitting || answer.trim().length < 15 || isExpired}
+              onClick={() => setShowConfirmModal(true)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '9px 22px',
+                borderRadius: '8px',
+                border: 'none',
+                backgroundColor: isLocked || isExpired ? '#94a3b8' : '#0f172a',
+                color: '#ffffff',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor:
+                  isLocked || isSubmitting || answer.trim().length < 15 || isExpired
+                    ? 'not-allowed'
+                    : 'pointer',
+                opacity:
+                  isLocked || isSubmitting || answer.trim().length < 15 || isExpired ? 0.6 : 1,
+                boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
+              }}
+            >
+              {isSubmitting ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+              <span>
+                {isLocked
+                  ? 'Challenge Submitted'
+                  : isExpired
+                    ? 'Time Limit Expired'
+                    : 'Submit Solution'}
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* Live Execution Preview */}

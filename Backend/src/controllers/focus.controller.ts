@@ -766,13 +766,15 @@ export const submitFocusTaskAttemptHandler = async (req: AuthenticatedRequest, r
       });
     }
 
-    // AI rubric evaluation failed -> HTTP 502 with refund confirmation
+    // AI rubric evaluation failed -> HTTP 502 with refund confirmation and retry availability
     if (err.code === 'RUBRIC_EVALUATION_FAILED' || err.status === 502) {
       return res.status(502).json({
         error: err.message,
         code: 'RUBRIC_EVALUATION_FAILED',
         refunded: Boolean(err.refunded),
-        refundAmount: err.refunded ? 20 : 0,
+        refundAmount: err.refundAmount ?? (err.refunded ? 15 : 0),
+        canRetry: true,
+        savedAnswer: err.savedAnswer,
       });
     }
 

@@ -84,6 +84,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
   const [validationError, setValidationError] = useState<string | null>(null);
   const [returnToReview, setReturnToReview] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [showSubmitModal, setShowSubmitModal] = useState<boolean>(false);
 
   // Authoritative assessment score & reward eligibility (>95% strictly required)
   const overallAssessmentScore = useMemo(() => {
@@ -303,24 +304,37 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
     }
   };
 
-  // Final Assessment Submission
-  const handleFinalSubmission = async () => {
-    if (isSubmitting) return;
-    const unAnswered = ASSESSMENT_QUESTIONS.filter((q) => !isQuestionAnswered(q));
-    if (unAnswered.length > 0) {
-      setValidationError(
-        `Please complete all required questions before submitting (${unAnswered.length} remaining).`
-      );
-      return;
+  // Open submission confirmation modal
+  const handleOpenSubmitModal = () => {
+    setValidationError(null);
+    setShowSubmitModal(true);
+  };
+
+  // Quick jump to first unanswered question
+  const handleJumpToFirstUnanswered = () => {
+    const firstUnanswered = ASSESSMENT_QUESTIONS.find((q) => !isQuestionAnswered(q));
+    if (firstUnanswered) {
+      updateCurrentQuestionIndex(firstUnanswered.id - 1);
+      if (stage !== 'QUESTION') {
+        setStage('QUESTION');
+      }
     }
+    setShowSubmitModal(false);
+  };
+
+  // Execute Final Assessment Submission
+  const executeFinalSubmission = async () => {
+    if (isSubmitting) return;
     if (learnerState.credits.balance < 100) {
       setValidationError(
         `Insufficient AIIMS Credits: Baseline assessment submission requires 100 AC. Your current balance is ${learnerState.credits.balance} AC.`
       );
+      setShowSubmitModal(false);
       return;
     }
     try {
       setIsSubmitting(true);
+      setShowSubmitModal(false);
       await completeAssessment();
       setStage('COMPLETE');
     } catch (err: any) {
@@ -329,6 +343,11 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  // Final Assessment Submission entry point (opens confirmation modal)
+  const handleFinalSubmission = () => {
+    handleOpenSubmitModal();
   };
 
   // Station status helper
@@ -1197,12 +1216,14 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
               variant="primary"
               size="lg"
               icon={isSubmitting ? undefined : <CheckCircle2 size={18} />}
-              disabled={!isAllComplete || isSubmitting}
+              disabled={isSubmitting}
               onClick={handleFinalSubmission}
             >
               {isSubmitting
                 ? 'Calibrating & Submitting...'
-                : 'Confirm & Submit Baseline Calibration →'}
+                : isAllComplete
+                  ? 'Confirm & Submit Baseline Calibration →'
+                  : 'Submit Assessment (Review Unanswered) →'}
             </Button>
           </div>
         </Surface>
@@ -1425,7 +1446,8 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                   lineHeight: 1.45,
                 }}
               >
-                Achieve above 95% in your assessment to qualify for this 50 AC reward. Eligible rewards are credited to your AI Wallet.
+                Achieve above 95% in your assessment to qualify for this 50 AC reward. Eligible
+                rewards are credited to your AI Wallet.
               </p>
             </div>
 
@@ -1466,7 +1488,13 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                 }}
               >
                 {learnerState.credits.balance}{' '}
-                <span style={{ fontSize: '14px', color: 'var(--aiims-primary, #6366f1)', fontWeight: 700 }}>
+                <span
+                  style={{
+                    fontSize: '14px',
+                    color: 'var(--aiims-primary, #6366f1)',
+                    fontWeight: 700,
+                  }}
+                >
                   Credits
                 </span>
               </div>
@@ -2313,6 +2341,30 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
             <ListChecks size={14} />
             <span>Review All</span>
           </button>
+
+          {/* Persistent Header Submit Button */}
+          <button
+            type="button"
+            onClick={handleOpenSubmitModal}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '7px 14px',
+              borderRadius: '10px',
+              border: 'none',
+              backgroundColor: '#0f172a',
+              color: '#ffffff',
+              fontSize: '12px',
+              fontWeight: 800,
+              cursor: 'pointer',
+              boxShadow: '0 2px 6px rgba(15, 23, 42, 0.25)',
+              transition: 'opacity 0.15s ease',
+            }}
+          >
+            <ShieldCheck size={14} />
+            <span>Submit</span>
+          </button>
         </div>
       </div>
 
@@ -2822,6 +2874,424 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
           </Surface>
         </div>
       </div>
+
+      {/* PERSISTENT STICKY BOTTOM ACTION BAR */}
+      <div
+        style={{
+          position: 'sticky',
+          bottom: '12px',
+          zIndex: 100,
+          backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+          border: '1px solid var(--aiims-border-card, #cbd5e1)',
+          padding: '12px 20px',
+          boxShadow: '0 8px 30px rgba(0, 0, 0, 0.12)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '12px',
+          borderRadius: '16px',
+          marginTop: '16px',
+        }}
+      >
+        {/* Live Answered vs Unanswered Count */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span
+              style={{
+                fontSize: '13.5px',
+                fontWeight: 800,
+                color: 'var(--aiims-text-heading, #0f172a)',
+              }}
+            >
+              {answeredQuestionsCount} of {totalQuestions} answered
+            </span>
+            <span
+              style={{
+                fontSize: '12px',
+                fontWeight: 700,
+                padding: '3px 8px',
+                borderRadius: '6px',
+                backgroundColor:
+                  totalQuestions - answeredQuestionsCount === 0
+                    ? 'var(--aiims-card-mint-bg, #ecfdf5)'
+                    : 'var(--aiims-card-amber-bg, #fffbeb)',
+                color:
+                  totalQuestions - answeredQuestionsCount === 0
+                    ? 'var(--aiims-card-mint-text, #059669)'
+                    : 'var(--aiims-card-amber-text, #d97706)',
+                border: `1px solid ${
+                  totalQuestions - answeredQuestionsCount === 0
+                    ? 'var(--aiims-card-mint-border, #a7f3d0)'
+                    : 'var(--aiims-card-amber-border, #fde68a)'
+                }`,
+              }}
+            >
+              {totalQuestions - answeredQuestionsCount === 0
+                ? 'All Complete'
+                : `${totalQuestions - answeredQuestionsCount} unanswered`}
+            </span>
+          </div>
+
+          {/* Quick Mini Progress Bar */}
+          <div
+            style={{
+              width: '120px',
+              height: '6px',
+              backgroundColor: 'var(--aiims-border-subtle, #e2e8f0)',
+              borderRadius: '3px',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                width: `${progressPercent}%`,
+                height: '100%',
+                backgroundColor: activeStation.themeColor,
+                transition: 'width 0.3s ease',
+              }}
+            />
+          </div>
+        </div>
+
+        {/* Action Buttons: Prev, Next, and Persistent Submit Assessment */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<ArrowLeft size={15} />}
+            iconPosition="left"
+            disabled={currentQuestionIndex === 0}
+            onClick={handlePrev}
+          >
+            Prev
+          </Button>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<ArrowRight size={15} />}
+            onClick={handleNext}
+          >
+            Next
+          </Button>
+
+          <button
+            type="button"
+            onClick={handleOpenSubmitModal}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '8px 16px',
+              borderRadius: '8px',
+              border: 'none',
+              backgroundColor: '#0f172a',
+              color: '#ffffff',
+              fontSize: '13px',
+              fontWeight: 800,
+              cursor: 'pointer',
+              boxShadow: '0 2px 8px rgba(15, 23, 42, 0.25)',
+              transition: 'opacity 0.15s ease',
+            }}
+          >
+            <ShieldCheck size={16} />
+            <span>Submit Assignment</span>
+          </button>
+        </div>
+      </div>
+
+      {/* SUBMISSION CONFIRMATION MODAL */}
+      {showSubmitModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="submit-modal-title"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 99999,
+            backgroundColor: 'rgba(15, 23, 42, 0.7)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+              borderRadius: '18px',
+              maxWidth: '500px',
+              width: '100%',
+              padding: '28px',
+              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+              border: '1px solid var(--aiims-border-card, #e2e8f0)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '18px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <div
+                style={{
+                  width: '44px',
+                  height: '44px',
+                  borderRadius: '12px',
+                  backgroundColor:
+                    totalQuestions - answeredQuestionsCount > 0
+                      ? 'var(--aiims-card-amber-bg, #fffbeb)'
+                      : 'var(--aiims-card-mint-bg, #ecfdf5)',
+                  color: totalQuestions - answeredQuestionsCount > 0 ? '#d97706' : '#059669',
+                  border: `1px solid ${
+                    totalQuestions - answeredQuestionsCount > 0
+                      ? 'var(--aiims-card-amber-border, #fde68a)'
+                      : 'var(--aiims-card-mint-border, #a7f3d0)'
+                  }`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                {totalQuestions - answeredQuestionsCount > 0 ? (
+                  <AlertCircle size={24} />
+                ) : (
+                  <CheckCircle2 size={24} />
+                )}
+              </div>
+
+              <div>
+                <h3
+                  id="submit-modal-title"
+                  style={{
+                    margin: '0 0 2px',
+                    fontSize: '18px',
+                    fontWeight: 800,
+                    color: 'var(--aiims-text-heading, #0f172a)',
+                  }}
+                >
+                  {totalQuestions - answeredQuestionsCount > 0
+                    ? 'Incomplete Assignment Notice'
+                    : 'Ready to Submit Assignment'}
+                </h3>
+                <p
+                  style={{
+                    margin: 0,
+                    fontSize: '12.5px',
+                    color: 'var(--aiims-text-secondary, #64748b)',
+                  }}
+                >
+                  Baseline AI Competency Diagnostic Calibration
+                </p>
+              </div>
+            </div>
+
+            {/* Answered vs Unanswered Summary Badges */}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: '10px',
+                padding: '14px',
+                borderRadius: '12px',
+                backgroundColor: 'var(--aiims-bg-card-hover, #f8fafc)',
+                border: '1px solid var(--aiims-border-card, #e2e8f0)',
+              }}
+            >
+              <div>
+                <div
+                  style={{
+                    fontSize: '11px',
+                    color: 'var(--aiims-text-muted, #94a3b8)',
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  Answered
+                </div>
+                <div style={{ fontSize: '18px', fontWeight: 800, color: '#059669' }}>
+                  {answeredQuestionsCount}{' '}
+                  <span
+                    style={{
+                      fontSize: '13px',
+                      fontWeight: 600,
+                      color: 'var(--aiims-text-secondary, #64748b)',
+                    }}
+                  >
+                    / {totalQuestions}
+                  </span>
+                </div>
+              </div>
+              <div>
+                <div
+                  style={{
+                    fontSize: '11px',
+                    color: 'var(--aiims-text-muted, #94a3b8)',
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  Unanswered
+                </div>
+                <div
+                  style={{
+                    fontSize: '18px',
+                    fontWeight: 800,
+                    color: totalQuestions - answeredQuestionsCount > 0 ? '#d97706' : '#059669',
+                  }}
+                >
+                  {totalQuestions - answeredQuestionsCount}
+                </div>
+              </div>
+            </div>
+
+            {/* Warning Message if Unanswered */}
+            {totalQuestions - answeredQuestionsCount > 0 ? (
+              <div
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: '10px',
+                  backgroundColor: 'var(--aiims-card-amber-bg, #fffbeb)',
+                  border: '1px solid var(--aiims-card-amber-border, #fde68a)',
+                  color: 'var(--aiims-card-amber-text, #92400e)',
+                  fontSize: '13px',
+                  lineHeight: 1.5,
+                }}
+              >
+                <strong>Warning:</strong> You have{' '}
+                <strong>
+                  {totalQuestions - answeredQuestionsCount} unanswered question
+                  {totalQuestions - answeredQuestionsCount > 1 ? 's' : ''}
+                </strong>
+                . Unanswered questions will receive <strong>0 points</strong>.
+              </div>
+            ) : (
+              <div
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: '10px',
+                  backgroundColor: 'var(--aiims-card-mint-bg, #ecfdf5)',
+                  border: '1px solid var(--aiims-card-mint-border, #a7f3d0)',
+                  color: 'var(--aiims-card-mint-text, #065f46)',
+                  fontSize: '13px',
+                  lineHeight: 1.5,
+                }}
+              >
+                All 25 challenges answered! Ready to submit and calibrate your AI capability radar.
+              </div>
+            )}
+
+            {/* Action Buttons */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '6px' }}>
+              {totalQuestions - answeredQuestionsCount > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleJumpToFirstUnanswered}
+                    style={{
+                      padding: '11px 16px',
+                      borderRadius: '10px',
+                      border: 'none',
+                      backgroundColor: 'var(--aiims-primary, #6366f1)',
+                      color: '#ffffff',
+                      fontSize: '13.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '8px',
+                    }}
+                  >
+                    <span>Review Unanswered Questions →</span>
+                  </button>
+
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setShowSubmitModal(false)}
+                      style={{
+                        flex: 1,
+                        padding: '9px 14px',
+                        borderRadius: '8px',
+                        border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                        backgroundColor: 'transparent',
+                        color: 'var(--aiims-text-heading, #475569)',
+                        fontSize: '13px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Keep Working
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={executeFinalSubmission}
+                      style={{
+                        flex: 1,
+                        padding: '9px 14px',
+                        borderRadius: '8px',
+                        border: '1px solid #ef4444',
+                        backgroundColor: '#fef2f2',
+                        color: '#dc2626',
+                        fontSize: '13px',
+                        fontWeight: 700,
+                        cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      {isSubmitting ? 'Submitting...' : 'Submit Anyway'}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div style={{ display: 'flex', gap: '10px' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSubmitModal(false);
+                      setStage('REVIEW');
+                    }}
+                    style={{
+                      flex: 1,
+                      padding: '10px 14px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                      backgroundColor: 'transparent',
+                      color: 'var(--aiims-text-heading, #475569)',
+                      fontSize: '13px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Review Answers
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={executeFinalSubmission}
+                    style={{
+                      flex: 1,
+                      padding: '10px 18px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      backgroundColor: '#0f172a',
+                      color: '#ffffff',
+                      fontSize: '13px',
+                      fontWeight: 700,
+                      cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    {isSubmitting ? 'Calibrating...' : 'Confirm & Submit'}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
