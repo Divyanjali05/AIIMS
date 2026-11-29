@@ -128,6 +128,8 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
     removeToolFromWallet,
     updateToolFamiliarity,
     setAudienceMode,
+    refreshCredits,
+    refreshLearnerState,
   } = useLearner();
 
   const walletUnlocked = isWalletUnlocked(state);
@@ -257,6 +259,11 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
   useEffect(() => {
     let isMounted = true;
     setLoading(true);
+
+    // Synchronize authoritative credits and learner state on mount
+    if (refreshCredits) refreshCredits().catch(() => {});
+    if (refreshLearnerState) refreshLearnerState().catch(() => {});
+
     Promise.all([
       apiClient.getWalletCatalog(),
       apiClient.getToolkitGaps(),
@@ -670,6 +677,12 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
         description="Dynamic AI tool discovery, natural language requirement matching, verified pricing, 5-level learning tracks, task comparison, and personal toolkit layer."
         action={
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <Badge variant="warning" icon={<Zap size={12} />}>
+              {(typeof state.credits?.balance === 'number'
+                ? state.credits.balance
+                : state.profile?.aiimsCredits) ?? 0}{' '}
+              AC
+            </Badge>
             <Badge variant="primary" icon={<Briefcase size={12} />}>
               {userTools.length} Tools in Wallet
             </Badge>

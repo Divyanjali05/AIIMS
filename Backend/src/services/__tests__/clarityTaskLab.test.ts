@@ -448,7 +448,7 @@ describe('AIIMS Phase 4: Clarity AI Task Lab Test Suite', () => {
       expect(submitRes.body.currentXP).toBe(150);
     });
 
-    it('subsequent submission in that learning level deducts exactly 10 AC atomically', async () => {
+    it('subsequent submission in that learning level deducts exactly 15 AC atomically', async () => {
       const learner = await prisma.user.create({
         data: {
           id: 'learner-credit-paid',
@@ -474,11 +474,11 @@ describe('AIIMS Phase 4: Clarity AI Task Lab Test Suite', () => {
       );
       expect(sub1.body.creditsDeducted).toBe(0);
 
-      // 2. Start Second attempt in Understanding (Paid: 10 AC)
+      // 2. Start Second attempt in Understanding (Paid: 15 AC)
       const start2 = createMockRes();
       await startClarityAttempt(createMockReq(learner, { questionId: 'clarity-und-02' }), start2);
       expect(start2.body.isFirstAttemptFree).toBe(false);
-      expect(start2.body.submissionCost).toBe(10);
+      expect(start2.body.submissionCost).toBe(15);
 
       const sub2 = createMockRes();
       await submitClarityTask(
@@ -490,12 +490,12 @@ describe('AIIMS Phase 4: Clarity AI Task Lab Test Suite', () => {
       );
 
       expect(sub2.statusCode).toBe(200);
-      expect(sub2.body.creditsDeducted).toBe(10);
+      expect(sub2.body.creditsDeducted).toBe(15);
       expect(sub2.body.isFirstAttemptFree).toBe(false);
 
-      // Balance must decrease by exactly 10 AC: 500 - 10 = 490 AC
+      // Balance must decrease by exactly 15 AC: 500 - 15 = 485 AC
       const finalBalance = await creditsLedgerService.getBalance(learner.id);
-      expect(finalBalance).toBe(490);
+      expect(finalBalance).toBe(485);
 
       // Verify financial ledger record in PostgreSQL
       const ledgerEntry = await prisma.creditLedger.findFirst({
@@ -503,15 +503,15 @@ describe('AIIMS Phase 4: Clarity AI Task Lab Test Suite', () => {
           userId: learner.id,
           type: 'SPEND',
           category: 'TASK_USAGE',
-          amount: 10,
+          amount: 15,
         },
       });
       expect(ledgerEntry).toBeTruthy();
       expect(ledgerEntry?.balanceBefore).toBe(500);
-      expect(ledgerEntry?.balanceAfter).toBe(490);
+      expect(ledgerEntry?.balanceAfter).toBe(485);
     });
 
-    it('rejects submission with HTTP 402 INSUFFICIENT_CREDITS when balance < 10 AC on paid attempt', async () => {
+    it('rejects submission with HTTP 402 INSUFFICIENT_CREDITS when balance < 15 AC on paid attempt', async () => {
       const learner = await prisma.user.create({
         data: {
           id: 'learner-credit-broke',
@@ -519,7 +519,7 @@ describe('AIIMS Phase 4: Clarity AI Task Lab Test Suite', () => {
           name: 'Low Balance Student',
           passwordHash: 'dummy',
           role: 'learner',
-          aiimsCredits: 5, // Only 5 AC (< 10 AC)
+          aiimsCredits: 5, // Only 5 AC (< 15 AC)
           xpPoints: 100,
         },
       });
@@ -554,7 +554,7 @@ describe('AIIMS Phase 4: Clarity AI Task Lab Test Suite', () => {
 
       expect(submitRes.statusCode).toBe(402);
       expect(submitRes.body.code).toBe('INSUFFICIENT_CREDITS');
-      expect(submitRes.body.requiredCredits).toBe(10);
+      expect(submitRes.body.requiredCredits).toBe(15);
       expect(submitRes.body.currentBalance).toBe(5);
 
       // Balance must remain strictly unchanged at 5 AC
@@ -613,7 +613,7 @@ describe('AIIMS Phase 4: Clarity AI Task Lab Test Suite', () => {
   // 5. AUTOMATIC REFUND ON AI PROVIDER FAILURE
   // =========================================================================
   describe('5. Automatic Refund on AI Evaluation Failure', () => {
-    it('automatically refunds 10 AC when AI rubric evaluation throws an error after charge', async () => {
+    it('automatically refunds 15 AC when AI rubric evaluation throws an error after charge', async () => {
       const learner = await prisma.user.create({
         data: {
           id: 'learner-refund-01',
@@ -626,7 +626,7 @@ describe('AIIMS Phase 4: Clarity AI Task Lab Test Suite', () => {
         },
       });
 
-      // Simulate prior attempt so this attempt is charged 10 AC
+      // Simulate prior attempt so this attempt is charged 15 AC
       await prisma.questionAttempt.create({
         data: {
           attemptId: 'att-prior-refund',
@@ -659,7 +659,7 @@ describe('AIIMS Phase 4: Clarity AI Task Lab Test Suite', () => {
 
       expect(submitRes.statusCode).toBe(502);
       expect(submitRes.body.refunded).toBe(true);
-      expect(submitRes.body.refundAmount).toBe(10);
+      expect(submitRes.body.refundAmount).toBe(15);
 
       // Balance must be restored to original 500 AC
       const finalBalance = await creditsLedgerService.getBalance(learner.id);
@@ -671,7 +671,7 @@ describe('AIIMS Phase 4: Clarity AI Task Lab Test Suite', () => {
           userId: learner.id,
           type: 'REFUND',
           category: 'REFUND',
-          amount: 10,
+          amount: 15,
         },
       });
       expect(refundLedger).toBeTruthy();

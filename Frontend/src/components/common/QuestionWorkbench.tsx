@@ -12,18 +12,18 @@ import {
   ChevronRight,
   ShieldCheck,
   MessageSquare,
-  FileText,
   Terminal,
   Loader2,
-  HelpCircle,
   ArrowLeft,
   History,
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
+import { useLearner } from '../../context/LearnerContext';
 import { Surface } from './Surface';
 import { Button } from './Button';
 import { Badge } from './Badge';
 import { SubmissionItem } from '../../types';
+import { OutputRenderer } from '../preview/OutputRenderer';
 
 export interface PromptRunRecord {
   id: string;
@@ -50,6 +50,8 @@ export interface QuestionWorkbenchProps {
   // Optional timer / attempt count from host screens
   timeRemainingFormatted?: string;
   attemptNumber?: number;
+  assignmentId?: string | null;
+  onSubmitSuccess?: (submission: any) => void;
 }
 
 export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
@@ -66,7 +68,17 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
   onBack,
   timeRemainingFormatted,
   attemptNumber,
+  assignmentId,
+  onSubmitSuccess,
 }) => {
+  const {
+    completeClarityTopic,
+    saveClarityTaskResult,
+    completeFocusTask,
+    refreshLearnerState,
+    setAuthoritativeBalance,
+  } = (useLearner() as any) || {};
+
   // State for prompt editor
   const [userPrompt, setUserPrompt] = useState<string>('');
   const [isRunning, setIsRunning] = useState<boolean>(false);
@@ -87,18 +99,37 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
   const [copiedInput, setCopiedInput] = useState<boolean>(false);
   const [copiedPrompt, setCopiedPrompt] = useState<boolean>(false);
   const [copiedOutput, setCopiedOutput] = useState<boolean>(false);
+  const [pasteNotice, setPasteNotice] = useState<{
+    message: string;
+    type: 'info' | 'warning';
+  } | null>(null);
 
   const promptTextareaRef = useRef<HTMLTextAreaElement>(null);
   const storageDraftKey = `aiims_prompt_draft_${questionId}`;
 
-  // 1. Load persisted draft on mount
+  // 1. Reset prompt and history states whenever questionId changes
+  useEffect(() => {
+    setRunHistory([]);
+    setActiveRunIndex(-1);
+    setRunError(null);
+    setSubmitError(null);
+    setSubmitSuccess(null);
+    setSubmission(null);
+    setShowConfirmModal(false);
+  }, [questionId]);
+
+  // 2. Load persisted draft on mount or question switch
   useEffect(() => {
     try {
       const savedDraft = localStorage.getItem(storageDraftKey);
       if (savedDraft && savedDraft.trim()) {
         setUserPrompt(savedDraft);
+      } else {
+        setUserPrompt('');
       }
-    } catch {}
+    } catch {
+      setUserPrompt('');
+    }
   }, [storageDraftKey]);
 
   // 2. Fetch existing learner submission for this question
@@ -160,6 +191,48 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
       try {
         localStorage.setItem(storageDraftKey, text);
       } catch {}
+    }
+  };
+
+  const handlePromptPaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const text = e.clipboardData.getData('text');
+    if (!text || text.trim().length === 0) return;
+
+    const pasteEventId = `paste_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const mod = module.toUpperCase() as 'CLARITY' | 'FOCUS';
+    const lvl = typeof difficulty === 'string' ? difficulty.toUpperCase() : 'INTERMEDIATE';
+
+    try {
+      const res = await apiClient.recordPasteEvent({
+        pasteEventId,
+        module: mod,
+        level: lvl,
+        questionId,
+        textLength: text.length,
+      });
+
+      if (res.isFree) {
+        setPasteNotice({
+          message: 'Free Question: Prompt paste incurs 0 AC charge.',
+          type: 'info',
+        });
+      } else if (res.success) {
+        if (typeof setAuthoritativeBalance === 'function' && typeof res.balance === 'number') {
+          setAuthoritativeBalance(res.balance);
+        }
+        setPasteNotice({
+          message: `Prompt Paste Charged: -5 AC (New Balance: ${res.balance} AC)`,
+          type: 'info',
+        });
+      } else if (res.code === 'INSUFFICIENT_CREDITS' || res.status === 402) {
+        setPasteNotice({
+          message:
+            'Insufficient Credits (5 AC required to paste). Please recharge in your AI Wallet.',
+          type: 'warning',
+        });
+      }
+    } catch (err: any) {
+      console.warn('[QuestionWorkbench] Paste charge check failed', err);
     }
   };
 
@@ -233,7 +306,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
   const handleSubmitForAdminReview = async () => {
     const currentRun = activeRunIndex >= 0 ? runHistory[activeRunIndex] : null;
     const finalPrompt = userPrompt.trim() || currentRun?.prompt || '';
-    const finalOutput = currentRun?.output || '';
+    let finalOutput = currentRun?.output || '';
 
     if (!finalPrompt || finalPrompt.length < 10) {
       setSubmitError('A prompt of at least 10 characters is required for Admin review.');
@@ -241,10 +314,14 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
     }
 
     if (!finalOutput) {
-      setSubmitError(
-        'Please click "Run Prompt" to generate and preview the AI response before submitting for review.'
-      );
-      return;
+      if (assignmentId) {
+        finalOutput = 'Submitted directly for rubric evaluation.';
+      } else {
+        setSubmitError(
+          'Please click "Run Prompt" to generate and preview the AI response before submitting for review.'
+        );
+        return;
+      }
     }
 
     setIsSubmitting(true);
@@ -277,6 +354,73 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
         );
         if (res.submission) {
           setSubmission(res.submission);
+        }
+
+        // Clean up persisted draft on successful submission to prevent draft resurrection
+        try {
+          localStorage.removeItem(storageDraftKey);
+        } catch {}
+
+        // Module-specific submission synchronization when active assignment exists
+        if (assignmentId) {
+          if (module === 'Clarity') {
+            try {
+              const clarityRes = await apiClient.submitClarityAttemptPhase4({
+                assignmentId,
+                answer: finalPrompt,
+                timeTakenSeconds: 60,
+              });
+              if (clarityRes && clarityRes.success) {
+                if (typeof clarityRes.currentBalance === 'number' && setAuthoritativeBalance) {
+                  setAuthoritativeBalance(clarityRes.currentBalance);
+                }
+                if (saveClarityTaskResult) {
+                  saveClarityTaskResult(
+                    topicTitle || topicId || 'AI Foundations',
+                    (difficulty as any) || 'easy',
+                    {
+                      score: clarityRes.score,
+                      userPrompt: finalPrompt,
+                      output: finalOutput,
+                    }
+                  );
+                }
+                if (completeClarityTopic) {
+                  completeClarityTopic(topicTitle || topicId || 'AI Foundations');
+                }
+                if (refreshLearnerState) {
+                  await refreshLearnerState();
+                }
+              }
+            } catch (cErr: any) {
+              console.warn('[QuestionWorkbench] Clarity attempt sync notice:', cErr?.message);
+            }
+          } else if (module === 'Focus') {
+            try {
+              const focusRes = await apiClient.submitFocusTask({
+                assignmentId,
+                answer: finalPrompt,
+                timeTakenSeconds: 60,
+              });
+              if (focusRes && focusRes.success) {
+                if (typeof focusRes.currentBalance === 'number' && setAuthoritativeBalance) {
+                  setAuthoritativeBalance(focusRes.currentBalance);
+                }
+                if (completeFocusTask) {
+                  completeFocusTask(questionId, topicTitle || topicId);
+                }
+                if (refreshLearnerState) {
+                  await refreshLearnerState();
+                }
+              }
+            } catch (fErr: any) {
+              console.warn('[QuestionWorkbench] Focus attempt sync notice:', fErr?.message);
+            }
+          }
+        }
+
+        if (onSubmitSuccess) {
+          onSubmitSuccess(res.submission);
         }
       } else {
         setSubmitError(res?.error || 'Failed to submit task for review.');
@@ -313,6 +457,63 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
 
   const activeRun =
     activeRunIndex >= 0 && activeRunIndex < runHistory.length ? runHistory[activeRunIndex] : null;
+
+  // Submission readiness calculations
+  const trimmedPrompt = userPrompt.trim();
+  const hasPromptText = trimmedPrompt.length > 0;
+  const isPromptLengthValid = trimmedPrompt.length >= 10;
+  const hasGeneratedOutput = Boolean(
+    activeRun && activeRun.output && activeRun.output.trim().length > 0
+  );
+  const isSubmissionReady = isPromptLengthValid && (hasGeneratedOutput || Boolean(assignmentId));
+
+  // Compute status guidance message
+  let submitGuidance = {
+    title: 'Submit for Evaluation & Review',
+    message:
+      'Enter a prompt (minimum 10 characters) and click "Run Prompt" to generate AI output before submitting.',
+    color: 'var(--aiims-text-muted, #64748b)',
+  };
+
+  if (submission) {
+    submitGuidance = {
+      title: 'Submission Confirmed',
+      message: `Your task was submitted on ${new Date(submission.submittedAt).toLocaleDateString()} and is recorded for review.`,
+      color: '#059669',
+    };
+  } else if (!hasPromptText) {
+    submitGuidance = {
+      title: 'Submit Requirements Pending',
+      message: 'Enter a prompt (minimum 10 characters) to begin.',
+      color: 'var(--aiims-text-muted, #64748b)',
+    };
+  } else if (!isPromptLengthValid) {
+    submitGuidance = {
+      title: 'Prompt Too Short',
+      message: `Prompt must be at least 10 characters (currently ${trimmedPrompt.length}/10).`,
+      color: '#e11d48',
+    };
+  } else if (!hasGeneratedOutput) {
+    submitGuidance = assignmentId
+      ? {
+          title: 'Direct Submit Available',
+          message:
+            'Saved answer is preserved. Click below to submit directly for evaluation, or preview with "Run Prompt".',
+          color: '#059669',
+        }
+      : {
+          title: 'Prompt Execution Required',
+          message:
+            'Prompt is valid. Click "Run Prompt" above to generate and preview the AI response before submitting.',
+          color: 'var(--aiims-primary, #6366f1)',
+        };
+  } else {
+    submitGuidance = {
+      title: 'Ready for Review Submission',
+      message: 'Prompt and AI output verified. Click below to submit for evaluation.',
+      color: '#059669',
+    };
+  }
 
   // Review Status formatting
   const getReviewStatusBadge = (status?: string) => {
@@ -848,6 +1049,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
             ref={promptTextareaRef}
             value={userPrompt}
             onChange={handlePromptChange}
+            onPaste={handlePromptPaste}
             placeholder="Write your prompt here to solve the scenario. E.g., 'You are an AI assistant. Analyze the input data provided above and generate...'"
             disabled={isRunning}
             rows={8}
@@ -869,6 +1071,42 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
               transition: 'border-color 0.15s ease',
             }}
           />
+
+          {pasteNotice && (
+            <div
+              style={{
+                marginTop: '8px',
+                padding: '8px 12px',
+                borderRadius: '8px',
+                backgroundColor: pasteNotice.type === 'warning' ? '#fef3c7' : '#ecfdf5',
+                color: pasteNotice.type === 'warning' ? '#92400e' : '#065f46',
+                border: `1px solid ${pasteNotice.type === 'warning' ? '#fde68a' : '#a7f3d0'}`,
+                fontSize: '12px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <AlertCircle size={14} />
+                <span>{pasteNotice.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPasteNotice(null)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: 'inherit',
+                  cursor: 'pointer',
+                  fontSize: '11px',
+                  fontWeight: 600,
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
 
           {runError && (
             <div
@@ -965,7 +1203,13 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
           </div>
         </Surface>
 
-        {/* SECTION E: AI OUTPUT PREVIEW */}
+        {/* SECTION E: AI CREATION & INTERACTIVE OUTPUT WORKSPACE */}
+        {isRunning && !activeRun && (
+          <Surface variant="bordered" radius="lg" padding="lg">
+            <OutputRenderer isRunning={true} />
+          </Surface>
+        )}
+
         {activeRun && (
           <Surface variant="bordered" radius="lg" padding="lg">
             <div
@@ -996,34 +1240,8 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
                   <Sparkles size={16} />
                 </div>
                 <h3 style={{ fontSize: '15px', fontWeight: 800, margin: 0, color: '#0f172a' }}>
-                  AI Output Preview
+                  AI Creation & Live Output Workspace
                 </h3>
-                <span
-                  style={{
-                    padding: '2px 8px',
-                    borderRadius: '6px',
-                    fontSize: '11px',
-                    fontWeight: 600,
-                    backgroundColor: '#f1f5f9',
-                    color: '#475569',
-                    border: '1px solid #e2e8f0',
-                  }}
-                >
-                  {activeRun.model}
-                </span>
-                <span
-                  style={{
-                    padding: '2px 8px',
-                    borderRadius: '6px',
-                    fontSize: '11px',
-                    fontWeight: 600,
-                    backgroundColor: '#ecfdf5',
-                    color: '#065f46',
-                    border: '1px solid #a7f3d0',
-                  }}
-                >
-                  ⚡ {activeRun.executionTimeMs}ms
-                </span>
                 <span style={{ fontSize: '11px', color: '#94a3b8' }}>{activeRun.timestamp}</span>
               </div>
 
@@ -1049,46 +1267,17 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
                     Restore Prompt
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => handleCopyOutput(activeRun.output)}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    fontSize: '12px',
-                    color: copiedOutput ? '#059669' : '#64748b',
-                    cursor: 'pointer',
-                    fontWeight: 600,
-                  }}
-                >
-                  {copiedOutput ? <Check size={13} /> : <Copy size={13} />}
-                  <span>{copiedOutput ? 'Copied' : 'Copy Response'}</span>
-                </button>
               </div>
             </div>
 
-            {/* Formatted Output Container (Clean white card with subtle border, NOT dark blue) */}
-            <div
-              style={{
-                padding: '16px 18px',
-                borderRadius: '10px',
-                backgroundColor: '#ffffff',
-                border: '1px solid #e2e8f0',
-                fontSize: '14px',
-                lineHeight: 1.7,
-                color: '#1e293b',
-                whiteSpace: 'pre-wrap',
-                fontFamily:
-                  "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-                maxHeight: '450px',
-                overflowY: 'auto',
-              }}
-            >
-              {activeRun.output}
-            </div>
+            {/* Smart Interactive Output Renderer (Live Preview, Code, or Formatted Markdown) */}
+            <OutputRenderer
+              output={activeRun.output}
+              model={activeRun.model}
+              executionTimeMs={activeRun.executionTimeMs}
+              timestamp={activeRun.timestamp}
+              isRunning={isRunning}
+            />
 
             {/* Formative Analysis / Strengths (if provided by execution) */}
             {activeRun.formativeFeedback && activeRun.formativeFeedback.length > 0 && (
@@ -1124,36 +1313,63 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
           </Surface>
         )}
 
-        {/* SECTION F: ACTIONS & SUBMISSION (VISIBLE ONLY WHEN VALID AI OUTPUT EXISTS) */}
-        {Boolean(activeRun && activeRun.output && activeRun.output.trim().length > 0) && (
-          <Surface variant="bordered" radius="lg" padding="lg">
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: '16px',
-              }}
-            >
-              <div>
-                <div
-                  style={{
-                    fontSize: '14px',
-                    fontWeight: 800,
-                    color: '#0f172a',
-                    marginBottom: '2px',
-                  }}
-                >
-                  Submit for Staff & Admin Evaluation
-                </div>
-                <span style={{ fontSize: '12px', color: '#64748b' }}>
-                  Send your prompt and generated AI output to the staff queue for structured review
-                  and feedback.
-                </span>
+        {/* SECTION F: ACTIONS & SUBMISSION (ALWAYS VISIBLE FROM TASK START) */}
+        <Surface variant="bordered" radius="lg" padding="lg">
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '16px',
+            }}
+          >
+            <div style={{ flex: '1 1 320px' }}>
+              <div
+                style={{
+                  fontSize: '14px',
+                  fontWeight: 800,
+                  color: 'var(--aiims-text-heading, #0f172a)',
+                  marginBottom: '3px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                }}
+              >
+                <span>{submitGuidance.title}</span>
+                {submission && (
+                  <Badge variant="mint" size="sm" icon={<CheckCircle2 size={12} />}>
+                    {submission.status === 'accepted'
+                      ? 'Approved'
+                      : submission.status === 'revision_requested'
+                        ? 'Needs Revision'
+                        : 'Submitted'}
+                  </Badge>
+                )}
+                {!submission && isSubmissionReady && (
+                  <Badge variant="mint" size="sm" icon={<CheckCircle2 size={12} />}>
+                    Ready
+                  </Badge>
+                )}
+                {!submission && !isSubmissionReady && (
+                  <Badge variant="neutral" size="sm">
+                    Requirements Pending
+                  </Badge>
+                )}
               </div>
+              <span style={{ fontSize: '12.5px', color: submitGuidance.color, lineHeight: 1.45 }}>
+                {submitError ? (
+                  <span style={{ color: '#e11d48', fontWeight: 600 }}>{submitError}</span>
+                ) : submitSuccess ? (
+                  <span style={{ color: '#059669', fontWeight: 600 }}>{submitSuccess}</span>
+                ) : (
+                  submitGuidance.message
+                )}
+              </span>
+            </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              {activeRun && (
                 <Button
                   variant="outline"
                   size="md"
@@ -1167,25 +1383,31 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
                 >
                   Edit Prompt
                 </Button>
-                <Button
-                  variant="primary"
-                  size="md"
-                  disabled={isSubmitting}
-                  onClick={() => setShowConfirmModal(true)}
-                  icon={
-                    isSubmitting ? <Loader2 size={16} className="aiims-spin" /> : <Send size={15} />
-                  }
-                >
-                  {isSubmitting
-                    ? 'Submitting...'
-                    : submission
-                      ? 'Resubmit for Admin Review'
-                      : 'Submit for Admin Review'}
-                </Button>
-              </div>
+              )}
+              <Button
+                variant={isSubmissionReady ? 'primary' : 'secondary'}
+                size="md"
+                disabled={!isSubmissionReady || isSubmitting}
+                onClick={() => setShowConfirmModal(true)}
+                icon={
+                  isSubmitting ? (
+                    <Loader2 size={16} className="aiims-spin" />
+                  ) : submission ? (
+                    <CheckCircle2 size={15} />
+                  ) : (
+                    <Send size={15} />
+                  )
+                }
+              >
+                {isSubmitting
+                  ? 'Submitting...'
+                  : submission
+                    ? 'Resubmit for Admin Review'
+                    : 'Submit for Admin Review'}
+              </Button>
             </div>
-          </Surface>
-        )}
+          </div>
+        </Surface>
       </div>
 
       {/* CONFIRMATION MODAL BEFORE ADMIN SUBMISSION */}

@@ -270,6 +270,16 @@ describe('Prompt 2 Security Remediation Test Suite', () => {
         userNotes: {},
       };
 
+      await prisma.user.update({
+        where: { id: 'student_vitest_001' },
+        data: {
+          clarityData: mockUser.clarity,
+          focusData: mockUser.focus,
+          radarData: mockUser.radar,
+          investigationData: mockUser.investigation,
+        },
+      });
+
       const req: any = {
         user: mockUser,
         body: {

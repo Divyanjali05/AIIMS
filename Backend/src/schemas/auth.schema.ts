@@ -24,7 +24,8 @@ export const registerSchema = z
       .string()
       .min(8, 'Password must be at least 8 characters long.')
       .refine((val) => !isCommonPassword(val), {
-        message: 'This password is too common or easily guessed. Please choose a more secure password.',
+        message:
+          'This password is too common or easily guessed. Please choose a more secure password.',
       }),
     confirmPassword: z.string().optional(),
     track: z.preprocess(
@@ -126,7 +127,13 @@ export const registerSchema = z
         }
 
         const duration = data.programId ? getProgramDuration(data.programId) : 4;
-        if (
+        if (!data.yearOfStudy && !data.educationCategory) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `Please enter a valid year of study (1–${duration}) for this program.`,
+            path: ['yearOfStudy'],
+          });
+        } else if (
           data.yearOfStudy !== undefined &&
           (isNaN(data.yearOfStudy) || data.yearOfStudy < 1 || data.yearOfStudy > duration)
         ) {
@@ -138,9 +145,17 @@ export const registerSchema = z
         }
 
         const currentYear = new Date().getFullYear();
-        if (
+        if (!data.admissionYear && !data.educationCategory) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `Please enter a valid admission year (up to ${currentYear + 1}).`,
+            path: ['admissionYear'],
+          });
+        } else if (
           data.admissionYear !== undefined &&
-          (isNaN(data.admissionYear) || data.admissionYear < 1990 || data.admissionYear > currentYear + 1)
+          (isNaN(data.admissionYear) ||
+            data.admissionYear < 1990 ||
+            data.admissionYear > currentYear + 1)
         ) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
@@ -148,7 +163,14 @@ export const registerSchema = z
             path: ['admissionYear'],
           });
         }
-        if (
+
+        if (!data.expectedGraduationYear && !data.educationCategory) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: 'Expected graduation year must be after admission year.',
+            path: ['expectedGraduationYear'],
+          });
+        } else if (
           data.expectedGraduationYear !== undefined &&
           data.admissionYear !== undefined &&
           data.expectedGraduationYear <= data.admissionYear

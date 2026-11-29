@@ -86,11 +86,25 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
     state.analysis?.status === 'viewed' ||
     state.analysis?.status === 'generated' ||
     Boolean(state.analysis?.aiProfile);
+  const clarityCompletedQuestions = ((state.clarity as any)?.completedQuestionIds ||
+    []) as string[];
+  const hasClarityAttempts =
+    clarityCompletedQuestions.length > 0 || Object.keys(state.clarity?.taskScores || {}).length > 0;
   const isClarityCompleted =
-    (state.clarity?.completedTopics?.length || 0) > 0 || state.clarity?.status === 'completed';
+    (state.clarity?.completedTopics?.length || 0) > 0 ||
+    state.clarity?.status === 'completed' ||
+    hasClarityAttempts;
+
+  const focusCompletedQuestions = ((state.focus as any)?.completedQuestionIds || []) as string[];
+  const topCompletedQuestions = ((state as any).completedQuestionIds || []) as string[];
+  const hasFocusAttempts =
+    focusCompletedQuestions.length > 0 ||
+    topCompletedQuestions.length > 0 ||
+    ((state.focus as any)?.sessionHistory?.length || 0) > 0;
   const isFocusSelected =
     (state.focus?.status === 'active' && state.focus?.selectedTrack !== null) ||
-    state.focus?.status === 'completed';
+    state.focus?.status === 'completed' ||
+    hasFocusAttempts;
 
   // AI Wallet unlock and completion logic
   const completedQuestionsCount = getCompletedQuestionsCount(state);
@@ -138,20 +152,34 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
   } else if (!isClarityCompleted) {
     currentStageKey = 'clarity';
     currentStageTitle = '3. CLARITY';
-    nextActionTitle = 'Clarify your AI goals';
+    const hasClarityDraft =
+      typeof window !== 'undefined' &&
+      Object.keys(localStorage).some((k) => k.startsWith('aiims_prompt_draft_clarity'));
+    const isClarityInProgress = state.clarity?.status === 'in_progress' || hasClarityDraft;
+
+    nextActionTitle = isClarityInProgress
+      ? 'Resume your Clarity practice task'
+      : 'Clarify your AI goals';
     nextActionReason =
       'Define what you actually want AI to help you accomplish and practice topic concepts.';
     targetTab = 'clarity';
-    actionButtonLabel = 'Clarify Your Goals';
+    actionButtonLabel = isClarityInProgress ? 'Resume Task' : 'Start Task';
     progressPercent = 30;
   } else if (!isFocusSelected) {
     currentStageKey = 'focus';
     currentStageTitle = '4. FOCUS';
-    nextActionTitle = 'Choose your focus track';
+    const hasFocusDraft =
+      typeof window !== 'undefined' &&
+      Object.keys(localStorage).some((k) => k.startsWith('aiims_prompt_draft_focus'));
+    const isFocusInProgress = Boolean(state.focus?.activeSession || hasFocusDraft);
+
+    nextActionTitle = isFocusInProgress
+      ? 'Resume your active Focus challenge'
+      : 'Choose your focus track';
     nextActionReason =
       'Select what area you want to concentrate on right now to personalize your learning track.';
     targetTab = 'focus';
-    actionButtonLabel = 'Choose Focus Track';
+    actionButtonLabel = isFocusInProgress ? 'Resume Task' : 'Start Task';
     progressPercent = 40;
   } else if (!walletUnlocked) {
     currentStageKey = 'clarity';
@@ -388,10 +416,17 @@ export const resolveJourneyState = (state: LearnerState): ResolvedJourney => {
     state.analysis?.status === 'generated' ||
     Boolean(state.analysis?.aiProfile);
   const isAnalysisUnlocked = state.analysis?.status !== 'locked';
+  const clarityCompletedQuestions = ((state.clarity as any)?.completedQuestionIds ||
+    []) as string[];
   const isClarityCompleted =
     state.clarity?.status === 'completed' ||
-    (state.clarity?.completedTopics && state.clarity.completedTopics.length > 0);
-  const isFocusActive = state.focus?.status === 'active' && Boolean(state.focus?.selectedTrack);
+    (state.clarity?.completedTopics && state.clarity.completedTopics.length > 0) ||
+    clarityCompletedQuestions.length > 0;
+  const focusCompletedQuestions = ((state.focus as any)?.completedQuestionIds || []) as string[];
+  const isFocusActive =
+    (state.focus?.status === 'active' && Boolean(state.focus?.selectedTrack)) ||
+    state.focus?.status === 'completed' ||
+    focusCompletedQuestions.length > 0;
   const activeFocusTrack =
     state.focus?.selectedTrack || state.analysis?.growthArea || 'AI Workflow Design';
   const growthArea = state.analysis?.growthArea || 'AI Workflow Design';

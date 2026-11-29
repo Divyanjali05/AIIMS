@@ -369,3 +369,60 @@ export const investCredits = async (req: AuthenticatedRequest, res: Response) =>
     isDuplicate: result.duplicate || false,
   });
 };
+
+/**
+ * POST /credits/paste-event
+ * Validates and records a prompt paste event.
+ * If question is one of the 6 free questions: 0 AC.
+ * If paid question: deducts 5 AC atomically with idempotency protection.
+ */
+export const recordPasteEvent = async (req: AuthenticatedRequest, res: Response) => {
+  if (!req.user) {
+    return res.status(401).json({ error: 'Authentication required', code: 'UNAUTHORIZED' });
+  }
+
+  const userId = String(req.user.id || req.user._id);
+  const { pasteEventId, module: mod, level, questionId, textLength } = req.body;
+
+  if (!pasteEventId || !questionId) {
+    return res.status(400).json({
+      error: 'Missing required pasteEventId or questionId',
+      code: 'INVALID_PAYLOAD',
+    });
+  }
+
+  const result = await creditsLedgerService.processPasteEvent({
+    userId,
+    pasteEventId: String(pasteEventId),
+    module: String(mod || 'CLARITY'),
+    level: String(level || 'Easy'),
+    questionId: String(questionId),
+    textLength: Number(textLength || 0),
+  });
+
+  if (!result.success) {
+    if (result.code === 'INSUFFICIENT_CREDITS') {
+      return res.status(402).json({
+        error:
+          result.error || 'Insufficient AIIMS Credits balance to paste prompt (5 AC required).',
+        code: 'INSUFFICIENT_CREDITS',
+        requiredCredits: 5,
+        currentBalance: result.balance ?? 0,
+        walletUrl: '/wallet',
+      });
+    }
+    return res.status(400).json({
+      error: result.error || 'Failed to process paste event',
+      code: result.code || 'PASTE_EVENT_FAILED',
+    });
+  }
+
+  return res.status(200).json({
+    success: true,
+    duplicate: result.duplicate ?? false,
+    isFree: result.isFree ?? false,
+    creditsDeducted: result.creditsDeducted,
+    balance: result.balance,
+    pasteEventId: result.pasteEventId,
+  });
+};

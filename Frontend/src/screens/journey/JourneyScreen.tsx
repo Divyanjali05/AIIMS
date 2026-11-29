@@ -1756,13 +1756,28 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                           </td>
 
                           <td style={{ padding: '14px 16px' }}>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => setSelectedRecordDetail(item)}
-                            >
-                              View Detail
-                            </Button>
+                            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                              {!isCompleted && (
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  onClick={() => {
+                                    if (item.type === 'clarity') setActiveTab('clarity');
+                                    else if (item.type === 'focus') setActiveTab('focus');
+                                    else setActiveTab('journey');
+                                  }}
+                                >
+                                  Resume & Submit
+                                </Button>
+                              )}
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setSelectedRecordDetail(item)}
+                              >
+                                View Detail
+                              </Button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -2000,9 +2015,30 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                     </div>
                   )}
 
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '10px' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'flex-end',
+                      gap: '10px',
+                      marginTop: '10px',
+                    }}
+                  >
+                    {selectedRecordDetail.status !== 'completed' && (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => {
+                          const target =
+                            selectedRecordDetail.type === 'clarity' ? 'clarity' : 'focus';
+                          setSelectedRecordDetail(null);
+                          setActiveTab(target);
+                        }}
+                      >
+                        Resume & Submit
+                      </Button>
+                    )}
                     <Button
-                      variant="primary"
+                      variant="outline"
                       size="sm"
                       onClick={() => setSelectedRecordDetail(null)}
                     >

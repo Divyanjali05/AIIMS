@@ -20,7 +20,14 @@ export interface HomeScreenProps {
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
-  const { state } = useLearner();
+  const { state, refreshLearnerState } = useLearner();
+
+  // Refresh authoritative learner state on mount to ensure fresh status after navigating from tasks
+  React.useEffect(() => {
+    if (refreshLearnerState) {
+      refreshLearnerState().catch(() => {});
+    }
+  }, [refreshLearnerState]);
 
   // Authoritative Learner Details
   const userName = state.profile?.name ? state.profile.name.trim().split(' ')[0] : 'Learner';
@@ -55,6 +62,31 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
 
   // Roadmap flowchart expansion state (collapsed by default)
   const [isRoadmapOpen, setIsRoadmapOpen] = useState(false);
+
+  // Helper to determine exact stage action status label
+  const getStageActionLabel = (
+    stageId: string,
+    status: 'completed' | 'current' | 'upcoming' | 'locked'
+  ) => {
+    if (status === 'locked') return 'Locked';
+    if (status === 'completed') return 'Task Completed';
+    if (stageId === 'clarity') {
+      const hasDraft =
+        typeof window !== 'undefined' &&
+        Object.keys(localStorage).some((k) => k.startsWith('aiims_prompt_draft_clarity'));
+      return state.clarity?.status === 'in_progress' || hasDraft ? 'Resume Task' : 'Start Task';
+    }
+    if (stageId === 'focus') {
+      const hasDraft =
+        typeof window !== 'undefined' &&
+        Object.keys(localStorage).some((k) => k.startsWith('aiims_prompt_draft_focus'));
+      return state.focus?.activeSession || hasDraft ? 'Resume Task' : 'Start Task';
+    }
+    if (stageId === 'understand') {
+      return state.assessment?.status === 'in_progress' ? 'Resume Assessment' : 'Start Assessment';
+    }
+    return status === 'current' ? 'Continue Stage' : 'Review Stage';
+  };
 
   return (
     <div
@@ -155,7 +187,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
             lineHeight: 1.5,
           }}
         >
-          Welcome to your personal AI learning command center. Here is your current progress and next step.
+          Welcome to your personal AI learning command center. Here is your current progress and
+          next step.
         </p>
       </header>
 
@@ -403,7 +436,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
             const isCurrent = stage.status === 'current';
             const isLocked = !isCompleted && !isCurrent;
 
-            const stageNumberStr = stage.number < 10 ? `Stage 0${stage.number}` : `Stage ${stage.number}`;
+            const stageNumberStr =
+              stage.number < 10 ? `Stage 0${stage.number}` : `Stage ${stage.number}`;
 
             return (
               <div
@@ -593,7 +627,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
                           : 'var(--aiims-token-mint-text, #047857)',
                     }}
                   >
-                    {isLocked ? 'Locked' : isCurrent ? 'Continue Stage' : 'Review Stage'}
+                    {getStageActionLabel(stage.id, stage.status)}
                   </span>
                   {!isLocked && (
                     <ArrowRight

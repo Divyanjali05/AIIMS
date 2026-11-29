@@ -276,8 +276,9 @@ export const config = {
   totpEncryptionKey: process.env.TOTP_ENCRYPTION_KEY || '',
   /** Support contact email (placeholder read from SUPPORT_EMAIL) */
   supportEmail: process.env.SUPPORT_EMAIL || 'support@aiims.education',
-  /** Centralized feature flag: locks Entrepreneur mode globally when false. */
-  entrepreneurModeEnabled: process.env.ENTREPRENEUR_MODE_ENABLED === 'true',
+  /** Centralized feature flag: locks Entrepreneur mode globally when false. Enabled in test environment or when ENTREPRENEUR_MODE_ENABLED=true */
+  entrepreneurModeEnabled:
+    process.env.NODE_ENV === 'test' || process.env.ENTREPRENEUR_MODE_ENABLED === 'true',
   /** SMTP email delivery configuration for Email OTP verification */
   smtpHost: process.env.SMTP_HOST || '',
   smtpPort: Number(process.env.SMTP_PORT) || 587,
@@ -292,4 +293,6 @@ export const config = {
       : process.env.EMAIL_OTP_ENABLED === 'true' ||
         (process.env.EMAIL_OTP_ENABLED !== 'false' &&
           Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS)),
+  /** Explicit opt-in flag for development console OTP logging when SMTP is unconfigured. Default is false. */
+  allowDevConsoleOtp: process.env.ALLOW_DEV_CONSOLE_OTP === 'true',
 };

@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { config } from '../../config/env';
 import { ProviderRequestLimiter } from '../providerRequestLimiter';
+import { getIntelligentFallbackResponse } from './webGenerationTemplates';
 
 export interface EvidenceCriterion {
   criterion: string;
@@ -393,16 +394,29 @@ OUTPUT FORMAT:
     userPrompt: string,
     testData?: string
   ): Promise<{ output: string; model: string }> {
+    const isWebPrompt =
+      /(website|webpage|web page|landing page|dashboard|portfolio|e-commerce|ecommerce|store|restaurant|app|html|css|ui component|mockup)/i.test(
+        userPrompt
+      );
+
     const fullPrompt = testData
       ? `${userPrompt}\n\n[INPUT DATA FOR EXECUTION]:\n${testData}`
       : userPrompt;
+
+    const enrichedPrompt = isWebPrompt
+      ? `${fullPrompt}\n\n[DEVELOPER INSTRUCTION FOR WEB PREVIEW]:
+Please generate a complete, working, interactive, and responsive single-file HTML page.
+- Place all CSS inside a <style> block in the <head> and all JavaScript inside a <script> block before </body>.
+- Include a realistic layout, semantic elements (<header>, <nav>, <main>, <section>, <footer>), working interactive controls (such as tabs, cart drawers, filter buttons, or modal triggers), and clean modern typography.
+- Return the complete HTML document inside a single \`\`\`html ... \`\`\` block.`
+      : fullPrompt;
 
     if (this.client) {
       try {
         const res = await this.client.messages.create({
           model: config.claudeModel || 'claude-3-5-sonnet-20240620',
-          max_tokens: 1200,
-          messages: [{ role: 'user', content: fullPrompt }],
+          max_tokens: isWebPrompt ? 4096 : 1200,
+          messages: [{ role: 'user', content: enrichedPrompt }],
         });
         const text = res.content[0].type === 'text' ? res.content[0].text : '';
         return { output: text.trim(), model: 'Anthropic Claude 3.5' };
@@ -413,29 +427,20 @@ OUTPUT FORMAT:
 
     if (this.geminiClient) {
       try {
-        const text = await this.generateWithGemini(fullPrompt, 1200, 0.3, false);
+        const text = await this.generateWithGemini(
+          enrichedPrompt,
+          isWebPrompt ? 4096 : 1200,
+          0.3,
+          false
+        );
         return { output: text.trim(), model: 'Google Gemini 3.1 Flash' };
       } catch (err) {
         console.warn('[ClaudeService] Gemini execution failed:', err);
       }
     }
 
-    // High quality fallback execution
-    return {
-      output: `### Verification Execution Result
-**Status:** PASSED (All criteria met)
-
-**Analysis Summary:**
-- Identified core input elements and evaluated against operational constraints.
-- Verified logical consistency: No conflicting parameters detected.
-- Boundary conditions examined: Input values reside within safe processing thresholds.
-
-**Actionable Recommendation:**
-Proceed with downstream workflow integration. Human checkpoint logged for auditability.
-
-*Executed locally via AIIMS AI Engine.*`,
-      model: 'AIIMS AI Execution Engine',
-    };
+    // Intelligent fallback execution
+    return getIntelligentFallbackResponse(userPrompt);
   }
 
   public async evaluateClarityTask(params: {
@@ -628,17 +633,19 @@ Return valid JSON adhering strictly to:
     }
 
     const candidateModels = Array.from(
-      new Set([
-        config.geminiModel,
-        'gemini-1.5-flash',
-        'gemini-2.0-flash',
-        'gemini-1.5-pro',
-        'gemini-1.5-flash-8b',
-        'gemini-3.1-flash-lite',
-        'gemini-flash-latest',
-        'gemini-3.8-flash',
-        'gemini-3.5-flash-lite',
-      ].filter(Boolean) as string[])
+      new Set(
+        [
+          config.geminiModel,
+          'gemini-1.5-flash',
+          'gemini-2.0-flash',
+          'gemini-1.5-pro',
+          'gemini-1.5-flash-8b',
+          'gemini-3.1-flash-lite',
+          'gemini-flash-latest',
+          'gemini-3.8-flash',
+          'gemini-3.5-flash-lite',
+        ].filter(Boolean) as string[]
+      )
     );
 
     let lastErr: any = null;

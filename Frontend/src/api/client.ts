@@ -1887,6 +1887,134 @@ export const apiClient = {
     });
     return res.json();
   },
+
+  // 18. Credit Economy, Prompt Intelligence & Tool Discovery
+  async recordPasteEvent(params: {
+    pasteEventId: string;
+    module: 'CLARITY' | 'FOCUS' | string;
+    level: string;
+    questionId: string;
+    textLength?: number;
+  }) {
+    const res = await apiFetch(`${API_BASE}/credits/paste-event`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(params),
+    });
+    return res.json();
+  },
+
+  async getDomainExplorer() {
+    const res = await apiFetch(`${API_BASE}/wallet/domain-explorer`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async analyzePrompt(prompt: string) {
+    const res = await apiFetch(`${API_BASE}/wallet/analyze-prompt`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ prompt }),
+    });
+    return res.json();
+  },
+
+  async inferTool(content: string) {
+    const res = await apiFetch(`${API_BASE}/wallet/infer-tool`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ content }),
+    });
+    return res.json();
+  },
+
+  async adminGetCreditConfig() {
+    const res = await apiFetch(`${API_BASE}/admin/credit-config`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async adminUpdateCreditConfig(data: {
+    paidSubmissionCharge?: number;
+    promptPasteCharge?: number;
+    highScoreDefaultReward?: number;
+    highScoreThreshold?: number;
+  }) {
+    const res = await apiFetch(`${API_BASE}/admin/credit-config`, {
+      method: 'PUT',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(data),
+    });
+    return res.json();
+  },
+
+  async adminGetEligibleRewards(params?: {
+    status?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL';
+    limit?: number;
+    skip?: number;
+    search?: string;
+  }) {
+    const query = new URLSearchParams();
+    if (params?.status) query.set('status', params.status);
+    if (params?.limit) query.set('limit', String(params.limit));
+    if (params?.skip) query.set('skip', String(params.skip));
+    if (params?.search) query.set('search', params.search);
+
+    const qs = query.toString();
+    const res = await apiFetch(`${API_BASE}/admin/rewards/eligible${qs ? `?${qs}` : ''}`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async adminApproveReward(attemptId: string, data?: { rewardAmount?: number; note?: string }) {
+    const res = await apiFetch(
+      `${API_BASE}/admin/rewards/${encodeURIComponent(attemptId)}/approve`,
+      {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(data || {}),
+      }
+    );
+    return res.json();
+  },
+
+  async adminRejectReward(attemptId: string, reason: string) {
+    const res = await apiFetch(
+      `${API_BASE}/admin/rewards/${encodeURIComponent(attemptId)}/reject`,
+      {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ reason }),
+      }
+    );
+    return res.json();
+  },
+
+  async adminGetLedgerTransactions(params?: {
+    limit?: number;
+    skip?: number;
+    userId?: string;
+    type?: string;
+    category?: string;
+    source?: string;
+  }) {
+    const query = new URLSearchParams();
+    if (params?.limit) query.set('limit', String(params.limit));
+    if (params?.skip) query.set('skip', String(params.skip));
+    if (params?.userId) query.set('userId', params.userId);
+    if (params?.type) query.set('type', params.type);
+    if (params?.category) query.set('category', params.category);
+    if (params?.source) query.set('source', params.source);
+
+    const qs = query.toString();
+    const res = await apiFetch(`${API_BASE}/admin/ledger/transactions${qs ? `?${qs}` : ''}`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
 };
 
 export { apiClient as api };

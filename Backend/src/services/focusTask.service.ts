@@ -35,6 +35,8 @@ import { rubricEvaluatorService } from './rubricEvaluator.service';
 import { FocusStorageService, AttachmentMetadata } from './focusStorage.service';
 import { toJsonInput, userRecordToIUser } from '../utils/userMapper';
 import { isValidId, toArray, toRecord } from '../utils/id';
+import { FreeQuestionsService } from './freeQuestions.service';
+import { CREDIT_ECONOMY_CONFIG } from '../config/creditEconomy.config';
 
 export const FOCUS_TIER_DURATIONS: Record<'Easy' | 'Medium' | 'Hard', number> = {
   Easy: 600, // 10 minutes
@@ -366,11 +368,9 @@ export class FocusTaskService {
       },
     });
 
-    // 4. Check First-Free eligibility
-    const priorAttemptsCount = await prisma.questionAttempt.count({
-      where: { learnerId, topic: category },
-    });
-    const isFirstAttemptFree = priorAttemptsCount === 0;
+    // 4. Check Free-Question eligibility (6 canonical questions)
+    const isFree = FreeQuestionsService.isFreeQuestion('FOCUS', level, targetQuestion.questionId);
+    const costAC = isFree ? 0 : CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE;
 
     return {
       assignmentId,
@@ -380,8 +380,8 @@ export class FocusTaskService {
       targetEndTime: targetEndTime.toISOString(),
       remainingSeconds: durationSeconds,
       isExisting: false,
-      costAC: isFirstAttemptFree ? 0 : FOCUS_SUBSEQUENT_PRICE_AC,
-      isFirstAttemptFree,
+      costAC,
+      isFirstAttemptFree: isFree,
     };
   }
 
@@ -520,37 +520,18 @@ export class FocusTaskService {
       throw expireErr;
     }
 
-    // 4. Calculate Credit Pricing:
-    // First attempt in this Focus category is FREE (0 AC).
-    // Subsequent attempts cost 20 AC (2× Clarity subsequent price).
-    const priorAttemptsCount = await prisma.questionAttempt.count({
-      where: { learnerId, topic: assignment.topic },
-    });
-    let isFirstAttemptFree = priorAttemptsCount === 0;
-    let submissionCost = isFirstAttemptFree ? 0 : FOCUS_SUBSEQUENT_PRICE_AC;
+    // 4. Calculate Authoritative Credit Pricing:
+    // Exactly 3 Focus questions (Level 1 Q1, Level 2 Q1, Level 3 Q1) are FREE (0 AC).
+    // All other Focus question submissions cost 15 AC.
+    const isFree = FreeQuestionsService.isFreeQuestion(
+      'FOCUS',
+      assignment.level,
+      assignment.questionId
+    );
+    const submissionCost = isFree ? 0 : CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE;
+    const isFirstAttemptFree = isFree;
     const finalIdempotencyKey = idempotencyKey || `focus-sub-${assignmentId}`;
     let creditTransactionId: string | null = null;
-
-    if (isFirstAttemptFree) {
-      // Atomically claim the first-free grant to prevent concurrent request race exploitation
-      const claimResult = await creditsLedgerService.executeTransaction({
-        userId: learnerId,
-        type: 'EARN',
-        category: 'REWARD',
-        amount: 0,
-        reason: `Focus Challenge First-Free Attempt: ${assignment.topic}`,
-        source: 'FOCUS',
-        sourceId: `first-free-${assignment.topic}`,
-        idempotencyKey: `focus-first-free-${learnerId}-${assignment.topic}`,
-        relatedTaskId: assignmentId,
-      });
-
-      if (claimResult.conflict) {
-        // Already claimed by concurrent request
-        isFirstAttemptFree = false;
-        submissionCost = FOCUS_SUBSEQUENT_PRICE_AC;
-      }
-    }
 
     // 5. Pre-charge credits atomically if not free
     if (submissionCost > 0) {

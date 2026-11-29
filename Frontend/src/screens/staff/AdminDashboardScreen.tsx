@@ -12,6 +12,8 @@ import {
   Trash2,
   Edit2,
   FileText,
+  Award,
+  Coins,
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { EvaluatorItem, TaskItem, AuditLogItem, AdminSummaryMetrics } from '../../types';
@@ -20,8 +22,18 @@ import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 import { ToolReportsQAView } from './ToolReportsQAView';
 import { AdminSubmissionsReviewView } from './AdminSubmissionsReviewView';
+import { AdminRewardApprovalView } from './AdminRewardApprovalView';
+import { AdminCreditEconomyView } from './AdminCreditEconomyView';
 
-type AdminTab = 'reports' | 'evaluators' | 'tasks' | 'audit' | 'toolReports' | 'submissions';
+type AdminTab =
+  | 'reports'
+  | 'evaluators'
+  | 'tasks'
+  | 'audit'
+  | 'toolReports'
+  | 'submissions'
+  | 'rewards'
+  | 'creditConfig';
 
 export const AdminDashboardScreen: React.FC = () => {
   const [activeTab, setActiveTab] = useState<AdminTab>('reports');
@@ -526,6 +538,48 @@ export const AdminDashboardScreen: React.FC = () => {
         >
           <CheckCircle2 size={16} />
           Submissions Review
+        </button>
+
+        <button
+          onClick={() => setActiveTab('rewards')}
+          style={{
+            padding: '10px 16px',
+            border: 'none',
+            background: 'none',
+            borderBottom: activeTab === 'rewards' ? '3px solid #10b981' : '3px solid transparent',
+            color: activeTab === 'rewards' ? '#047857' : 'var(--aiims-text-secondary, #64748b)',
+            fontWeight: 800,
+            fontSize: '14px',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+          }}
+        >
+          <Award size={16} />
+          Reward Approvals (≥95%)
+        </button>
+
+        <button
+          onClick={() => setActiveTab('creditConfig')}
+          style={{
+            padding: '10px 16px',
+            border: 'none',
+            background: 'none',
+            borderBottom:
+              activeTab === 'creditConfig' ? '3px solid #f59e0b' : '3px solid transparent',
+            color:
+              activeTab === 'creditConfig' ? '#b45309' : 'var(--aiims-text-secondary, #64748b)',
+            fontWeight: 800,
+            fontSize: '14px',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+          }}
+        >
+          <Coins size={16} />
+          Credit Economy
         </button>
       </div>
 
@@ -1458,6 +1512,12 @@ export const AdminDashboardScreen: React.FC = () => {
 
       {/* TAB 6: SUBMISSIONS REVIEW */}
       {activeTab === 'submissions' && <AdminSubmissionsReviewView />}
+
+      {/* TAB 7: REWARD APPROVALS */}
+      {activeTab === 'rewards' && <AdminRewardApprovalView />}
+
+      {/* TAB 8: CREDIT ECONOMY CONFIG */}
+      {activeTab === 'creditConfig' && <AdminCreditEconomyView />}
     </div>
   );
 };

@@ -8,6 +8,8 @@ import {
 } from '../types/models';
 import { isSafeKey, isValidId, toArray } from '../utils/id';
 import { toJsonInput } from '../utils/userMapper';
+import { FreeQuestionsService } from './freeQuestions.service';
+import { CREDIT_ECONOMY_CONFIG } from '../config/creditEconomy.config';
 
 export interface ExecuteTransactionParams {
   userId: string;
@@ -807,6 +809,187 @@ export class CreditsLedgerService {
         ...metadata,
       },
     });
+  }
+
+  /**
+   * Processes a prompt paste event inside a Clarity or Focus question.
+   * Free questions (6 canonical) incur 0 AC charge.
+   * Paid questions incur 5 AC charge with unique pasteEventId and idempotency protection.
+   */
+  public async processPasteEvent(params: {
+    userId: string;
+    pasteEventId: string;
+    module: 'CLARITY' | 'FOCUS' | string;
+    level: string;
+    questionId: string;
+    textLength?: number;
+  }): Promise<{
+    success: boolean;
+    duplicate?: boolean;
+    isFree?: boolean;
+    creditsDeducted: number;
+    balance?: number;
+    code?: string;
+    error?: string;
+    pasteEventId: string;
+  }> {
+    const { userId, pasteEventId, module: mod, level, questionId, textLength } = params;
+
+    if (!userId || !pasteEventId) {
+      return {
+        success: false,
+        creditsDeducted: 0,
+        error: 'Missing required userId or pasteEventId',
+        pasteEventId: pasteEventId || '',
+      };
+    }
+
+    // Check if question is one of the 6 free questions
+    const isFree = FreeQuestionsService.isFreeQuestion(mod, level, questionId);
+    if (isFree) {
+      const user = await this.resolveUser(prisma, userId);
+      return {
+        success: true,
+        isFree: true,
+        creditsDeducted: 0,
+        balance: user?.aiimsCredits ?? 500,
+        pasteEventId,
+      };
+    }
+
+    // Paid question -> deduct 5 AC
+    const result = await this.executeTransaction({
+      userId,
+      type: 'SPEND',
+      category: 'TASK_USAGE',
+      amount: CREDIT_ECONOMY_CONFIG.PROMPT_PASTE_CHARGE,
+      reason: `Prompt Paste Charge in ${mod} (${level} / ${questionId}): -${CREDIT_ECONOMY_CONFIG.PROMPT_PASTE_CHARGE} AC`,
+      source: mod.toUpperCase(),
+      sourceId: pasteEventId,
+      idempotencyKey: `paste-${userId}-${pasteEventId}`,
+      relatedTaskId: questionId,
+      metadata: {
+        pasteEventId,
+        module: mod,
+        level,
+        questionId,
+        textLength: textLength || 0,
+      },
+    });
+
+    if (!result.success) {
+      return {
+        success: false,
+        isFree: false,
+        creditsDeducted: 0,
+        balance: result.balance,
+        code: result.code || 'INSUFFICIENT_CREDITS',
+        error: result.error || 'Failed to process prompt paste charge.',
+        pasteEventId,
+      };
+    }
+
+    if (result.duplicate) {
+      return {
+        success: true,
+        duplicate: true,
+        isFree: false,
+        creditsDeducted: 0,
+        balance: result.newBalance ?? result.balance,
+        pasteEventId,
+      };
+    }
+
+    return {
+      success: true,
+      isFree: false,
+      creditsDeducted: CREDIT_ECONOMY_CONFIG.PROMPT_PASTE_CHARGE,
+      balance: result.newBalance ?? result.balance,
+      pasteEventId,
+    };
+  }
+
+  /**
+   * Admin inspection of platform credit ledger across all learners.
+   * Supports filtering by userId, transaction type, category, source/module, and pagination.
+   */
+  public async getAdminLedger(options?: {
+    limit?: number;
+    skip?: number;
+    userId?: string;
+    type?: string;
+    category?: string;
+    source?: string;
+  }): Promise<{
+    transactions: Array<Record<string, unknown>>;
+    total: number;
+    stats: {
+      totalEarned: number;
+      totalSpent: number;
+      totalRefunded: number;
+    };
+  }> {
+    if (!isDatabaseConnected()) {
+      return {
+        transactions: [],
+        total: 0,
+        stats: { totalEarned: 0, totalSpent: 0, totalRefunded: 0 },
+      };
+    }
+
+    const limit = Math.min(100, Math.max(1, options?.limit || 50));
+    const skip = Math.max(0, options?.skip || 0);
+
+    const whereClause: Record<string, unknown> = {};
+    if (options?.userId) {
+      const user = await this.resolveUser(prisma, options.userId);
+      whereClause.userId = user ? user.id : options.userId;
+    }
+    if (options?.type) {
+      whereClause.type = options.type;
+    }
+    if (options?.category) {
+      whereClause.category = options.category;
+    }
+    if (options?.source) {
+      whereClause.source = options.source;
+    }
+
+    const [transactions, total, statsGroup] = await Promise.all([
+      prisma.creditLedger.findMany({
+        where: whereClause,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+      }),
+      prisma.creditLedger.count({ where: whereClause }),
+      prisma.creditLedger.groupBy({
+        by: ['type'],
+        where: whereClause,
+        _sum: { amount: true },
+      }),
+    ]);
+
+    let totalEarned = 0;
+    let totalSpent = 0;
+    let totalRefunded = 0;
+
+    for (const group of statsGroup) {
+      const amt = group._sum.amount || 0;
+      if (group.type === 'EARN') totalEarned += amt;
+      else if (group.type === 'SPEND') totalSpent += amt;
+      else if (group.type === 'REFUND') totalRefunded += amt;
+    }
+
+    return {
+      transactions: transactions as unknown as Array<Record<string, unknown>>,
+      total,
+      stats: {
+        totalEarned,
+        totalSpent,
+        totalRefunded,
+      },
+    };
   }
 
   /**

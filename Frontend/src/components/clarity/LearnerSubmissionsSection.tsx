@@ -1,20 +1,303 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Clock,
   CheckCircle2,
   AlertCircle,
   RotateCcw,
   Send,
-  MessageSquare,
   RefreshCw,
   ChevronDown,
   ChevronUp,
+  Star,
+  Award,
+  Check,
+  Copy,
+  Lightbulb,
+  FileText,
+  Calendar,
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
-import { SubmissionItem } from '../../types';
-import { Surface } from '../common/Surface';
+import { SubmissionItem, RubricScores } from '../../types';
 import { Button } from '../common/Button';
-import { Badge } from '../common/Badge';
+
+// =========================================================================
+// DATA EXTRACTION & FILTERING CONTRACTS
+// =========================================================================
+
+export interface RubricCriterionDisplay {
+  id: string;
+  label: string;
+  score: number;
+  maxScore: number;
+  percentage: number;
+}
+
+export interface EvaluatorScoreSummary {
+  earned: number;
+  max: number;
+  percentage: number;
+  formatted: string;
+}
+
+export interface FormattedEvaluatorFeedback {
+  hasMeaningfulFeedback: boolean;
+  scoreSummary?: EvaluatorScoreSummary;
+  writtenFeedback?: string;
+  evaluatorName?: string;
+  strengths: string[];
+  suggestions: string[];
+  rubricCriteria: RubricCriterionDisplay[];
+}
+
+/**
+ * Strict blacklist of internal technical metadata keys that must NEVER be
+ * displayed to learners inside rubric scores or evaluator feedback panels.
+ */
+export const TECHNICAL_METADATA_KEYS = new Set([
+  'topicid',
+  'topic_id',
+  'topic',
+  'modelused',
+  'model_used',
+  'model',
+  'aioutput',
+  'ai_output',
+  'airesponse',
+  'ai_response',
+  'userprompt',
+  'user_prompt',
+  'prompt',
+  'submittedat',
+  'submitted_at',
+  'createdat',
+  'created_at',
+  'updatedat',
+  'updated_at',
+  'executiontimems',
+  'execution_time_ms',
+  'prompthistory',
+  'prompt_history',
+  'module',
+  'taskid',
+  'task_id',
+  'learnerid',
+  'learner_id',
+  'evaluatorid',
+  'evaluator_id',
+  'status',
+  'revisioncount',
+  'revision_count',
+  'attemptid',
+  'attempt_id',
+]);
+
+const CRITERIA_LABEL_MAP: Record<string, string> = {
+  accuracy: 'Accuracy & Correctness',
+  critical_thinking: 'Critical Thinking & Edge Cases',
+  clarity: 'Clarity & Structure',
+  ai_application: 'AI Tool Application & Constraints',
+  depth: 'Depth of Reasoning',
+  format: 'Formatting & Output Specification',
+  relevance: 'Task Relevance & Goal Alignment',
+};
+
+/**
+ * Filters out internal technical metadata and returns genuine rubric criteria.
+ */
+export function filterAndFormatRubricScores(rawScores?: RubricScores): RubricCriterionDisplay[] {
+  if (!rawScores || typeof rawScores !== 'object') {
+    return [];
+  }
+
+  const results: RubricCriterionDisplay[] = [];
+
+  for (const [key, rawVal] of Object.entries(rawScores)) {
+    const normalizedKey = key.toLowerCase().trim();
+
+    // 1. Strict metadata exclusion
+    if (TECHNICAL_METADATA_KEYS.has(normalizedKey)) {
+      continue;
+    }
+
+    // 2. Validate numeric score
+    const num = typeof rawVal === 'number' ? rawVal : Number(rawVal);
+    if (isNaN(num) || num < 0 || num > 100) {
+      continue;
+    }
+
+    // 3. Determine maximum scale (1-5 standard rubric vs 1-10 or 1-100)
+    let maxScore = 5;
+    if (num > 10) {
+      maxScore = 100;
+    } else if (num > 5) {
+      maxScore = 10;
+    }
+
+    // 4. Format clean readable label
+    const label =
+      CRITERIA_LABEL_MAP[normalizedKey] ||
+      key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+
+    const percentage = Math.min(100, Math.round((num / maxScore) * 100));
+
+    results.push({
+      id: key,
+      label,
+      score: num,
+      maxScore,
+      percentage,
+    });
+  }
+
+  return results;
+}
+
+/**
+ * Parses evaluator feedback, extracting scores, written feedback, strengths,
+ * and suggestions while strictly isolating internal technical fields.
+ */
+export function extractEvaluatorFeedback(sub: SubmissionItem): FormattedEvaluatorFeedback {
+  const rubricCriteria = filterAndFormatRubricScores(sub.rubricScores);
+
+  // 1. Extract written feedback (exclude empty or whitespace-only)
+  const writtenFeedback =
+    typeof sub.writtenFeedback === 'string' && sub.writtenFeedback.trim().length > 0
+      ? sub.writtenFeedback.trim()
+      : undefined;
+
+  // 2. Extract evaluator identity
+  const evaluatorName =
+    sub.evaluatorName ||
+    (typeof sub.evaluator === 'object' && sub.evaluator?.name ? sub.evaluator.name : undefined);
+
+  // 3. Calculate prominent score summary
+  let scoreSummary: EvaluatorScoreSummary | undefined = undefined;
+  if (rubricCriteria.length > 0) {
+    const earned = rubricCriteria.reduce((sum, c) => sum + c.score, 0);
+    const max = rubricCriteria.reduce((sum, c) => sum + c.maxScore, 0);
+    const percentage = max > 0 ? Math.round((earned / max) * 100) : 0;
+    scoreSummary = {
+      earned,
+      max,
+      percentage,
+      formatted: `${earned} / ${max}`,
+    };
+  } else if (typeof (sub as any).score === 'number') {
+    const earned = (sub as any).score;
+    scoreSummary = {
+      earned,
+      max: 100,
+      percentage: Math.min(100, Math.max(0, earned)),
+      formatted: `${earned} / 100`,
+    };
+  }
+
+  // 4. Extract strengths & improvement suggestions (from arrays or structured sections)
+  const strengths: string[] = [];
+  const suggestions: string[] = [];
+
+  // Check structured properties on submission
+  if (Array.isArray((sub as any).strengths)) {
+    for (const item of (sub as any).strengths) {
+      if (typeof item === 'string' && item.trim()) {
+        strengths.push(item.trim());
+      }
+    }
+  }
+
+  if (Array.isArray((sub as any).suggestions)) {
+    for (const item of (sub as any).suggestions) {
+      if (typeof item === 'string' && item.trim()) {
+        suggestions.push(item.trim());
+      }
+    }
+  } else if (Array.isArray((sub as any).improvementSuggestions)) {
+    for (const item of (sub as any).improvementSuggestions) {
+      if (typeof item === 'string' && item.trim()) {
+        suggestions.push(item.trim());
+      }
+    }
+  }
+
+  // 5. Simplification Rule:
+  // If there is no written feedback, no valid numeric rubric scores, and no strengths/suggestions,
+  // then there is no meaningful user-facing feedback to show.
+  const hasMeaningfulFeedback = Boolean(
+    writtenFeedback ||
+    rubricCriteria.length > 0 ||
+    strengths.length > 0 ||
+    suggestions.length > 0 ||
+    scoreSummary !== undefined
+  );
+
+  return {
+    hasMeaningfulFeedback,
+    scoreSummary,
+    writtenFeedback,
+    evaluatorName,
+    strengths,
+    suggestions,
+    rubricCriteria,
+  };
+}
+
+/**
+ * Returns user-friendly status badge attributes according to modern SaaS design.
+ */
+export function getSubmissionStatusInfo(status: string): {
+  label: string;
+  variant: 'success' | 'primary' | 'warning' | 'coral' | 'neutral';
+  pillBg: string;
+  pillColor: string;
+  pillBorder: string;
+} {
+  switch (status) {
+    case 'accepted':
+      return {
+        label: 'Evaluated · Approved',
+        variant: 'success',
+        pillBg: '#ecfdf5',
+        pillColor: '#065f46',
+        pillBorder: '#a7f3d0',
+      };
+    case 'feedback_given':
+      return {
+        label: 'Evaluated',
+        variant: 'primary',
+        pillBg: '#eff6ff',
+        pillColor: '#1d4ed8',
+        pillBorder: '#bfdbfe',
+      };
+    case 'revision_requested':
+      return {
+        label: 'Revision Needed',
+        variant: 'coral',
+        pillBg: '#fff1f2',
+        pillColor: '#be123c',
+        pillBorder: '#fecdd3',
+      };
+    case 'in_review':
+      return {
+        label: 'In Review',
+        variant: 'warning',
+        pillBg: '#fffbeb',
+        pillColor: '#b45309',
+        pillBorder: '#fde68a',
+      };
+    case 'submitted':
+    default:
+      return {
+        label: 'Submitted',
+        variant: 'neutral',
+        pillBg: '#f8fafc',
+        pillColor: '#475569',
+        pillBorder: '#e2e8f0',
+      };
+  }
+}
+
+// =========================================================================
+// MAIN COMPONENT
+// =========================================================================
 
 interface LearnerSubmissionsSectionProps {
   currentTaskId?: string;
@@ -23,7 +306,7 @@ interface LearnerSubmissionsSectionProps {
 }
 
 export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps> = ({
-  currentTaskId: _currentTaskId,
+  currentTaskId,
   currentTaskTitle: _currentTaskTitle,
   onRefreshTrigger,
 }) => {
@@ -36,6 +319,8 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'evaluated' | 'pending'>('all');
 
   const fetchSubmissions = async () => {
     setLoading(true);
@@ -61,6 +346,14 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
     const subId = String(sub._id || sub.id);
     setResubmittingId(subId);
     setRevisedContent(sub.answerContent || '');
+    setRevisionNote('');
+    setErrorMessage(null);
+    setExpandedId(subId);
+  };
+
+  const handleCancelResubmit = () => {
+    setResubmittingId(null);
+    setRevisedContent('');
     setRevisionNote('');
     setErrorMessage(null);
   };
@@ -96,26 +389,40 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
     }
   };
 
-  const getStatusBadgeVariant = (
-    status: string
-  ): 'primary' | 'success' | 'warning' | 'coral' | 'neutral' => {
-    switch (status) {
-      case 'accepted':
-        return 'success';
-      case 'revision_requested':
-        return 'coral';
-      case 'in_review':
-        return 'warning';
-      case 'feedback_given':
-        return 'primary';
-      default:
-        return 'neutral';
-    }
+  const handleCopyAnswer = (subId: string, content: string) => {
+    if (!content) return;
+    navigator.clipboard.writeText(content);
+    setCopiedId(subId);
+    setTimeout(() => {
+      setCopiedId(null);
+    }, 2000);
   };
 
+  // Filter submissions by status tab
+  const filteredSubmissions = useMemo(() => {
+    if (statusFilter === 'all') return submissions;
+    if (statusFilter === 'evaluated') {
+      return submissions.filter((s) => s.status === 'accepted' || s.status === 'feedback_given');
+    }
+    if (statusFilter === 'pending') {
+      return submissions.filter(
+        (s) =>
+          s.status === 'submitted' || s.status === 'in_review' || s.status === 'revision_requested'
+      );
+    }
+    return submissions;
+  }, [submissions, statusFilter]);
+
+  const evaluatedCount = useMemo(
+    () =>
+      submissions.filter((s) => s.status === 'accepted' || s.status === 'feedback_given').length,
+    [submissions]
+  );
+  const pendingCount = submissions.length - evaluatedCount;
+
   return (
-    <div style={{ marginTop: '24px' }}>
-      {/* Section Header */}
+    <div style={{ marginTop: '28px', fontFamily: 'inherit' }}>
+      {/* SECTION HEADER: Clean Minimal SaaS Title & Actions */}
       <div
         style={{
           display: 'flex',
@@ -123,421 +430,1053 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: '12px',
-          marginBottom: '14px',
+          marginBottom: '16px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <MessageSquare size={18} color="var(--aiims-sky-text, #0369a1)" />
-          <h2
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <h2
+              style={{
+                margin: 0,
+                fontSize: '17px',
+                fontWeight: 800,
+                color: 'var(--aiims-text-heading, #0f172a)',
+                letterSpacing: '-0.01em',
+              }}
+            >
+              My Submissions & Evaluator Feedback
+            </h2>
+            <span
+              style={{
+                fontSize: '11px',
+                fontWeight: 700,
+                padding: '2px 8px',
+                borderRadius: '12px',
+                backgroundColor: '#f1f5f9',
+                color: '#475569',
+              }}
+            >
+              {submissions.length}
+            </span>
+          </div>
+          <p
             style={{
-              margin: 0,
-              fontSize: '18px',
-              fontWeight: 800,
-              color: 'var(--aiims-text-heading, #0f172a)',
+              margin: '3px 0 0',
+              fontSize: '12.5px',
+              color: 'var(--aiims-text-secondary, #64748b)',
             }}
           >
-            My Submissions & Evaluator Feedback
-          </h2>
-          <Badge variant="primary">{submissions.length}</Badge>
+            Review submission records, certified mentor scores, and rubric assessments.
+          </p>
         </div>
 
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={fetchSubmissions}
-          disabled={loading}
-          icon={<RefreshCw size={13} className={loading ? 'animate-spin' : ''} />}
-        >
-          Refresh
-        </Button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          {/* Status Filter Chips */}
+          {submissions.length > 0 && (
+            <div
+              style={{
+                display: 'inline-flex',
+                padding: '3px',
+                borderRadius: '8px',
+                backgroundColor: '#f1f5f9',
+                border: '1px solid #e2e8f0',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setStatusFilter('all')}
+                style={{
+                  border: 'none',
+                  borderRadius: '6px',
+                  padding: '4px 10px',
+                  fontSize: '11.5px',
+                  fontWeight: statusFilter === 'all' ? 700 : 500,
+                  backgroundColor: statusFilter === 'all' ? '#ffffff' : 'transparent',
+                  color: statusFilter === 'all' ? '#0f172a' : '#64748b',
+                  boxShadow: statusFilter === 'all' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                All ({submissions.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusFilter('evaluated')}
+                style={{
+                  border: 'none',
+                  borderRadius: '6px',
+                  padding: '4px 10px',
+                  fontSize: '11.5px',
+                  fontWeight: statusFilter === 'evaluated' ? 700 : 500,
+                  backgroundColor: statusFilter === 'evaluated' ? '#ffffff' : 'transparent',
+                  color: statusFilter === 'evaluated' ? '#065f46' : '#64748b',
+                  boxShadow: statusFilter === 'evaluated' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                Evaluated ({evaluatedCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusFilter('pending')}
+                style={{
+                  border: 'none',
+                  borderRadius: '6px',
+                  padding: '4px 10px',
+                  fontSize: '11.5px',
+                  fontWeight: statusFilter === 'pending' ? 700 : 500,
+                  backgroundColor: statusFilter === 'pending' ? '#ffffff' : 'transparent',
+                  color: statusFilter === 'pending' ? '#b45309' : '#64748b',
+                  boxShadow: statusFilter === 'pending' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                Pending ({pendingCount})
+              </button>
+            </div>
+          )}
+
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={fetchSubmissions}
+            disabled={loading}
+            icon={<RefreshCw size={13} className={loading ? 'animate-spin' : ''} />}
+          >
+            Refresh
+          </Button>
+        </div>
       </div>
 
-      {/* Success Notification */}
+      {/* NOTIFICATIONS: Success or Error */}
       {successMessage && (
         <div
           role="status"
           style={{
             display: 'flex',
             alignItems: 'center',
+            justifyContent: 'space-between',
             gap: '8px',
             padding: '10px 14px',
             borderRadius: '8px',
-            backgroundColor: 'var(--aiims-mint-subtle, #d1fae5)',
-            border: '1px solid var(--aiims-mint-border, #a7f3d0)',
-            color: 'var(--aiims-mint-text, #065f46)',
+            backgroundColor: '#ecfdf5',
+            border: '1px solid #a7f3d0',
+            color: '#065f46',
             fontSize: '13px',
-            fontWeight: 700,
+            fontWeight: 600,
             marginBottom: '14px',
           }}
         >
-          <CheckCircle2 size={16} />
-          <span>{successMessage}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <CheckCircle2 size={16} color="#059669" />
+            <span>{successMessage}</span>
+          </div>
+          <button
+            onClick={() => setSuccessMessage(null)}
+            style={{
+              background: 'none',
+              border: 'none',
+              color: '#065f46',
+              cursor: 'pointer',
+              fontSize: '12px',
+              fontWeight: 700,
+            }}
+          >
+            ✕
+          </button>
         </div>
       )}
 
-      {/* Error Notification */}
       {errorMessage && (
         <div
           role="alert"
           style={{
             display: 'flex',
             alignItems: 'center',
+            justifyContent: 'space-between',
             gap: '8px',
             padding: '10px 14px',
             borderRadius: '8px',
-            backgroundColor: 'var(--aiims-coral-subtle, #ffe4e6)',
-            border: '1px solid var(--aiims-coral-border, #fecdd3)',
-            color: 'var(--aiims-coral-text, #9f1239)',
+            backgroundColor: '#fff1f2',
+            border: '1px solid #fecdd3',
+            color: '#9f1239',
             fontSize: '13px',
             fontWeight: 600,
             marginBottom: '14px',
           }}
         >
-          <AlertCircle size={16} />
-          <span>{errorMessage}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <AlertCircle size={16} color="#e11d48" />
+            <span>{errorMessage}</span>
+          </div>
+          <button
+            onClick={() => setErrorMessage(null)}
+            style={{
+              background: 'none',
+              border: 'none',
+              color: '#9f1239',
+              cursor: 'pointer',
+              fontSize: '12px',
+              fontWeight: 700,
+            }}
+          >
+            ✕
+          </button>
         </div>
       )}
 
-      {/* Submissions List */}
+      {/* SUBMISSIONS LIST / STATES */}
       {loading && submissions.length === 0 ? (
-        <Surface variant="bordered" radius="lg" padding="md" style={{ textAlign: 'center' }}>
-          <div
-            style={{ padding: '20px', color: 'var(--aiims-text-muted, #94a3b8)', fontSize: '13px' }}
-          >
-            Loading your task submissions...
-          </div>
-        </Surface>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          {[1, 2].map((i) => (
+            <div
+              key={i}
+              style={{
+                backgroundColor: '#ffffff',
+                border: '1px solid #e2e8f0',
+                borderRadius: '10px',
+                padding: '16px 20px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+                animation: 'pulse 1.5s infinite ease-in-out',
+              }}
+            >
+              <div
+                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+              >
+                <div
+                  style={{
+                    width: '40%',
+                    height: '18px',
+                    backgroundColor: '#f1f5f9',
+                    borderRadius: '4px',
+                  }}
+                />
+                <div
+                  style={{
+                    width: '80px',
+                    height: '18px',
+                    backgroundColor: '#f1f5f9',
+                    borderRadius: '4px',
+                  }}
+                />
+              </div>
+              <div
+                style={{
+                  width: '70%',
+                  height: '14px',
+                  backgroundColor: '#f8fafc',
+                  borderRadius: '4px',
+                }}
+              />
+            </div>
+          ))}
+        </div>
       ) : submissions.length === 0 ? (
-        <Surface variant="bordered" radius="lg" padding="md" style={{ textAlign: 'center' }}>
+        <div
+          style={{
+            backgroundColor: '#ffffff',
+            border: '1px dashed #cbd5e1',
+            borderRadius: '10px',
+            padding: '36px 20px',
+            textAlign: 'center',
+          }}
+        >
           <div
             style={{
-              padding: '20px',
-              color: 'var(--aiims-text-secondary, #64748b)',
-              fontSize: '13px',
+              width: '40px',
+              height: '40px',
+              borderRadius: '10px',
+              backgroundColor: '#f1f5f9',
+              color: '#64748b',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              margin: '0 auto 12px',
             }}
           >
-            No task submissions yet. Complete the task prompt above and click "Submit for Evaluator
-            Review" to receive certified mentor feedback and rubric scores.
+            <FileText size={20} />
           </div>
-        </Surface>
+          <h4
+            style={{
+              margin: '0 0 6px',
+              fontSize: '15px',
+              fontWeight: 700,
+              color: 'var(--aiims-text-heading, #0f172a)',
+            }}
+          >
+            No Task Submissions Yet
+          </h4>
+          <p
+            style={{
+              margin: 0,
+              fontSize: '13px',
+              color: 'var(--aiims-text-secondary, #64748b)',
+              maxWidth: '460px',
+              marginLeft: 'auto',
+              marginRight: 'auto',
+              lineHeight: 1.5,
+            }}
+          >
+            Submit your practice prompts and solutions using "Submit for Evaluator Review" to
+            receive certified scores and feedback from mentors.
+          </p>
+        </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          {submissions.map((sub) => {
+          {filteredSubmissions.map((sub) => {
             const subId = String(sub._id || sub.id);
             const isRevisionRequested = sub.status === 'revision_requested';
             const isAccepted = sub.status === 'accepted';
-            const hasScores = sub.rubricScores && Object.keys(sub.rubricScores).length > 0;
             const isExpanded = expandedId === subId || isRevisionRequested;
+            const statusInfo = getSubmissionStatusInfo(sub.status);
+            const feedbackInfo = extractEvaluatorFeedback(sub);
+            const isCurrentTask = Boolean(currentTaskId && sub.taskId === currentTaskId);
+
+            // Submission module/topic tag
+            const moduleName = sub.module || sub.topic || 'Clarity Lab';
+
+            // Formatted date string
+            const formattedDate = new Date(sub.submittedAt).toLocaleDateString(undefined, {
+              month: 'short',
+              day: 'numeric',
+              year: 'numeric',
+            });
 
             return (
-              <Surface
+              <div
                 key={subId}
-                variant={isAccepted ? 'mint' : isRevisionRequested ? 'coral' : 'bordered'}
-                radius="lg"
-                padding="md"
+                style={{
+                  backgroundColor: '#ffffff',
+                  border: isCurrentTask ? '1.5px solid #6366f1' : '1px solid #e2e8f0',
+                  borderRadius: '10px',
+                  boxShadow: '0 1px 3px 0 rgba(0, 0, 0, 0.05), 0 1px 2px -1px rgba(0, 0, 0, 0.03)',
+                  padding: '16px 20px',
+                  transition: 'box-shadow 0.15s ease, border-color 0.15s ease',
+                  boxSizing: 'border-box',
+                  width: '100%',
+                }}
               >
-                {/* Header Row */}
+                {/* 1. TOP HEADER ROW: Compact, elegant SaaS card layout */}
                 <div
                   style={{
                     display: 'flex',
                     flexWrap: 'wrap',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    gap: '10px',
-                    marginBottom: '8px',
+                    gap: '12px',
                   }}
                 >
+                  {/* Left Metadata: Status Badge + Task Title + Module Tag */}
                   <div
-                    style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      flexWrap: 'wrap',
+                      flex: '1 1 300px',
+                    }}
                   >
+                    {/* Modern Status Badge */}
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        padding: '3px 9px',
+                        borderRadius: '6px',
+                        fontSize: '11.5px',
+                        fontWeight: 700,
+                        backgroundColor: statusInfo.pillBg,
+                        color: statusInfo.pillColor,
+                        border: `1px solid ${statusInfo.pillBorder}`,
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {statusInfo.label}
+                    </span>
+
+                    {/* Task Title */}
                     <h3
                       style={{
                         margin: 0,
                         fontSize: '15px',
-                        fontWeight: 800,
+                        fontWeight: 700,
                         color: 'var(--aiims-text-heading, #0f172a)',
+                        letterSpacing: '-0.01em',
                       }}
                     >
                       {sub.taskTitle || sub.taskId}
                     </h3>
-                    <Badge variant={getStatusBadgeVariant(sub.status)}>
-                      {sub.status.replace('_', ' ').toUpperCase()}
-                    </Badge>
+
+                    {/* Module Tag */}
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 600,
+                        color: '#64748b',
+                        backgroundColor: '#f1f5f9',
+                        padding: '2px 8px',
+                        borderRadius: '4px',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {moduleName}
+                    </span>
+
+                    {/* Optional Current Task Highlight */}
+                    {isCurrentTask && (
+                      <span
+                        style={{
+                          fontSize: '10.5px',
+                          fontWeight: 700,
+                          color: '#4338ca',
+                          backgroundColor: '#e0e7ff',
+                          padding: '2px 6px',
+                          borderRadius: '4px',
+                        }}
+                      >
+                        Current Task
+                      </span>
+                    )}
+
+                    {/* Revision Count Indicator */}
                     {sub.revisionCount > 0 && (
-                      <Badge variant="neutral">Rev #{sub.revisionCount}</Badge>
+                      <span
+                        style={{
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          color: '#475569',
+                          backgroundColor: '#f1f5f9',
+                          padding: '2px 7px',
+                          borderRadius: '4px',
+                        }}
+                      >
+                        Rev #{sub.revisionCount}
+                      </span>
                     )}
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  {/* Right Actions: Prominent Score Pill + Date + View Details */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '12px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    {/* Prominent Evaluator Score Badge (only shown when evaluated & score exists) */}
+                    {feedbackInfo.scoreSummary && (
+                      <div
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '4px 10px',
+                          borderRadius: '6px',
+                          fontSize: '12.5px',
+                          fontWeight: 800,
+                          backgroundColor:
+                            feedbackInfo.scoreSummary.percentage >= 80
+                              ? '#ecfdf5'
+                              : feedbackInfo.scoreSummary.percentage >= 60
+                                ? '#fffbeb'
+                                : '#fff1f2',
+                          color:
+                            feedbackInfo.scoreSummary.percentage >= 80
+                              ? '#065f46'
+                              : feedbackInfo.scoreSummary.percentage >= 60
+                                ? '#b45309'
+                                : '#be123c',
+                          border: `1px solid ${
+                            feedbackInfo.scoreSummary.percentage >= 80
+                              ? '#a7f3d0'
+                              : feedbackInfo.scoreSummary.percentage >= 60
+                                ? '#fde68a'
+                                : '#fecdd3'
+                          }`,
+                        }}
+                        title={`Score: ${feedbackInfo.scoreSummary.formatted} points`}
+                      >
+                        <Star size={12} fill="currentColor" />
+                        <span>Score: {feedbackInfo.scoreSummary.percentage}%</span>
+                      </div>
+                    )}
+
+                    {/* Submission Date */}
                     <span
                       style={{
                         fontSize: '12px',
-                        color: 'var(--aiims-text-muted, #94a3b8)',
-                        display: 'flex',
+                        color: 'var(--aiims-text-secondary, #64748b)',
+                        display: 'inline-flex',
                         alignItems: 'center',
                         gap: '4px',
+                        whiteSpace: 'nowrap',
                       }}
                     >
-                      <Clock size={12} />
-                      {new Date(sub.submittedAt).toLocaleDateString()}
+                      <Calendar size={12} />
+                      {formattedDate}
                     </span>
 
+                    {/* Small View Details Action */}
                     <button
+                      type="button"
                       onClick={() => setExpandedId(isExpanded ? null : subId)}
                       style={{
-                        border: 'none',
-                        background: 'none',
-                        cursor: 'pointer',
-                        color: 'var(--aiims-text-secondary, #64748b)',
-                        display: 'flex',
+                        display: 'inline-flex',
                         alignItems: 'center',
                         gap: '4px',
+                        padding: '4px 10px',
+                        borderRadius: '6px',
+                        border: '1px solid #cbd5e1',
+                        backgroundColor: isExpanded ? '#f8fafc' : '#ffffff',
+                        color: '#334155',
                         fontSize: '12px',
-                        fontWeight: 700,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        transition: 'all 0.15s ease',
                       }}
+                      aria-expanded={isExpanded}
                     >
-                      {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                      {isExpanded ? 'Hide Details' : 'View Details'}
+                      <span>{isExpanded ? 'Hide Details' : 'View Details'}</span>
+                      {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
                     </button>
                   </div>
                 </div>
 
-                {/* Submitted Answer Snippet */}
-                <div
-                  style={{
-                    fontSize: '13px',
-                    color: 'var(--aiims-text-body, #334155)',
-                    backgroundColor: 'var(--aiims-bg-card, #ffffff)',
-                    padding: '10px 12px',
-                    borderRadius: '6px',
-                    border: '1px solid var(--aiims-border-subtle, #e2e8f0)',
-                    lineHeight: 1.5,
-                    maxHeight: isExpanded ? '300px' : '50px',
-                    overflowY: 'auto',
-                    whiteSpace: 'pre-wrap',
-                    marginBottom: '10px',
-                  }}
-                >
-                  {sub.answerContent}
-                </div>
-
-                {/* Evaluator Written Feedback & Rubric Scores */}
-                {(sub.writtenFeedback || hasScores) && (
-                  <div
-                    style={{
-                      marginTop: '10px',
-                      padding: '12px',
-                      borderRadius: '8px',
-                      backgroundColor: isAccepted
-                        ? 'var(--aiims-mint-subtle, #d1fae5)'
-                        : isRevisionRequested
-                          ? 'var(--aiims-coral-subtle, #ffe4e6)'
-                          : 'var(--aiims-sky-subtle, #e0f2fe)',
-                      border: '1px solid var(--aiims-border-card, #e2e8f0)',
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        marginBottom: '6px',
-                      }}
-                    >
-                      <span
-                        style={{
-                          fontSize: '13px',
-                          fontWeight: 800,
-                          color: 'var(--aiims-text-heading, #0f172a)',
-                        }}
-                      >
-                        Evaluator Feedback {sub.evaluatorName ? `by ${sub.evaluatorName}` : ''}
-                      </span>
-                    </div>
-
-                    {/* Written Feedback Text */}
-                    {sub.writtenFeedback && (
-                      <p
-                        style={{
-                          margin: '0 0 10px',
-                          fontSize: '13px',
-                          lineHeight: 1.5,
-                          color: 'var(--aiims-text-body, #334155)',
-                        }}
-                      >
-                        {sub.writtenFeedback}
-                      </p>
-                    )}
-
-                    {/* Rubric Score Breakdown */}
-                    {hasScores && sub.rubricScores && (
+                {/* 2. COMPACT SUMMARY (VISIBLE IN COLLAPSED VIEW) */}
+                {!isExpanded && (
+                  <div style={{ marginTop: '10px' }}>
+                    {isRevisionRequested ? (
                       <div
                         style={{
-                          display: 'grid',
-                          gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))',
-                          gap: '8px',
-                          paddingTop: '8px',
-                          borderTop: '1px solid var(--aiims-border-subtle, #e2e8f0)',
+                          padding: '6px 12px',
+                          borderRadius: '6px',
+                          backgroundColor: '#fff1f2',
+                          border: '1px solid #fecdd3',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          color: '#be123c',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
                         }}
                       >
-                        {Object.entries(sub.rubricScores).map(([crit, val]) => (
-                          <div
-                            key={crit}
-                            style={{
-                              backgroundColor: 'var(--aiims-bg-card, #ffffff)',
-                              padding: '6px 10px',
-                              borderRadius: '6px',
-                              fontSize: '12px',
-                            }}
-                          >
-                            <span
-                              style={{
-                                textTransform: 'capitalize',
-                                color: 'var(--aiims-text-secondary)',
-                              }}
-                            >
-                              {crit.replace('_', ' ')}:
-                            </span>{' '}
-                            <strong>{val} / 5</strong>
-                          </div>
-                        ))}
+                        <AlertCircle size={14} />
+                        <span>
+                          Action Needed: The evaluator requested revisions. Click "View Details" to
+                          submit your update.
+                        </span>
+                      </div>
+                    ) : feedbackInfo.writtenFeedback ? (
+                      <div
+                        style={{
+                          fontSize: '12.5px',
+                          color: '#475569',
+                          lineHeight: 1.45,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          fontStyle: 'italic',
+                        }}
+                      >
+                        💬 "{feedbackInfo.writtenFeedback}"
+                      </div>
+                    ) : (
+                      <div
+                        style={{
+                          fontSize: '12px',
+                          color: '#94a3b8',
+                        }}
+                      >
+                        Submission recorded · Awaiting mentor evaluation
                       </div>
                     )}
                   </div>
                 )}
 
-                {/* Revision Requested Callout & Resubmit Action */}
-                {isRevisionRequested && (
-                  <div style={{ marginTop: '12px' }}>
-                    {resubmittingId === subId ? (
+                {/* 3. EXPANDABLE DETAILS SECTION */}
+                {isExpanded && (
+                  <div
+                    style={{
+                      marginTop: '16px',
+                      paddingTop: '16px',
+                      borderTop: '1px solid #f1f5f9',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '16px',
+                    }}
+                  >
+                    {/* EVALUATOR FEEDBACK PANEL:
+                        SIMPLIFICATION RULE: Render ONLY if genuine meaningful feedback exists!
+                        If empty or technical-only, this panel is completely hidden. */}
+                    {feedbackInfo.hasMeaningfulFeedback && (
                       <div
                         style={{
-                          padding: '14px',
+                          padding: '16px',
                           borderRadius: '8px',
-                          backgroundColor: 'var(--aiims-bg-card, #ffffff)',
-                          border: '2px solid var(--aiims-coral-solid, #e11d48)',
+                          backgroundColor: '#f8fafc',
+                          border: '1px solid #e2e8f0',
                         }}
                       >
-                        <h4
+                        {/* Feedback Header: Evaluator Name & Prominent Score Summary */}
+                        <div
                           style={{
-                            margin: '0 0 8px',
-                            fontSize: '14px',
-                            fontWeight: 800,
-                            color: 'var(--aiims-coral-text, #9f1239)',
+                            display: 'flex',
+                            flexWrap: 'wrap',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '10px',
+                            marginBottom: '12px',
+                            paddingBottom: '10px',
+                            borderBottom: '1px solid #e2e8f0',
                           }}
                         >
-                          Submit Revised Answer
-                        </h4>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <Award size={16} color="#6366f1" />
+                            <span
+                              style={{
+                                fontSize: '13px',
+                                fontWeight: 800,
+                                color: '#0f172a',
+                              }}
+                            >
+                              Mentor Evaluation{' '}
+                              {feedbackInfo.evaluatorName ? `by ${feedbackInfo.evaluatorName}` : ''}
+                            </span>
+                          </div>
 
-                        <div style={{ marginBottom: '10px' }}>
-                          <label
+                          {feedbackInfo.scoreSummary && (
+                            <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px' }}>
+                              <span
+                                style={{
+                                  fontSize: '18px',
+                                  fontWeight: 800,
+                                  color:
+                                    feedbackInfo.scoreSummary.percentage >= 80
+                                      ? '#059669'
+                                      : feedbackInfo.scoreSummary.percentage >= 60
+                                        ? '#d97706'
+                                        : '#e11d48',
+                                }}
+                              >
+                                {feedbackInfo.scoreSummary.percentage}%
+                              </span>
+                              <span style={{ fontSize: '12px', color: '#64748b' }}>
+                                ({feedbackInfo.scoreSummary.formatted} points)
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Concise Written Feedback in Readable Format */}
+                        {feedbackInfo.writtenFeedback && (
+                          <div style={{ marginBottom: '14px' }}>
+                            <p
+                              style={{
+                                margin: 0,
+                                fontSize: '13.5px',
+                                lineHeight: 1.6,
+                                color: '#1e293b',
+                              }}
+                            >
+                              {feedbackInfo.writtenFeedback}
+                            </p>
+                          </div>
+                        )}
+
+                        {/* Strengths Callout (only when available) */}
+                        {feedbackInfo.strengths.length > 0 && (
+                          <div
                             style={{
-                              display: 'block',
-                              fontSize: '12px',
-                              fontWeight: 700,
-                              marginBottom: '4px',
-                            }}
-                          >
-                            Updated Answer Content *
-                          </label>
-                          <textarea
-                            rows={4}
-                            required
-                            value={revisedContent}
-                            onChange={(e) => setRevisedContent(e.target.value)}
-                            style={{
-                              width: '100%',
-                              padding: '8px 10px',
+                              marginTop: '12px',
+                              padding: '10px 14px',
                               borderRadius: '6px',
-                              border: '1px solid var(--aiims-border-card, #e2e8f0)',
-                              boxSizing: 'border-box',
-                              fontFamily: 'inherit',
-                              fontSize: '13px',
-                            }}
-                          />
-                        </div>
-
-                        <div style={{ marginBottom: '12px' }}>
-                          <label
-                            style={{
-                              display: 'block',
-                              fontSize: '12px',
-                              fontWeight: 700,
-                              marginBottom: '4px',
+                              backgroundColor: '#ecfdf5',
+                              border: '1px solid #a7f3d0',
                             }}
                           >
-                            Revision Note (Optional)
-                          </label>
-                          <input
-                            type="text"
-                            placeholder="e.g. Added verification persona and explicit bounds"
-                            value={revisionNote}
-                            onChange={(e) => setRevisionNote(e.target.value)}
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                color: '#065f46',
+                                marginBottom: '4px',
+                              }}
+                            >
+                              <CheckCircle2 size={13} color="#059669" />
+                              <span>Strengths</span>
+                            </div>
+                            <ul
+                              style={{
+                                margin: 0,
+                                paddingLeft: '18px',
+                                fontSize: '12.5px',
+                                color: '#065f46',
+                                lineHeight: 1.5,
+                              }}
+                            >
+                              {feedbackInfo.strengths.map((str, idx) => (
+                                <li key={idx}>{str}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {/* Improvement Suggestions (only when available) */}
+                        {feedbackInfo.suggestions.length > 0 && (
+                          <div
                             style={{
-                              width: '100%',
-                              padding: '8px 10px',
+                              marginTop: '10px',
+                              padding: '10px 14px',
                               borderRadius: '6px',
-                              border: '1px solid var(--aiims-border-card, #e2e8f0)',
-                              boxSizing: 'border-box',
-                              fontSize: '13px',
+                              backgroundColor: '#fffbeb',
+                              border: '1px solid #fde68a',
                             }}
-                          />
-                        </div>
+                          >
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                color: '#92400e',
+                                marginBottom: '4px',
+                              }}
+                            >
+                              <Lightbulb size={13} color="#d97706" />
+                              <span>Suggestions for Improvement</span>
+                            </div>
+                            <ul
+                              style={{
+                                margin: 0,
+                                paddingLeft: '18px',
+                                fontSize: '12.5px',
+                                color: '#92400e',
+                                lineHeight: 1.5,
+                              }}
+                            >
+                              {feedbackInfo.suggestions.map((sug, idx) => (
+                                <li key={idx}>{sug}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
 
-                        <div style={{ display: 'flex', gap: '8px' }}>
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            disabled={actionLoading || !revisedContent.trim()}
-                            onClick={() => handleSubmitRevision(subId)}
-                            icon={<Send size={13} />}
+                        {/* Rubric Criteria Evaluation: Clean list rows without narrow mini-columns */}
+                        {feedbackInfo.rubricCriteria.length > 0 && (
+                          <div
+                            style={{
+                              marginTop: '14px',
+                              paddingTop: '12px',
+                              borderTop: '1px solid #e2e8f0',
+                            }}
                           >
-                            {actionLoading ? 'Submitting Revision...' : 'Submit Revised Answer'}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            disabled={actionLoading}
-                            onClick={() => setResubmittingId(null)}
-                          >
-                            Cancel
-                          </Button>
-                        </div>
+                            <div
+                              style={{
+                                fontSize: '11.5px',
+                                fontWeight: 700,
+                                color: '#64748b',
+                                textTransform: 'uppercase',
+                                letterSpacing: '0.04em',
+                                marginBottom: '8px',
+                              }}
+                            >
+                              Rubric Criteria Assessment
+                            </div>
+
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                              {feedbackInfo.rubricCriteria.map((item) => (
+                                <div
+                                  key={item.id}
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    padding: '8px 12px',
+                                    borderRadius: '6px',
+                                    backgroundColor: '#ffffff',
+                                    border: '1px solid #e2e8f0',
+                                    gap: '12px',
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      fontSize: '13px',
+                                      fontWeight: 600,
+                                      color: '#1e293b',
+                                      flex: '1 1 200px',
+                                    }}
+                                  >
+                                    {item.label}
+                                  </span>
+
+                                  {/* Progress visual indicator */}
+                                  <div
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: '8px',
+                                      flex: '0 0 160px',
+                                    }}
+                                  >
+                                    <div
+                                      style={{
+                                        flex: 1,
+                                        height: '6px',
+                                        borderRadius: '3px',
+                                        backgroundColor: '#f1f5f9',
+                                        overflow: 'hidden',
+                                      }}
+                                    >
+                                      <div
+                                        style={{
+                                          width: `${item.percentage}%`,
+                                          height: '100%',
+                                          backgroundColor:
+                                            item.percentage >= 80
+                                              ? '#10b981'
+                                              : item.percentage >= 60
+                                                ? '#f59e0b'
+                                                : '#f43f5e',
+                                          borderRadius: '3px',
+                                        }}
+                                      />
+                                    </div>
+                                    <span
+                                      style={{
+                                        fontSize: '12px',
+                                        fontWeight: 700,
+                                        color: '#334155',
+                                        minWidth: '38px',
+                                        textAlign: 'right',
+                                      }}
+                                    >
+                                      {item.score}/{item.maxScore}
+                                    </span>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    ) : (
+                    )}
+
+                    {/* SUBMITTED ANSWER / SOLUTION VIEWER */}
+                    <div>
                       <div
                         style={{
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
-                          gap: '10px',
-                          padding: '10px 14px',
-                          borderRadius: '8px',
-                          backgroundColor: 'var(--aiims-coral-subtle, #ffe4e6)',
+                          marginBottom: '6px',
                         }}
                       >
                         <span
                           style={{
-                            fontSize: '13px',
+                            fontSize: '12px',
                             fontWeight: 700,
-                            color: 'var(--aiims-coral-text, #9f1239)',
+                            color: '#64748b',
+                            textTransform: 'uppercase',
+                            letterSpacing: '0.04em',
                           }}
                         >
-                          Action Needed: The evaluator has requested revisions on this task.
+                          Submitted Solution
                         </span>
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          onClick={() => handleStartResubmit(sub)}
-                          icon={<RotateCcw size={14} />}
+
+                        <button
+                          type="button"
+                          onClick={() => handleCopyAnswer(subId, sub.answerContent)}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            color: copiedId === subId ? '#059669' : '#64748b',
+                            cursor: 'pointer',
+                            fontSize: '11.5px',
+                            fontWeight: 600,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            padding: '2px 6px',
+                            borderRadius: '4px',
+                          }}
                         >
-                          Resubmit Revision
-                        </Button>
+                          {copiedId === subId ? <Check size={12} /> : <Copy size={12} />}
+                          <span>{copiedId === subId ? 'Copied' : 'Copy'}</span>
+                        </button>
+                      </div>
+
+                      <div
+                        style={{
+                          fontSize: '12.5px',
+                          color: '#334155',
+                          backgroundColor: '#f8fafc',
+                          padding: '12px 14px',
+                          borderRadius: '8px',
+                          border: '1px solid #e2e8f0',
+                          lineHeight: 1.55,
+                          maxHeight: '220px',
+                          overflowY: 'auto',
+                          whiteSpace: 'pre-wrap',
+                          fontFamily: 'inherit',
+                          wordBreak: 'break-word',
+                        }}
+                      >
+                        {sub.answerContent}
+                      </div>
+                    </div>
+
+                    {/* REVISION REQUESTED CALLOUT & RESUBMIT ACTION */}
+                    {isRevisionRequested && (
+                      <div style={{ marginTop: '4px' }}>
+                        {resubmittingId === subId ? (
+                          <div
+                            style={{
+                              padding: '16px',
+                              borderRadius: '8px',
+                              backgroundColor: '#ffffff',
+                              border: '1.5px solid #e11d48',
+                              boxShadow: '0 2px 4px rgba(225, 29, 72, 0.08)',
+                            }}
+                          >
+                            <h4
+                              style={{
+                                margin: '0 0 10px',
+                                fontSize: '14px',
+                                fontWeight: 800,
+                                color: '#9f1239',
+                              }}
+                            >
+                              Submit Revised Answer
+                            </h4>
+
+                            <div style={{ marginBottom: '10px' }}>
+                              <label
+                                style={{
+                                  display: 'block',
+                                  fontSize: '12px',
+                                  fontWeight: 700,
+                                  color: '#334155',
+                                  marginBottom: '4px',
+                                }}
+                              >
+                                Updated Solution / Prompt *
+                              </label>
+                              <textarea
+                                rows={4}
+                                required
+                                value={revisedContent}
+                                onChange={(e) => setRevisedContent(e.target.value)}
+                                style={{
+                                  width: '100%',
+                                  padding: '8px 10px',
+                                  borderRadius: '6px',
+                                  border: '1px solid #cbd5e1',
+                                  boxSizing: 'border-box',
+                                  fontFamily: 'inherit',
+                                  fontSize: '13px',
+                                  outline: 'none',
+                                }}
+                              />
+                            </div>
+
+                            <div style={{ marginBottom: '12px' }}>
+                              <label
+                                style={{
+                                  display: 'block',
+                                  fontSize: '12px',
+                                  fontWeight: 700,
+                                  color: '#334155',
+                                  marginBottom: '4px',
+                                }}
+                              >
+                                Revision Note (Optional)
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="e.g. Added verification bounds and concrete negative constraints"
+                                value={revisionNote}
+                                onChange={(e) => setRevisionNote(e.target.value)}
+                                style={{
+                                  width: '100%',
+                                  padding: '8px 10px',
+                                  borderRadius: '6px',
+                                  border: '1px solid #cbd5e1',
+                                  boxSizing: 'border-box',
+                                  fontSize: '13px',
+                                  outline: 'none',
+                                }}
+                              />
+                            </div>
+
+                            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                disabled={actionLoading || !revisedContent.trim()}
+                                onClick={() => handleSubmitRevision(subId)}
+                                icon={<Send size={13} />}
+                              >
+                                {actionLoading ? 'Submitting Revision...' : 'Submit Revised Answer'}
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={actionLoading}
+                                onClick={handleCancelResubmit}
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '12px',
+                              padding: '12px 14px',
+                              borderRadius: '8px',
+                              backgroundColor: '#fff1f2',
+                              border: '1px solid #fecdd3',
+                              flexWrap: 'wrap',
+                            }}
+                          >
+                            <span
+                              style={{
+                                fontSize: '13px',
+                                fontWeight: 700,
+                                color: '#9f1239',
+                              }}
+                            >
+                              Action Needed: The evaluator requested revisions on this task.
+                            </span>
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              onClick={() => handleStartResubmit(sub)}
+                              icon={<RotateCcw size={14} />}
+                            >
+                              Resubmit Revision
+                            </Button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
                 )}
-              </Surface>
+              </div>
             );
           })}
         </div>

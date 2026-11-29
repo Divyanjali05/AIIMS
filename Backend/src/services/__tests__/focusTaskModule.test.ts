@@ -463,14 +463,14 @@ describe('AIIMS Phase 5: Focus Module & Practice Challenges Suite', () => {
 
       expect(submitState2.statusCode).toBe(200);
       expect(submitState2.data.isFirstAttemptFree).toBe(false);
-      expect(submitState2.data.creditsDeducted).toBe(20);
+      expect(submitState2.data.creditsDeducted).toBe(15);
 
       const balanceAfterSecond = await creditsLedgerService.getBalance(LEARNER_USER.id);
-      expect(balanceBeforeSecond - balanceAfterSecond).toBe(20);
+      expect(balanceBeforeSecond - balanceAfterSecond).toBe(15);
     });
 
-    it('3.3 triggers overdraft protection (HTTP 402 INSUFFICIENT_CREDITS) when balance < 20 AC', async () => {
-      // Set learner balance to 10 AC (insufficient for 20 AC fee)
+    it('3.3 triggers overdraft protection (HTTP 402 INSUFFICIENT_CREDITS) when balance < 15 AC', async () => {
+      // Set learner balance to 10 AC (insufficient for 15 AC fee)
       await prisma.user.update({
         where: { id: SECOND_LEARNER.id },
         data: { aiimsCredits: 10 },
@@ -508,7 +508,7 @@ describe('AIIMS Phase 5: Focus Module & Practice Challenges Suite', () => {
 
       expect(submitState.statusCode).toBe(402);
       expect(submitState.data.code).toBe('INSUFFICIENT_CREDITS');
-      expect(submitState.data.requiredCredits).toBe(20);
+      expect(submitState.data.requiredCredits).toBe(15);
 
       // Verify zero balance mutation
       const finalBalance = await creditsLedgerService.getBalance(SECOND_LEARNER.id);

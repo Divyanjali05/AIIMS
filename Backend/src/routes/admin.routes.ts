@@ -20,6 +20,12 @@ import {
   adminListSubmissions,
   adminGetSubmissionById,
   adminReviewSubmission,
+  adminGetCreditConfig,
+  adminUpdateCreditConfig,
+  adminGetEligibleRewards,
+  adminApproveReward,
+  adminRejectReward,
+  adminGetLedgerTransactions,
 } from '../controllers/admin.controller';
 import {
   adminListQuestionsHandler,
@@ -121,6 +127,33 @@ router.post(
   requireAuth,
   requireRole('admin'),
   adminReviewSubmission
+);
+
+// Admin Credit Economy & Configuration
+router.get('/admin/credit-config', requireAuth, requireRole('admin'), adminGetCreditConfig);
+router.put('/admin/credit-config', requireAuth, requireRole('admin'), adminUpdateCreditConfig);
+
+// Admin High-Performance Rewards
+router.get('/admin/rewards/eligible', requireAuth, requireRole('admin'), adminGetEligibleRewards);
+router.post(
+  '/admin/rewards/:attemptId/approve',
+  requireAuth,
+  requireRole('admin'),
+  adminApproveReward
+);
+router.post(
+  '/admin/rewards/:attemptId/reject',
+  requireAuth,
+  requireRole('admin'),
+  adminRejectReward
+);
+
+// Admin Credit Ledger Audit & Inspection
+router.get(
+  '/admin/ledger/transactions',
+  requireAuth,
+  requireRole('admin'),
+  adminGetLedgerTransactions
 );
 
 export default router;

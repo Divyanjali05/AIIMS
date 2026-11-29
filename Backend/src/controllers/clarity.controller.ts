@@ -19,6 +19,8 @@ import {
 import { rubricEvaluatorService } from '../services/rubricEvaluator.service';
 import { defaultClarity, defaultFocus, toJsonInput, userRecordToIUser } from '../utils/userMapper';
 import { isSafeKey, isValidId, toArray, toRecord, withLegacyId } from '../utils/id';
+import { FreeQuestionsService } from '../services/freeQuestions.service';
+import { CREDIT_ECONOMY_CONFIG } from '../config/creditEconomy.config';
 
 const claudeService = new ClaudeService();
 
@@ -446,38 +448,20 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
       return res.status(404).json({ error: 'Assigned question not found in Question Bank' });
     }
 
-    // 4. Calculate Phase 4 Credit Pricing:
-    // First attempt for each learning level: FREE (0 AC).
-    // Subsequent valid question submissions in this level: 10 AC each.
-    const priorAttemptsCount = await prisma.questionAttempt.count({
-      where: { learnerId, topic: question.topic },
-    });
-    let isFirstAttemptFree = priorAttemptsCount === 0;
-    let submissionCost = isFirstAttemptFree ? 0 : 10;
+    // 4. Calculate Authoritative Credit Pricing:
+    // Exactly 3 Clarity questions (Level 1 Q1, Level 2 Q1, Level 3 Q1) are FREE (0 AC).
+    // All other Clarity question submissions cost 15 AC.
+    const isFree = FreeQuestionsService.isFreeQuestion(
+      'CLARITY',
+      question.level,
+      question.questionId
+    );
+    const submissionCost = isFree ? 0 : CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE;
+    const isFirstAttemptFree = isFree;
     const idempotencyKey = parseResult.data.idempotencyKey || `clarity-sub-${assignmentId}`;
     let creditTransactionId: string | null = null;
 
-    if (isFirstAttemptFree) {
-      // Claim first-free attempt atomically to eliminate race conditions with concurrent requests
-      const claimResult = await creditsLedgerService.executeTransaction({
-        userId: learnerId,
-        type: 'EARN',
-        category: 'REWARD',
-        amount: 0,
-        reason: `Clarity First-Free Attempt: ${question.topic}`,
-        source: 'CLARITY',
-        sourceId: `first-free-${question.topic}`,
-        idempotencyKey: `clarity-first-free-${learnerId}-${question.topic}`,
-        relatedTaskId: assignmentId,
-      });
-      if (claimResult.conflict) {
-        // Already claimed by a concurrent attempt
-        isFirstAttemptFree = false;
-        submissionCost = 10;
-      }
-    }
-
-    // 5. Server-Side Atomic Credit Pre-Deduction (if not free attempt)
+    // 5. Server-Side Atomic Credit Pre-Deduction (if not free question)
     if (submissionCost > 0) {
       const spendResult = await creditsLedgerService.executeTransaction({
         userId: learnerId,
@@ -508,6 +492,7 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
           code: 'INSUFFICIENT_CREDITS',
           requiredCredits: submissionCost,
           currentBalance: spendResult.balance ?? 0,
+          walletUrl: '/wallet',
         });
       }
 
@@ -1143,51 +1128,14 @@ export const saveTaskScore = async (req: AuthenticatedRequest, res: Response) =>
     }
 
     const rewardXP = CREDIT_RULES.CLARITY_TASK_EASY.xp;
-    const rewardCredits = CREDIT_RULES.CLARITY_TASK_EASY.credits;
+    // Master Credit Economy: Automatic completion credits removed.
+    // Credits only awarded for Baseline Assessment >= 95 or Admin-approved high-performance (>= 95).
+    const rewardCredits = 0;
     const userId = String(req.user.id || req.user._id);
     const actionKey = clarityTaskRewardKey(userId, topic, difficulty, taskId);
 
-    // Server-authoritative single credit mutation through creditsLedgerService
-    const ledgerResult = await creditsLedgerService.executeTransaction({
-      userId,
-      type: 'EARN',
-      category: 'REWARD',
-      amount: rewardCredits,
-      reason: `Completed Clarity AI Task: ${topic} (${String(difficulty).toUpperCase()}) (+${rewardCredits} AC)`,
-      source: 'CLARITY_TASK',
-      sourceId: actionKey,
-      idempotencyKey: actionKey,
-    });
-
-    if (ledgerResult.code === 'DATABASE_UNAVAILABLE') {
-      return res.status(503).json({
-        error: 'Database service unavailable. PostgreSQL connection is required.',
-        code: 'DATABASE_UNAVAILABLE',
-      });
-    }
-
-    if (!ledgerResult.success || ledgerResult.duplicate) {
-      const currentBal = ledgerResult.balance ?? (await creditsLedgerService.getBalance(userId));
-      let currentXP = req.user.xpPoints || 0;
-      if (isValidId(userId)) {
-        const latestUser = await prisma.user.findUnique({ where: { id: userId } });
-        currentXP = latestUser?.xpPoints ?? currentXP;
-      }
-      return res.json({
-        success: true,
-        awarded: false,
-        message: 'Task credits already claimed',
-        rewardXP: 0,
-        rewardCredits: 0,
-        totalCredits: currentBal,
-        totalXP: currentXP,
-        actionKey,
-      });
-    }
-
-    // Successful first-time award: increment XP
+    const currentBal = await creditsLedgerService.getBalance(userId);
     let totalXP = (req.user.xpPoints || 0) + rewardXP;
-    const finalBal = ledgerResult.balance ?? (await creditsLedgerService.getBalance(userId));
 
     if (isValidId(userId)) {
       const freshUser = await prisma.user.findUnique({ where: { id: userId } });
@@ -1233,27 +1181,13 @@ export const saveTaskScore = async (req: AuthenticatedRequest, res: Response) =>
       totalXP = updatedUser.xpPoints;
     }
 
-    const tx = ledgerResult.transaction || {
-      id: `tx-clarity-${Date.now()}`,
-      transactionType: 'TASK_COMPLETION',
-      type: 'EARN' as const,
-      source: 'CLARITY_TASK',
-      sourceId: actionKey,
-      amount: rewardCredits,
-      description: `Completed Clarity AI Task: ${topic} (${String(difficulty).toUpperCase()}) (+${rewardCredits} AC)`,
-      timestamp: new Date().toISOString().replace('T', ' ').substring(0, 16),
-      previousBalance: ledgerResult.previousBalance ?? finalBal - rewardCredits,
-      newBalance: finalBal,
-    };
-
     return res.json({
       success: true,
       awarded: true,
       rewardXP,
-      rewardCredits,
-      totalCredits: finalBal,
+      rewardCredits: 0,
+      totalCredits: currentBal,
       totalXP,
-      transaction: tx,
       actionKey,
     });
   } catch (err: any) {
@@ -1606,11 +1540,13 @@ export const startClarityAttempt = async (req: AuthenticatedRequest, res: Respon
     }
 
     const isLocked = assignment.status === 'SUBMITTED';
-    const priorAttempts = await prisma.questionAttempt.count({
-      where: { learnerId, topic: question.topic },
-    });
-    const isFirstAttemptFree = priorAttempts === 0;
-    const cost = isFirstAttemptFree ? 0 : 10;
+    const isFree = FreeQuestionsService.isFreeQuestion(
+      'CLARITY',
+      question.level,
+      question.questionId
+    );
+    const cost = isFree ? 0 : CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE;
+    const isFirstAttemptFree = isFree;
     const meta = toRecord(question.aiMetadata);
 
     return res.status(200).json({

@@ -14,6 +14,8 @@
  *   npx ts-node --transpile-only src/scripts/testRemoveMarketAITools.ts
  */
 
+import fs from 'fs';
+import path from 'path';
 import { getFeatureAccess, FeatureId } from '../../../Frontend/src/services/featureAccessService';
 import { LearnerState } from '../../../Frontend/src/context/LearnerContext';
 
@@ -32,7 +34,10 @@ function assert(name: string, condition: boolean, detail?: string) {
   }
 }
 
-function createTestState(role: 'learner' | 'admin', track?: 'Student' | 'Entrepreneur'): LearnerState {
+function createTestState(
+  role: 'learner' | 'admin',
+  track?: 'Student' | 'Entrepreneur'
+): LearnerState {
   return {
     profile: {
       id: 'usr_test_1',
@@ -193,7 +198,8 @@ function runTests() {
     catalogRoutes.forEach((route) => {
       const isCatalogPath = ['/catalog', '/market', '/market-tools', '/tools'].includes(route);
       const studentRedirectsToHome = isCatalogPath && studentState.profile.role !== 'admin';
-      const entrepreneurRedirectsToHome = isCatalogPath && entrepreneurState.profile.role !== 'admin';
+      const entrepreneurRedirectsToHome =
+        isCatalogPath && entrepreneurState.profile.role !== 'admin';
 
       assert(
         `4.1 [${route}]: Learner access redirects to /home for both Student & Entrepreneur`,
@@ -205,25 +211,16 @@ function runTests() {
     // TEST 5: Sidebar Navigation Verification
     // -------------------------------------------------------------------------
     console.log('\n── TEST 5: Sidebar Navigation Contract ──');
-    const fs = require('fs');
-    const path = require('path');
     const sidebarContent = fs.readFileSync(
       path.resolve(__dirname, '../../../Frontend/src/components/common/Sidebar.tsx'),
       'utf8'
     );
 
     const hasCatalogInNav = sidebarContent.includes("createNavItem('catalog'");
-    assert(
-      '5.1: Sidebar.tsx does NOT register Market AI Tools in navGroups',
-      !hasCatalogInNav
-    );
+    assert('5.1: Sidebar.tsx does NOT register Market AI Tools in navGroups', !hasCatalogInNav);
 
     const hasMarketAIToolsLabel = sidebarContent.includes("'Market AI Tools'");
-    assert(
-      '5.2: Sidebar.tsx does NOT display "Market AI Tools" label',
-      !hasMarketAIToolsLabel
-    );
-
+    assert('5.2: Sidebar.tsx does NOT display "Market AI Tools" label', !hasMarketAIToolsLabel);
   } catch (err: any) {
     console.error('Unexpected error in test runner:', err);
     failed++;

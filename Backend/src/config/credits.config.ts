@@ -162,9 +162,7 @@ export const formatUserState = (dbUser: IUser) => {
             typeof dbUser.assessment.evaluationResult?.overallScore === 'number'
               ? dbUser.assessment.evaluationResult.overallScore > 95 &&
                 Boolean(dbUser.assessment.rewardClaimed)
-              : Boolean(
-                  dbUser.assessment.rewardClaimed && dbUser.assessment.highScoreBonusClaimed
-                ),
+              : Boolean(dbUser.assessment.rewardClaimed && dbUser.assessment.highScoreBonusClaimed),
         }
       : {
           status: 'not_started',
@@ -185,17 +183,20 @@ export const formatUserState = (dbUser: IUser) => {
       topCapability: 'AI Evaluation & Critical Assessment',
       growthArea: 'AI Workflow Design',
     },
+    completedQuestionIds: (dbUser as any).completedQuestionIds || [],
     clarity: {
       status: dbUser.clarity?.status || 'locked',
       selectedAreas: dbUser.clarity?.selectedAreas || [],
       selectedTopic: dbUser.clarity?.selectedTopic || null,
       completedTopics: dbUser.clarity?.completedTopics || [],
+      completedQuestionIds: (dbUser.clarity as any)?.completedQuestionIds || [],
       reflections: dbUser.clarity?.reflections || {},
       taskScores: (dbUser.clarity as unknown as Record<string, unknown>)?.taskScores || {},
     },
     focus: {
       status: dbUser.focus?.status || 'locked',
       selectedTrack: dbUser.focus?.selectedTrack || null,
+      completedQuestionIds: (dbUser.focus as any)?.completedQuestionIds || [],
       history: dbUser.focus?.history || [],
       activatedAt: dbUser.focus?.activatedAt || null,
       sessionHistory: (dbUser.focus as unknown as Record<string, unknown>)?.sessionHistory || [],

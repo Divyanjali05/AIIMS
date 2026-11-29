@@ -51,6 +51,10 @@ import {
   getAdminCandidates,
   verifyCandidate,
   getAdminDashboard,
+  getDomainExplorer,
+  analyzePromptHandler,
+  inferToolHandler,
+  adminReviewInferredTools,
 } from '../controllers/aiWallet.controller';
 
 const router = Router();
@@ -62,7 +66,10 @@ router.get('/wallet/catalog', getCatalog);
 router.get('/wallet/tools/:id', getToolById);
 router.get('/wallet/taxonomy', getTaxonomy);
 router.get('/wallet/domain-cards', getDomainCards);
+router.get('/wallet/domain-explorer', getDomainExplorer);
 router.post('/wallet/compare', validateBody(compareToolsSchema), compareTools);
+router.post('/wallet/analyze-prompt', analyzePromptHandler);
+router.post('/wallet/infer-tool', inferToolHandler);
 router.get('/wallet/gaps', getGaps);
 router.get('/wallet/tools/new', getNewTools);
 router.get('/wallet/tools/recently-updated', getRecentlyUpdatedTools);
@@ -150,5 +157,11 @@ router.post(
 router.get('/admin/candidates', requireAuth, requireRole('admin'), getAdminCandidates);
 router.post('/admin/verify/:toolId', requireAuth, requireRole('admin'), verifyCandidate);
 router.get('/admin/intelligence/dashboard', requireAuth, requireRole('admin'), getAdminDashboard);
+router.get(
+  '/admin/tools/inference-review',
+  requireAuth,
+  requireRole('admin'),
+  adminReviewInferredTools
+);
 
 export default router;

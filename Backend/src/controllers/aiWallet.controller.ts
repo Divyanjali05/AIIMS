@@ -17,6 +17,9 @@ import { isValidId, toArray, toRecord, withLegacyId } from '../utils/id';
 import { toJsonInput } from '../utils/userMapper';
 import { writeAuditLog } from '../services/auditLog.service';
 import { MARKET_TIER_CONFIG, MarketTier } from '../types';
+import { DomainExplorerService } from '../services/wallet/domainExplorer.service';
+import { promptEfficiencyService } from '../services/promptEfficiency.service';
+import { toolInferenceService } from '../services/toolInference.service';
 
 /**
  * POST /wallet/search
@@ -1496,5 +1499,105 @@ export const getPersonalizedToolMatching = async (req: AuthenticatedRequest, res
     profileSource: results[0]?.profileSource || 'GENERAL_DOMAIN_FALLBACK',
     learnerGoal: results[0]?.learnerGoal || targetGoal || 'General Mastery',
     results,
+  });
+};
+
+/**
+ * GET /wallet/domain-explorer
+ * Level 3: Returns 10 canonical AI domains with verified official tools, learning tracks, and workflows.
+ */
+export const getDomainExplorer = (_req: Request, res: Response) => {
+  const domains = DomainExplorerService.getDomains();
+  return res.json({
+    success: true,
+    totalDomains: domains.length,
+    domains,
+  });
+};
+
+/**
+ * POST /wallet/analyze-prompt
+ * Evaluates a prompt across 8 core dimensions and recommends tailored AI tools.
+ * If authenticated, saves the analysis to learner's AI Wallet history.
+ */
+export const analyzePromptHandler = async (req: AuthenticatedRequest, res: Response) => {
+  const { prompt } = req.body;
+
+  if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
+    return res.status(400).json({ error: 'Prompt text is required for analysis.' });
+  }
+
+  const report = promptEfficiencyService.analyzePrompt(prompt);
+
+  // If user is authenticated, save report to their history
+  if (req.user && req.user.id) {
+    await promptEfficiencyService.savePromptAnalysis(req.user.id, report);
+  }
+
+  return res.json({
+    success: true,
+    report,
+  });
+};
+
+/**
+ * POST /wallet/infer-tool
+ * Analyzes prompt or output text to infer the AI tool used with confidence and evidence.
+ * Returns "Insufficient Evidence" if confidence < 30%.
+ */
+export const inferToolHandler = (req: Request, res: Response) => {
+  const { content } = req.body;
+
+  if (!content || typeof content !== 'string') {
+    return res.status(400).json({ error: 'Content string is required for AI tool inference.' });
+  }
+
+  const result = toolInferenceService.inferTool(content);
+
+  return res.json({
+    success: true,
+    ...result,
+  });
+};
+
+/**
+ * GET /admin/tools/inference-review
+ * Admin-only: Review inferred tool activity across learners.
+ */
+export const adminReviewInferredTools = async (req: AuthenticatedRequest, res: Response) => {
+  if (!req.user || req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Admin access required.' });
+  }
+
+  // Pull users who have saved prompt histories
+  const users = await prisma.user.findMany({
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      aiWalletData: true,
+    },
+    take: 50,
+  });
+
+  const records: Array<Record<string, unknown>> = [];
+
+  for (const u of users) {
+    const wallet = (u.aiWalletData as Record<string, any>) || {};
+    const history = Array.isArray(wallet.promptHistory) ? wallet.promptHistory : [];
+    for (const item of history.slice(0, 5)) {
+      records.push({
+        learnerId: u.id,
+        learnerName: u.name,
+        learnerEmail: u.email,
+        ...item,
+      });
+    }
+  }
+
+  return res.json({
+    success: true,
+    totalRecords: records.length,
+    records,
   });
 };

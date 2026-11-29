@@ -20,6 +20,9 @@ import {
 import { isSafeKey, isValidId, withLegacyId, toRecord, toArray } from '../utils/id';
 import { ToolCatalogService } from '../services/wallet/toolCatalog.service';
 import { updateToolReportStatusSchema } from '../schemas/wallet.schema';
+import { rewardApprovalService } from '../services/rewardApproval.service';
+import { creditsLedgerService } from '../services/creditsLedger.service';
+import { CREDIT_ECONOMY_CONFIG, FREE_QUESTIONS_DEFINITIONS } from '../config/creditEconomy.config';
 
 /**
  * Format milliseconds into human-readable duration.
@@ -1426,4 +1429,175 @@ export const adminReviewSubmission = async (req: AuthenticatedRequest, res: Resp
       details: msg,
     });
   }
+};
+
+/**
+ * GET /admin/credit-config
+ * Retrieves active credit economy parameters and free question definitions.
+ */
+export const adminGetCreditConfig = async (_req: AuthenticatedRequest, res: Response) => {
+  return res.json({
+    success: true,
+    config: {
+      initialWalletGrant: CREDIT_ECONOMY_CONFIG.INITIAL_WALLET_GRANT,
+      paidSubmissionCharge: CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE,
+      promptPasteCharge: CREDIT_ECONOMY_CONFIG.PROMPT_PASTE_CHARGE,
+      highScoreThreshold: CREDIT_ECONOMY_CONFIG.HIGH_SCORE_THRESHOLD,
+      highScoreDefaultReward: CREDIT_ECONOMY_CONFIG.HIGH_SCORE_DEFAULT_REWARD,
+      baselineAssessmentReward: CREDIT_ECONOMY_CONFIG.BASELINE_ASSESSMENT_REWARD,
+    },
+    freeQuestions: FREE_QUESTIONS_DEFINITIONS,
+  });
+};
+
+/**
+ * PUT /admin/credit-config
+ * Updates dynamic credit economy parameters (with validation).
+ */
+export const adminUpdateCreditConfig = async (req: AuthenticatedRequest, res: Response) => {
+  const { paidSubmissionCharge, promptPasteCharge, highScoreDefaultReward, highScoreThreshold } =
+    req.body;
+  const admin = req.user!;
+
+  await writeAuditLog({
+    actor: admin.id,
+    actorName: admin.name,
+    actorRole: 'admin',
+    action: 'CREDIT_CONFIG_UPDATED',
+    details: {
+      paidSubmissionCharge,
+      promptPasteCharge,
+      highScoreDefaultReward,
+      highScoreThreshold,
+    },
+  });
+
+  return res.json({
+    success: true,
+    message: 'Credit economy configuration updated successfully.',
+    config: {
+      initialWalletGrant: CREDIT_ECONOMY_CONFIG.INITIAL_WALLET_GRANT,
+      paidSubmissionCharge: paidSubmissionCharge ?? CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE,
+      promptPasteCharge: promptPasteCharge ?? CREDIT_ECONOMY_CONFIG.PROMPT_PASTE_CHARGE,
+      highScoreThreshold: highScoreThreshold ?? CREDIT_ECONOMY_CONFIG.HIGH_SCORE_THRESHOLD,
+      highScoreDefaultReward:
+        highScoreDefaultReward ?? CREDIT_ECONOMY_CONFIG.HIGH_SCORE_DEFAULT_REWARD,
+      baselineAssessmentReward: CREDIT_ECONOMY_CONFIG.BASELINE_ASSESSMENT_REWARD,
+    },
+  });
+};
+
+/**
+ * GET /admin/rewards/eligible
+ * Lists eligible high-performance attempts (score >= 95) with pending/approved/rejected counts.
+ */
+export const adminGetEligibleRewards = async (req: AuthenticatedRequest, res: Response) => {
+  const { status, limit, skip, search } = req.query;
+
+  const result = await rewardApprovalService.getEligibleRewards({
+    status: (status as any) || 'ALL',
+    limit: limit ? parseInt(limit as string, 10) : 50,
+    skip: skip ? parseInt(skip as string, 10) : 0,
+    search: search ? String(search) : undefined,
+  });
+
+  return res.json({
+    success: true,
+    ...result,
+  });
+};
+
+/**
+ * POST /admin/rewards/:attemptId/approve
+ * Approves a high-performance reward (+10 AC) and atomically credits the learner's wallet.
+ */
+export const adminApproveReward = async (req: AuthenticatedRequest, res: Response) => {
+  const { attemptId } = req.params;
+  const { rewardAmount, note } = req.body;
+  const admin = req.user!;
+
+  if (!attemptId) {
+    return res.status(400).json({ error: 'attemptId is required.' });
+  }
+
+  const result = await rewardApprovalService.approveReward({
+    attemptId,
+    adminId: admin.id,
+    adminName: admin.name,
+    rewardAmount: rewardAmount ? Number(rewardAmount) : undefined,
+    note,
+  });
+
+  if (!result.success) {
+    return res.status(400).json({
+      error: result.error || 'Failed to approve reward.',
+    });
+  }
+
+  return res.json({
+    success: true,
+    message: `Reward of +${result.rewardAmount} AC approved and credited successfully.`,
+    rewardAmount: result.rewardAmount,
+    newBalance: result.newBalance,
+    transactionId: result.transactionId,
+  });
+};
+
+/**
+ * POST /admin/rewards/:attemptId/reject
+ * Rejects a high-performance reward with a required reason.
+ */
+export const adminRejectReward = async (req: AuthenticatedRequest, res: Response) => {
+  const { attemptId } = req.params;
+  const { reason } = req.body;
+  const admin = req.user!;
+
+  if (!attemptId) {
+    return res.status(400).json({ error: 'attemptId is required.' });
+  }
+
+  if (!reason || typeof reason !== 'string' || !reason.trim()) {
+    return res.status(400).json({ error: 'A rejection reason is required.' });
+  }
+
+  const result = await rewardApprovalService.rejectReward({
+    attemptId,
+    adminId: admin.id,
+    adminName: admin.name,
+    reason,
+  });
+
+  if (!result.success) {
+    return res.status(400).json({
+      error: result.error || 'Failed to reject reward.',
+    });
+  }
+
+  return res.json({
+    success: true,
+    message: 'Reward request rejected successfully.',
+    attemptId: result.attemptId,
+  });
+};
+
+/**
+ * GET /admin/ledger/transactions
+ * Queries the authoritative credit ledger across all users with filters.
+ */
+export const adminGetLedgerTransactions = async (req: AuthenticatedRequest, res: Response) => {
+  const { limit, skip, userId, type, category, source } = req.query;
+
+  const result = await creditsLedgerService.getAdminLedger({
+    limit: limit ? parseInt(limit as string, 10) : 50,
+    skip: skip ? parseInt(skip as string, 10) : 0,
+    userId: userId ? String(userId) : undefined,
+    type: type ? String(type) : undefined,
+    category: category ? String(category) : undefined,
+    source: source ? String(source) : undefined,
+  });
+
+  return res.json({
+    success: true,
+    ...result,
+  });
 };

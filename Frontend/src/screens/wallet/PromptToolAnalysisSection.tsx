@@ -19,6 +19,7 @@ import { AITool } from '../../types';
 import {
   scorePrompt,
   detectTool,
+  detectTools,
   suggestTools,
   PromptAnalysisResult,
   SupportedToolName,
@@ -47,7 +48,7 @@ export const PromptToolAnalysisSection: React.FC<PromptToolAnalysisSectionProps>
 }) => {
   const [promptInput, setPromptInput] = useState<string>('');
   const [analysisResult, setAnalysisResult] = useState<PromptAnalysisResult | null>(null);
-  const [detectedToolName, setDetectedToolName] = useState<SupportedToolName | null>(null);
+  const [detectedToolNames, setDetectedToolNames] = useState<SupportedToolName[]>([]);
   const [toolSuggestions, setToolSuggestions] = useState<ToolSuggestionResult | null>(null);
   const [hasAnalyzed, setHasAnalyzed] = useState<boolean>(false);
 
@@ -56,11 +57,11 @@ export const PromptToolAnalysisSection: React.FC<PromptToolAnalysisSectionProps>
 
   const handleAnalyze = () => {
     const scored = scorePrompt(promptInput);
-    const detected = detectTool(promptInput);
+    const detected = detectTools(promptInput);
     const suggestions = suggestTools(promptInput, catalog, userToolIds);
 
     setAnalysisResult(scored);
-    setDetectedToolName(detected);
+    setDetectedToolNames(detected);
     setToolSuggestions(suggestions);
     setHasAnalyzed(true);
   };
@@ -68,7 +69,7 @@ export const PromptToolAnalysisSection: React.FC<PromptToolAnalysisSectionProps>
   const handleClear = () => {
     setPromptInput('');
     setAnalysisResult(null);
-    setDetectedToolName(null);
+    setDetectedToolNames([]);
     setToolSuggestions(null);
     setHasAnalyzed(false);
   };
@@ -76,11 +77,11 @@ export const PromptToolAnalysisSection: React.FC<PromptToolAnalysisSectionProps>
   const handleLoadSample = (sampleText: string) => {
     setPromptInput(sampleText);
     const scored = scorePrompt(sampleText);
-    const detected = detectTool(sampleText);
+    const detected = detectTools(sampleText);
     const suggestions = suggestTools(sampleText, catalog, userToolIds);
 
     setAnalysisResult(scored);
-    setDetectedToolName(detected);
+    setDetectedToolNames(detected);
     setToolSuggestions(suggestions);
     setHasAnalyzed(true);
   };
@@ -372,11 +373,20 @@ export const PromptToolAnalysisSection: React.FC<PromptToolAnalysisSectionProps>
                     Target AI Tool Mentioned
                   </span>
                 </div>
-                {detectedToolName ? (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <Badge variant="purple" size="md" icon={<Zap size={13} />}>
-                      {detectedToolName}
-                    </Badge>
+                {detectedToolNames && detectedToolNames.length > 0 ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    {detectedToolNames.map((tool) => (
+                      <Badge key={tool} variant="purple" size="md" icon={<Zap size={13} />}>
+                        {tool}
+                      </Badge>
+                    ))}
                     <span style={{ fontSize: '0.8rem', color: 'var(--aiims-text-muted, #64748b)' }}>
                       Explicitly referenced in prompt
                     </span>

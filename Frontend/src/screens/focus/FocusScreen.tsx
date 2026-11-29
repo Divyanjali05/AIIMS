@@ -86,7 +86,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
     Object.keys(state.clarity.reflections || {}).length > 0 ||
     Boolean(
       state.credits.claimedActions &&
-        state.credits.claimedActions.some((a) => a.includes('clarity') || a.includes('CLARITY'))
+      state.credits.claimedActions.some((a) => a.includes('clarity') || a.includes('CLARITY'))
     );
 
   const activeFocusTrack = state.focus.selectedTrack;
@@ -101,6 +101,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
 
   const [candidateTopic, setCandidateTopic] = useState<string>(defaultCandidate);
   const [showChangeSelector, setShowChangeSelector] = useState<boolean>(false);
+  const [activeMode, setActiveMode] = useState<'challenges' | 'concept_guide'>('challenges');
 
   useEffect(() => {
     if ((!candidateTopic || candidateTopic === 'AI Workflow Design') && defaultCandidate) {
@@ -308,6 +309,53 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
     setShowChangeSelector(false);
   };
 
+  if (activeMode === 'challenges') {
+    return (
+      <div
+        style={{
+          maxWidth: '1080px',
+          margin: '0 auto',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '16px',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            gap: '8px',
+            borderBottom: '1px solid var(--aiims-border, #e2e8f0)',
+            paddingBottom: '12px',
+          }}
+        >
+          <Button
+            variant="primary"
+            size="sm"
+            icon={<Target size={14} />}
+            onClick={() => setActiveMode('challenges')}
+          >
+            Focus Execution Lab (30 Challenges)
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            icon={<Compass size={14} />}
+            onClick={() => setActiveMode('concept_guide')}
+          >
+            Focus Target & Strategy
+          </Button>
+        </div>
+        <FocusChallenges
+          topicName={displayTopic}
+          track="General"
+          onChallengeCompleted={(score) => {
+            console.log(`[FocusScreen] Focus challenge completed with score: ${score}`);
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div
       style={{
@@ -318,6 +366,32 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
         gap: '24px',
       }}
     >
+      <div
+        style={{
+          display: 'flex',
+          gap: '8px',
+          borderBottom: '1px solid var(--aiims-border, #e2e8f0)',
+          paddingBottom: '12px',
+        }}
+      >
+        <Button
+          variant="outline"
+          size="sm"
+          icon={<Target size={14} />}
+          onClick={() => setActiveMode('challenges')}
+        >
+          Focus Execution Lab (30 Challenges)
+        </Button>
+        <Button
+          variant="primary"
+          size="sm"
+          icon={<Compass size={14} />}
+          onClick={() => setActiveMode('concept_guide')}
+        >
+          Focus Target & Strategy
+        </Button>
+      </div>
+
       {/* ───────────────────────────────────────────────────────────── */}
       {/* PAGE HEADER                                                   */}
       {/* ───────────────────────────────────────────────────────────── */}
@@ -560,15 +634,38 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
       </Surface>
 
       {/* ───────────────────────────────────────────────────────────── */}
-      {/* MAIN FOCUS EXPERIENCE: TIMED PRACTICE CHALLENGES              */}
+      {/* JUMP TO TIMED PRACTICE CHALLENGES                             */}
       {/* ───────────────────────────────────────────────────────────── */}
-      <FocusChallenges
-        topicName={displayTopic}
-        track="General"
-        onChallengeCompleted={(score) => {
-          console.log(`[FocusScreen] Focus challenge completed with score: ${score}`);
+      <Surface
+        variant="subtle"
+        radius="lg"
+        padding="md"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '16px',
         }}
-      />
+      >
+        <div>
+          <div style={{ fontWeight: 700, fontSize: '15px', color: 'var(--aiims-text-heading)' }}>
+            Ready to execute hands-on challenges?
+          </div>
+          <div style={{ fontSize: '13px', color: 'var(--aiims-text-secondary)', marginTop: '2px' }}>
+            Enter the 30-challenge Focus Execution Lab with timed tasks across 8 engineering
+            domains.
+          </div>
+        </div>
+        <Button
+          variant="primary"
+          size="md"
+          icon={<Target size={16} />}
+          onClick={() => setActiveMode('challenges')}
+        >
+          Open Focus Execution Lab
+        </Button>
+      </Surface>
     </div>
   );
 };

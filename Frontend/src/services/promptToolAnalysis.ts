@@ -48,7 +48,7 @@ const ACTION_VERB_REGEX =
 
 // Patterns for Context / Background
 const CONTEXT_INDICATOR_REGEX =
-  /\b(context|background|scenario|use case|situation|working on|we are building|i am working on|our goal is|the problem is|given that|suppose that|project involves|objective is|for the purpose of)\b/i;
+  /\b(context|background|scenario|use case|situation|working on|we are building|i am working on|our goal is|the problem is|given that|suppose that|project involves|objective is|for the purpose of|in our project|our team|production environment|dataset:)\b/i;
 
 // Patterns for Target Role or Persona / Audience
 const ROLE_AUDIENCE_REGEX =
@@ -232,23 +232,25 @@ export function scorePrompt(text: string): PromptAnalysisResult {
   }
 
   // Criterion 2: Context / Background (15 pts)
+  // Require genuine context indicator keywords or multi-sentence contextual preamble
   const hasContextKeywords = CONTEXT_INDICATOR_REGEX.test(trimmed);
-  // Also check if text has sufficient clause depth beyond a simple single-sentence request
-  const hasSubstantialPreamble =
-    (trimmed.length > 70 && trimmed.includes(',')) || trimmed.includes('.');
+  const sentenceClauses = trimmed
+    .split(/[.!?\n]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 20);
+  const hasMultiSentenceContext = sentenceClauses.length >= 2 && trimmed.length >= 100;
+
   let contextScore = 0;
   let contextFeedback = '';
-  if (hasContextKeywords || (hasSubstantialPreamble && trimmed.length > 120)) {
-    if (hasContextKeywords && trimmed.length > 80) {
-      contextScore = PROMPT_SCORING_WEIGHTS.CONTEXT; // 15 pts
-      contextFeedback = 'Rich contextual background provides clear grounding for the model.';
-      detectedEvidence.push('Context / Background cues detected');
-    } else {
-      contextScore = 8; // Moderate context
-      contextFeedback =
-        'Basic context detected; expanding background specifics will improve precision.';
-      detectedEvidence.push('Basic context detected');
-    }
+  if (hasContextKeywords && trimmed.length > 80) {
+    contextScore = PROMPT_SCORING_WEIGHTS.CONTEXT; // 15 pts
+    contextFeedback = 'Rich contextual background provides clear grounding for the model.';
+    detectedEvidence.push('Context / Background cues detected');
+  } else if (hasContextKeywords || (hasMultiSentenceContext && trimmed.length > 120)) {
+    contextScore = 8; // Moderate context
+    contextFeedback =
+      'Basic context detected; expanding background specifics will improve precision.';
+    detectedEvidence.push('Basic context detected');
   } else {
     contextScore = 0;
     contextFeedback =
@@ -447,12 +449,16 @@ const TOOL_DETECTION_PATTERNS: { name: SupportedToolName; regex: RegExp }[] = [
     regex: /\b(chatgpt|chat-gpt|chat gpt|gpt-4o|gpt-4|gpt-3\.5|gpt4|gpt3)\b/i,
   },
   {
+    // Tightened regex: requires Claude context, sonnet/haiku, or explicit Claude/model context for opus to avoid false positives on classical works like "Opus 27"
     name: 'Claude',
-    regex: /\b(claude|claude-3|claude-3\.5|claude sonnet|sonnet|opus|haiku|anthropic claude)\b/i,
+    regex:
+      /\b(claude(?:[- ]?(?:3(?:\.5)?|sonnet|opus|haiku))?|sonnet|haiku|anthropic(?:\s+claude)?|claude\s+opus|opus\s+(?:3(?:\.5)?|model|llm|ai))\b/i,
   },
   {
+    // Tightened regex: requires Google or AI/model context for "Bard" to prevent false positives on literary terms like "Shakespeare the Bard"
     name: 'Gemini',
-    regex: /\b(gemini|gemini-pro|gemini-flash|gemini-ultra|gemini 1\.5|google bard|bard)\b/i,
+    regex:
+      /\b(gemini(?:[- ]?(?:pro|flash|ultra|1\.5|2\.0))?|google\s+gemini|google\s+bard|bard\s+(?:ai|model|llm))\b/i,
   },
   {
     name: 'Perplexity',
@@ -478,20 +484,30 @@ const TOOL_DETECTION_PATTERNS: { name: SupportedToolName; regex: RegExp }[] = [
 ];
 
 /**
- * Recognizes explicitly named AI tools and known aliases within prompt text.
- * Independent of catalogue lookup. Returns canonical name or null.
+ * Recognizes all explicitly named AI tools and known aliases within prompt text.
+ * Independent of catalogue lookup. Returns unique canonical tool names in detection order.
  */
-export function detectTool(text: string): SupportedToolName | null {
-  if (!text || !text.trim()) return null;
+export function detectTools(text: string): SupportedToolName[] {
+  if (!text || !text.trim()) return [];
   const lower = text.toLowerCase();
+  const detected: SupportedToolName[] = [];
 
   for (const item of TOOL_DETECTION_PATTERNS) {
-    if (item.regex.test(lower)) {
-      return item.name;
+    if (item.regex.test(lower) && !detected.includes(item.name)) {
+      detected.push(item.name);
     }
   }
 
-  return null;
+  return detected;
+}
+
+/**
+ * Recognizes explicitly named AI tools and known aliases within prompt text.
+ * Backward-compatible single tool accessor; returns first matched tool or null.
+ */
+export function detectTool(text: string): SupportedToolName | null {
+  const tools = detectTools(text);
+  return tools.length > 0 ? tools[0] : null;
 }
 
 // ============================================================================
@@ -501,6 +517,7 @@ export function detectTool(text: string): SupportedToolName | null {
 interface CapabilityKeywordMapping {
   keywords: RegExp;
   category: string;
+  aliases: string[];
   explanation: string;
 }
 
@@ -509,29 +526,82 @@ const CAPABILITY_MAPPINGS: CapabilityKeywordMapping[] = [
     keywords:
       /\b(code|coding|refactor|debug|typescript|javascript|python|react|frontend|backend|api|sql|database|repository)\b/i,
     category: 'Development & Coding',
+    aliases: [
+      'development & coding',
+      'coding',
+      'development',
+      'code_generation',
+      'code_analysis',
+      'refactoring',
+      'programming',
+      'debugging',
+      'software engineering',
+    ],
     explanation: 'Detected programming, refactoring, and software engineering tasks.',
   },
   {
     keywords:
       /\b(research|citations?|sources?|literature|fact[- ]check|verified|papers?|academic|news|current events)\b/i,
     category: 'Research & Verification',
+    aliases: [
+      'research & verification',
+      'research',
+      'search',
+      'web_search',
+      'fact_checking',
+      'citations',
+      'retrieval',
+      'information_retrieval',
+      'academic',
+    ],
     explanation: 'Detected research, citation grounding, and fact-checking requirements.',
   },
   {
     keywords:
       /\b(math|logic|reasoning|algorithm|proof|complex problem|derivation|step-by-step thinking)\b/i,
     category: 'Deep Reasoning & Math',
+    aliases: [
+      'deep reasoning & math',
+      'reasoning',
+      'math',
+      'logic',
+      'problem_solving',
+      'deep_reasoning',
+      'mathematics',
+      'calculation',
+    ],
     explanation: 'Detected advanced reasoning, mathematical derivation, or step-by-step logic.',
   },
   {
     keywords: /\b(image|video|audio|voice|speech|design|thumbnail|graphic|poster|visual|avatar)\b/i,
     category: 'Media & Visual Design',
+    aliases: [
+      'media & visual design',
+      'media',
+      'design',
+      'image_generation',
+      'visual',
+      'video_generation',
+      'audio',
+      'creative',
+      'graphic_design',
+    ],
     explanation: 'Detected visual media, audio synthesis, or creative design generation.',
   },
   {
     keywords:
       /\b(document|pdf|summarize|meeting|notes|synthesis|transcribe|report|presentation|deck)\b/i,
     category: 'Document & Knowledge Synthesis',
+    aliases: [
+      'document & knowledge synthesis',
+      'synthesis',
+      'document',
+      'summarization',
+      'pdf_analysis',
+      'knowledge_base',
+      'reading',
+      'extraction',
+    ],
     explanation: 'Detected document analysis, PDF synthesis, and knowledge extraction.',
   },
 ];
@@ -582,12 +652,18 @@ export function suggestTools(
       reasons.push(`Direct mention of "${tool.name}" in prompt.`);
     }
 
-    // 2. Capability keyword matches (+15 pts per match)
+    // 2. Capability keyword & synonym matches (+25 pts per match)
     for (const cap of detectedCapabilities) {
-      const matchInCat = toolCat.includes(cap.category.toLowerCase());
+      const matchInCat =
+        toolCat.includes(cap.category.toLowerCase()) ||
+        cap.aliases.some((a) => toolCat.includes(a));
       const matchInDesc = cap.keywords.test(toolDesc);
-      const matchInTasks = toolTasks.some((t) => cap.keywords.test(t));
-      const matchInCapabilities = toolCapabilities.some((c) => cap.keywords.test(c));
+      const matchInTasks = toolTasks.some(
+        (t) => cap.keywords.test(t) || cap.aliases.some((a) => t.includes(a))
+      );
+      const matchInCapabilities = toolCapabilities.some(
+        (c) => cap.keywords.test(c) || cap.aliases.some((a) => c.includes(a))
+      );
       const matchInStrengths = toolStrengths.some((s) => cap.keywords.test(s));
       const matchInDomains = toolDomains.some((d) => cap.keywords.test(d));
 
@@ -666,14 +742,35 @@ export function suggestTools(
   const toolkitGaps: ToolkitGapItem[] = [];
 
   for (const cap of detectedCapabilities) {
-    // Check if the user has any tool in their toolkit that addresses this capability
-    const userHasToolInCap = catalog.some(
-      (t) =>
-        userSet.has(t.id) &&
-        (t.category?.toLowerCase().includes(cap.category.toLowerCase()) ||
-          cap.keywords.test(t.description || '') ||
-          (t.capabilities || []).some((c) => cap.keywords.test(c)))
-    );
+    // Check if the user has any tool in their toolkit that addresses this capability using keywords and aliases
+    const userHasToolInCap = catalog.some((t) => {
+      if (!userSet.has(t.id)) return false;
+
+      const toolCat = (t.category || '').toLowerCase();
+      const toolPrimaryCat = ((t as any).primaryCategory || '').toLowerCase();
+      const toolDesc = (t.description || '').toLowerCase();
+      const toolCaps = (t.capabilities || []).map((c) => c.toLowerCase());
+      const toolTasks = (t.tasks || []).map((tsk) => tsk.toLowerCase());
+
+      const matchCategory =
+        toolCat.includes(cap.category.toLowerCase()) ||
+        toolPrimaryCat.includes(cap.category.toLowerCase()) ||
+        cap.aliases.some((a) => toolCat.includes(a) || toolPrimaryCat.includes(a));
+
+      const matchKeywords =
+        cap.keywords.test(toolDesc) ||
+        toolTasks.some((tsk) => cap.keywords.test(tsk)) ||
+        toolCaps.some((c) => cap.keywords.test(c));
+
+      const matchAliases = cap.aliases.some(
+        (alias) =>
+          toolCaps.some((c) => c.includes(alias)) ||
+          toolTasks.some((tsk) => tsk.includes(alias)) ||
+          toolCat.includes(alias)
+      );
+
+      return matchCategory || matchKeywords || matchAliases;
+    });
 
     if (!userHasToolInCap) {
       toolkitGaps.push({

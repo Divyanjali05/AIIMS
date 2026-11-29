@@ -22,7 +22,7 @@
  * ============================================================================
  */
 
-import { scorePrompt, detectTool, suggestTools } from '../promptToolAnalysis';
+import { scorePrompt, detectTool, detectTools, suggestTools } from '../promptToolAnalysis';
 import { AITool } from '../../types';
 
 type TestFn = (name: string, fn: () => void | Promise<void>) => void;
@@ -257,16 +257,53 @@ export function runPromptToolAnalysisTestSuite(): {
     detectTool('Run on cLaUdE please') === 'Claude'
   );
 
-  // False Positive Prevention
+  // False Positive Prevention & Tightened Regex (Bugs H & I)
   assert(
     '2.15: Generic animal "llama" does NOT trigger Meta AI',
     detectTool('A story about a cute fluffy llama on a farm') === null
   );
   assert(
-    '2.16: Unrelated prompt returns null',
+    '2.16: "Beethoven\'s Opus 27" does NOT trigger Claude',
+    detectTool("Listen to Beethoven's Opus 27 piano sonata") === null
+  );
+  assert(
+    '2.17: "Shakespeare the Bard" does NOT trigger Gemini',
+    detectTool('William Shakespeare, commonly known as the Bard of Avon') === null
+  );
+  assert(
+    '2.18: "Claude 3.5 Sonnet" triggers Claude correctly',
+    detectTool('Please execute this with Claude 3.5 Sonnet') === 'Claude'
+  );
+  assert(
+    '2.19: "Google Bard" triggers Gemini correctly',
+    detectTool('Compare this answer with Google Bard') === 'Gemini'
+  );
+  assert(
+    '2.20: Multiple AI tools in one prompt are detected by detectTools()',
+    (() => {
+      const detected = detectTools('Compare answers from ChatGPT, Claude, and Perplexity');
+      return (
+        detected.length === 3 &&
+        detected.includes('ChatGPT') &&
+        detected.includes('Claude') &&
+        detected.includes('Perplexity')
+      );
+    })()
+  );
+  assert(
+    '2.21: Single comma/period does NOT award false positive context points',
+    (() => {
+      const res = scorePrompt(
+        'Write code for a chatbot, and make sure it has good comments and clean code structure.'
+      );
+      return res.breakdown.context.score === 0;
+    })()
+  );
+  assert(
+    '2.22: Unrelated prompt returns null',
     detectTool('What is the capital of France?') === null
   );
-  assert('2.17: Empty input returns null', detectTool('') === null);
+  assert('2.23: Empty input returns null', detectTool('') === null);
 
   // ==========================================================================
   // 3. suggestTools TESTS
@@ -446,6 +483,20 @@ export function runPromptToolAnalysisTestSuite(): {
     '3.8: Recommendations are sorted in descending relevance order',
     isSorted,
     `Scores: ${scores.join(', ')}`
+  );
+
+  // 3.9 Capability Synonym Matching (Bug K)
+  const synonymSuggestions = suggestTools(
+    'Refactor and write unit tests for this API function',
+    mockCatalog,
+    ['tool-cursor'] // Cursor has 'Code Generation' capability alias
+  );
+  const hasCodingGap = synonymSuggestions.toolkitGaps.some(
+    (g) => g.category === 'Development & Coding'
+  );
+  assert(
+    '3.9: Capability synonym matching recognizes Code Generation as Development & Coding (no false-positive gap)',
+    !hasCodingGap
   );
 
   return {

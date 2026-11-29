@@ -50,9 +50,25 @@ import {
 } from '../services/totp.service';
 import { isEmailConfigured, sendOtpEmail } from '../services/email.service';
 import { emailOtpService } from '../services/emailOtp.service';
+import { logger } from '../utils/logger';
 
 /** 7-day cookie / token lifetime */
 const COOKIE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Strict security guard for local development console OTP fallback.
+ * ONLY permits console OTP logging if ALL three conditions hold:
+ * 1. NODE_ENV is strictly 'development' (production, staging, test are strictly blocked)
+ * 2. SMTP is unconfigured (!isEmailConfigured())
+ * 3. ALLOW_DEV_CONSOLE_OTP is explicitly set to 'true'
+ */
+export const isDevConsoleOtpAllowed = (): boolean => {
+  const currentEnv = process.env.NODE_ENV || config.nodeEnv;
+  if (currentEnv !== 'development') {
+    return false;
+  }
+  return process.env.ALLOW_DEV_CONSOLE_OTP === 'true' || config.allowDevConsoleOtp === true;
+};
 
 /**
  * Generates a cryptographically signed JWT token with a 7-day expiration
@@ -328,6 +344,27 @@ export const login = async (req: Request, res: Response) => {
     // Email OTP Verification: when active, generate OTP challenge and require verification before session issuance
     if (config.emailOtpEnabled) {
       if (!isEmailConfigured()) {
+        if (isDevConsoleOtpAllowed()) {
+          // Development safe fallback: log plain OTP to console for local testing without SMTP
+          const challenge = emailOtpService.createChallenge({
+            id: String(dbUser.id),
+            email: dbUser.email,
+            role: dbUser.role,
+            track: dbUser.track,
+          });
+          logger.info(`[DEV AUTH] Email OTP for ${dbUser.email}: ${challenge.plainOtp}`);
+          console.log(
+            `\n========================================\n[DEV AUTH] Email OTP for ${dbUser.email}: ${challenge.plainOtp}\n========================================\n`
+          );
+          return res.status(200).json({
+            otpRequired: true,
+            challengeId: challenge.challengeId,
+            maskedEmail: challenge.maskedEmail,
+            expiresInSeconds: challenge.expiresInSeconds,
+            resendCooldownSeconds: challenge.resendCooldownSeconds,
+          });
+        }
+
         return res.status(503).json({
           error:
             'Email delivery service is currently not configured on this server. Please contact support.',
@@ -1323,12 +1360,9 @@ export const setPassword = async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'New password must be at least 8 characters long.' });
   }
   if (isCommonPassword(newPassword)) {
-    return res
-      .status(400)
-      .json({
-        error:
-          'This password is too common or easily guessed. Please choose a more secure password.',
-      });
+    return res.status(400).json({
+      error: 'This password is too common or easily guessed. Please choose a more secure password.',
+    });
   }
 
   const normalizedEmail = (typeof email === 'string' ? email : '').toLowerCase().trim();
@@ -1910,6 +1944,28 @@ export const resendEmailOtp = async (req: Request, res: Response) => {
     return res.status(400).json({
       error: 'Verification session has expired or is invalid. Please sign in again.',
       code: 'OTP_EXPIRED',
+    });
+  }
+
+  if (!isEmailConfigured()) {
+    if (isDevConsoleOtpAllowed()) {
+      logger.info(
+        `[DEV AUTH] Resend Email OTP for ${resendResult.email}: ${resendResult.plainOtp}`
+      );
+      console.log(
+        `\n========================================\n[DEV AUTH] Resend Email OTP for ${resendResult.email}: ${resendResult.plainOtp}\n========================================\n`
+      );
+      return res.status(200).json({
+        success: true,
+        message: 'A new 6-digit verification code has been generated (dev mode).',
+        expiresInSeconds: 300,
+        resendCooldownSeconds: 60,
+      });
+    }
+
+    return res.status(503).json({
+      error: 'Email delivery service is currently not configured on this server.',
+      code: 'EMAIL_SERVICE_UNCONFIGURED',
     });
   }
 

@@ -15,6 +15,7 @@ import {
   awardLevel,
   investCredits,
   getCreditCosts,
+  recordPasteEvent,
 } from '../controllers/credits.controller';
 
 const router = Router();
@@ -26,5 +27,6 @@ router.get('/credits/balance', requireAuth, getBalance);
 router.get('/credits/reconcile', requireAuth, reconcileBalance);
 router.post('/credits/award-level', requireAuth, validateBody(awardLevelSchema), awardLevel);
 router.post('/credits/invest', requireAuth, validateBody(investCreditsSchema), investCredits);
+router.post('/credits/paste-event', requireAuth, recordPasteEvent);
 
 export default router;

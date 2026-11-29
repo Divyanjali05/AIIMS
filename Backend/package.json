@@ -25,6 +25,7 @@
     "db:index": "ts-node src/scripts/ensureIndexes.ts",
     "seed:tools": "ts-node src/scripts/seedToolCatalog.ts",
     "test:remove-market-tools": "ts-node --transpile-only src/scripts/testRemoveMarketAITools.ts",
+    "test:dev-otp-security": "ts-node src/scripts/testDevOtpSecurityOptIn.ts",
     "test:login-policy": "ts-node src/scripts/verifyLoginPolicy.ts",
     "test:login-ratelimit": "ts-node src/scripts/testLoginRateLimit.ts",
     "test:phase2a": "ts-node src/scripts/testPhase2A.ts",

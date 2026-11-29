@@ -14,7 +14,14 @@ import {
   AI_USAGE_CONTEXTS,
   PRIMARY_GOAL_OPTIONS,
 } from '../config/academicTaxonomy';
-import { defaultClarity, defaultFocus, toJsonInput, userRecordToIUser } from '../utils/userMapper';
+import {
+  defaultClarity,
+  defaultFocus,
+  defaultRadar,
+  defaultInvestigation,
+  toJsonInput,
+  userRecordToIUser,
+} from '../utils/userMapper';
 import { isValidId, toRecord, withLegacyId } from '../utils/id';
 
 /**
@@ -24,10 +31,19 @@ export const getLearnerState = async (req: AuthenticatedRequest, res: Response) 
   const userId = String(req.user?.id || req.user?._id || '');
   if (isValidId(userId) && isDatabaseConnected()) {
     try {
-      const [attemptCount, progressionCount] = await Promise.all([
+      const [attemptCount, progressionCount, attempts] = await Promise.all([
         prisma.questionAttempt.count({ where: { learnerId: userId } }),
         prisma.learnerClarityProgression.count({ where: { learnerId: userId } }),
+        prisma.questionAttempt.findMany({
+          where: { learnerId: userId },
+          select: { questionId: true, topic: true, track: true },
+        }),
       ]);
+
+      const completedQuestionIds = Array.from(
+        new Set(attempts.map((a) => a.questionId).filter((id): id is string => Boolean(id)))
+      );
+      (req.user as any).completedQuestionIds = completedQuestionIds;
 
       if (attemptCount > 0 || progressionCount > 0) {
         if (!req.user!.clarity) req.user!.clarity = defaultClarity();
@@ -37,7 +53,26 @@ export const getLearnerState = async (req: AuthenticatedRequest, res: Response) 
         if (userClarity.status === 'locked') {
           userClarity.status = 'completed';
         }
-        req.user!.focus.status = 'unlocked';
+        (userClarity as any).completedQuestionIds = completedQuestionIds;
+
+        const userFocus = req.user!.focus;
+        if (userFocus.status === 'locked') {
+          userFocus.status = 'unlocked';
+        }
+
+        // Identify focus-specific completed attempts
+        const focusAttempts = attempts.filter(
+          (a) =>
+            a.track === 'Focus' ||
+            ['Prompt Engineering', 'AI Architecture', 'AI Evaluation', 'Enterprise AI'].includes(
+              a.topic
+            ) ||
+            (userFocus.history && userFocus.history.includes(a.topic))
+        );
+        (userFocus as any).completedQuestionIds = focusAttempts.map((a) => a.questionId);
+        if (focusAttempts.length > 0 || userFocus.status === 'active') {
+          userFocus.status = 'completed';
+        }
 
         if (!userClarity.completedTopics || userClarity.completedTopics.length === 0) {
           const progressions = await prisma.learnerClarityProgression.findMany({
@@ -241,10 +276,27 @@ export const updateLearnerState = async (req: AuthenticatedRequest, res: Respons
     }
 
     if (state.radar && typeof state.radar === 'object') {
-      updateData.radarData = toJsonInput(state.radar);
+      const existingRadar = {
+        ...defaultRadar(),
+        ...toRecord(existingRow.radarData),
+      };
+      updateData.radarData = toJsonInput({
+        ...existingRadar,
+        ...state.radar,
+        investigatedSignalIds: existingRadar.investigatedSignalIds,
+        followedSignalIds: existingRadar.followedSignalIds,
+      });
     }
     if (state.investigation && typeof state.investigation === 'object') {
-      updateData.investigationData = toJsonInput(state.investigation);
+      const existingInvestigation = {
+        ...defaultInvestigation(),
+        ...toRecord(existingRow.investigationData),
+      };
+      updateData.investigationData = toJsonInput({
+        ...existingInvestigation,
+        ...state.investigation,
+        status: existingInvestigation.status,
+      });
     }
     if (Array.isArray(state.notifications)) {
       updateData.notificationsData = toJsonInput(state.notifications);

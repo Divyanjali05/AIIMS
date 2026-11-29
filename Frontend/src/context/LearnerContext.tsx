@@ -351,6 +351,8 @@ interface LearnerContextType {
     difficulty: 'easy' | 'medium' | 'advanced',
     result: any
   ) => void;
+  refreshLearnerState: () => Promise<void>;
+  completeFocusTask: (questionId: string, trackTitle?: string) => void;
   selectFocusTrack: (trackName: string) => void;
   changeFocusTrack: (newTrackName: string) => void;
   clearFocusSelection: () => void;
@@ -374,6 +376,7 @@ interface LearnerContextType {
   dismissSignal: (signalId: string) => void;
   awardCredits: (amount: number, description: string, actionKey?: string) => void;
   refreshCredits: () => Promise<void>;
+  setAuthoritativeBalance: (balance: number, transactions?: CreditTransactionItem[]) => void;
   setAudienceMode: (mode: AudienceMode) => void;
   addToolToWallet: (
     toolId: string,
@@ -1129,6 +1132,47 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }));
   };
 
+  const refreshLearnerState = useCallback(async () => {
+    try {
+      const stateRes = await apiClient.getLearnerState();
+      if (stateRes?.success && stateRes?.state) {
+        const loaded = stateRes.state;
+        if (loaded.profile && loaded.credits) {
+          loaded.credits.balance = loaded.profile.aiimsCredits;
+        }
+        lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(loaded));
+        setState(loaded);
+      }
+    } catch (err) {
+      console.warn('[LearnerContext] Failed to refresh learner state:', err);
+    }
+  }, []);
+
+  const completeFocusTask = useCallback((questionId: string, trackTitle?: string) => {
+    setState((prev) => {
+      const prevFocus = prev.focus || {};
+      const prevCompleted = ((prevFocus as any).completedQuestionIds || []) as string[];
+      const updatedCompleted = prevCompleted.includes(questionId)
+        ? prevCompleted
+        : [...prevCompleted, questionId];
+      const prevTopCompleted = ((prev as any).completedQuestionIds || []) as string[];
+      const updatedTopCompleted = prevTopCompleted.includes(questionId)
+        ? prevTopCompleted
+        : [...prevTopCompleted, questionId];
+
+      return {
+        ...prev,
+        completedQuestionIds: updatedTopCompleted,
+        focus: {
+          ...prevFocus,
+          status: 'completed',
+          selectedTrack: trackTitle || prevFocus.selectedTrack || 'AI Workflow Design',
+          completedQuestionIds: updatedCompleted,
+        },
+      } as LearnerState;
+    });
+  }, []);
+
   // ==========================================
   // FOCUS SESSION MANAGEMENT (Phase 6C)
   // ==========================================
@@ -1698,6 +1742,23 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       console.warn('Failed to refresh authoritative credits balance from server:', err);
     }
   };
+
+  const setAuthoritativeBalance = useCallback(
+    (balance: number, transactions?: CreditTransactionItem[]) => {
+      if (typeof balance === 'number' && !isNaN(balance)) {
+        setState((prev) => ({
+          ...prev,
+          profile: { ...prev.profile, aiimsCredits: balance },
+          credits: {
+            ...prev.credits,
+            balance: balance,
+            transactions: transactions || prev.credits.transactions,
+          },
+        }));
+      }
+    },
+    []
+  );
 
   const awardCredits = (_amount: number, _description: string, _actionKey?: string) => {
     console.warn(
@@ -2440,6 +2501,8 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         saveClarityReflection,
         completeClarityTopic,
         saveClarityTaskResult,
+        refreshLearnerState,
+        completeFocusTask,
         selectFocusTrack,
         changeFocusTrack,
         clearFocusSelection,
@@ -2458,6 +2521,7 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         dismissSignal,
         awardCredits,
         refreshCredits,
+        setAuthoritativeBalance,
         setAudienceMode,
         addToolToWallet,
         addMultipleToolsToWallet,
