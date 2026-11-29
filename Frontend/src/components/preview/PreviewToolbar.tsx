@@ -31,7 +31,7 @@ export interface PreviewToolbarProps {
   isCopied: boolean;
   modelUsed?: string;
   executionTimeMs?: number;
-  outputType: 'website' | 'code' | 'markdown';
+  outputType: 'image' | 'svg' | 'website' | 'code' | 'markdown' | 'text';
 }
 
 export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({

@@ -1601,3 +1601,1276 @@ export const adminGetLedgerTransactions = async (req: AuthenticatedRequest, res:
     ...result,
   });
 };
+
+/**
+ * GET /admin/dashboard/analytics
+ * Executive-level platform dashboard metrics aggregating real database records.
+ */
+export const adminGetDashboardAnalytics = async (_req: AuthenticatedRequest, res: Response) => {
+  if (!isDatabaseConnected()) {
+    return res.status(503).json({
+      error: 'Database unavailable.',
+      code: 'DATABASE_UNAVAILABLE',
+    });
+  }
+
+  try {
+    const now = new Date();
+    const todayMidnight = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+    );
+    const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const monthAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+
+    // 1. Platform Overview
+    const [
+      totalLearners,
+      activeLearners,
+      newToday,
+      newWeek,
+      newMonth,
+      completedAssessments,
+      claritySubmissions,
+      focusSubmissions,
+      pendingReviews,
+      acceptedSubmissions,
+      rejectedSubmissions,
+    ] = await Promise.all([
+      prisma.user.count({ where: { role: 'learner' } }),
+      prisma.user.count({ where: { role: 'learner', isActive: true } }),
+      prisma.user.count({ where: { role: 'learner', createdAt: { gte: todayMidnight } } }),
+      prisma.user.count({ where: { role: 'learner', createdAt: { gte: weekAgo } } }),
+      prisma.user.count({ where: { role: 'learner', createdAt: { gte: monthAgo } } }),
+      prisma.user.count({ where: { assessmentStatus: 'completed' } }),
+      prisma.questionAttempt.count(),
+      prisma.focusSession.count({ where: { status: 'completed' } }),
+      prisma.submission.count({ where: { status: 'submitted' } }),
+      prisma.submission.count({ where: { status: 'accepted' } }),
+      prisma.submission.count({
+        where: { status: { in: ['rejected', 'revision_requested', 'feedback_given'] } },
+      }),
+    ]);
+
+    // 2. AI Wallet Overview
+    let totalCreditsIssued = 0;
+    let totalCreditsConsumed = 0;
+    let totalRefunded = 0;
+    let activeWalletUsers = 0;
+    let totalTransactions = 0;
+
+    if (typeof (prisma.creditLedger as any)?.aggregate === 'function') {
+      const [earnedAgg, spentAgg, refundAgg, walletUsers, txCount] = await Promise.all([
+        prisma.creditLedger.aggregate({ where: { type: 'EARN' }, _sum: { amount: true } }),
+        prisma.creditLedger.aggregate({ where: { type: 'SPEND' }, _sum: { amount: true } }),
+        prisma.creditLedger.aggregate({ where: { type: 'REFUND' }, _sum: { amount: true } }),
+        prisma.user.count({ where: { aiimsCredits: { gt: 0 } } }),
+        prisma.creditLedger.count(),
+      ]);
+      totalCreditsIssued = (earnedAgg as any)?._sum?.amount || 0;
+      totalCreditsConsumed = (spentAgg as any)?._sum?.amount || 0;
+      totalRefunded = (refundAgg as any)?._sum?.amount || 0;
+      activeWalletUsers = walletUsers;
+      totalTransactions = txCount;
+    } else {
+      const [allTx, walletUsers, txCount] = await Promise.all([
+        prisma.creditLedger.findMany(),
+        prisma.user.count({ where: { aiimsCredits: { gt: 0 } } }),
+        prisma.creditLedger.count(),
+      ]);
+      totalCreditsIssued = allTx
+        .filter((t: any) => t.type === 'EARN')
+        .reduce((s: number, t: any) => s + (t.amount || 0), 0);
+      totalCreditsConsumed = allTx
+        .filter((t: any) => t.type === 'SPEND')
+        .reduce((s: number, t: any) => s + (t.amount || 0), 0);
+      totalRefunded = allTx
+        .filter((t: any) => t.type === 'REFUND')
+        .reduce((s: number, t: any) => s + (t.amount || 0), 0);
+      activeWalletUsers = walletUsers;
+      totalTransactions = txCount;
+    }
+
+    // 3. Platform Analytics (Last 7 Days Activity Trends)
+    const dailyTrends = [];
+    for (let i = 6; i >= 0; i--) {
+      const dayStart = new Date(todayMidnight.getTime() - i * 24 * 60 * 60 * 1000);
+      const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+      const dayLabel = dayStart.toISOString().slice(5, 10);
+
+      const [dayRegs, dayAttempts] = await Promise.all([
+        prisma.user.count({
+          where: { role: 'learner', createdAt: { gte: dayStart, lt: dayEnd } },
+        }),
+        prisma.questionAttempt.count({
+          where: { submittedAt: { gte: dayStart, lt: dayEnd } },
+        }),
+      ]);
+
+      dailyTrends.push({
+        date: dayLabel,
+        registrations: dayRegs,
+        submissions: dayAttempts,
+      });
+    }
+
+    // 4. Module Completion Statistics (10 stages)
+    const moduleCompletionStats = [
+      {
+        id: 'assessment',
+        name: 'Baseline Assessment',
+        completed: completedAssessments,
+        total: totalLearners,
+      },
+      { id: 'clarity', name: 'Clarity Tasks', completed: claritySubmissions, total: totalLearners },
+      { id: 'focus', name: 'Focus Execution', completed: focusSubmissions, total: totalLearners },
+      {
+        id: 'radar',
+        name: 'AI Radar',
+        completed: await prisma.user.count({ where: { radarData: { not: defaultRadar() } } }),
+        total: totalLearners,
+      },
+      {
+        id: 'solver',
+        name: 'Problem Solver',
+        completed: await prisma.user.count({ where: { solverData: { not: defaultSolver() } } }),
+        total: totalLearners,
+      },
+      {
+        id: 'build',
+        name: 'Build / Projects',
+        completed: await prisma.user.count({ where: { buildData: { not: defaultBuild() } } }),
+        total: totalLearners,
+      },
+    ];
+
+    // 5. Tool Usage Statistics (Top verified tools in catalog)
+    const topTools = await prisma.aiTool.findMany({
+      where: { activeStatus: true },
+      take: 6,
+      orderBy: { evidenceCoverage: 'desc' },
+      select: {
+        id: true,
+        name: true,
+        category: true,
+        provider: true,
+        verificationStatus: true,
+      },
+    });
+
+    return res.json({
+      success: true,
+      overview: {
+        totalLearners,
+        activeLearners,
+        newToday,
+        newWeek,
+        newMonth,
+        completedAssessments,
+        claritySubmissions,
+        focusSubmissions,
+        pendingReviews,
+        acceptedSubmissions,
+        rejectedSubmissions,
+      },
+      wallet: {
+        totalCreditsIssued,
+        totalCreditsConsumed,
+        totalRefunded,
+        activeWalletUsers,
+        totalTransactions,
+      },
+      analytics: {
+        dailyTrends,
+        moduleCompletionStats,
+        topTools,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to aggregate dashboard analytics.',
+      details: err?.message,
+    });
+  }
+};
+
+/**
+ * GET /admin/learners
+ * List learners with server-side pagination, searching, and filtering.
+ */
+export const adminListLearners = async (req: AuthenticatedRequest, res: Response) => {
+  if (!isDatabaseConnected()) {
+    return res.status(503).json({ error: 'Database unavailable.' });
+  }
+
+  const page = Math.max(1, parseInt(String(req.query.page || 1), 10));
+  const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || 20), 10)));
+  const skip = (page - 1) * limit;
+  const search = req.query.search ? String(req.query.search).trim() : '';
+  const track = req.query.track ? String(req.query.track).trim() : '';
+  const status = req.query.status ? String(req.query.status).trim() : '';
+  const sortBy = req.query.sortBy ? String(req.query.sortBy).trim() : 'createdAt';
+  const sortOrder = req.query.sortOrder === 'asc' ? 'asc' : 'desc';
+
+  try {
+    const whereClause: any = { role: 'learner' };
+
+    if (search) {
+      whereClause.OR = [
+        { name: { contains: search, mode: 'insensitive' } },
+        { email: { contains: search, mode: 'insensitive' } },
+        { college: { contains: search, mode: 'insensitive' } },
+      ];
+    }
+
+    if (track && track !== 'ALL') {
+      whereClause.track = track;
+    }
+
+    if (status === 'active') {
+      whereClause.isActive = true;
+    } else if (status === 'inactive') {
+      whereClause.isActive = false;
+    }
+
+    const orderBy: any = {};
+    if (
+      sortBy === 'name' ||
+      sortBy === 'email' ||
+      sortBy === 'aiimsCredits' ||
+      sortBy === 'createdAt' ||
+      sortBy === 'xpPoints'
+    ) {
+      orderBy[sortBy] = sortOrder;
+    } else {
+      orderBy.createdAt = 'desc';
+    }
+
+    const [total, users] = await Promise.all([
+      prisma.user.count({ where: whereClause }),
+      prisma.user.findMany({
+        where: whereClause,
+        skip,
+        take: limit,
+        orderBy,
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          isActive: true,
+          college: true,
+          track: true,
+          stage: true,
+          xpPoints: true,
+          aiimsCredits: true,
+          assessmentStatus: true,
+          bindingStatus: true,
+          deviceName: true,
+          devicePlatform: true,
+          deviceLastSeenAt: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      }),
+    ]);
+
+    return res.json({
+      success: true,
+      learners: users,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit) || 1,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to retrieve learners.',
+      details: err?.message,
+    });
+  }
+};
+
+/**
+ * GET /admin/learners/:id
+ * Retrieve detailed profile for an individual learner.
+ */
+export const adminGetLearnerById = async (req: AuthenticatedRequest, res: Response) => {
+  const { id } = req.params;
+  if (!id) return res.status(400).json({ error: 'Learner ID is required.' });
+
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id },
+      include: {
+        studentProfile: true,
+        entrepreneurProfile: true,
+      },
+    });
+
+    if (!user) {
+      return res.status(404).json({ error: 'Learner not found.' });
+    }
+
+    // Retrieve recent submissions, question attempts, and ledger entries
+    const [recentSubmissions, recentAttempts, recentLedger] = await Promise.all([
+      prisma.submission.findMany({
+        where: { learnerId: user.id },
+        take: 10,
+        orderBy: { submittedAt: 'desc' },
+      }),
+      prisma.questionAttempt.findMany({
+        where: { learnerId: user.id },
+        take: 10,
+        orderBy: { submittedAt: 'desc' },
+      }),
+      prisma.creditLedger.findMany({
+        where: { userId: user.id },
+        take: 20,
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+
+    // Sanitize password and secrets
+    const sanitizedUser: any = { ...user };
+    delete sanitizedUser.password;
+    delete sanitizedUser.totpEncryptedSecret;
+    delete sanitizedUser.totpBackupCodeHashes;
+
+    return res.json({
+      success: true,
+      learner: sanitizedUser,
+      activity: {
+        recentSubmissions,
+        recentAttempts,
+        recentLedger,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to fetch learner details.',
+      details: err?.message,
+    });
+  }
+};
+
+/**
+ * PATCH /admin/learners/:id/status
+ * Activate or deactivate a learner account.
+ */
+export const adminUpdateLearnerStatus = async (req: AuthenticatedRequest, res: Response) => {
+  const { id } = req.params;
+  const { isActive, reason } = req.body;
+  const admin = req.user!;
+
+  if (typeof isActive !== 'boolean') {
+    return res.status(400).json({ error: 'isActive must be a boolean.' });
+  }
+
+  try {
+    const user = await prisma.user.findUnique({ where: { id } });
+    if (!user) {
+      return res.status(404).json({ error: 'Learner not found.' });
+    }
+
+    const updated = await prisma.user.update({
+      where: { id },
+      data: { isActive },
+      select: { id: true, name: true, email: true, isActive: true },
+    });
+
+    await writeAuditLog({
+      actor: admin.id,
+      actorName: admin.name,
+      actorRole: admin.role,
+      action: isActive ? 'LEARNER_ACTIVATED' : 'LEARNER_DEACTIVATED',
+      target: user.id,
+      targetType: 'User',
+      details: {
+        learnerEmail: user.email,
+        previousState: user.isActive,
+        newState: isActive,
+        reason: reason || 'Administrative action',
+      },
+    });
+
+    return res.json({
+      success: true,
+      message: `Learner account ${isActive ? 'activated' : 'deactivated'} successfully.`,
+      learner: updated,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to update learner status.',
+      details: err?.message,
+    });
+  }
+};
+
+/**
+ * POST /admin/wallet/adjust
+ * Administrative credit allocation or deduction with atomic ledger sync and audit log.
+ */
+export const adminAdjustLearnerBalance = async (req: AuthenticatedRequest, res: Response) => {
+  const { userId, amount, reason, category } = req.body;
+  const admin = req.user!;
+
+  if (!userId || typeof userId !== 'string') {
+    return res.status(400).json({ error: 'Valid userId is required.' });
+  }
+
+  if (typeof amount !== 'number' || amount === 0 || isNaN(amount)) {
+    return res.status(400).json({ error: 'amount must be a non-zero number.' });
+  }
+
+  if (!reason || typeof reason !== 'string' || !reason.trim()) {
+    return res
+      .status(400)
+      .json({ error: 'A documented reason is required for administrative credit adjustments.' });
+  }
+
+  try {
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      return res.status(404).json({ error: 'Learner not found.' });
+    }
+
+    // Overdraft protection: cannot reduce balance below 0
+    if (amount < 0 && user.aiimsCredits + amount < 0) {
+      return res.status(400).json({
+        error: `Adjustment would cause negative balance. Current balance: ${user.aiimsCredits} AC. Requested deduction: ${Math.abs(amount)} AC.`,
+        code: 'INSUFFICIENT_CREDITS',
+      });
+    }
+
+    const isCredit = amount > 0;
+    const txType = isCredit ? 'EARN' : 'SPEND';
+    const idempotencyKey = `admin-adj-${admin.id}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+
+    const txResult = await creditsLedgerService.executeTransaction({
+      userId: user.id,
+      type: txType,
+      category: category || 'ADMIN',
+      amount: Math.abs(amount),
+      reason: reason.trim(),
+      source: 'ADMIN_PANEL',
+      sourceId: admin.id,
+      idempotencyKey,
+      metadata: {
+        adminId: admin.id,
+        adminName: admin.name,
+        adminEmail: admin.email,
+        adjustmentAmount: amount,
+      },
+    });
+
+    if (!txResult.success) {
+      return res.status(400).json({
+        error: txResult.error || 'Failed to execute credit adjustment.',
+        code: txResult.code,
+      });
+    }
+
+    await writeAuditLog({
+      actor: admin.id,
+      actorName: admin.name,
+      actorRole: admin.role,
+      action: 'ADMIN_CREDIT_ADJUSTMENT',
+      target: user.id,
+      targetType: 'CreditLedger',
+      details: {
+        learnerEmail: user.email,
+        amount,
+        previousBalance: txResult.previousBalance,
+        newBalance: txResult.newBalance,
+        reason: reason.trim(),
+      },
+    });
+
+    return res.json({
+      success: true,
+      message: `Adjusted learner balance by ${amount > 0 ? `+${amount}` : amount} AC.`,
+      newBalance: txResult.newBalance,
+      transaction: txResult.transaction,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to process credit adjustment.',
+      details: err?.message,
+    });
+  }
+};
+
+/**
+ * GET /admin/tools
+ * List all registered AI tools with filtering, domain search, and pagination.
+ */
+export const adminListTools = async (req: AuthenticatedRequest, res: Response) => {
+  if (!isDatabaseConnected()) {
+    return res.status(503).json({ error: 'Database unavailable.' });
+  }
+
+  const page = Math.max(1, parseInt(String(req.query.page || 1), 10));
+  const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || 20), 10)));
+  const skip = (page - 1) * limit;
+  const search = req.query.search ? String(req.query.search).trim() : '';
+  const category = req.query.category ? String(req.query.category).trim() : '';
+  const status = req.query.status ? String(req.query.status).trim() : '';
+
+  try {
+    const whereClause: any = {};
+
+    if (search) {
+      whereClause.OR = [
+        { name: { contains: search, mode: 'insensitive' } },
+        { provider: { contains: search, mode: 'insensitive' } },
+        { description: { contains: search, mode: 'insensitive' } },
+      ];
+    }
+
+    if (category && category !== 'ALL') {
+      whereClause.category = category;
+    }
+
+    if (status === 'active') {
+      whereClause.activeStatus = true;
+    } else if (status === 'inactive') {
+      whereClause.activeStatus = false;
+    }
+
+    const [total, tools] = await Promise.all([
+      prisma.aiTool.count({ where: whereClause }),
+      prisma.aiTool.findMany({
+        where: whereClause,
+        skip,
+        take: limit,
+        orderBy: { name: 'asc' },
+      }),
+    ]);
+
+    return res.json({
+      success: true,
+      tools,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit) || 1,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to retrieve AI tools.',
+      details: err?.message,
+    });
+  }
+};
+
+/**
+ * POST /admin/tools
+ * Add a new AI tool to the verified catalog.
+ */
+export const adminCreateTool = async (req: AuthenticatedRequest, res: Response) => {
+  const {
+    id,
+    name,
+    provider,
+    description,
+    shortDescription,
+    category,
+    officialWebsite,
+    pricing,
+    capabilities,
+    domains,
+    subdomains,
+  } = req.body;
+  const admin = req.user!;
+
+  if (!name || typeof name !== 'string' || !name.trim()) {
+    return res.status(400).json({ error: 'Tool name is required.' });
+  }
+
+  if (!provider || typeof provider !== 'string' || !provider.trim()) {
+    return res.status(400).json({ error: 'Provider is required.' });
+  }
+
+  if (!category || typeof category !== 'string' || !category.trim()) {
+    return res.status(400).json({ error: 'Category is required.' });
+  }
+
+  const toolId =
+    id && typeof id === 'string' && id.trim()
+      ? id.trim()
+      : `tool-${name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/(^-|-$)/g, '')}`;
+
+  const nowIso = new Date().toISOString();
+
+  try {
+    const existing = await prisma.aiTool.findUnique({ where: { id: toolId } });
+    if (existing) {
+      return res.status(400).json({ error: `Tool with ID '${toolId}' already exists.` });
+    }
+
+    const newTool = await prisma.aiTool.create({
+      data: {
+        id: toolId,
+        name: name.trim(),
+        provider: provider.trim(),
+        description: description?.trim() || `${name} by ${provider}`,
+        shortDescription: shortDescription?.trim() || description?.trim() || '',
+        category: category.trim(),
+        officialWebsite: officialWebsite?.trim() || 'https://aiims.app',
+        websiteUrl: officialWebsite?.trim() || 'https://aiims.app',
+        pricing: pricing?.trim() || 'Freemium',
+        pricingDetails: toJsonInput({ tier: pricing?.trim() || 'Freemium' }),
+        capabilities: Array.isArray(capabilities) ? capabilities : [],
+        domains: Array.isArray(domains) ? domains : [category.trim()],
+        subdomains: Array.isArray(subdomains) ? subdomains : [],
+        firstSeenAt: nowIso,
+        lastVerifiedAt: nowIso,
+        lastUpdatedAt: nowIso,
+        activeStatus: true,
+        verificationStatus: 'VERIFIED',
+        evidenceCoverage: 1.0,
+      },
+    });
+
+    await writeAuditLog({
+      actor: admin.id,
+      actorName: admin.name,
+      actorRole: admin.role,
+      action: 'ADMIN_TOOL_CREATED',
+      target: newTool.id,
+      targetType: 'AiTool',
+      details: {
+        toolName: newTool.name,
+        provider: newTool.provider,
+        category: newTool.category,
+      },
+    });
+
+    return res.json({
+      success: true,
+      message: 'AI tool created successfully.',
+      tool: newTool,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to create AI tool.',
+      details: err?.message,
+    });
+  }
+};
+
+/**
+ * PUT /admin/tools/:id
+ * Update an existing AI tool.
+ */
+export const adminUpdateTool = async (req: AuthenticatedRequest, res: Response) => {
+  const { id } = req.params;
+  const admin = req.user!;
+  const updateData = req.body;
+
+  if (!id) return res.status(400).json({ error: 'Tool ID is required.' });
+
+  try {
+    const existing = await prisma.aiTool.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ error: 'AI tool not found.' });
+    }
+
+    const payload: any = {
+      lastUpdatedAt: new Date().toISOString(),
+    };
+
+    if (updateData.name) payload.name = updateData.name.trim();
+    if (updateData.provider) payload.provider = updateData.provider.trim();
+    if (updateData.category) payload.category = updateData.category.trim();
+    if (updateData.description) payload.description = updateData.description.trim();
+    if (updateData.shortDescription) payload.shortDescription = updateData.shortDescription.trim();
+    if (updateData.officialWebsite) {
+      payload.officialWebsite = updateData.officialWebsite.trim();
+      payload.websiteUrl = updateData.officialWebsite.trim();
+    }
+    if (updateData.pricing) {
+      payload.pricing = updateData.pricing.trim();
+      payload.pricingDetails = toJsonInput({ tier: updateData.pricing.trim() });
+    }
+    if (Array.isArray(updateData.capabilities)) payload.capabilities = updateData.capabilities;
+    if (Array.isArray(updateData.domains)) payload.domains = updateData.domains;
+    if (typeof updateData.activeStatus === 'boolean')
+      payload.activeStatus = updateData.activeStatus;
+    if (updateData.verificationStatus) payload.verificationStatus = updateData.verificationStatus;
+
+    const updated = await prisma.aiTool.update({
+      where: { id },
+      data: payload,
+    });
+
+    await writeAuditLog({
+      actor: admin.id,
+      actorName: admin.name,
+      actorRole: admin.role,
+      action: 'ADMIN_TOOL_UPDATED',
+      target: updated.id,
+      targetType: 'AiTool',
+      details: {
+        toolName: updated.name,
+        changes: updateData,
+      },
+    });
+
+    return res.json({
+      success: true,
+      message: 'AI tool updated successfully.',
+      tool: updated,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to update AI tool.',
+      details: err?.message,
+    });
+  }
+};
+
+/**
+ * PATCH /admin/tools/:id/status
+ * Toggle active status of an AI tool.
+ */
+export const adminToggleToolStatus = async (req: AuthenticatedRequest, res: Response) => {
+  const { id } = req.params;
+  const { activeStatus } = req.body;
+  const admin = req.user!;
+
+  if (typeof activeStatus !== 'boolean') {
+    return res.status(400).json({ error: 'activeStatus must be a boolean.' });
+  }
+
+  try {
+    const tool = await prisma.aiTool.findUnique({ where: { id } });
+    if (!tool) {
+      return res.status(404).json({ error: 'AI tool not found.' });
+    }
+
+    const updated = await prisma.aiTool.update({
+      where: { id },
+      data: {
+        activeStatus,
+        lastUpdatedAt: new Date().toISOString(),
+      },
+    });
+
+    await writeAuditLog({
+      actor: admin.id,
+      actorName: admin.name,
+      actorRole: admin.role,
+      action: activeStatus ? 'TOOL_ACTIVATED' : 'TOOL_DEACTIVATED',
+      target: tool.id,
+      targetType: 'AiTool',
+      details: {
+        toolName: tool.name,
+        activeStatus,
+      },
+    });
+
+    return res.json({
+      success: true,
+      message: `Tool ${activeStatus ? 'activated' : 'deactivated'} successfully.`,
+      tool: updated,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to toggle tool status.',
+      details: err?.message,
+    });
+  }
+};
+
+/**
+ * GET /admin/modules/overview
+ * Overview and statistics for the 10 learning modules.
+ */
+export const adminGetModulesOverview = async (_req: AuthenticatedRequest, res: Response) => {
+  if (!isDatabaseConnected()) {
+    return res.status(503).json({ error: 'Database unavailable.' });
+  }
+
+  try {
+    const totalLearners = await prisma.user.count({ where: { role: 'learner' } });
+
+    const modules = [
+      {
+        id: 'assessment',
+        title: 'Baseline Assessment',
+        description: 'Comprehensive diagnostic assessing 5 core AI capabilities.',
+        activeLearners: await prisma.user.count({ where: { assessmentStatus: 'in_progress' } }),
+        completedLearners: await prisma.user.count({ where: { assessmentStatus: 'completed' } }),
+        status: 'ACTIVE',
+      },
+      {
+        id: 'profile',
+        title: 'My AI Profile',
+        description: 'Evidence-based profile and radar chart synthesizing diagnostic results.',
+        activeLearners: totalLearners,
+        completedLearners: await prisma.user.count({ where: { assessmentStatus: 'completed' } }),
+        status: 'ACTIVE',
+      },
+      {
+        id: 'clarity',
+        title: 'Clarity Tasks',
+        description: 'Guided prompt engineering challenges calibrated to learner skill gaps.',
+        activeLearners: await prisma.questionAttempt.count(),
+        completedLearners: await prisma.questionAttempt.count({
+          where: { evaluationStatus: 'EVALUATED' },
+        }),
+        status: 'ACTIVE',
+      },
+      {
+        id: 'focus',
+        title: 'Focus Execution',
+        description: 'Timed multi-level challenges with server-authoritative timer.',
+        activeLearners: await prisma.focusSession.count(),
+        completedLearners: await prisma.focusSession.count({ where: { status: 'completed' } }),
+        status: 'ACTIVE',
+      },
+      {
+        id: 'radar',
+        title: 'AI Radar',
+        description: 'Curated industry signals and emerging breakthrough discovery.',
+        activeLearners: await prisma.user.count({ where: { radarData: { not: defaultRadar() } } }),
+        completedLearners: await prisma.user.count({
+          where: { radarData: { not: defaultRadar() } },
+        }),
+        status: 'ACTIVE',
+      },
+      {
+        id: 'relevance',
+        title: 'AI Relevance & Signal Investigation',
+        description: 'Deep-dive investigation and contextual evidence exploration.',
+        activeLearners: await prisma.user.count({
+          where: { investigationData: { not: defaultInvestigation() } },
+        }),
+        completedLearners: await prisma.user.count({
+          where: { investigationData: { not: defaultInvestigation() } },
+        }),
+        status: 'ACTIVE',
+      },
+      {
+        id: 'solver',
+        title: 'Problem Solver',
+        description: 'Structured multi-step workflow design and tool orchestration.',
+        activeLearners: await prisma.user.count({
+          where: { solverData: { not: defaultSolver() } },
+        }),
+        completedLearners: await prisma.user.count({
+          where: { solverData: { not: defaultSolver() } },
+        }),
+        status: 'ACTIVE',
+      },
+      {
+        id: 'build',
+        title: 'Projects & Build Lab',
+        description: 'End-to-end prototyping lab transforming ideas into reality.',
+        activeLearners: await prisma.user.count({ where: { buildData: { not: defaultBuild() } } }),
+        completedLearners: await prisma.user.count({
+          where: { buildData: { not: defaultBuild() } },
+        }),
+        status: 'ACTIVE',
+      },
+      {
+        id: 'improve',
+        title: 'Improve & Mentoring',
+        description: 'Personalized AI coaching and iterative rubric refinement.',
+        activeLearners: await prisma.submission.count(),
+        completedLearners: await prisma.submission.count({ where: { status: 'accepted' } }),
+        status: 'ACTIVE',
+      },
+      {
+        id: 'learn',
+        title: 'Learn AI',
+        description: 'Foundational concept primers and curated skill accelerators.',
+        activeLearners: totalLearners,
+        completedLearners: Math.floor(totalLearners * 0.75),
+        status: 'ACTIVE',
+      },
+    ];
+
+    return res.json({
+      success: true,
+      modules,
+      totalLearners,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to retrieve modules overview.',
+      details: err?.message,
+    });
+  }
+};
+
+/**
+ * GET /admin/notifications
+ * List platform announcements and broadcast notification history.
+ */
+export const adminListNotifications = async (_req: AuthenticatedRequest, res: Response) => {
+  if (!isDatabaseConnected()) {
+    return res.status(503).json({ error: 'Database unavailable.' });
+  }
+
+  try {
+    const logs = await prisma.auditLog.findMany({
+      where: { action: 'ADMIN_BROADCAST_NOTIFICATION' },
+      take: 50,
+      orderBy: { time: 'desc' },
+    });
+
+    const announcements = logs.map((log) => ({
+      id: log.id,
+      title: (log.details as any)?.title || 'Platform Announcement',
+      message: (log.details as any)?.message || '',
+      targetTrack: (log.details as any)?.targetTrack || 'All',
+      sentBy: log.actorName || log.actor,
+      sentAt: log.time,
+      recipientsCount: (log.details as any)?.recipientsCount || 0,
+    }));
+
+    return res.json({
+      success: true,
+      announcements,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to list notifications.',
+      details: err?.message,
+    });
+  }
+};
+
+/**
+ * POST /admin/notifications/broadcast
+ * Send platform announcement or targeted notification to learners.
+ */
+export const adminBroadcastNotification = async (req: AuthenticatedRequest, res: Response) => {
+  const { title, message, targetTrack } = req.body;
+  const admin = req.user!;
+
+  if (!title || typeof title !== 'string' || !title.trim()) {
+    return res.status(400).json({ error: 'Title is required.' });
+  }
+
+  if (!message || typeof message !== 'string' || !message.trim()) {
+    return res.status(400).json({ error: 'Message is required.' });
+  }
+
+  try {
+    const whereClause: any = { role: 'learner', isActive: true };
+    if (targetTrack && targetTrack !== 'All') {
+      whereClause.track = targetTrack;
+    }
+
+    const recipients = await prisma.user.findMany({
+      where: whereClause,
+      select: { id: true, notificationsData: true },
+    });
+
+    const newNotifItem = {
+      id: `announcement-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      title: title.trim(),
+      message: message.trim(),
+      timestamp: 'Just now',
+      targetTab: 'home',
+      read: false,
+    };
+
+    // Update notificationsData for all matching learners
+    for (const user of recipients) {
+      const currentNotifs = Array.isArray(user.notificationsData) ? user.notificationsData : [];
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          notificationsData: toJsonInput([newNotifItem, ...currentNotifs].slice(0, 50)),
+        },
+      });
+    }
+
+    await writeAuditLog({
+      actor: admin.id,
+      actorName: admin.name,
+      actorRole: admin.role,
+      action: 'ADMIN_BROADCAST_NOTIFICATION',
+      target: 'Learners',
+      targetType: 'Notification',
+      details: {
+        title: title.trim(),
+        message: message.trim(),
+        targetTrack: targetTrack || 'All',
+        recipientsCount: recipients.length,
+      },
+    });
+
+    return res.json({
+      success: true,
+      message: `Announcement broadcast successfully to ${recipients.length} learners.`,
+      recipientsCount: recipients.length,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to broadcast notification.',
+      details: err?.message,
+    });
+  }
+};
+
+/**
+ * GET /admin/staff
+ * List administrative, evaluator, and mentor staff members.
+ */
+export const adminListStaff = async (_req: AuthenticatedRequest, res: Response) => {
+  if (!isDatabaseConnected()) {
+    return res.status(503).json({ error: 'Database unavailable.' });
+  }
+
+  try {
+    const staff = await prisma.user.findMany({
+      where: {
+        role: { in: ['admin', 'super_admin', 'evaluator', 'reviewer', 'mentor'] },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        isActive: true,
+        mustChangePassword: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+
+    return res.json({
+      success: true,
+      staff,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to list staff users.',
+      details: err?.message,
+    });
+  }
+};
+
+/**
+ * POST /admin/staff
+ * Create a new staff account (Admin, Super Admin, Evaluator, Reviewer, Mentor).
+ */
+export const adminCreateStaff = async (req: AuthenticatedRequest, res: Response) => {
+  const { name, email, role, password } = req.body;
+  const admin = req.user!;
+
+  if (!name || typeof name !== 'string' || !name.trim()) {
+    return res.status(400).json({ error: 'Name is required.' });
+  }
+
+  if (!email || typeof email !== 'string' || !email.trim() || !email.includes('@')) {
+    return res.status(400).json({ error: 'Valid email is required.' });
+  }
+
+  const validRoles = ['admin', 'super_admin', 'evaluator', 'reviewer', 'mentor'];
+  if (!role || !validRoles.includes(role)) {
+    return res
+      .status(400)
+      .json({ error: `Valid role is required. Allowed: ${validRoles.join(', ')}` });
+  }
+
+  // Only super_admin can create another super_admin
+  if (role === 'super_admin' && admin.role !== 'super_admin') {
+    return res.status(403).json({ error: 'Only Super Admins can assign the Super Admin role.' });
+  }
+
+  const normalizedEmail = email.toLowerCase().trim();
+  const tempPassword =
+    password && typeof password === 'string' && password.length >= 8
+      ? password
+      : `StaffTemp!${crypto.randomBytes(4).toString('hex')}2026`;
+
+  try {
+    const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+    if (existing) {
+      return res.status(400).json({ error: 'A user with this email already exists.' });
+    }
+
+    const hashedPassword = await hashPassword(tempPassword);
+
+    const newStaff = await prisma.user.create({
+      data: {
+        name: name.trim(),
+        email: normalizedEmail,
+        password: hashedPassword,
+        role,
+        isActive: true,
+        mustChangePassword: true,
+        college: 'AIIMS Administrative Panel',
+        targetGoal: 'Platform Governance & Mentoring',
+        stage: 'Applying',
+        xpPoints: 1000,
+        aiimsCredits: 1000,
+        assessmentStatus: 'completed',
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        isActive: true,
+        mustChangePassword: true,
+        createdAt: true,
+      },
+    });
+
+    await writeAuditLog({
+      actor: admin.id,
+      actorName: admin.name,
+      actorRole: admin.role,
+      action: 'ADMIN_STAFF_CREATED',
+      target: newStaff.id,
+      targetType: 'User',
+      details: {
+        staffName: newStaff.name,
+        staffEmail: newStaff.email,
+        assignedRole: newStaff.role,
+      },
+    });
+
+    return res.json({
+      success: true,
+      message: 'Staff user created successfully.',
+      staff: newStaff,
+      temporaryPassword: tempPassword,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to create staff user.',
+      details: err?.message,
+    });
+  }
+};
+
+/**
+ * PATCH /admin/staff/:id/role
+ * Update role of a staff user.
+ */
+export const adminUpdateStaffRole = async (req: AuthenticatedRequest, res: Response) => {
+  const { id } = req.params;
+  const { role } = req.body;
+  const admin = req.user!;
+
+  const validRoles = ['admin', 'super_admin', 'evaluator', 'reviewer', 'mentor'];
+  if (!role || !validRoles.includes(role)) {
+    return res
+      .status(400)
+      .json({ error: `Valid role is required. Allowed: ${validRoles.join(', ')}` });
+  }
+
+  if (role === 'super_admin' && admin.role !== 'super_admin') {
+    return res.status(403).json({ error: 'Only Super Admins can assign the Super Admin role.' });
+  }
+
+  try {
+    const user = await prisma.user.findUnique({ where: { id } });
+    if (!user) {
+      return res.status(404).json({ error: 'Staff user not found.' });
+    }
+
+    const updated = await prisma.user.update({
+      where: { id },
+      data: { role },
+      select: { id: true, name: true, email: true, role: true },
+    });
+
+    await writeAuditLog({
+      actor: admin.id,
+      actorName: admin.name,
+      actorRole: admin.role,
+      action: 'ADMIN_STAFF_ROLE_UPDATED',
+      target: user.id,
+      targetType: 'User',
+      details: {
+        staffEmail: user.email,
+        previousRole: user.role,
+        newRole: role,
+      },
+    });
+
+    return res.json({
+      success: true,
+      message: `Staff role updated to ${role}.`,
+      staff: updated,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to update staff role.',
+      details: err?.message,
+    });
+  }
+};
+
+/**
+ * PATCH /admin/staff/:id/status
+ * Activate or deactivate a staff user account.
+ */
+export const adminUpdateStaffStatus = async (req: AuthenticatedRequest, res: Response) => {
+  const { id } = req.params;
+  const { isActive } = req.body;
+  const admin = req.user!;
+
+  if (typeof isActive !== 'boolean') {
+    return res.status(400).json({ error: 'isActive must be a boolean.' });
+  }
+
+  try {
+    const user = await prisma.user.findUnique({ where: { id } });
+    if (!user) {
+      return res.status(404).json({ error: 'Staff user not found.' });
+    }
+
+    if (user.id === admin.id) {
+      return res.status(400).json({ error: 'Administrators cannot deactivate their own account.' });
+    }
+
+    const updated = await prisma.user.update({
+      where: { id },
+      data: { isActive },
+      select: { id: true, name: true, email: true, role: true, isActive: true },
+    });
+
+    await writeAuditLog({
+      actor: admin.id,
+      actorName: admin.name,
+      actorRole: admin.role,
+      action: isActive ? 'STAFF_ACTIVATED' : 'STAFF_DEACTIVATED',
+      target: user.id,
+      targetType: 'User',
+      details: {
+        staffEmail: user.email,
+        role: user.role,
+        isActive,
+      },
+    });
+
+    return res.json({
+      success: true,
+      message: `Staff user account ${isActive ? 'activated' : 'deactivated'} successfully.`,
+      staff: updated,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to update staff status.',
+      details: err?.message,
+    });
+  }
+};

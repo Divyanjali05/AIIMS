@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -28,6 +28,7 @@ import {
   Award,
   ChevronDown,
   ChevronUp,
+  Target,
 } from 'lucide-react';
 import {
   FocusTaskQuestion,
@@ -97,6 +98,9 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
   const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
   const [copiedScenario, setCopiedScenario] = useState(false);
   const [copiedAnswer, setCopiedAnswer] = useState(false);
+  const [copiedOutput, setCopiedOutput] = useState(false);
+  const [submittedAt, setSubmittedAt] = useState<string | null>(null);
+  const [submittedPrompt, setSubmittedPrompt] = useState<string | null>(null);
 
   // Checklists interactive state
   const [checkedRequirements, setCheckedRequirements] = useState<Record<string, boolean>>({});
@@ -193,39 +197,56 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
           setIsFirstAttemptFree(res.isFirstAttemptFree ?? true);
           setCostAC(res.costAC ?? 20);
 
-          if (res.remainingSeconds <= 0) {
-            setIsExpired(true);
-            setIsTimerRunning(false);
-          } else if (!isLocked) {
-            setIsTimerRunning(true);
-          }
+          const taskLocked = Boolean(
+            res.isLocked ||
+            (res.latestSubmission &&
+              ['submitted', 'in_review', 'accepted', 'approved'].includes(
+                (res.latestSubmission.status || '').toLowerCase()
+              )) ||
+            question.isLocked
+          );
+          setIsLocked(taskLocked);
 
-          // If previously submitted or locked, load history attempt details
-          if (res.isLocked && question.attemptId) {
-            setIsLocked(true);
-            const histRes = await apiClient.getFocusTaskHistory();
-            if (isMounted && histRes.success && histRes.history) {
-              const prev = histRes.history.find(
-                (h: any) =>
-                  h.attemptId === question.attemptId || h.questionId === question.questionId
-              );
-              if (prev) {
-                setAnswer(prev.answer || '');
-                setResult({
-                  success: true,
-                  attemptId: prev.attemptId,
-                  score: prev.score,
-                  rubricFeedback: prev.rubricFeedback || [],
-                  overallFeedback: prev.overallFeedback || '',
-                  submittedAt: prev.submittedAt,
-                  timeTakenSeconds: prev.timeTakenSeconds || 0,
-                  isLocked: true,
-                  creditsDeducted: 0,
-                  isFirstAttemptFree: false,
-                  currentBalance: 500,
-                  xpAwarded: 0,
+          if (taskLocked) {
+            setIsTimerRunning(false);
+            setRemainingSeconds(0);
+            if (res.latestSubmission) {
+              const sub = res.latestSubmission;
+              const subMeta = sub.rubricScores || {};
+              const priorPrompt = sub.answerContent || subMeta.userPrompt;
+              if (priorPrompt) {
+                setAnswer(priorPrompt);
+                setSubmittedPrompt(priorPrompt);
+              }
+              if (sub.submittedAt) {
+                setSubmittedAt(sub.submittedAt);
+              }
+              if (subMeta.aiOutput) {
+                setActiveRun({
+                  output: subMeta.aiOutput,
+                  model: subMeta.modelUsed || 'AI Engine',
+                  executionTimeMs: subMeta.executionTimeMs || 0,
+                  timestamp: sub.submittedAt
+                    ? new Date(sub.submittedAt).toLocaleTimeString()
+                    : 'Submitted',
                 });
               }
+            } else if (res.latestAttempt) {
+              const att = res.latestAttempt;
+              if (att.submittedAnswer) {
+                setAnswer(att.submittedAnswer);
+                setSubmittedPrompt(att.submittedAnswer);
+              }
+              if (att.submittedAt) {
+                setSubmittedAt(att.submittedAt);
+              }
+            }
+          } else {
+            if (res.remainingSeconds <= 0) {
+              setIsExpired(true);
+              setIsTimerRunning(false);
+            } else {
+              setIsTimerRunning(true);
             }
           }
         }
@@ -323,51 +344,13 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
     return () => clearTimeout(timer);
   }, [answer, draftKey, isLocked]);
 
-  // 6. Automatic Submission on Timer Expiry
-  const handleAutoSubmitOnExpiry = useCallback(async () => {
-    if (!assignmentId || isLocked || isSubmitting) return;
-    if (answer.trim().length >= 10) {
-      setIsSubmitting(true);
-      try {
-        const timeTaken = Math.max(1, durationSeconds);
-        const res = await apiClient.submitFocusTask({
-          assignmentId,
-          answer: answer.trim(),
-          timeTakenSeconds: timeTaken,
-          attachments,
-        });
-
-        if (res.success) {
-          setResult(res);
-          setIsLocked(true);
-          localStorage.removeItem(draftKey);
-          setSuccessMessage(
-            'Time expired: Latest saved answer was automatically submitted for evaluation.'
-          );
-          if (onSubmitSuccess) onSubmitSuccess();
-        }
-      } catch (err: any) {
-        setErrorMessage(err.message || 'Auto-submit on expiry failed.');
-      } finally {
-        setIsSubmitting(false);
-      }
-    }
-  }, [
-    assignmentId,
-    isLocked,
-    isSubmitting,
-    answer,
-    durationSeconds,
-    attachments,
-    draftKey,
-    onSubmitSuccess,
-  ]);
-
-  useEffect(() => {
-    if (isExpired && !isLocked && !result) {
-      handleAutoSubmitOnExpiry();
-    }
-  }, [isExpired, isLocked, result, handleAutoSubmitOnExpiry]);
+  // Copy response output helper
+  const handleCopyOutput = () => {
+    if (!activeRun?.output) return;
+    navigator.clipboard.writeText(activeRun.output);
+    setCopiedOutput(true);
+    setTimeout(() => setCopiedOutput(false), 2000);
+  };
 
   // Manual Draft Save
   const handleSaveDraft = () => {
@@ -401,10 +384,38 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
     }));
   };
 
-  // Run Prompt / Execution Preview with backend AI
+  const determinedOutputType = useMemo(() => {
+    const fmt = (meta.expectedOutputFormat || '').toLowerCase();
+    const ws = (meta.workspaceType || '').toLowerCase();
+    if (
+      fmt.includes('website') ||
+      fmt.includes('html') ||
+      fmt.includes('ui') ||
+      fmt.includes('react')
+    ) {
+      return 'website';
+    }
+    if (fmt.includes('json')) {
+      return 'json';
+    }
+    if (
+      fmt.includes('code') ||
+      fmt.includes('typescript') ||
+      fmt.includes('javascript') ||
+      fmt.includes('sql') ||
+      fmt.includes('python') ||
+      ws === 'code' ||
+      ws === 'sql'
+    ) {
+      return 'code';
+    }
+    return 'markdown';
+  }, [meta.expectedOutputFormat, meta.workspaceType]);
+
+  // Run Prompt / Execution Preview with backend AI passing complete context
   const handleRunExecution = async () => {
     if (!answer.trim()) {
-      setErrorMessage('Please write code or an implementation in the workspace before testing.');
+      setErrorMessage('Please write your solution in the workspace before testing.');
       return;
     }
 
@@ -412,13 +423,40 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
     setErrorMessage(null);
 
     try {
+      const fullRequirements = [
+        'Execution Steps:',
+        ...meta.missionSteps.map((s, i) => `${i + 1}. ${s}`),
+        '\nFunctional Requirements:',
+        ...meta.functionalRequirements.map((r) => `- ${r}`),
+        '\nTechnical Acceptance Criteria:',
+        ...meta.technicalRequirements.map((r) => `- ${r}`),
+      ].join('\n');
+
+      const attachmentsInfo =
+        attachments.length > 0
+          ? attachments.map((a) => a.originalFileName || (a as any).fileName).join(', ')
+          : 'None';
+
+      const completeContext = [
+        `[CHALLENGE]: ${question.title} (${tier.toUpperCase()})`,
+        `[ORIGINAL PROBLEM STATEMENT]: ${question.promptText || meta.taskObjective}`,
+        `[REAL-WORLD BUSINESS CONTEXT]: ${meta.businessContext}`,
+        `[TECHNICAL OBSTACLE]: ${meta.problem}`,
+        `[WHY IT MATTERS IN PRODUCTION]: ${meta.whyItMatters}`,
+        `[INPUT DATA / TEST SCENARIO]:\n${question.testScenario || meta.problem || 'None provided'}`,
+        `[EXECUTION REQUIREMENTS & ACCEPTANCE CRITERIA]:\n${fullRequirements}`,
+        `[EXPECTED OUTPUT FORMAT]: ${meta.expectedOutputFormat}`,
+        `[ATTACHED ASSETS]: ${attachmentsInfo}`,
+      ].join('\n\n');
+
       const res = await apiClient.runClarityTask({
         assignmentId: assignmentId || question.questionId,
         topic: question.topic || 'Prompt Engineering',
         difficulty: tier.toLowerCase(),
         taskTitle: question.title,
         userPrompt: answer.trim(),
-        contextData: question.testScenario || meta.problem,
+        contextData: completeContext,
+        expectedOutputType: determinedOutputType,
       });
 
       if (res && res.output) {
@@ -532,6 +570,8 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
         setIsLocked(true);
         setIsTimerRunning(false);
         setCanRetry(false);
+        setSubmittedAt(new Date().toISOString());
+        setSubmittedPrompt(answer.trim());
         localStorage.removeItem(draftKey);
 
         if (typeof res.currentBalance === 'number' && setAuthoritativeBalance) {
@@ -544,7 +584,7 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
           await refreshLearnerState();
         }
 
-        setSuccessMessage(`Challenge Submitted! Score: ${res.score}/100`);
+        setSuccessMessage('Solution successfully submitted and is awaiting Admin Review.');
         if (onSubmitSuccess) onSubmitSuccess();
       } else {
         setErrorMessage(res?.error || 'Submission failed.');

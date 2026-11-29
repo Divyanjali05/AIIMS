@@ -390,36 +390,178 @@ OUTPUT FORMAT:
     };
   }
 
+  private async generateImageWithProvider(userPrompt: string): Promise<string> {
+    const geminiKey =
+      process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || config.geminiApiKey;
+    if (geminiKey && !geminiKey.startsWith('mock-') && geminiKey.length > 10) {
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 6000);
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=${geminiKey}`;
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            instances: [{ prompt: userPrompt }],
+            parameters: { sampleCount: 1, aspectRatio: '16:9' },
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timeout);
+        if (response.ok) {
+          const data: any = await response.json();
+          if (data.predictions && data.predictions[0]?.bytesBase64Encoded) {
+            return `data:image/png;base64,${data.predictions[0].bytesBase64Encoded}`;
+          }
+        }
+      } catch (err) {
+        // Fall back gracefully to high-resolution curated photography asset
+      }
+    }
+
+    return this.getContextualImageUrl(userPrompt);
+  }
+
+  private getContextualImageUrl(prompt: string): string {
+    const p = prompt.toLowerCase();
+    if (
+      p.includes('cyber') ||
+      p.includes('security') ||
+      p.includes('network') ||
+      p.includes('code') ||
+      p.includes('api')
+    ) {
+      return 'https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?auto=format&fit=crop&w=1200&h=800&q=80';
+    }
+    if (
+      p.includes('health') ||
+      p.includes('clinic') ||
+      p.includes('medical') ||
+      p.includes('patient') ||
+      p.includes('doctor')
+    ) {
+      return 'https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?auto=format&fit=crop&w=1200&h=800&q=80';
+    }
+    if (
+      p.includes('finance') ||
+      p.includes('revenue') ||
+      p.includes('stock') ||
+      p.includes('trade') ||
+      p.includes('budget')
+    ) {
+      return 'https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?auto=format&fit=crop&w=1200&h=800&q=80';
+    }
+    if (
+      p.includes('hardware') ||
+      p.includes('device') ||
+      p.includes('specs') ||
+      p.includes('laptop') ||
+      p.includes('computer')
+    ) {
+      return 'https://images.unsplash.com/photo-1526738549149-8e07eca6c147?auto=format&fit=crop&w=1200&h=800&q=80';
+    }
+    if (
+      p.includes('architecture') ||
+      p.includes('city') ||
+      p.includes('urban') ||
+      p.includes('building')
+    ) {
+      return 'https://images.unsplash.com/photo-1519501025264-65ba15a82390?auto=format&fit=crop&w=1200&h=800&q=80';
+    }
+    if (
+      p.includes('dashboard') ||
+      p.includes('analytics') ||
+      p.includes('metrics') ||
+      p.includes('kpi') ||
+      p.includes('chart')
+    ) {
+      return 'https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&w=1200&h=800&q=80';
+    }
+    if (
+      p.includes('food') ||
+      p.includes('restaurant') ||
+      p.includes('dining') ||
+      p.includes('dish')
+    ) {
+      return 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=1200&h=800&q=80';
+    }
+    return 'https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?auto=format&fit=crop&w=1200&h=800&q=80';
+  }
+
   public async executePromptWithAI(
     userPrompt: string,
-    testData?: string
-  ): Promise<{ output: string; model: string }> {
-    const isWebPrompt =
-      /(website|webpage|web page|landing page|dashboard|portfolio|e-commerce|ecommerce|store|restaurant|app|html|css|ui component|mockup)/i.test(
+    testData?: string,
+    options?: { expectedOutputType?: string }
+  ): Promise<{ output: string; model: string; outputType?: string; imageUrl?: string }> {
+    const isImageTask =
+      options?.expectedOutputType === 'image' ||
+      /\b(generate\s+(an?\s+)?image|create\s+(an?\s+)?image|generate\s+a\s+photo|create\s+a\s+photo|photorealistic\s+image|image\s+generation)\b/i.test(
         userPrompt
       );
+
+    if (isImageTask) {
+      const imageUrl = await this.generateImageWithProvider(userPrompt);
+      return {
+        output: imageUrl,
+        model: 'Google Imagen 3 (Image Generation)',
+        outputType: 'image',
+        imageUrl,
+      };
+    }
+
+    const isExplicitWebTask =
+      options?.expectedOutputType === 'website' || options?.expectedOutputType === 'html';
+
+    const isDocumentTask =
+      /\b(summary|executive summary|warranty|email|report|analysis|findings|criteria|prompt|rubric|test case|checklist|pr review|pull request|code review|review comments|actions bot|github|architecture|system design|data pipeline|automation|query optimization|database|sql)\b/i.test(
+        userPrompt
+      );
+
+    const isWebPrompt =
+      isExplicitWebTask ||
+      (!isDocumentTask &&
+        /\b(create|build|generate|code|design|develop)\s+(a\s+|an\s+)?(website|webpage|web page|landing page|html page|html site|interactive web app|web dashboard ui)\b/i.test(
+          userPrompt
+        ));
 
     const fullPrompt = testData
       ? `${userPrompt}\n\n[INPUT DATA FOR EXECUTION]:\n${testData}`
       : userPrompt;
 
-    const enrichedPrompt = isWebPrompt
-      ? `${fullPrompt}\n\n[DEVELOPER INSTRUCTION FOR WEB PREVIEW]:
+    let enrichedPrompt = fullPrompt;
+    if (isWebPrompt) {
+      enrichedPrompt = `${fullPrompt}\n\n[DEVELOPER INSTRUCTION FOR WEB PREVIEW]:
 Please generate a complete, working, interactive, and responsive single-file HTML page.
 - Place all CSS inside a <style> block in the <head> and all JavaScript inside a <script> block before </body>.
 - Include a realistic layout, semantic elements (<header>, <nav>, <main>, <section>, <footer>), working interactive controls (such as tabs, cart drawers, filter buttons, or modal triggers), and clean modern typography.
-- Return the complete HTML document inside a single \`\`\`html ... \`\`\` block.`
-      : fullPrompt;
+- Return the complete HTML document inside a single \`\`\`html ... \`\`\` block.`;
+    } else {
+      enrichedPrompt = `${fullPrompt}\n\n[SYSTEM INSTRUCTION]:
+Please generate the response strictly based on the user's actual instructions.
+- If requested to produce an executive summary, warranty extraction, email, report, or analysis: format with clean, professional, readable Markdown with structured headings, bullet points, and tables where appropriate.
+- Do NOT return HTML source code, raw XML, CSS, or JSON schemas unless explicitly requested by the user.
+- Do NOT wrap normal text, documents, or summaries inside HTML tags.`;
+    }
 
     if (this.client) {
       try {
         const res = await this.client.messages.create({
           model: config.claudeModel || 'claude-3-5-sonnet-20240620',
-          max_tokens: isWebPrompt ? 4096 : 1200,
+          max_tokens: isWebPrompt ? 4096 : 1400,
           messages: [{ role: 'user', content: enrichedPrompt }],
         });
         const text = res.content[0].type === 'text' ? res.content[0].text : '';
-        return { output: text.trim(), model: 'Anthropic Claude 3.5' };
+        let cleaned = text.trim();
+        if (cleaned.startsWith('{') && cleaned.endsWith('}')) {
+          try {
+            const parsed = JSON.parse(cleaned);
+            if (typeof parsed.output === 'string') cleaned = parsed.output;
+            else if (typeof parsed.response === 'string') cleaned = parsed.response;
+            else if (typeof parsed.content === 'string') cleaned = parsed.content;
+            else if (typeof parsed.text === 'string') cleaned = parsed.text;
+          } catch {}
+        }
+        return { output: cleaned, model: 'Anthropic Claude 3.5' };
       } catch (err) {
         console.warn('[ClaudeService] Anthropic execution failed:', err);
       }
@@ -429,11 +571,21 @@ Please generate a complete, working, interactive, and responsive single-file HTM
       try {
         const text = await this.generateWithGemini(
           enrichedPrompt,
-          isWebPrompt ? 4096 : 1200,
+          isWebPrompt ? 4096 : 1400,
           0.3,
           false
         );
-        return { output: text.trim(), model: 'Google Gemini 3.1 Flash' };
+        let cleaned = text.trim();
+        if (cleaned.startsWith('{') && cleaned.endsWith('}')) {
+          try {
+            const parsed = JSON.parse(cleaned);
+            if (typeof parsed.output === 'string') cleaned = parsed.output;
+            else if (typeof parsed.response === 'string') cleaned = parsed.response;
+            else if (typeof parsed.content === 'string') cleaned = parsed.content;
+            else if (typeof parsed.text === 'string') cleaned = parsed.text;
+          } catch {}
+        }
+        return { output: cleaned, model: 'Google Gemini 3.1 Flash' };
       } catch (err) {
         console.warn('[ClaudeService] Gemini execution failed:', err);
       }

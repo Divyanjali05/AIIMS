@@ -255,8 +255,11 @@ const AppContent: React.FC = () => {
           return;
         }
 
-        // 2. Evaluator opened /staff/admin -> redirect to /staff/queue
-        if (userRole === 'evaluator' && currentPath === '/staff/admin') {
+        // 2. Evaluator/Reviewer/Mentor opened /staff/admin -> redirect to /staff/queue
+        if (
+          (userRole === 'evaluator' || userRole === 'reviewer' || userRole === 'mentor') &&
+          currentPath === '/staff/admin'
+        ) {
           window.history.replaceState(null, '', '/staff/queue');
           setActiveTabState('staff/queue');
           return;
@@ -265,9 +268,9 @@ const AppContent: React.FC = () => {
         // 3. Authenticated user accessing auth routes or staff login
         if (['/', '/login', '/register', '/index.html'].includes(currentPath)) {
           const targetTab =
-            userRole === 'admin'
+            userRole === 'admin' || userRole === 'super_admin'
               ? 'staff/admin'
-              : userRole === 'evaluator'
+              : userRole === 'evaluator' || userRole === 'reviewer' || userRole === 'mentor'
                 ? 'staff/queue'
                 : intendedRouteRef.current ||
                   (activeTabRef.current === 'hero' ? 'hero' : activeTabRef.current || 'home');
@@ -277,9 +280,9 @@ const AppContent: React.FC = () => {
           setIntendedRoute(null);
         } else if (currentPath === '/staff/login' || currentPath === '/staff') {
           const targetPath =
-            userRole === 'admin'
+            userRole === 'admin' || userRole === 'super_admin'
               ? '/staff/admin'
-              : userRole === 'evaluator'
+              : userRole === 'evaluator' || userRole === 'reviewer' || userRole === 'mentor'
                 ? '/staff/queue'
                 : '/home';
           window.history.replaceState(null, '', targetPath);
@@ -385,11 +388,11 @@ const AppContent: React.FC = () => {
 
     const handleLoginSuccess = (userRole?: string) => {
       const role = userRole || state?.profile?.role || 'learner';
-      if (role === 'admin') {
+      if (role === 'admin' || role === 'super_admin') {
         const target = '/staff/admin';
         window.history.pushState(null, '', target);
         setActiveTabState(mapPathToTab(target));
-      } else if (role === 'evaluator') {
+      } else if (role === 'evaluator' || role === 'reviewer' || role === 'mentor') {
         const target = '/staff/queue';
         window.history.pushState(null, '', target);
         setActiveTabState(mapPathToTab(target));
@@ -418,7 +421,14 @@ const AppContent: React.FC = () => {
   const currentPath = window.location.pathname.toLowerCase();
 
   // STAFF PORTAL WORKSPACE (for Evaluator & Admin users accessing /staff/*)
-  if ((userRole === 'evaluator' || userRole === 'admin') && currentPath.startsWith('/staff')) {
+  if (
+    (userRole === 'evaluator' ||
+      userRole === 'admin' ||
+      userRole === 'super_admin' ||
+      userRole === 'reviewer' ||
+      userRole === 'mentor') &&
+    currentPath.startsWith('/staff')
+  ) {
     const rawPath = window.location.pathname;
     const reviewId = currentPath.startsWith('/staff/review/')
       ? rawPath.replace(/^\/staff\/review\/?/i, '').split('/')[0]
@@ -472,7 +482,7 @@ const AppContent: React.FC = () => {
           )}
 
           {currentPath.startsWith('/staff/admin') &&
-            (userRole === 'admin' ? (
+            (userRole === 'admin' || userRole === 'super_admin' ? (
               <AdminDashboardScreen />
             ) : (
               <EvaluatorQueueScreen

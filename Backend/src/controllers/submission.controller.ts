@@ -80,48 +80,82 @@ export const submitTask = async (req: AuthenticatedRequest, res: Response) => {
   };
 
   try {
-    // Prevent duplicate pending submissions: if a submission is already pending review, update it cleanly
-    const existingPending = await prisma.submission.findFirst({
+    // Strict Submission Lock Check: Prevent duplicate submissions or unauthorized modifications
+    const existing = await prisma.submission.findFirst({
       where: {
         learnerId: userId,
         taskId: taskId.trim(),
-        status: { in: ['submitted', 'in_review'] },
       },
+      orderBy: { submittedAt: 'desc' },
     });
 
-    if (existingPending) {
-      const nextHistory = [
-        ...toArray(existingPending.statusHistory),
-        {
-          changedBy: userId,
-          changedByName: user.name,
-          changedAt: now,
-          fromStatus: existingPending.status,
-          toStatus: 'submitted',
-          note: 'Updated prompt submission for review',
-        },
-      ];
+    if (existing) {
+      const currentStatus = (existing.status || '').toLowerCase();
+      if (currentStatus === 'submitted' || currentStatus === 'in_review') {
+        return res.status(409).json({
+          error: 'This task has already been submitted and is locked awaiting Admin review.',
+          code: 'ALREADY_SUBMITTED',
+          isLocked: true,
+          submission: submissionToDTO(existing),
+        });
+      }
 
-      const updated = await prisma.submission.update({
-        where: { id: existingPending.id },
-        data: {
-          taskTitle,
-          answerContent: answerContent.trim(),
-          rubricScores: toJsonInput({
-            ...toRecord(existingPending.rubricScores),
-            ...metadata,
-          }),
-          status: 'submitted',
-          statusHistory: toJsonInput(nextHistory),
-          submittedAt: now,
-        },
-      });
+      if (currentStatus === 'accepted' || currentStatus === 'approved') {
+        return res.status(409).json({
+          error: 'This task has already been approved and cannot be modified.',
+          code: 'TASK_APPROVED',
+          isLocked: true,
+          submission: submissionToDTO(existing),
+        });
+      }
 
-      return res.status(200).json({
-        success: true,
-        message: 'Task submission updated successfully for Admin review.',
-        submission: submissionToDTO(updated),
-      });
+      // If status is revision_requested or rejected, allow learner to submit a new revision
+      if (currentStatus === 'revision_requested' || currentStatus === 'rejected') {
+        const nextRevisionCount = (existing.revisionCount || 0) + 1;
+        const nextHistory = [
+          ...toArray(existing.statusHistory),
+          {
+            changedBy: userId,
+            changedByName: user.name,
+            changedAt: now,
+            fromStatus: existing.status,
+            toStatus: 'submitted',
+            note: `Revision #${nextRevisionCount} submitted for Admin review`,
+          },
+        ];
+
+        const updated = await prisma.submission.update({
+          where: { id: existing.id },
+          data: {
+            taskTitle,
+            answerContent: answerContent.trim(),
+            rubricScores: toJsonInput({
+              ...toRecord(existing.rubricScores),
+              ...metadata,
+            }),
+            status: 'submitted',
+            evaluatorId: null,
+            evaluatorName: null,
+            revisionCount: nextRevisionCount,
+            statusHistory: toJsonInput(nextHistory),
+            submittedAt: now,
+          },
+        });
+
+        // Also lock question assignment if exists
+        try {
+          await prisma.questionAssignment.updateMany({
+            where: { learnerId: userId, questionId: taskId.trim() },
+            data: { status: 'SUBMITTED', completedAt: now },
+          });
+        } catch {}
+
+        return res.status(200).json({
+          success: true,
+          message: 'Task revision submitted successfully for Admin review.',
+          submission: submissionToDTO(updated),
+        });
+      }
     }
 
     const created = await prisma.submission.create({
@@ -151,6 +185,14 @@ export const submitTask = async (req: AuthenticatedRequest, res: Response) => {
         submittedAt: now,
       },
     });
+
+    // Lock corresponding question assignment if exists
+    try {
+      await prisma.questionAssignment.updateMany({
+        where: { learnerId: userId, questionId: taskId.trim() },
+        data: { status: 'SUBMITTED', completedAt: now },
+      });
+    } catch {}
 
     return res.status(201).json({
       success: true,
@@ -294,10 +336,11 @@ export const resubmitTask = async (req: AuthenticatedRequest, res: Response) => 
       });
     }
 
-    // Status transition check: Must be 'revision_requested'
-    if (submission.status !== 'revision_requested') {
+    // Status transition check: Must be 'revision_requested' or 'rejected'
+    const s = (submission.status || '').toLowerCase();
+    if (s !== 'revision_requested' && s !== 'rejected') {
       return res.status(400).json({
-        error: `Invalid status transition: resubmission is only allowed when status is 'revision_requested' (current status: '${submission.status}').`,
+        error: `Invalid status transition: resubmission is only allowed when status is 'revision_requested' or 'rejected' (current status: '${submission.status}').`,
         code: 'INVALID_STATUS_TRANSITION',
       });
     }

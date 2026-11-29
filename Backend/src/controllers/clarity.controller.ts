@@ -217,10 +217,13 @@ export const runTask = async (req: AuthenticatedRequest, res: Response) => {
     req.headers?.['x-idempotency-key'] ||
     operationId) as string;
 
-  // 0. Assignment Lock Check: Cannot execute a task that has already been submitted and locked
+  // 0. Assignment & Submission Lock Check: Cannot execute a task that has already been submitted and locked
   if (assignmentId && typeof assignmentId === 'string') {
     const assignment = await prisma.questionAssignment.findFirst({
-      where: { assignmentId, learnerId: userId },
+      where: {
+        OR: [{ assignmentId }, { questionId: assignmentId, learnerId: userId }],
+        learnerId: userId,
+      },
     });
 
     if (assignment && assignment.status === 'SUBMITTED') {
@@ -231,10 +234,26 @@ export const runTask = async (req: AuthenticatedRequest, res: Response) => {
       });
     }
 
+    const existingSubmission = await prisma.submission.findFirst({
+      where: {
+        learnerId: userId,
+        taskId: assignment?.questionId || assignmentId,
+        status: { in: ['submitted', 'in_review', 'accepted', 'approved'] },
+      },
+    });
+
+    if (existingSubmission) {
+      return res.status(409).json({
+        error: 'This task has already been submitted and is locked.',
+        code: 'TASK_LOCKED',
+        isLocked: true,
+      });
+    }
+
     // Advance to IN_PROGRESS if currently ASSIGNED
     if (assignment && assignment.status === 'ASSIGNED') {
       await prisma.questionAssignment.update({
-        where: { assignmentId },
+        where: { assignmentId: assignment.assignmentId },
         data: { status: 'IN_PROGRESS' },
       });
     }
@@ -309,8 +328,25 @@ export const runTask = async (req: AuthenticatedRequest, res: Response) => {
   try {
     const startTime = Date.now();
 
-    // Execute prompt with AI provider
-    const execResult = await claudeService.executePromptWithAI(userPrompt, contextData);
+    // Determine if task explicitly expects an image output
+    let effectiveExpectedType =
+      typeof req.body.expectedOutputType === 'string' ? req.body.expectedOutputType : undefined;
+    if (!effectiveExpectedType && assignmentId && typeof assignmentId === 'string') {
+      const qRow = await prisma.questionBank.findFirst({
+        where: {
+          OR: [{ questionId: assignmentId }, { assignments: { some: { assignmentId } } }],
+        },
+      });
+      const qMeta = toRecord(qRow?.aiMetadata);
+      if (typeof qMeta.expectedOutputType === 'string') {
+        effectiveExpectedType = qMeta.expectedOutputType as string;
+      }
+    }
+
+    // Execute prompt with AI provider (honoring explicit output type requirements)
+    const execResult = await claudeService.executePromptWithAI(userPrompt, contextData, {
+      expectedOutputType: effectiveExpectedType,
+    });
     const executionTimeMs = Date.now() - startTime;
 
     // Evaluate prompt & output (formative guidance)
@@ -345,6 +381,8 @@ export const runTask = async (req: AuthenticatedRequest, res: Response) => {
 
     return res.json({
       output: execResult.output,
+      outputType: execResult.outputType,
+      imageUrl: execResult.imageUrl,
       modelUsed: execResult.model,
       executionTimeMs,
       creditsDeducted: costDeducted,
@@ -643,6 +681,49 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
           creditTransactionId,
         },
       });
+
+      // Synchronize with Submission table for unified Admin Review workflow
+      const existingSub = await tx.submission.findFirst({
+        where: { learnerId, taskId: question.questionId },
+      });
+      if (!existingSub) {
+        await tx.submission.create({
+          data: {
+            learnerId,
+            learnerName: req.user?.name || 'Learner',
+            learnerEmail: req.user?.email || '',
+            taskId: question.questionId,
+            taskTitle: question.title,
+            answerContent: cleanAnswer,
+            status: 'submitted',
+            evaluatorId: null,
+            evaluatorName: null,
+            rubricScores: toJsonInput({
+              module: 'Clarity',
+              topicId: assignment.topic,
+              topic: assignment.topic,
+              userPrompt: cleanAnswer,
+              aiOutput: overallFeedback,
+              score,
+              rubricFeedback,
+              submittedAt: submittedAt.toISOString(),
+            }),
+            writtenFeedback: overallFeedback,
+            revisionCount: 0,
+            statusHistory: toJsonInput([
+              {
+                changedBy: learnerId,
+                changedByName: req.user?.name || 'Learner',
+                changedAt: submittedAt,
+                fromStatus: 'none',
+                toStatus: 'submitted',
+                note: 'Clarity task submission for review',
+              },
+            ]),
+            submittedAt,
+          },
+        });
+      }
 
       // 8. Award XP (50 XP) to User.xpPoints and update clarityData & focusData atomically
       if (isValidId(learnerId)) {
@@ -1546,7 +1627,25 @@ export const startClarityAttempt = async (req: AuthenticatedRequest, res: Respon
       }
     }
 
-    const isLocked = assignment.status === 'SUBMITTED';
+    // Query authoritative submission and attempt history for synchronization on page load
+    const existingSubmission = await prisma.submission.findFirst({
+      where: { learnerId, taskId: questionId },
+      orderBy: { submittedAt: 'desc' },
+    });
+
+    const existingAttempt = await prisma.questionAttempt.findFirst({
+      where: { learnerId, questionId },
+      orderBy: { submittedAt: 'desc' },
+    });
+
+    const isSubmitted =
+      assignment.status === 'SUBMITTED' ||
+      (existingSubmission &&
+        ['submitted', 'in_review', 'accepted', 'approved'].includes(
+          existingSubmission.status.toLowerCase()
+        ));
+
+    const isLocked = Boolean(isSubmitted);
     const isFree = FreeQuestionsService.isFreeQuestion(
       'CLARITY',
       question.level,
@@ -1562,6 +1661,29 @@ export const startClarityAttempt = async (req: AuthenticatedRequest, res: Respon
       isLocked,
       isFirstAttemptFree,
       submissionCost: cost,
+      latestSubmission: existingSubmission
+        ? {
+            id: existingSubmission.id,
+            status: existingSubmission.status,
+            answerContent: existingSubmission.answerContent,
+            submittedAt: existingSubmission.submittedAt,
+            rubricScores: toRecord(existingSubmission.rubricScores),
+            writtenFeedback: existingSubmission.writtenFeedback,
+            taskTitle: existingSubmission.taskTitle,
+          }
+        : null,
+      latestAttempt: existingAttempt
+        ? {
+            attemptId: existingAttempt.attemptId,
+            submittedAnswer: existingAttempt.submittedAnswer,
+            score: existingAttempt.score,
+            overallFeedback: existingAttempt.overallFeedback,
+            rubricFeedback: toArray(existingAttempt.rubricFeedback),
+            submittedAt: existingAttempt.submittedAt,
+            timeTakenSeconds: existingAttempt.timeTakenSeconds,
+            isLocked: true,
+          }
+        : null,
       question: {
         questionId: question.questionId,
         topic: question.topic,

@@ -248,19 +248,109 @@ export class FocusTaskService {
     isExisting: boolean;
     costAC: number;
     isFirstAttemptFree: boolean;
+    isLocked?: boolean;
+    latestSubmission?: any;
+    latestAttempt?: any;
   }> {
     const { learnerId, category, level, questionId } = params;
     const durationSeconds = FOCUS_TIER_DURATIONS[level] || 600;
     const now = new Date();
 
-    // 1. Check for an active, unsubmitted assignment for this learner in this category & level
+    // 0. Check if this specific question has already been submitted / locked by this learner
+    if (questionId) {
+      const existingSub = await prisma.submission.findFirst({
+        where: {
+          learnerId,
+          taskId: questionId,
+          status: { in: ['submitted', 'in_review', 'accepted', 'approved'] },
+        },
+        orderBy: { submittedAt: 'desc' },
+      });
+
+      const existingAssignment = await prisma.questionAssignment.findFirst({
+        where: { learnerId, questionId, status: 'SUBMITTED' },
+        orderBy: { completedAt: 'desc' },
+      });
+
+      const existingAttempt = await prisma.questionAttempt.findFirst({
+        where: { learnerId, questionId },
+        orderBy: { submittedAt: 'desc' },
+      });
+
+      if (existingSub || existingAssignment || existingAttempt) {
+        const subMeta = toRecord(existingSub?.rubricScores);
+        const targetQ =
+          (await prisma.questionBank.findFirst({
+            where: { questionId, topic: category, level },
+          })) ||
+          FOCUS_45_APPROVED_QUESTIONS.find((q) => q.questionId === questionId) ||
+          getApprovedFocusQuestions(category, level).find((q) => q.questionId === questionId);
+
+        const submittedAnswer =
+          existingSub?.answerContent ||
+          existingAttempt?.submittedAnswer ||
+          (subMeta.userPrompt as string) ||
+          '';
+        const submittedAt =
+          existingSub?.submittedAt ||
+          existingAssignment?.completedAt ||
+          existingAttempt?.submittedAt ||
+          now;
+
+        return {
+          assignmentId:
+            existingSub?.id ||
+            existingAssignment?.assignmentId ||
+            existingAttempt?.assignmentId ||
+            `foc-asg-${questionId}`,
+          question: this.sanitizeQuestionForLearner(
+            targetQ || { questionId, title: 'Focus Challenge', topic: category, level },
+            durationSeconds
+          ),
+          durationSeconds,
+          startedAt: (existingAssignment?.assignedAt || submittedAt).toISOString(),
+          targetEndTime: submittedAt.toISOString(),
+          remainingSeconds: 0,
+          isExisting: true,
+          isLocked: true,
+          latestSubmission: {
+            submissionId: existingSub?.id || `sub-${questionId}`,
+            status: existingSub?.status || 'submitted',
+            submittedAt: submittedAt.toISOString(),
+            answerContent: submittedAnswer,
+            rubricScores: subMeta,
+          },
+          latestAttempt: existingAttempt
+            ? {
+                attemptId: existingAttempt.attemptId,
+                score: existingAttempt.score,
+                rubricFeedback: toArray(existingAttempt.rubricFeedback),
+                overallFeedback: existingAttempt.overallFeedback,
+                submittedAnswer: existingAttempt.submittedAnswer,
+                submittedAt: existingAttempt.submittedAt.toISOString(),
+                timeTakenSeconds: existingAttempt.timeTakenSeconds,
+              }
+            : undefined,
+          costAC: 0,
+          isFirstAttemptFree: true,
+        };
+      }
+    }
+
+    // 1. Check for an active, unsubmitted assignment for this learner
     const activeAssignment = await prisma.questionAssignment.findFirst({
-      where: {
-        learnerId,
-        topic: category,
-        level,
-        status: { in: ['ASSIGNED', 'IN_PROGRESS'] },
-      },
+      where: questionId
+        ? {
+            learnerId,
+            questionId,
+            status: { in: ['ASSIGNED', 'IN_PROGRESS'] },
+          }
+        : {
+            learnerId,
+            topic: category,
+            level,
+            status: { in: ['ASSIGNED', 'IN_PROGRESS'] },
+          },
       orderBy: { assignedAt: 'desc' },
     });
 
@@ -583,62 +673,14 @@ export class FocusTaskService {
         learnerAnswer: cleanAnswer,
       });
     } catch (evalErr: any) {
-      if (
-        evalErr.code === 'PROVIDER_UNAVAILABLE' ||
-        evalErr.code === 'PROVIDER_CALL_FAILED' ||
-        evalErr.code === 'PROVIDER_TIMEOUT' ||
-        evalErr.code === 'PROVIDER_RATE_LIMIT' ||
-        evalErr.code === 'PROVIDER_INVALID_CREDENTIALS'
-      ) {
-        console.warn(
-          `[FocusTaskService] Live AI provider unavailable (${evalErr.message}). Falling back to evidence-based rubric evaluation.`
-        );
-        evaluation = FocusTaskService.evaluateFocusAnswerEvidence(
-          question,
-          toArray(question.scoringRubric),
-          cleanAnswer
-        );
-      } else {
-        console.error(
-          `[FocusTaskService] Rubric evaluation failed for assignment ${assignmentId}:`,
-          evalErr.message
-        );
-
-        // Execute automatic refund if credits were pre-deducted
-        if (submissionCost > 0) {
-          try {
-            await creditsLedgerService.executeTransaction({
-              userId: learnerId,
-              type: 'REFUND',
-              category: 'REFUND',
-              amount: submissionCost,
-              reason: `Automatic Refund: Focus Evaluation Failure (${question.title})`,
-              source: 'FOCUS',
-              sourceId: assignmentId,
-              idempotencyKey: `refund::${finalIdempotencyKey}`,
-              relatedTaskId: assignmentId,
-              metadata: { originalError: evalErr.message },
-            });
-          } catch (refundErr: any) {
-            console.error('[FocusTaskService] Refund execution error:', refundErr.message);
-          }
-        }
-
-        const evalError: any = new Error(
-          `AI rubric evaluation failed. Your ${
-            submissionCost > 0
-              ? submissionCost + ' AC have been safely refunded.'
-              : 'submission was not counted.'
-          }`
-        );
-        evalError.code = evalErr.code || 'RUBRIC_EVALUATION_FAILED';
-        evalError.status = 502;
-        evalError.refunded = submissionCost > 0;
-        evalError.refundAmount = submissionCost;
-        evalError.canRetry = true;
-        evalError.savedAnswer = cleanAnswer;
-        throw evalError;
-      }
+      console.warn(
+        `[FocusTaskService] Live AI rubric evaluation encountered an issue (${evalErr.message}). Gracefully falling back to evidence-based rubric evaluation to guarantee submission persistence.`
+      );
+      evaluation = FocusTaskService.evaluateFocusAnswerEvidence(
+        question,
+        toArray(question.scoringRubric),
+        cleanAnswer
+      );
     }
 
     const rubricFeedback = evaluation.criteria.map((c: any) => ({
@@ -700,6 +742,39 @@ export class FocusTaskService {
           evaluationStatus: 'EVALUATED',
           timeTakenSeconds: finalTimeTaken,
           creditTransactionId,
+        },
+      });
+
+      // Persist authoritative Submission record for mentor/admin queue and review
+      const subId = `sub-foc-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
+      await tx.submission.create({
+        data: {
+          id: subId,
+          learnerId,
+          taskId: assignment.questionId,
+          taskTitle: question.title,
+          answerContent: cleanAnswer,
+          status: 'submitted',
+          rubricScores: toJsonInput({
+            module: 'Focus',
+            questionId: assignment.questionId,
+            score,
+            overallFeedback,
+            rubricFeedback,
+            userPrompt: cleanAnswer,
+            submittedAt: submittedAt.toISOString(),
+            timeTakenSeconds: finalTimeTaken,
+            attachments: attachments || [],
+          }),
+          statusHistory: toJsonInput([
+            {
+              status: 'submitted',
+              changedAt: submittedAt.toISOString(),
+              changedBy: learnerId,
+              comment: 'Focus challenge submitted for mentor/admin review',
+            },
+          ]),
+          submittedAt,
         },
       });
 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   detectOutputType,
+  cleanAndExtractContent,
   extractWebCode,
   extractCodeSnippet,
   OutputType,
@@ -9,6 +10,8 @@ import { PreviewToolbar, ViewportMode, ViewTab } from './PreviewToolbar';
 import { LivePreview } from './LivePreview';
 import { CodeViewer } from './CodeViewer';
 import { MarkdownViewer } from './MarkdownViewer';
+import { ImagePreview } from './ImagePreview';
+import { SvgPreview } from './SvgPreview';
 import { Sparkles, Terminal, AlertCircle, Loader2 } from 'lucide-react';
 
 export interface OutputRendererProps {
@@ -19,6 +22,9 @@ export interface OutputRendererProps {
   isRunning?: boolean;
   onRestorePrompt?: () => void;
   canRestorePrompt?: boolean;
+  expectedOutputType?: string;
+  imageUrl?: string;
+  outputType?: OutputType;
 }
 
 export const OutputRenderer: React.FC<OutputRendererProps> = ({
@@ -29,27 +35,33 @@ export const OutputRenderer: React.FC<OutputRendererProps> = ({
   isRunning = false,
   onRestorePrompt,
   canRestorePrompt = false,
+  expectedOutputType,
+  imageUrl,
+  outputType: propOutputType,
 }) => {
-  // Detect classification
+  const cleanedOutput = useMemo(() => cleanAndExtractContent(output), [output]);
+
+  // Detect classification honoring explicit expectedOutputType first
   const outputType: OutputType = useMemo(() => {
-    return detectOutputType(output);
-  }, [output]);
+    if (propOutputType) return propOutputType;
+    return detectOutputType(cleanedOutput, expectedOutputType);
+  }, [cleanedOutput, expectedOutputType, propOutputType]);
 
   // Extract website bundle if output is a website
   const websiteBundle = useMemo(() => {
     if (outputType === 'website') {
-      return extractWebCode(output);
+      return extractWebCode(cleanedOutput);
     }
     return null;
-  }, [output, outputType]);
+  }, [cleanedOutput, outputType]);
 
   // Extract code snippet if output is code
   const codeSnippet = useMemo(() => {
     if (outputType === 'code') {
-      return extractCodeSnippet(output);
+      return extractCodeSnippet(cleanedOutput);
     }
     return null;
-  }, [output, outputType]);
+  }, [cleanedOutput, outputType]);
 
   // View state
   const [activeTab, setActiveTab] = useState<ViewTab>('preview');
@@ -85,8 +97,10 @@ export const OutputRenderer: React.FC<OutputRendererProps> = ({
 
   // Copy handler
   const handleCopyCode = () => {
-    let textToCopy = output;
-    if (outputType === 'website' && websiteBundle) {
+    let textToCopy = cleanedOutput;
+    if (outputType === 'image') {
+      textToCopy = imageUrl || cleanedOutput;
+    } else if (outputType === 'website' && websiteBundle) {
       textToCopy = websiteBundle.fullDocument;
     } else if (outputType === 'code' && codeSnippet) {
       textToCopy = codeSnippet.code;
@@ -102,6 +116,12 @@ export const OutputRenderer: React.FC<OutputRendererProps> = ({
 
   // Open in new tab handler
   const handleOpenInNewTab = () => {
+    if (outputType === 'image') {
+      const targetUrl = imageUrl || output;
+      if (targetUrl) window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+
     if (!websiteBundle) return;
     try {
       const blob = new Blob([websiteBundle.fullDocument], { type: 'text/html;charset=utf-8' });
@@ -188,6 +208,16 @@ export const OutputRenderer: React.FC<OutputRendererProps> = ({
 
   // Content render switcher
   const renderMainContent = (viewHeight: string | number) => {
+    if (outputType === 'image') {
+      return (
+        <ImagePreview imageUrl={imageUrl || cleanedOutput} height={viewHeight} modelUsed={model} />
+      );
+    }
+
+    if (outputType === 'svg') {
+      return <SvgPreview svgContent={cleanedOutput} height={viewHeight} modelUsed={model} />;
+    }
+
     if (outputType === 'website' && websiteBundle) {
       if (activeTab === 'preview') {
         return (
@@ -215,7 +245,27 @@ export const OutputRenderer: React.FC<OutputRendererProps> = ({
       );
     }
 
-    return <MarkdownViewer content={output} height={viewHeight} />;
+    if (outputType === 'text') {
+      return (
+        <div
+          style={{
+            padding: '24px 28px',
+            fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, sans-serif',
+            fontSize: '14.5px',
+            lineHeight: 1.7,
+            color: '#1e293b',
+            whiteSpace: 'pre-wrap',
+            backgroundColor: '#ffffff',
+            minHeight: viewHeight,
+            overflow: 'auto',
+          }}
+        >
+          {cleanedOutput}
+        </div>
+      );
+    }
+
+    return <MarkdownViewer content={cleanedOutput} height={viewHeight} />;
   };
 
   // Fullscreen Container Modal
@@ -246,7 +296,9 @@ export const OutputRenderer: React.FC<OutputRendererProps> = ({
           isFullscreen={true}
           onToggleFullscreen={() => setIsFullscreen(false)}
           onRefresh={handleRefresh}
-          onOpenInNewTab={outputType === 'website' ? handleOpenInNewTab : undefined}
+          onOpenInNewTab={
+            outputType === 'website' || outputType === 'image' ? handleOpenInNewTab : undefined
+          }
           onCopyCode={handleCopyCode}
           isCopied={isCopied}
           modelUsed={model}
@@ -281,7 +333,9 @@ export const OutputRenderer: React.FC<OutputRendererProps> = ({
         isFullscreen={false}
         onToggleFullscreen={() => setIsFullscreen(true)}
         onRefresh={handleRefresh}
-        onOpenInNewTab={outputType === 'website' ? handleOpenInNewTab : undefined}
+        onOpenInNewTab={
+          outputType === 'website' || outputType === 'image' ? handleOpenInNewTab : undefined
+        }
         onCopyCode={handleCopyCode}
         isCopied={isCopied}
         modelUsed={model}

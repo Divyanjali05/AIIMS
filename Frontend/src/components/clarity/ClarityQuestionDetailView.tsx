@@ -4,19 +4,16 @@ import {
   ArrowRight,
   Briefcase,
   CheckCircle2,
-  CheckSquare,
-  Square,
   Copy,
   Check,
   Sparkles,
   Send,
   Save,
-  RotateCcw,
-  Award,
   AlertCircle,
   Play,
   Loader2,
   FileText,
+  Lock,
 } from 'lucide-react';
 import { ClarityQuestionSummary, ClarityAttemptResult } from '../../types';
 import { getClarityQuestionMetadata } from '../../data/clarityCurriculumData';
@@ -69,13 +66,11 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
   const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
   const [copiedInput, setCopiedInput] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [copiedOutput, setCopiedOutput] = useState(false);
   const [pasteNotice, setPasteNotice] = useState<{
     message: string;
     type: 'info' | 'warning';
   } | null>(null);
-
-  // Requirements interactive checklist
-  const [checkedRequirements, setCheckedRequirements] = useState<Record<number, boolean>>({});
 
   // Active AI run & preview state
   const [isRunning, setIsRunning] = useState(false);
@@ -122,10 +117,58 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
         if (!isMounted) return;
         if (res.success) {
           setAssignmentId(res.assignmentId);
-          setIsLocked(res.isLocked);
 
-          // If previously locked/completed, fetch historical attempt
-          if (res.isLocked && question.attemptId) {
+          const isTaskLocked = Boolean(
+            res.isLocked ||
+            (res.latestSubmission &&
+              ['submitted', 'in_review', 'accepted', 'approved'].includes(
+                (res.latestSubmission.status || '').toLowerCase()
+              ))
+          );
+          setIsLocked(isTaskLocked);
+
+          // If authoritative submission exists, restore original submitted answer and AI output
+          if (res.latestSubmission) {
+            const sub = res.latestSubmission;
+            const meta = sub.rubricScores || {};
+            const priorPrompt = meta.userPrompt || sub.answerContent;
+            if (priorPrompt) {
+              setUserAnswer(priorPrompt);
+            }
+            if (meta.aiOutput) {
+              setActiveRun({
+                output: meta.aiOutput,
+                model: meta.modelUsed || 'AI Provider',
+                executionTimeMs: meta.executionTimeMs || 0,
+                timestamp: sub.submittedAt
+                  ? new Date(sub.submittedAt).toLocaleTimeString()
+                  : 'Submitted',
+                prompt: priorPrompt,
+              });
+            }
+          }
+
+          if (res.latestAttempt) {
+            const att = res.latestAttempt;
+            if (att.submittedAnswer && !res.latestSubmission) {
+              setUserAnswer(att.submittedAnswer);
+            }
+            setSubmissionResult({
+              success: true,
+              attemptId: att.attemptId,
+              score: att.score,
+              rubricFeedback: att.rubricFeedback || [],
+              overallFeedback: att.overallFeedback || '',
+              submittedAt: att.submittedAt,
+              timeTakenSeconds: att.timeTakenSeconds || 0,
+              isLocked: true,
+              creditsDeducted: 0,
+              isFirstAttemptFree: false,
+              currentBalance: 500,
+              xpAwarded: 0,
+              currentXP: 100,
+            });
+          } else if (res.isLocked && question.attemptId) {
             const histRes = await apiClient.getClarityHistory(question.topic);
             if (isMounted && histRes.success && histRes.history) {
               const att = histRes.history.find((h: any) => h.attemptId === question.attemptId);
@@ -201,6 +244,7 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
   };
 
   const handlePromptPaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (isLocked) return;
     const text = e.clipboardData.getData('text');
     if (!text || text.trim().length === 0) return;
 
@@ -247,16 +291,16 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
     }
   };
 
-  // Toggle requirement checklist
-  const toggleRequirement = (idx: number) => {
-    setCheckedRequirements((prev) => ({
-      ...prev,
-      [idx]: !prev[idx],
-    }));
+  const handleCopyOutput = () => {
+    if (!activeRun?.output) return;
+    navigator.clipboard.writeText(activeRun.output);
+    setCopiedOutput(true);
+    setTimeout(() => setCopiedOutput(false), 2000);
   };
 
   // Run Prompt with AI
   const handleRunPrompt = async () => {
+    if (isLocked || isRunning) return;
     if (!userAnswer.trim()) {
       setErrorMessage('Please type a prompt in the workspace before testing execution.');
       return;
@@ -273,6 +317,7 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
         taskTitle: question.title,
         userPrompt: userAnswer.trim(),
         contextData: question.testScenario || richMeta.problem,
+        expectedOutputType: richMeta.expectedOutputType,
       });
 
       if (res && res.output) {
@@ -296,6 +341,7 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
 
   // Submit Answer for Certified Evaluator Review
   const handleConfirmSubmit = async () => {
+    if (isLocked) return;
     if (!userAnswer.trim() || userAnswer.trim().length < 15) {
       setErrorMessage(
         'Please write a substantive response (at least 15 characters) before submitting.'
@@ -364,9 +410,7 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
           await refreshLearnerState();
         }
 
-        setSuccessMessage(
-          `Challenge Submitted! Score: ${res.score}/100 · +${res.xpAwarded} XP Awarded!`
-        );
+        setSuccessMessage('Task successfully submitted and is awaiting Admin Review.');
         if (onSubmitSuccess) {
           onSubmitSuccess();
         }
@@ -545,8 +589,8 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
               {richMeta.industry}
             </span>
 
-            {/* Locked / Completed Tag */}
-            {isLocked && (
+            {/* Submission Status Indicator */}
+            {isLocked ? (
               <span
                 style={{
                   fontSize: '11px',
@@ -559,6 +603,20 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
                 }}
               >
                 ✓ Submitted
+              </span>
+            ) : (
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  color: '#4338ca',
+                  backgroundColor: '#eef2ff',
+                  border: '1px solid #c7d2fe',
+                  padding: '3px 8px',
+                  borderRadius: '6px',
+                }}
+              >
+                In Progress
               </span>
             )}
           </div>
@@ -624,161 +682,10 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
       )}
 
       {/* =====================================================================
-          PHASE 5: SUBMISSION RESULT EXPERIENCE (IF SUBMITTED OR EVALUATED)
-          ===================================================================== */}
-      {submissionResult && (
-        <div
-          style={{
-            backgroundColor: '#ffffff',
-            borderRadius: '12px',
-            border: '1.5px solid #10b981',
-            boxShadow: '0 4px 12px rgba(16, 185, 129, 0.08)',
-            padding: '22px 26px',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: '14px',
-              flexWrap: 'wrap',
-              gap: '12px',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <div
-                style={{
-                  width: '36px',
-                  height: '36px',
-                  borderRadius: '10px',
-                  backgroundColor: '#ecfdf5',
-                  color: '#059669',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <Award size={20} />
-              </div>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
-                  Mentor Evaluation Complete
-                </h3>
-                <span style={{ fontSize: '12px', color: '#64748b' }}>
-                  Submitted on{' '}
-                  {new Date(submissionResult.submittedAt || Date.now()).toLocaleDateString()}
-                </span>
-              </div>
-            </div>
-
-            {/* Prominent Score */}
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'baseline',
-                gap: '6px',
-                backgroundColor: '#ecfdf5',
-                border: '1px solid #a7f3d0',
-                padding: '6px 14px',
-                borderRadius: '8px',
-              }}
-            >
-              <span style={{ fontSize: '24px', fontWeight: 800, color: '#059669' }}>
-                {submissionResult.score}%
-              </span>
-              <span style={{ fontSize: '13px', fontWeight: 700, color: '#065f46' }}>
-                Mastery Score
-              </span>
-            </div>
-          </div>
-
-          {/* Written Feedback */}
-          {submissionResult.overallFeedback && (
-            <p
-              style={{
-                margin: '0 0 16px',
-                fontSize: '14px',
-                lineHeight: 1.6,
-                color: '#1e293b',
-                backgroundColor: '#f8fafc',
-                padding: '12px 16px',
-                borderRadius: '8px',
-                border: '1px solid #e2e8f0',
-              }}
-            >
-              {submissionResult.overallFeedback}
-            </p>
-          )}
-
-          {/* Rubric Breakdown Rows */}
-          {submissionResult.rubricFeedback && submissionResult.rubricFeedback.length > 0 && (
-            <div
-              style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}
-            >
-              <span
-                style={{
-                  fontSize: '12px',
-                  fontWeight: 700,
-                  color: '#64748b',
-                  textTransform: 'uppercase',
-                }}
-              >
-                Rubric Criteria Breakdown
-              </span>
-              {submissionResult.rubricFeedback.map((crit, i) => (
-                <div
-                  key={i}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '8px 12px',
-                    borderRadius: '6px',
-                    backgroundColor: '#ffffff',
-                    border: '1px solid #e2e8f0',
-                    fontSize: '13px',
-                  }}
-                >
-                  <span style={{ fontWeight: 600, color: '#334155' }}>{crit.criterion}</span>
-                  <span style={{ fontWeight: 800, color: '#059669' }}>
-                    {crit.score} / {crit.maxScore}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-            <button
-              type="button"
-              onClick={() => {
-                setIsLocked(false);
-                setSubmissionResult(null);
-              }}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '7px 14px',
-                borderRadius: '8px',
-                border: '1px solid #cbd5e1',
-                backgroundColor: '#ffffff',
-                color: '#334155',
-                fontSize: '12.5px',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              <RotateCcw size={13} />
-              <span>Refine / Try Again</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* =====================================================================
-          PHASE 4: SECTION B. REAL-WORLD SCENARIO CARD
+          SECTION 2: PROBLEM STATEMENT
+          - Original task description
+          - Contextual input data (if provided), with a clear Copy Data action
+          - Required output specifications or instructions
           ===================================================================== */}
       <div
         style={{
@@ -789,14 +696,14 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
           padding: '22px 26px',
           display: 'flex',
           flexDirection: 'column',
-          gap: '16px',
+          gap: '18px',
           borderLeft: '4px solid #6366f1',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <Sparkles size={18} color="#6366f1" />
           <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
-            Real-World Scenario
+            Problem Statement & Real-World Context
           </h2>
         </div>
 
@@ -884,7 +791,7 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
           </div>
         </div>
 
-        {/* Test Scenario / Input Data Box */}
+        {/* Contextual Test Data / Input Box (with Copy Data button) */}
         {question.testScenario && (
           <div
             style={{
@@ -948,214 +855,130 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
             </pre>
           </div>
         )}
-      </div>
 
-      {/* =====================================================================
-          PHASE 4: SECTION C. VISUAL REFERENCE & LIGHTBOX
-          ===================================================================== */}
-      <VisualReferenceLightbox reference={richMeta.visualReference} />
+        {/* Visual Reference & Lightbox if available */}
+        {richMeta.visualReference && (
+          <VisualReferenceLightbox reference={richMeta.visualReference} />
+        )}
 
-      {/* =====================================================================
-          PHASE 4: SECTION D. YOUR MISSION (NUMBERED INSTRUCTIONS)
-          ===================================================================== */}
-      <div
-        style={{
-          backgroundColor: '#ffffff',
-          borderRadius: '12px',
-          border: '1px solid #e2e8f0',
-          boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
-          padding: '22px 26px',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
-          <div
-            style={{
-              width: '24px',
-              height: '24px',
-              borderRadius: '6px',
-              backgroundColor: '#e0e7ff',
-              color: '#4338ca',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontWeight: 800,
-              fontSize: '13px',
-            }}
-          >
-            🎯
-          </div>
-          <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
-            Your Mission
-          </h2>
-        </div>
-
-        <p style={{ margin: '0 0 14px', fontSize: '13.5px', color: '#475569', lineHeight: 1.55 }}>
-          {question.promptText}
-        </p>
-
-        {/* Numbered Steps */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          {richMeta.missionSteps.map((step, idx) => (
+        {/* Task Instructions / Mission */}
+        <div
+          style={{
+            borderTop: '1px solid #f1f5f9',
+            paddingTop: '16px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
             <div
-              key={idx}
               style={{
+                width: '24px',
+                height: '24px',
+                borderRadius: '6px',
+                backgroundColor: '#e0e7ff',
+                color: '#4338ca',
                 display: 'flex',
-                alignItems: 'baseline',
-                gap: '10px',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontWeight: 800,
                 fontSize: '13px',
-                color: '#1e293b',
-                lineHeight: 1.5,
               }}
             >
-              <span
-                style={{
-                  width: '20px',
-                  height: '20px',
-                  borderRadius: '50%',
-                  backgroundColor: '#f1f5f9',
-                  color: '#475569',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: '11px',
-                  fontWeight: 800,
-                  flexShrink: 0,
-                }}
-              >
-                {idx + 1}
-              </span>
-              <span>{step}</span>
+              🎯
             </div>
-          ))}
-        </div>
-      </div>
-
-      {/* =====================================================================
-          PHASE 4: SECTION E. REQUIREMENTS CHECKLIST (INTERACTIVE ITEMS)
-          ===================================================================== */}
-      {question.expectedCriteria && question.expectedCriteria.length > 0 && (
-        <div
-          style={{
-            backgroundColor: '#ffffff',
-            borderRadius: '12px',
-            border: '1px solid #e2e8f0',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
-            padding: '22px 26px',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: '12px',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <CheckCircle2 size={18} color="#10b981" />
-              <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
-                Requirements Checklist
-              </h2>
-            </div>
-            <span style={{ fontSize: '12px', color: '#64748b' }}>
-              {Object.values(checkedRequirements).filter(Boolean).length} of{' '}
-              {question.expectedCriteria.length} checked
-            </span>
+            <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
+              Task Instructions & Objective
+            </h3>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {question.expectedCriteria.map((crit, idx) => {
-              const isChecked = Boolean(checkedRequirements[idx]);
-              return (
+          <p style={{ margin: '0 0 12px', fontSize: '13.5px', color: '#475569', lineHeight: 1.55 }}>
+            {question.promptText}
+          </p>
+
+          {/* Numbered Steps */}
+          {richMeta.missionSteps && richMeta.missionSteps.length > 0 && (
+            <div
+              style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}
+            >
+              {richMeta.missionSteps.map((step, idx) => (
                 <div
                   key={idx}
-                  onClick={() => toggleRequirement(idx)}
                   style={{
                     display: 'flex',
-                    alignItems: 'flex-start',
+                    alignItems: 'baseline',
                     gap: '10px',
-                    padding: '8px 12px',
-                    borderRadius: '8px',
-                    backgroundColor: isChecked ? '#f0fdf4' : '#f8fafc',
-                    border: `1px solid ${isChecked ? '#bbf7d0' : '#e2e8f0'}`,
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease',
+                    fontSize: '13px',
+                    color: '#1e293b',
+                    lineHeight: 1.5,
                   }}
                 >
-                  <button
-                    type="button"
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      color: isChecked ? '#10b981' : '#94a3b8',
-                      cursor: 'pointer',
-                      padding: 0,
-                      display: 'flex',
-                      alignItems: 'center',
-                    }}
-                  >
-                    {isChecked ? <CheckSquare size={16} /> : <Square size={16} />}
-                  </button>
                   <span
                     style={{
-                      fontSize: '13px',
-                      color: isChecked ? '#166534' : '#334155',
-                      lineHeight: 1.45,
-                      textDecoration: isChecked ? 'line-through' : 'none',
+                      width: '20px',
+                      height: '20px',
+                      borderRadius: '50%',
+                      backgroundColor: '#f1f5f9',
+                      color: '#475569',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '11px',
+                      fontWeight: 800,
+                      flexShrink: 0,
                     }}
                   >
-                    {crit}
+                    {idx + 1}
                   </span>
+                  <span>{step}</span>
                 </div>
-              );
-            })}
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Required Output Specifications / Structure */}
+        {richMeta.expectedOutputPreview && (
+          <div
+            style={{
+              borderTop: '1px solid #f1f5f9',
+              paddingTop: '16px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+              <FileText size={17} color="#6366f1" />
+              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
+                Required Output Specifications
+              </h3>
+            </div>
+
+            <p style={{ margin: '0 0 10px', fontSize: '12.5px', color: '#64748b' }}>
+              Structure your prompt to guide the AI toward the output format and schema below:
+            </p>
+
+            <div
+              style={{
+                backgroundColor: '#f8fafc',
+                borderRadius: '8px',
+                border: '1px solid #e2e8f0',
+                padding: '14px 16px',
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, monospace',
+                fontSize: '12.5px',
+                color: '#334155',
+                lineHeight: 1.55,
+                whiteSpace: 'pre-wrap',
+              }}
+            >
+              {richMeta.expectedOutputPreview}
+            </div>
           </div>
-        </div>
-      )}
-
-      {/* =====================================================================
-          PHASE 4: SECTION F. EXPECTED OUTPUT INSPIRATION (NOT COMPLETE ANSWER)
-          ===================================================================== */}
-      <div
-        style={{
-          backgroundColor: '#ffffff',
-          borderRadius: '12px',
-          border: '1px solid #e2e8f0',
-          boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
-          padding: '22px 26px',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-          <FileText size={18} color="#6366f1" />
-          <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
-            Expected Output Inspiration
-          </h2>
-        </div>
-
-        <p style={{ margin: '0 0 12px', fontSize: '12.5px', color: '#64748b' }}>
-          Format your answer similar to the structural pattern below. Adapt constraints to the
-          specific business scenario.
-        </p>
-
-        <div
-          style={{
-            backgroundColor: '#f8fafc',
-            borderRadius: '8px',
-            border: '1px solid #e2e8f0',
-            padding: '14px 16px',
-            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, monospace',
-            fontSize: '12.5px',
-            color: '#334155',
-            lineHeight: 1.55,
-            whiteSpace: 'pre-wrap',
-          }}
-        >
-          {richMeta.expectedOutputPreview}
-        </div>
+        )}
       </div>
 
       {/* =====================================================================
-          PHASE 4: SECTION G. ANSWER WORKSPACE & LIVE PREVIEW (NO TIMER!)
+          SECTION 3: PROMPT EDITOR
+          - Clean, distraction-free prompt editor textarea
+          - Dedicated Run Prompt button
+          - Character count / validation
+          - Clearly visible action controls
           ===================================================================== */}
       <div
         style={{
@@ -1180,10 +1003,10 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
         >
           <div>
             <h2 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: '#0f172a' }}>
-              Answer Workspace
+              Prompt Editor
             </h2>
             <span style={{ fontSize: '12px', color: '#64748b' }}>
-              Write your structured prompt solution below. Answers are autosaved locally.
+              Formulate your prompt solution below. Drafts are autosaved locally.
             </span>
           </div>
 
@@ -1209,7 +1032,8 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
                 color: '#475569',
                 fontSize: '12px',
                 fontWeight: 600,
-                cursor: 'pointer',
+                cursor: isLocked || !userAnswer.trim() ? 'not-allowed' : 'pointer',
+                opacity: isLocked || !userAnswer.trim() ? 0.6 : 1,
               }}
             >
               <Save size={13} />
@@ -1235,18 +1059,19 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
                 }}
               >
                 {copiedPrompt ? <Check size={13} /> : <Copy size={13} />}
-                <span>{copiedPrompt ? 'Copied' : 'Copy'}</span>
+                <span>{copiedPrompt ? 'Copied' : 'Copy Prompt'}</span>
               </button>
             )}
           </div>
         </div>
 
-        {/* Big Large Text Editor */}
+        {/* Large Prompt Text Editor */}
         <textarea
           ref={textareaRef}
           rows={10}
           value={userAnswer}
           disabled={isLocked}
+          readOnly={isLocked}
           onChange={(e) => setUserAnswer(e.target.value)}
           onPaste={handlePromptPaste}
           placeholder={`Formulate your prompt solution here...
@@ -1268,7 +1093,7 @@ Include:
             color: '#0f172a',
             backgroundColor: isLocked ? '#f8fafc' : '#ffffff',
             outline: 'none',
-            resize: 'vertical',
+            resize: isLocked ? 'none' : 'vertical',
             minHeight: '220px',
           }}
         />
@@ -1308,7 +1133,7 @@ Include:
           </div>
         )}
 
-        {/* Character Counter & Action Buttons */}
+        {/* Validation & Run Prompt Action Bar */}
         <div
           style={{
             display: 'flex',
@@ -1316,7 +1141,7 @@ Include:
             justifyContent: 'space-between',
             flexWrap: 'wrap',
             gap: '12px',
-            paddingTop: '8px',
+            paddingTop: '6px',
           }}
         >
           <div
@@ -1331,83 +1156,282 @@ Include:
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            {/* Run Prompt button */}
+            {/* Dedicated Run Prompt button */}
             <button
               type="button"
               onClick={handleRunPrompt}
-              disabled={isRunning || !userAnswer.trim()}
+              disabled={isLocked || isRunning || !userAnswer.trim()}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '6px',
-                padding: '9px 16px',
+                padding: '9px 18px',
                 borderRadius: '8px',
-                border: '1px solid #6366f1',
-                backgroundColor: '#ffffff',
-                color: '#4f46e5',
+                border: isLocked ? '1px solid #cbd5e1' : '1px solid #6366f1',
+                backgroundColor: isLocked ? '#f8fafc' : '#4f46e5',
+                color: isLocked ? '#94a3b8' : '#ffffff',
                 fontSize: '13px',
                 fontWeight: 700,
-                cursor: isRunning || !userAnswer.trim() ? 'not-allowed' : 'pointer',
-                opacity: isRunning || !userAnswer.trim() ? 0.6 : 1,
+                cursor: isLocked || isRunning || !userAnswer.trim() ? 'not-allowed' : 'pointer',
+                opacity: isLocked || isRunning || !userAnswer.trim() ? 0.6 : 1,
+                transition: 'background-color 0.2s ease',
               }}
             >
               {isRunning ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
-              <span>{isRunning ? 'Executing Prompt...' : 'Run Prompt'}</span>
-            </button>
-
-            {/* Submit Answer button */}
-            <button
-              type="button"
-              onClick={() => setShowConfirmModal(true)}
-              disabled={isLocked || isSubmitting || userAnswer.trim().length < 15}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '9px 20px',
-                borderRadius: '8px',
-                border: 'none',
-                backgroundColor: isLocked ? '#94a3b8' : '#0f172a',
-                color: '#ffffff',
-                fontSize: '13px',
-                fontWeight: 700,
-                cursor:
-                  isLocked || isSubmitting || userAnswer.trim().length < 15
-                    ? 'not-allowed'
-                    : 'pointer',
-                opacity: isLocked || isSubmitting || userAnswer.trim().length < 15 ? 0.6 : 1,
-              }}
-            >
-              {isSubmitting ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-              <span>{isLocked ? 'Submitted for Review' : 'Submit Answer'}</span>
+              <span>
+                {isLocked
+                  ? 'Locked on Submission'
+                  : isRunning
+                    ? 'Executing Prompt...'
+                    : 'Run Prompt'}
+              </span>
             </button>
           </div>
         </div>
+      </div>
 
-        {/* =====================================================================
-            PHASE 6: AI OUTPUT PREVIEW (WEBSITE, CODE, MARKDOWN, FULLSCREEN)
-            ===================================================================== */}
-        {(isRunning || activeRun) && (
-          <div style={{ marginTop: '14px', paddingTop: '16px', borderTop: '1px solid #f1f5f9' }}>
-            <div
-              style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}
+      {/* =====================================================================
+          SECTION 4: AI OUTPUT PREVIEW
+          - Render the actual AI response directly below the prompt editor
+          - Format appropriately based on output type
+          - Dedicated Copy Response action
+          ===================================================================== */}
+      <div
+        style={{
+          backgroundColor: '#ffffff',
+          borderRadius: '12px',
+          border: '1px solid #e2e8f0',
+          boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+          padding: '22px 26px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '14px',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '10px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Sparkles size={17} color="#6366f1" />
+            <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
+              AI Output Preview
+            </h2>
+            {activeRun?.model && (
+              <span
+                style={{
+                  fontSize: '11px',
+                  color: '#6366f1',
+                  backgroundColor: '#eef2ff',
+                  padding: '2px 8px',
+                  borderRadius: '6px',
+                  fontWeight: 600,
+                }}
+              >
+                {activeRun.model}
+              </span>
+            )}
+          </div>
+
+          {/* Dedicated Copy Response Action */}
+          {activeRun?.output && (
+            <button
+              type="button"
+              onClick={handleCopyOutput}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                padding: '5px 12px',
+                borderRadius: '6px',
+                border: '1px solid #cbd5e1',
+                backgroundColor: '#ffffff',
+                color: copiedOutput ? '#059669' : '#475569',
+                fontSize: '12px',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
             >
-              <Sparkles size={16} color="#6366f1" />
-              <h3 style={{ margin: 0, fontSize: '14.5px', fontWeight: 800, color: '#0f172a' }}>
-                AI Creation & Output Preview
-              </h3>
-            </div>
+              {copiedOutput ? <Check size={13} /> : <Copy size={13} />}
+              <span>{copiedOutput ? 'Response Copied' : 'Copy Response'}</span>
+            </button>
+          )}
+        </div>
 
-            <OutputRenderer
-              output={activeRun?.output}
-              model={activeRun?.model}
-              executionTimeMs={activeRun?.executionTimeMs}
-              timestamp={activeRun?.timestamp}
-              isRunning={isRunning}
-            />
+        {isRunning || activeRun ? (
+          <OutputRenderer
+            output={activeRun?.output}
+            model={activeRun?.model}
+            executionTimeMs={activeRun?.executionTimeMs}
+            timestamp={activeRun?.timestamp}
+            isRunning={isRunning}
+            expectedOutputType={richMeta.expectedOutputType}
+          />
+        ) : (
+          <div
+            style={{
+              padding: '32px 20px',
+              textAlign: 'center',
+              backgroundColor: '#f8fafc',
+              borderRadius: '8px',
+              border: '1px dashed #cbd5e1',
+              color: '#64748b',
+              fontSize: '13.5px',
+            }}
+          >
+            <Play size={24} style={{ margin: '0 auto 8px', opacity: 0.5, display: 'block' }} />
+            <span>
+              {isLocked
+                ? 'No AI preview recorded for this submission.'
+                : "Click 'Run Prompt' above to test your prompt with AI and preview the formatted output here."}
+            </span>
           </div>
         )}
       </div>
+
+      {/* =====================================================================
+          SECTION 5: SUBMISSION SECTION
+          - Clear Submit button before submission
+          - Clear confirmation message after submission:
+            "Submission Confirmed [Submitted] - Your task was successfully submitted and is awaiting Admin Review."
+          - Freeze the task after submission:
+            - Disable prompt editor
+            - Disable Run Prompt
+            - Disable Submit
+            - Prevent editing submitted content
+          ===================================================================== */}
+      {isLocked ? (
+        <div
+          style={{
+            backgroundColor: '#ecfdf5',
+            borderRadius: '12px',
+            border: '1.5px solid #a7f3d0',
+            boxShadow: '0 2px 8px rgba(5, 150, 105, 0.08)',
+            padding: '20px 24px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '14px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+            <div
+              style={{
+                width: '42px',
+                height: '42px',
+                borderRadius: '10px',
+                backgroundColor: '#d1fae5',
+                color: '#059669',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <CheckCircle2 size={24} />
+            </div>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span style={{ fontSize: '16px', fontWeight: 800, color: '#065f46' }}>
+                  Submission Confirmed
+                </span>
+                <span
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    backgroundColor: '#10b981',
+                    color: '#ffffff',
+                    padding: '2px 8px',
+                    borderRadius: '100px',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.04em',
+                  }}
+                >
+                  Submitted
+                </span>
+              </div>
+              <p style={{ margin: '4px 0 0', fontSize: '13.5px', color: '#047857' }}>
+                Your task was successfully submitted and is awaiting Admin Review.
+              </p>
+            </div>
+          </div>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              fontSize: '12px',
+              fontWeight: 700,
+              color: '#059669',
+              backgroundColor: '#ffffff',
+              padding: '8px 14px',
+              borderRadius: '8px',
+              border: '1px solid #a7f3d0',
+            }}
+          >
+            <Lock size={14} />
+            <span>Task Locked (Read-Only)</span>
+          </div>
+        </div>
+      ) : (
+        <div
+          style={{
+            backgroundColor: '#ffffff',
+            borderRadius: '12px',
+            border: '1px solid #e2e8f0',
+            boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+            padding: '20px 24px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '14px',
+          }}
+        >
+          <div>
+            <h3 style={{ margin: '0 0 4px', fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
+              Ready to Complete Challenge?
+            </h3>
+            <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
+              Submit your solution for certified evaluator review. Once submitted, your response
+              will be locked.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowConfirmModal(true)}
+            disabled={isLocked || isSubmitting || userAnswer.trim().length < 15}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '10px 22px',
+              borderRadius: '8px',
+              border: 'none',
+              backgroundColor: '#0f172a',
+              color: '#ffffff',
+              fontSize: '13.5px',
+              fontWeight: 700,
+              cursor:
+                isLocked || isSubmitting || userAnswer.trim().length < 15
+                  ? 'not-allowed'
+                  : 'pointer',
+              opacity: isSubmitting || userAnswer.trim().length < 15 ? 0.6 : 1,
+              transition: 'opacity 0.2s ease',
+            }}
+          >
+            {isSubmitting ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
+            <span>Submit Solution</span>
+          </button>
+        </div>
+      )}
 
       {/* CONFIRMATION SUBMISSION MODAL */}
       {showConfirmModal && (
@@ -1440,7 +1464,8 @@ Include:
             <p
               style={{ margin: '0 0 16px', fontSize: '13.5px', color: '#64748b', lineHeight: 1.5 }}
             >
-              Are you ready to submit your prompt solution for certified AI rubric evaluation?
+              Are you ready to submit your prompt solution for certified evaluator review? Once
+              submitted, your solution will be locked.
             </p>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>

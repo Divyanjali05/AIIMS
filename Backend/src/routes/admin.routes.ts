@@ -26,6 +26,22 @@ import {
   adminApproveReward,
   adminRejectReward,
   adminGetLedgerTransactions,
+  adminGetDashboardAnalytics,
+  adminListLearners,
+  adminGetLearnerById,
+  adminUpdateLearnerStatus,
+  adminAdjustLearnerBalance,
+  adminListTools,
+  adminCreateTool,
+  adminUpdateTool,
+  adminToggleToolStatus,
+  adminGetModulesOverview,
+  adminListNotifications,
+  adminBroadcastNotification,
+  adminListStaff,
+  adminCreateStaff,
+  adminUpdateStaffRole,
+  adminUpdateStaffStatus,
 } from '../controllers/admin.controller';
 import {
   adminListQuestionsHandler,
@@ -154,6 +170,71 @@ router.get(
   requireAuth,
   requireRole('admin'),
   adminGetLedgerTransactions
+);
+
+// Admin Executive Dashboard Analytics
+router.get(
+  '/admin/dashboard/analytics',
+  requireAuth,
+  requireRole('admin'),
+  adminGetDashboardAnalytics
+);
+
+// Admin Learner Management
+router.get('/admin/learners', requireAuth, requireRole('admin'), adminListLearners);
+router.get(
+  '/admin/learners/:id',
+  requireAuth,
+  requireRole('admin', 'evaluator'),
+  adminGetLearnerById
+);
+router.patch(
+  '/admin/learners/:id/status',
+  requireAuth,
+  requireRole('admin'),
+  adminUpdateLearnerStatus
+);
+
+// Admin Wallet Credit Adjustment
+router.post('/admin/wallet/adjust', requireAuth, requireRole('admin'), adminAdjustLearnerBalance);
+
+// Admin AI Tool Management
+router.get('/admin/tools', requireAuth, requireRole('admin'), adminListTools);
+router.post('/admin/tools', requireAuth, requireRole('admin'), adminCreateTool);
+router.put('/admin/tools/:id', requireAuth, requireRole('admin'), adminUpdateTool);
+router.patch('/admin/tools/:id/status', requireAuth, requireRole('admin'), adminToggleToolStatus);
+
+// Admin 10 Learning Modules Management & Analytics
+router.get(
+  '/admin/modules/overview',
+  requireAuth,
+  requireRole('admin', 'evaluator'),
+  adminGetModulesOverview
+);
+
+// Admin Announcements & Notifications
+router.get('/admin/notifications', requireAuth, requireRole('admin'), adminListNotifications);
+router.post(
+  '/admin/notifications/broadcast',
+  requireAuth,
+  requireRole('admin'),
+  adminBroadcastNotification
+);
+
+// Admin Staff & RBAC Management
+router.get('/admin/staff', requireAuth, requireRole('admin'), adminListStaff);
+router.post('/admin/staff', requireAuth, requireRole('admin'), adminCreateStaff);
+router.patch(
+  '/admin/staff/:id/role',
+  requireAuth,
+  requireRole('admin', 'super_admin'),
+  adminUpdateStaffRole
+);
+router.patch(
+  '/admin/staff/:id/status',
+  requireAuth,
+  requireRole('admin', 'super_admin'),
+  adminUpdateStaffStatus
 );
 
 export default router;

@@ -7,13 +7,29 @@ import {
   RefreshCw,
   Search,
   BookOpen,
-  BarChart2,
+  BarChart3,
   ShieldCheck,
   Trash2,
   Edit2,
   FileText,
   Award,
   Coins,
+  Menu,
+  X,
+  Sun,
+  Moon,
+  Layers,
+  Wrench,
+  Megaphone,
+  Shield,
+  UserCheck,
+  History,
+  ArrowLeft,
+  ChevronRight,
+  ExternalLink,
+  SlidersHorizontal,
+  Activity,
+  LogOut,
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { EvaluatorItem, TaskItem, AuditLogItem, AdminSummaryMetrics } from '../../types';
@@ -24,22 +40,42 @@ import { ToolReportsQAView } from './ToolReportsQAView';
 import { AdminSubmissionsReviewView } from './AdminSubmissionsReviewView';
 import { AdminRewardApprovalView } from './AdminRewardApprovalView';
 import { AdminCreditEconomyView } from './AdminCreditEconomyView';
+import { AdminOverviewDashboardView } from './AdminOverviewDashboardView';
+import { AdminLearnersView } from './AdminLearnersView';
+import { AdminToolsManagementView } from './AdminToolsManagementView';
+import { AdminModulesOverviewView } from './AdminModulesOverviewView';
+import { AdminNotificationsView } from './AdminNotificationsView';
+import { AdminStaffRolesView } from './AdminStaffRolesView';
+import { useTheme } from '../../context/ThemeContext';
+import { useLearner } from '../../context/LearnerContext';
 
-type AdminTab =
-  | 'reports'
-  | 'evaluators'
-  | 'tasks'
-  | 'audit'
-  | 'toolReports'
+export type AdminTab =
+  | 'overview'
+  | 'learners'
   | 'submissions'
   | 'rewards'
-  | 'creditConfig';
+  | 'creditConfig'
+  | 'tools'
+  | 'toolReports'
+  | 'modules'
+  | 'tasks'
+  | 'notifications'
+  | 'staff'
+  | 'evaluators'
+  | 'audit'
+  | 'reports';
 
 export const AdminDashboardScreen: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<AdminTab>('reports');
+  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [loading, setLoading] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [globalSearch, setGlobalSearch] = useState('');
+
+  const { theme, toggleTheme, isDarkMode } = useTheme();
+  const { state } = useLearner();
+  const currentUser = state?.profile;
 
   // 1. Reports Data
   const [reports, setReports] = useState<AdminSummaryMetrics | null>(null);
@@ -255,1269 +291,1218 @@ export const AdminDashboardScreen: React.FC = () => {
     return true;
   });
 
+  // Navigation Items Definition
+  const navSections = [
+    {
+      title: 'Operations',
+      items: [
+        { id: 'overview', label: 'Executive Dashboard', icon: BarChart3 },
+        { id: 'learners', label: 'Learner Management', icon: Users },
+      ],
+    },
+    {
+      title: 'Submissions & Quality',
+      items: [
+        { id: 'submissions', label: 'Clarity & Focus Reviews', icon: FileText },
+        { id: 'rewards', label: 'High-Score Rewards (≥95%)', icon: Award },
+      ],
+    },
+    {
+      title: 'Ecosystem & Economy',
+      items: [
+        { id: 'creditConfig', label: 'AI Wallet & Ledger', icon: Coins },
+        { id: 'tools', label: 'AI Tools (33 Domains)', icon: Wrench },
+        { id: 'toolReports', label: 'Community Tool QA', icon: ShieldCheck },
+      ],
+    },
+    {
+      title: 'Curriculum Oversight',
+      items: [
+        { id: 'modules', label: '10 Learning Modules', icon: Layers },
+        { id: 'tasks', label: 'Task Catalogue', icon: BookOpen },
+      ],
+    },
+    {
+      title: 'Governance & Security',
+      items: [
+        { id: 'notifications', label: 'Announcements', icon: Megaphone },
+        { id: 'staff', label: 'Admin Users & RBAC', icon: Shield },
+        { id: 'evaluators', label: 'Evaluator Panel', icon: UserCheck },
+        { id: 'audit', label: 'System Audit Logs', icon: History },
+      ],
+    },
+  ];
+
   return (
     <div
       style={{
-        maxWidth: '1200px',
-        margin: '0 auto',
-        padding: '24px 20px',
-        paddingBottom: 'calc(40px + env(safe-area-inset-bottom, 0px))',
-        boxSizing: 'border-box',
+        display: 'flex',
+        minHeight: '100vh',
+        backgroundColor: 'var(--bg-primary, #f8fafc)',
+        color: 'var(--text-primary, #0f172a)',
+        fontFamily: 'inherit',
       }}
     >
-      {/* Top Header */}
-      <div
+      {/* 1. Collapsible Responsive Sidebar */}
+      <aside
         style={{
+          width: sidebarOpen ? 260 : 72,
+          backgroundColor: 'var(--surface-primary, #ffffff)',
+          borderRight: '1px solid var(--border-color, #e2e8f0)',
           display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '16px',
-          marginBottom: '20px',
+          flexDirection: 'column',
+          transition: 'width 0.2s ease',
+          zIndex: 40,
+          position: 'sticky',
+          top: 0,
+          height: '100vh',
+          boxSizing: 'border-box',
         }}
       >
-        <div>
-          <h1
-            style={{
-              margin: '0 0 4px',
-              fontSize: '24px',
-              fontWeight: 800,
-              color: 'var(--aiims-text-heading, #0f172a)',
-              letterSpacing: '-0.5px',
-            }}
-          >
-            Admin Administration Console
-          </h1>
-          <p
-            style={{
-              margin: 0,
-              fontSize: '14px',
-              color: 'var(--aiims-text-secondary, #64748b)',
-            }}
-          >
-            Manage evaluators, configure tasks, view evaluation analytics, and audit security
-            events.
-          </p>
-        </div>
-
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={fetchData}
-          disabled={loading}
-          icon={<RefreshCw size={14} className={loading ? 'animate-spin' : ''} />}
-        >
-          {loading ? 'Refreshing...' : 'Refresh'}
-        </Button>
-      </div>
-
-      {/* Notifications */}
-      {successBanner && (
+        {/* Sidebar Brand Header */}
         <div
-          role="status"
           style={{
+            padding: sidebarOpen ? '20px 20px 16px' : '20px 12px 16px',
+            borderBottom: '1px solid var(--border-color, #e2e8f0)',
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '10px',
-            padding: '12px 16px',
-            borderRadius: '10px',
-            backgroundColor: 'var(--aiims-mint-subtle, #d1fae5)',
-            border: '1px solid var(--aiims-mint-border, #a7f3d0)',
-            color: 'var(--aiims-mint-text, #065f46)',
-            fontSize: '13px',
-            fontWeight: 700,
-            marginBottom: '16px',
+            justifyContent: sidebarOpen ? 'space-between' : 'center',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <CheckCircle2 size={16} />
-            <span>{successBanner}</span>
-          </div>
-          <button
-            onClick={() => setSuccessBanner(null)}
-            style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: '13px' }}
-          >
-            ✕
-          </button>
-        </div>
-      )}
-
-      {errorBanner && (
-        <div
-          role="alert"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '10px',
-            padding: '12px 16px',
-            borderRadius: '10px',
-            backgroundColor: 'var(--aiims-coral-subtle, #ffe4e6)',
-            border: '1px solid var(--aiims-coral-border, #fecdd3)',
-            color: 'var(--aiims-coral-text, #9f1239)',
-            fontSize: '13px',
-            fontWeight: 600,
-            marginBottom: '16px',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <AlertCircle size={16} />
-            <span>{errorBanner}</span>
-          </div>
-          <button
-            onClick={() => setErrorBanner(null)}
-            style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: '13px' }}
-          >
-            ✕
-          </button>
-        </div>
-      )}
-
-      {/* Tab Navigation */}
-      <div
-        style={{
-          display: 'flex',
-          gap: '8px',
-          borderBottom: '1px solid var(--aiims-border-subtle, #e2e8f0)',
-          marginBottom: '20px',
-          overflowX: 'auto',
-        }}
-      >
-        <button
-          onClick={() => setActiveTab('reports')}
-          style={{
-            padding: '10px 16px',
-            border: 'none',
-            background: 'none',
-            borderBottom:
-              activeTab === 'reports'
-                ? '3px solid var(--aiims-sky-solid, #0284c7)'
-                : '3px solid transparent',
-            color:
-              activeTab === 'reports'
-                ? 'var(--aiims-sky-text, #0369a1)'
-                : 'var(--aiims-text-secondary, #64748b)',
-            fontWeight: 800,
-            fontSize: '14px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-          }}
-        >
-          <BarChart2 size={16} />
-          Reports & Analytics
-        </button>
-
-        <button
-          onClick={() => setActiveTab('evaluators')}
-          style={{
-            padding: '10px 16px',
-            border: 'none',
-            background: 'none',
-            borderBottom:
-              activeTab === 'evaluators'
-                ? '3px solid var(--aiims-mint-solid, #059669)'
-                : '3px solid transparent',
-            color:
-              activeTab === 'evaluators'
-                ? 'var(--aiims-mint-text, #065f46)'
-                : 'var(--aiims-text-secondary, #64748b)',
-            fontWeight: 800,
-            fontSize: '14px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-          }}
-        >
-          <Users size={16} />
-          Evaluators
-        </button>
-
-        <button
-          onClick={() => setActiveTab('tasks')}
-          style={{
-            padding: '10px 16px',
-            border: 'none',
-            background: 'none',
-            borderBottom:
-              activeTab === 'tasks'
-                ? '3px solid var(--aiims-lavender-solid, #7c3aed)'
-                : '3px solid transparent',
-            color:
-              activeTab === 'tasks'
-                ? 'var(--aiims-lavender-text, #5b21b6)'
-                : 'var(--aiims-text-secondary, #64748b)',
-            fontWeight: 800,
-            fontSize: '14px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-          }}
-        >
-          <BookOpen size={16} />
-          Task Catalog
-        </button>
-
-        <button
-          onClick={() => setActiveTab('audit')}
-          style={{
-            padding: '10px 16px',
-            border: 'none',
-            background: 'none',
-            borderBottom:
-              activeTab === 'audit'
-                ? '3px solid var(--aiims-coral-solid, #e11d48)'
-                : '3px solid transparent',
-            color:
-              activeTab === 'audit'
-                ? 'var(--aiims-coral-text, #9f1239)'
-                : 'var(--aiims-text-secondary, #64748b)',
-            fontWeight: 800,
-            fontSize: '14px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-          }}
-        >
-          <ShieldCheck size={16} />
-          Audit Logs
-        </button>
-
-        <button
-          onClick={() => setActiveTab('toolReports')}
-          style={{
-            padding: '10px 16px',
-            border: 'none',
-            background: 'none',
-            borderBottom:
-              activeTab === 'toolReports'
-                ? '3px solid var(--aiims-accent-primary, #5b4bff)'
-                : '3px solid transparent',
-            color:
-              activeTab === 'toolReports'
-                ? 'var(--aiims-accent-primary, #5b4bff)'
-                : 'var(--aiims-text-secondary, #64748b)',
-            fontWeight: 800,
-            fontSize: '14px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-          }}
-        >
-          <FileText size={16} />
-          Tool Reports QA
-        </button>
-
-        <button
-          onClick={() => setActiveTab('submissions')}
-          style={{
-            padding: '10px 16px',
-            border: 'none',
-            background: 'none',
-            borderBottom:
-              activeTab === 'submissions'
-                ? '3px solid var(--aiims-primary, #6366f1)'
-                : '3px solid transparent',
-            color:
-              activeTab === 'submissions'
-                ? 'var(--aiims-primary, #6366f1)'
-                : 'var(--aiims-text-secondary, #64748b)',
-            fontWeight: 800,
-            fontSize: '14px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-          }}
-        >
-          <CheckCircle2 size={16} />
-          Submissions Review
-        </button>
-
-        <button
-          onClick={() => setActiveTab('rewards')}
-          style={{
-            padding: '10px 16px',
-            border: 'none',
-            background: 'none',
-            borderBottom: activeTab === 'rewards' ? '3px solid #10b981' : '3px solid transparent',
-            color: activeTab === 'rewards' ? '#047857' : 'var(--aiims-text-secondary, #64748b)',
-            fontWeight: 800,
-            fontSize: '14px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-          }}
-        >
-          <Award size={16} />
-          Reward Approvals (≥95%)
-        </button>
-
-        <button
-          onClick={() => setActiveTab('creditConfig')}
-          style={{
-            padding: '10px 16px',
-            border: 'none',
-            background: 'none',
-            borderBottom:
-              activeTab === 'creditConfig' ? '3px solid #f59e0b' : '3px solid transparent',
-            color:
-              activeTab === 'creditConfig' ? '#b45309' : 'var(--aiims-text-secondary, #64748b)',
-            fontWeight: 800,
-            fontSize: '14px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-          }}
-        >
-          <Coins size={16} />
-          Credit Economy
-        </button>
-      </div>
-
-      {/* TAB 1: REPORTS */}
-      {activeTab === 'reports' && (
-        <div>
-          {reports ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-              {/* Metric Cards Row */}
+          {sidebarOpen ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <div
                 style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                  gap: '14px',
+                  width: 32,
+                  height: 32,
+                  borderRadius: 8,
+                  backgroundColor: 'var(--aiims-purple, #6366f1)',
+                  color: '#ffffff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontWeight: 800,
+                  fontSize: 16,
                 }}
               >
-                <Surface variant="sky" radius="lg" padding="md">
-                  <div
-                    style={{
-                      fontSize: '12px',
-                      fontWeight: 700,
-                      color: 'var(--aiims-sky-text, #0369a1)',
-                      marginBottom: '4px',
-                    }}
-                  >
-                    TOTAL SUBMISSIONS
-                  </div>
-                  <div
-                    style={{
-                      fontSize: '28px',
-                      fontWeight: 800,
-                      color: 'var(--aiims-text-heading, #0f172a)',
-                    }}
-                  >
-                    {reports.metrics.totalSubmissions}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: '12px',
-                      color: 'var(--aiims-text-secondary, #64748b)',
-                      marginTop: '4px',
-                    }}
-                  >
-                    All-time recorded task submissions
-                  </div>
-                </Surface>
-
-                <Surface variant="mint" radius="lg" padding="md">
-                  <div
-                    style={{
-                      fontSize: '12px',
-                      fontWeight: 700,
-                      color: 'var(--aiims-mint-text, #065f46)',
-                      marginBottom: '4px',
-                    }}
-                  >
-                    REVIEWED & GRADED
-                  </div>
-                  <div
-                    style={{
-                      fontSize: '28px',
-                      fontWeight: 800,
-                      color: 'var(--aiims-text-heading, #0f172a)',
-                    }}
-                  >
-                    {reports.metrics.reviewedCount}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: '12px',
-                      color: 'var(--aiims-text-secondary, #64748b)',
-                      marginTop: '4px',
-                    }}
-                  >
-                    Completed evaluator assessments
-                  </div>
-                </Surface>
-
-                <Surface variant="sunshine" radius="lg" padding="md">
-                  <div
-                    style={{
-                      fontSize: '12px',
-                      fontWeight: 700,
-                      color: 'var(--aiims-sunshine-text, #b45309)',
-                      marginBottom: '4px',
-                    }}
-                  >
-                    PENDING IN QUEUE
-                  </div>
-                  <div
-                    style={{
-                      fontSize: '28px',
-                      fontWeight: 800,
-                      color: 'var(--aiims-text-heading, #0f172a)',
-                    }}
-                  >
-                    {reports.metrics.pendingReviewCount}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: '12px',
-                      color: 'var(--aiims-text-secondary, #64748b)',
-                      marginTop: '4px',
-                    }}
-                  >
-                    Submitted + In Review tasks
-                  </div>
-                </Surface>
-
-                <Surface variant="lavender" radius="lg" padding="md">
-                  <div
-                    style={{
-                      fontSize: '12px',
-                      fontWeight: 700,
-                      color: 'var(--aiims-lavender-text, #5b21b6)',
-                      marginBottom: '4px',
-                    }}
-                  >
-                    AVERAGE REVIEW TIME
-                  </div>
-                  <div
-                    style={{
-                      fontSize: '24px',
-                      fontWeight: 800,
-                      color: 'var(--aiims-text-heading, #0f172a)',
-                    }}
-                  >
-                    {reports.metrics.averageReviewTimeFormatted || '0s'}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: '12px',
-                      color: 'var(--aiims-text-secondary, #64748b)',
-                      marginTop: '4px',
-                    }}
-                  >
-                    Submission to evaluation completed
-                  </div>
-                </Surface>
+                A
               </div>
-
-              {/* Status Breakdown Table */}
-              <Surface variant="bordered" radius="lg" padding="lg">
-                <h2
-                  style={{
-                    margin: '0 0 16px',
-                    fontSize: '18px',
-                    fontWeight: 800,
-                    color: 'var(--aiims-text-heading, #0f172a)',
-                  }}
-                >
-                  Submission Counts by Status
-                </h2>
+              <div>
                 <div
                   style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                    gap: '12px',
+                    fontWeight: 800,
+                    fontSize: 16,
+                    letterSpacing: -0.3,
+                    color: 'var(--text-primary, #0f172a)',
                   }}
                 >
-                  <div
-                    style={{
-                      padding: '12px',
-                      borderRadius: '8px',
-                      backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
-                      border: '1px solid var(--aiims-border-subtle, #e2e8f0)',
-                    }}
-                  >
-                    <div style={{ fontSize: '12px', fontWeight: 700, color: '#0284c7' }}>
-                      Submitted
-                    </div>
-                    <div style={{ fontSize: '20px', fontWeight: 800 }}>
-                      {reports.statusCounts.submitted}
-                    </div>
-                  </div>
-                  <div
-                    style={{
-                      padding: '12px',
-                      borderRadius: '8px',
-                      backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
-                      border: '1px solid var(--aiims-border-subtle, #e2e8f0)',
-                    }}
-                  >
-                    <div style={{ fontSize: '12px', fontWeight: 700, color: '#d97706' }}>
-                      In Review
-                    </div>
-                    <div style={{ fontSize: '20px', fontWeight: 800 }}>
-                      {reports.statusCounts.in_review}
-                    </div>
-                  </div>
-                  <div
-                    style={{
-                      padding: '12px',
-                      borderRadius: '8px',
-                      backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
-                      border: '1px solid var(--aiims-border-subtle, #e2e8f0)',
-                    }}
-                  >
-                    <div style={{ fontSize: '12px', fontWeight: 700, color: '#7c3aed' }}>
-                      Feedback Given
-                    </div>
-                    <div style={{ fontSize: '20px', fontWeight: 800 }}>
-                      {reports.statusCounts.feedback_given}
-                    </div>
-                  </div>
-                  <div
-                    style={{
-                      padding: '12px',
-                      borderRadius: '8px',
-                      backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
-                      border: '1px solid var(--aiims-border-subtle, #e2e8f0)',
-                    }}
-                  >
-                    <div style={{ fontSize: '12px', fontWeight: 700, color: '#e11d48' }}>
-                      Revision Requested
-                    </div>
-                    <div style={{ fontSize: '20px', fontWeight: 800 }}>
-                      {reports.statusCounts.revision_requested}
-                    </div>
-                  </div>
-                  <div
-                    style={{
-                      padding: '12px',
-                      borderRadius: '8px',
-                      backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
-                      border: '1px solid var(--aiims-border-subtle, #e2e8f0)',
-                    }}
-                  >
-                    <div style={{ fontSize: '12px', fontWeight: 700, color: '#059669' }}>
-                      Accepted
-                    </div>
-                    <div style={{ fontSize: '20px', fontWeight: 800 }}>
-                      {reports.statusCounts.accepted}
-                    </div>
-                  </div>
+                  AIIMS <span style={{ color: 'var(--aiims-purple, #6366f1)' }}>Admin</span>
                 </div>
-              </Surface>
+                <div
+                  style={{
+                    fontSize: 10,
+                    fontWeight: 700,
+                    color: 'var(--text-secondary, #64748b)',
+                    textTransform: 'uppercase',
+                    letterSpacing: 0.5,
+                  }}
+                >
+                  Enterprise Console
+                </div>
+              </div>
             </div>
           ) : (
-            <div style={{ padding: '40px', textAlign: 'center', color: 'var(--aiims-text-muted)' }}>
-              Loading summary reports...
+            <div
+              style={{
+                width: 32,
+                height: 32,
+                borderRadius: 8,
+                backgroundColor: 'var(--aiims-purple, #6366f1)',
+                color: '#ffffff',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontWeight: 800,
+                fontSize: 16,
+              }}
+            >
+              A
+            </div>
+          )}
+
+          <button
+            onClick={() => setSidebarOpen(!sidebarOpen)}
+            style={{
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--text-secondary, #64748b)',
+              padding: 4,
+              display: sidebarOpen ? 'block' : 'none',
+            }}
+            title={sidebarOpen ? 'Collapse Sidebar' : 'Expand Sidebar'}
+          >
+            <Menu size={18} />
+          </button>
+        </div>
+
+        {/* Sidebar Nav Links */}
+        <div
+          style={{
+            flex: 1,
+            overflowY: 'auto',
+            padding: '16px 12px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 18,
+          }}
+        >
+          {navSections.map((sec, idx) => (
+            <div key={idx}>
+              {sidebarOpen && (
+                <div
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                    color: 'var(--text-secondary, #94a3b8)',
+                    padding: '0 8px 6px',
+                    letterSpacing: 0.5,
+                  }}
+                >
+                  {sec.title}
+                </div>
+              )}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                {sec.items.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => setActiveTab(item.id as AdminTab)}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 12,
+                        padding: sidebarOpen ? '9px 12px' : '9px',
+                        justifyContent: sidebarOpen ? 'flex-start' : 'center',
+                        borderRadius: 8,
+                        border: 'none',
+                        background: isActive ? 'rgba(99, 102, 241, 0.1)' : 'transparent',
+                        color: isActive
+                          ? 'var(--aiims-purple, #6366f1)'
+                          : 'var(--text-secondary, #64748b)',
+                        fontWeight: isActive ? 700 : 500,
+                        fontSize: 13,
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        transition: 'all 0.15s ease',
+                      }}
+                      title={item.label}
+                    >
+                      <Icon size={18} style={{ flexShrink: 0 }} />
+                      {sidebarOpen && <span>{item.label}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Sidebar Footer */}
+        <div
+          style={{
+            padding: '16px 14px',
+            borderTop: '1px solid var(--border-color, #e2e8f0)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: sidebarOpen ? 'space-between' : 'center',
+          }}
+        >
+          {sidebarOpen ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div
+                style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 16,
+                  backgroundColor: 'rgba(99, 102, 241, 0.15)',
+                  color: 'var(--aiims-purple, #6366f1)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontWeight: 700,
+                  fontSize: 13,
+                }}
+              >
+                {currentUser?.name ? currentUser.name.charAt(0).toUpperCase() : 'A'}
+              </div>
+              <div style={{ maxWidth: 140, overflow: 'hidden' }}>
+                <div
+                  style={{
+                    fontSize: 13,
+                    fontWeight: 700,
+                    color: 'var(--text-primary, #0f172a)',
+                    whiteSpace: 'nowrap',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {currentUser?.name || 'Administrator'}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-secondary, #64748b)' }}>
+                  {currentUser?.role === 'super_admin' ? 'Super Admin' : 'Admin'}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div
+              style={{
+                width: 32,
+                height: 32,
+                borderRadius: 16,
+                backgroundColor: 'rgba(99, 102, 241, 0.15)',
+                color: 'var(--aiims-purple, #6366f1)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontWeight: 700,
+                fontSize: 13,
+              }}
+            >
+              {currentUser?.name ? currentUser.name.charAt(0).toUpperCase() : 'A'}
             </div>
           )}
         </div>
-      )}
+      </aside>
 
-      {/* TAB 2: EVALUATORS */}
-      {activeTab === 'evaluators' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          {/* Header Action */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div>
-              <h2 style={{ margin: '0 0 4px', fontSize: '18px', fontWeight: 800 }}>
-                AIIMS Evaluator Panel ({evaluators.length})
-              </h2>
-              <p
+      {/* 2. Main Content Canvas */}
+      <div
+        style={{
+          flex: 1,
+          display: 'flex',
+          flexDirection: 'column',
+          minWidth: 0,
+          overflowX: 'hidden',
+        }}
+      >
+        {/* Top Navbar */}
+        <header
+          style={{
+            height: 64,
+            backgroundColor: 'var(--surface-primary, #ffffff)',
+            borderBottom: '1px solid var(--border-color, #e2e8f0)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '0 24px',
+            position: 'sticky',
+            top: 0,
+            zIndex: 30,
+          }}
+        >
+          {/* Left Title / Breadcrumbs */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            {!sidebarOpen && (
+              <button
+                onClick={() => setSidebarOpen(true)}
                 style={{
-                  margin: 0,
-                  fontSize: '13px',
-                  color: 'var(--aiims-text-secondary, #64748b)',
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  color: 'var(--text-secondary, #64748b)',
+                  padding: 4,
                 }}
               >
-                Evaluators have permissions to review submissions, assign rubric scores, and request
-                revisions.
-              </p>
-            </div>
-
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => {
-                setShowCreateEvalModal(!showCreateEvalModal);
-                setCreatedInviteInfo(null);
+                <Menu size={20} />
+              </button>
+            )}
+            <div
+              style={{
+                fontSize: 13,
+                color: 'var(--text-secondary, #64748b)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
               }}
-              icon={<Plus size={15} />}
             >
-              Invite Evaluator
-            </Button>
+              <span>AIIMS Admin</span>
+              <ChevronRight size={14} />
+              <span style={{ fontWeight: 700, color: 'var(--text-primary, #0f172a)' }}>
+                {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)}
+              </span>
+            </div>
           </div>
 
-          {/* Create Evaluator Drawer/Modal */}
-          {showCreateEvalModal && (
-            <Surface variant="mint" radius="lg" padding="lg">
-              <h3
-                style={{
-                  margin: '0 0 12px',
-                  fontSize: '16px',
-                  fontWeight: 800,
-                  color: 'var(--aiims-mint-text, #065f46)',
-                }}
-              >
-                Provision New Evaluator Account
-              </h3>
-              <form onSubmit={handleCreateEvaluator}>
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                    gap: '14px',
-                    marginBottom: '16px',
-                  }}
-                >
-                  <div>
-                    <label
-                      style={{
-                        display: 'block',
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        marginBottom: '4px',
-                      }}
-                    >
-                      Full Name *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="Dr. Eleanor Vance"
-                      value={evalName}
-                      onChange={(e) => setEvalName(e.target.value)}
-                      style={{
-                        width: '100%',
-                        padding: '8px 12px',
-                        borderRadius: '6px',
-                        border: '1px solid var(--aiims-border-card)',
-                        boxSizing: 'border-box',
-                      }}
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      style={{
-                        display: 'block',
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        marginBottom: '4px',
-                      }}
-                    >
-                      Email Address *
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      placeholder="evaluator@aiims.edu"
-                      value={evalEmail}
-                      onChange={(e) => setEvalEmail(e.target.value)}
-                      style={{
-                        width: '100%',
-                        padding: '8px 12px',
-                        borderRadius: '6px',
-                        border: '1px solid var(--aiims-border-card)',
-                        boxSizing: 'border-box',
-                      }}
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      style={{
-                        display: 'block',
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        marginBottom: '4px',
-                      }}
-                    >
-                      Temporary Password (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="Leave blank for auto-generated"
-                      value={evalTempPassword}
-                      onChange={(e) => setEvalTempPassword(e.target.value)}
-                      style={{
-                        width: '100%',
-                        padding: '8px 12px',
-                        borderRadius: '6px',
-                        border: '1px solid var(--aiims-border-card)',
-                        boxSizing: 'border-box',
-                      }}
-                    />
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', gap: '10px' }}>
-                  <Button variant="primary" size="sm" type="submit">
-                    Send Invite & Provision Account
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    type="button"
-                    onClick={() => setShowCreateEvalModal(false)}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-              </form>
-
-              {/* Created Invite Notice */}
-              {createdInviteInfo && (
-                <div
-                  style={{
-                    marginTop: '16px',
-                    padding: '12px',
-                    borderRadius: '8px',
-                    backgroundColor: 'var(--aiims-bg-card)',
-                    border: '1px solid var(--aiims-mint-border)',
-                  }}
-                >
-                  <div
-                    style={{ fontSize: '13px', fontWeight: 800, color: 'var(--aiims-mint-text)' }}
-                  >
-                    ✓ Evaluator Credentials Generated
-                  </div>
-                  {createdInviteInfo.temporaryPassword && (
-                    <div style={{ fontSize: '13px', marginTop: '4px' }}>
-                      Temporary Password: <code>{createdInviteInfo.temporaryPassword}</code>
-                    </div>
-                  )}
-                  {createdInviteInfo.setPasswordUrl && (
-                    <div style={{ fontSize: '13px', marginTop: '4px' }}>
-                      Set-Password Link: <code>{createdInviteInfo.setPasswordUrl}</code>
-                    </div>
-                  )}
-                </div>
-              )}
-            </Surface>
-          )}
-
-          {/* Evaluator List Table */}
-          <Surface variant="bordered" radius="lg" padding="none" style={{ overflowX: 'auto' }}>
-            <table
+          {/* Right Header Actions */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            {/* Dark/Light Theme Toggle */}
+            <button
+              onClick={toggleTheme}
               style={{
-                width: '100%',
-                borderCollapse: 'collapse',
-                textAlign: 'left',
-                fontSize: '14px',
+                width: 36,
+                height: 36,
+                borderRadius: 8,
+                border: '1px solid var(--border-color, #e2e8f0)',
+                background: 'var(--surface-primary, #ffffff)',
+                color: 'var(--text-secondary, #64748b)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+              }}
+              title={isDarkMode ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
+            >
+              {isDarkMode ? <Sun size={18} /> : <Moon size={18} />}
+            </button>
+
+            {/* Back to Learner Portal */}
+            <a
+              href="/home"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 13,
+                fontWeight: 600,
+                color: 'var(--aiims-purple, #6366f1)',
+                textDecoration: 'none',
+                padding: '6px 12px',
+                borderRadius: 6,
+                background: 'rgba(99, 102, 241, 0.08)',
               }}
             >
-              <thead>
-                <tr
+              <ArrowLeft size={14} />
+              Learner Portal
+            </a>
+          </div>
+        </header>
+
+        {/* Feedback Banners */}
+        {errorBanner && (
+          <div
+            style={{
+              margin: '16px 24px 0',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '12px 16px',
+              borderRadius: 8,
+              background: '#fee2e2',
+              border: '1px solid #fecaca',
+              color: '#991b1b',
+              fontSize: 13,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <AlertCircle size={16} />
+              <span>{errorBanner}</span>
+            </div>
+            <button
+              onClick={() => setErrorBanner(null)}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#991b1b' }}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        {successBanner && (
+          <div
+            style={{
+              margin: '16px 24px 0',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '12px 16px',
+              borderRadius: 8,
+              background: '#dcfce7',
+              border: '1px solid #bbf7d0',
+              color: '#166534',
+              fontSize: 13,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <CheckCircle2 size={16} />
+              <span>{successBanner}</span>
+            </div>
+            <button
+              onClick={() => setSuccessBanner(null)}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#166534' }}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        {/* Tab Content Views */}
+        <main style={{ flex: 1, padding: 24 }}>
+          {/* TAB: EXECUTIVE DASHBOARD */}
+          {activeTab === 'overview' && (
+            <AdminOverviewDashboardView onNavigateTab={(tab) => setActiveTab(tab as AdminTab)} />
+          )}
+
+          {/* TAB: LEARNERS MANAGEMENT */}
+          {activeTab === 'learners' && <AdminLearnersView />}
+
+          {/* TAB: SUBMISSIONS REVIEW */}
+          {activeTab === 'submissions' && <AdminSubmissionsReviewView />}
+
+          {/* TAB: REWARD APPROVALS */}
+          {activeTab === 'rewards' && <AdminRewardApprovalView />}
+
+          {/* TAB: CREDIT ECONOMY & WALLET */}
+          {activeTab === 'creditConfig' && <AdminCreditEconomyView />}
+
+          {/* TAB: AI TOOLS (33 DOMAINS) */}
+          {activeTab === 'tools' && <AdminToolsManagementView />}
+
+          {/* TAB: TOOL REPORTS QA */}
+          {activeTab === 'toolReports' && <ToolReportsQAView />}
+
+          {/* TAB: 10 LEARNING MODULES */}
+          {activeTab === 'modules' && <AdminModulesOverviewView />}
+
+          {/* TAB: ANNOUNCEMENTS & NOTIFICATIONS */}
+          {activeTab === 'notifications' && <AdminNotificationsView />}
+
+          {/* TAB: ADMIN STAFF & RBAC */}
+          {activeTab === 'staff' && <AdminStaffRolesView />}
+
+          {/* TAB: EVALUATORS */}
+          {activeTab === 'evaluators' && (
+            <div>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  marginBottom: 16,
+                }}
+              >
+                <div>
+                  <h3
+                    style={{
+                      fontSize: 18,
+                      fontWeight: 700,
+                      margin: 0,
+                      color: 'var(--text-primary, #0f172a)',
+                    }}
+                  >
+                    Evaluator Staff Management
+                  </h3>
+                  <p
+                    style={{
+                      color: 'var(--text-secondary, #64748b)',
+                      fontSize: 13,
+                      margin: '4px 0 0',
+                    }}
+                  >
+                    Invite evaluation panel members and review active evaluator accounts.
+                  </p>
+                </div>
+                <Button onClick={() => setShowCreateEvalModal(true)} variant="primary" size="sm">
+                  <Plus size={14} style={{ marginRight: 6 }} />
+                  Invite Evaluator
+                </Button>
+              </div>
+
+              <Surface style={{ padding: 0, overflow: 'hidden' }}>
+                <table
                   style={{
-                    backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
-                    borderBottom: '1px solid var(--aiims-border-subtle)',
+                    width: '100%',
+                    borderCollapse: 'collapse',
+                    textAlign: 'left',
+                    fontSize: 13,
                   }}
                 >
-                  <th style={{ padding: '12px 16px', fontWeight: 700 }}>Evaluator</th>
-                  <th style={{ padding: '12px 16px', fontWeight: 700 }}>Email</th>
-                  <th style={{ padding: '12px 16px', fontWeight: 700 }}>Status</th>
-                  <th style={{ padding: '12px 16px', fontWeight: 700 }}>Must Change Password</th>
-                  <th style={{ padding: '12px 16px', fontWeight: 700, textAlign: 'right' }}>
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {evaluators.map((evaluator) => {
-                  const evalId = evaluator.id || evaluator._id || '';
-                  return (
+                  <thead>
                     <tr
-                      key={evalId}
-                      style={{ borderBottom: '1px solid var(--aiims-border-subtle)' }}
+                      style={{
+                        background: 'rgba(0,0,0,0.02)',
+                        borderBottom: '1px solid var(--border-color, #e2e8f0)',
+                        color: 'var(--text-secondary, #64748b)',
+                        fontWeight: 600,
+                      }}
                     >
-                      <td style={{ padding: '14px 16px', fontWeight: 700 }}>{evaluator.name}</td>
-                      <td style={{ padding: '14px 16px', color: 'var(--aiims-text-secondary)' }}>
-                        {evaluator.email}
-                      </td>
-                      <td style={{ padding: '14px 16px' }}>
-                        <Badge variant={evaluator.isActive ? 'success' : 'warning'}>
-                          {evaluator.isActive ? 'Active' : 'Disabled'}
-                        </Badge>
-                      </td>
-                      <td style={{ padding: '14px 16px', color: 'var(--aiims-text-muted)' }}>
-                        {evaluator.mustChangePassword ? 'Yes (Pending)' : 'No'}
-                      </td>
-                      <td style={{ padding: '14px 16px', textAlign: 'right' }}>
-                        <Button
-                          variant={evaluator.isActive ? 'outline' : 'primary'}
-                          size="sm"
-                          onClick={() => handleToggleEvaluatorStatus(evaluator)}
-                        >
-                          {evaluator.isActive ? 'Disable Evaluator' : 'Enable Evaluator'}
-                        </Button>
-                      </td>
+                      <th style={{ padding: '12px 16px' }}>Evaluator Name</th>
+                      <th style={{ padding: '12px 16px' }}>Email</th>
+                      <th style={{ padding: '12px 16px' }}>Role</th>
+                      <th style={{ padding: '12px 16px' }}>Status</th>
+                      <th style={{ padding: '12px 16px', textAlign: 'right' }}>Actions</th>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                  </thead>
+                  <tbody>
+                    {evaluators.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={5}
+                          style={{
+                            padding: 30,
+                            textAlign: 'center',
+                            color: 'var(--text-secondary, #64748b)',
+                          }}
+                        >
+                          No evaluators registered yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      evaluators.map((ev) => (
+                        <tr
+                          key={ev.id || ev._id}
+                          style={{ borderBottom: '1px solid var(--border-color, #e2e8f0)' }}
+                        >
+                          <td style={{ padding: '12px 16px', fontWeight: 600 }}>{ev.name}</td>
+                          <td
+                            style={{
+                              padding: '12px 16px',
+                              color: 'var(--text-secondary, #64748b)',
+                            }}
+                          >
+                            {ev.email}
+                          </td>
+                          <td style={{ padding: '12px 16px' }}>
+                            <Badge variant="primary">{ev.role}</Badge>
+                          </td>
+                          <td style={{ padding: '12px 16px' }}>
+                            <Badge variant={ev.isActive ? 'success' : 'coral'}>
+                              {ev.isActive ? 'Active' : 'Disabled'}
+                            </Badge>
+                          </td>
+                          <td style={{ padding: '12px 16px', textAlign: 'right' }}>
+                            <Button
+                              onClick={() => handleToggleEvaluatorStatus(ev)}
+                              variant={ev.isActive ? 'danger' : 'secondary'}
+                              size="sm"
+                            >
+                              {ev.isActive ? 'Deactivate' : 'Activate'}
+                            </Button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </Surface>
+            </div>
+          )}
+
+          {/* TAB: TASKS CATALOGUE */}
+          {activeTab === 'tasks' && (
+            <div>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  marginBottom: 16,
+                }}
+              >
+                <div>
+                  <h3
+                    style={{
+                      fontSize: 18,
+                      fontWeight: 700,
+                      margin: 0,
+                      color: 'var(--text-primary, #0f172a)',
+                    }}
+                  >
+                    Task Catalogue Management
+                  </h3>
+                  <p
+                    style={{
+                      color: 'var(--text-secondary, #64748b)',
+                      fontSize: 13,
+                      margin: '4px 0 0',
+                    }}
+                  >
+                    Configure challenges and criteria across Prompt Engineering and AI tasks.
+                  </p>
+                </div>
+                <Button onClick={openCreateTaskModal} variant="primary" size="sm">
+                  <Plus size={14} style={{ marginRight: 6 }} />
+                  Create Task
+                </Button>
+              </div>
+
+              <Surface style={{ padding: 0, overflow: 'hidden' }}>
+                <table
+                  style={{
+                    width: '100%',
+                    borderCollapse: 'collapse',
+                    textAlign: 'left',
+                    fontSize: 13,
+                  }}
+                >
+                  <thead>
+                    <tr
+                      style={{
+                        background: 'rgba(0,0,0,0.02)',
+                        borderBottom: '1px solid var(--border-color, #e2e8f0)',
+                        color: 'var(--text-secondary, #64748b)',
+                        fontWeight: 600,
+                      }}
+                    >
+                      <th style={{ padding: '12px 16px' }}>Task ID</th>
+                      <th style={{ padding: '12px 16px' }}>Title</th>
+                      <th style={{ padding: '12px 16px' }}>Category</th>
+                      <th style={{ padding: '12px 16px' }}>Level</th>
+                      <th style={{ padding: '12px 16px', textAlign: 'right' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tasks.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={5}
+                          style={{
+                            padding: 30,
+                            textAlign: 'center',
+                            color: 'var(--text-secondary, #64748b)',
+                          }}
+                        >
+                          No tasks configured in catalogue.
+                        </td>
+                      </tr>
+                    ) : (
+                      tasks.map((task) => (
+                        <tr
+                          key={task.id || task.taskId}
+                          style={{ borderBottom: '1px solid var(--border-color, #e2e8f0)' }}
+                        >
+                          <td
+                            style={{
+                              padding: '12px 16px',
+                              fontWeight: 600,
+                              color: 'var(--aiims-purple, #6366f1)',
+                            }}
+                          >
+                            {task.taskId}
+                          </td>
+                          <td style={{ padding: '12px 16px', fontWeight: 600 }}>{task.title}</td>
+                          <td style={{ padding: '12px 16px' }}>{task.category}</td>
+                          <td style={{ padding: '12px 16px' }}>Level {task.level}</td>
+                          <td style={{ padding: '12px 16px', textAlign: 'right' }}>
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                              <Button
+                                onClick={() => openEditTaskModal(task)}
+                                variant="secondary"
+                                size="sm"
+                              >
+                                <Edit2 size={13} style={{ marginRight: 4 }} /> Edit
+                              </Button>
+                              <Button
+                                onClick={() => handleDeleteTask(task.taskId)}
+                                variant="danger"
+                                size="sm"
+                              >
+                                <Trash2 size={13} />
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </Surface>
+            </div>
+          )}
+
+          {/* TAB: AUDIT LOGS */}
+          {activeTab === 'audit' && (
+            <div>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 12,
+                  marginBottom: 16,
+                }}
+              >
+                <div>
+                  <h3
+                    style={{
+                      fontSize: 18,
+                      fontWeight: 700,
+                      margin: 0,
+                      color: 'var(--text-primary, #0f172a)',
+                    }}
+                  >
+                    System Audit & Security Logs
+                  </h3>
+                  <p
+                    style={{
+                      color: 'var(--text-secondary, #64748b)',
+                      fontSize: 13,
+                      margin: '4px 0 0',
+                    }}
+                  >
+                    Immutable historical records of administrative actions, user management, and
+                    security events.
+                  </p>
+                </div>
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <input
+                    type="text"
+                    placeholder="Search logs by actor, action..."
+                    value={auditSearchQuery}
+                    onChange={(e) => setAuditSearchQuery(e.target.value)}
+                    style={{
+                      padding: '7px 12px',
+                      borderRadius: 6,
+                      border: '1px solid var(--border-color, #e2e8f0)',
+                      fontSize: 13,
+                    }}
+                  />
+                  <select
+                    value={auditFilterAction}
+                    onChange={(e) => setAuditFilterAction(e.target.value)}
+                    style={{
+                      padding: '7px 12px',
+                      borderRadius: 6,
+                      border: '1px solid var(--border-color, #e2e8f0)',
+                      fontSize: 13,
+                    }}
+                  >
+                    <option value="ALL">All Actions</option>
+                    <option value="LEARNER_ACTIVATED">Learner Activated</option>
+                    <option value="LEARNER_DEACTIVATED">Learner Deactivated</option>
+                    <option value="ADMIN_CREDIT_ADJUSTMENT">Credit Adjustment</option>
+                    <option value="ADMIN_TOOL_CREATED">Tool Created</option>
+                    <option value="ADMIN_TOOL_UPDATED">Tool Updated</option>
+                    <option value="ADMIN_BROADCAST_NOTIFICATION">Notification Broadcast</option>
+                    <option value="DEVICE_RESET">Device Reset</option>
+                  </select>
+                </div>
+              </div>
+
+              <Surface style={{ padding: 0, overflow: 'hidden' }}>
+                <table
+                  style={{
+                    width: '100%',
+                    borderCollapse: 'collapse',
+                    textAlign: 'left',
+                    fontSize: 13,
+                  }}
+                >
+                  <thead>
+                    <tr
+                      style={{
+                        background: 'rgba(0,0,0,0.02)',
+                        borderBottom: '1px solid var(--border-color, #e2e8f0)',
+                        color: 'var(--text-secondary, #64748b)',
+                        fontWeight: 600,
+                      }}
+                    >
+                      <th style={{ padding: '12px 16px' }}>Timestamp</th>
+                      <th style={{ padding: '12px 16px' }}>Actor</th>
+                      <th style={{ padding: '12px 16px' }}>Action</th>
+                      <th style={{ padding: '12px 16px' }}>Target</th>
+                      <th style={{ padding: '12px 16px' }}>Details</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredAuditLogs.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={5}
+                          style={{
+                            padding: 30,
+                            textAlign: 'center',
+                            color: 'var(--text-secondary, #64748b)',
+                          }}
+                        >
+                          No audit logs match your search.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredAuditLogs.map((log) => (
+                        <tr
+                          key={log.id}
+                          style={{ borderBottom: '1px solid var(--border-color, #e2e8f0)' }}
+                        >
+                          <td
+                            style={{
+                              padding: '12px 16px',
+                              fontSize: 12,
+                              color: 'var(--text-secondary, #64748b)',
+                            }}
+                          >
+                            {new Date(log.time).toLocaleString()}
+                          </td>
+                          <td style={{ padding: '12px 16px' }}>
+                            <div style={{ fontWeight: 600 }}>{log.actorName || log.actor}</div>
+                            <div style={{ fontSize: 11, color: 'var(--text-secondary, #64748b)' }}>
+                              {log.actorRole}
+                            </div>
+                          </td>
+                          <td style={{ padding: '12px 16px' }}>
+                            <Badge variant="primary">{log.action}</Badge>
+                          </td>
+                          <td
+                            style={{
+                              padding: '12px 16px',
+                              color: 'var(--text-secondary, #64748b)',
+                            }}
+                          >
+                            {log.target || '—'}
+                          </td>
+                          <td
+                            style={{
+                              padding: '12px 16px',
+                              fontSize: 12,
+                              maxWidth: 300,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {log.details ? JSON.stringify(log.details) : '—'}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </Surface>
+            </div>
+          )}
+
+          {/* Fallback Legacy Tab: Reports */}
+          {activeTab === 'reports' && (
+            <AdminOverviewDashboardView onNavigateTab={(tab) => setActiveTab(tab as AdminTab)} />
+          )}
+        </main>
+      </div>
+
+      {/* Task Create / Edit Modal */}
+      {showTaskModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.7)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1100,
+            padding: 16,
+          }}
+        >
+          <Surface style={{ width: '100%', maxWidth: 500, borderRadius: 12, padding: 24 }}>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 18,
+              }}
+            >
+              <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>
+                {editingTaskId ? 'Edit Task' : 'Create New Task'}
+              </h3>
+              <button
+                onClick={() => setShowTaskModal(false)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer' }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleSaveTask}
+              style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+            >
+              {!editingTaskId && (
+                <div>
+                  <label
+                    style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+                  >
+                    Task ID *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={taskFormId}
+                    onChange={(e) => setTaskFormId(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '8px 12px',
+                      borderRadius: 6,
+                      border: '1px solid var(--border-color, #e2e8f0)',
+                      fontSize: 13,
+                    }}
+                  />
+                </div>
+              )}
+
+              <div>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                  Task Title *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={taskFormTitle}
+                  onChange={(e) => setTaskFormTitle(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    borderRadius: 6,
+                    border: '1px solid var(--border-color, #e2e8f0)',
+                    fontSize: 13,
+                  }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                  Category
+                </label>
+                <input
+                  type="text"
+                  value={taskFormCategory}
+                  onChange={(e) => setTaskFormCategory(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    borderRadius: 6,
+                    border: '1px solid var(--border-color, #e2e8f0)',
+                    fontSize: 13,
+                  }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                  Difficulty Level
+                </label>
+                <select
+                  value={taskFormLevel}
+                  onChange={(e) => setTaskFormLevel(Number(e.target.value))}
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    borderRadius: 6,
+                    border: '1px solid var(--border-color, #e2e8f0)',
+                    fontSize: 13,
+                  }}
+                >
+                  <option value={1}>Level 1 (Beginner)</option>
+                  <option value={2}>Level 2 (Intermediate)</option>
+                  <option value={3}>Level 3 (Advanced)</option>
+                </select>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                  Description *
+                </label>
+                <textarea
+                  required
+                  rows={3}
+                  value={taskFormDesc}
+                  onChange={(e) => setTaskFormDesc(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    borderRadius: 6,
+                    border: '1px solid var(--border-color, #e2e8f0)',
+                    fontSize: 13,
+                  }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
+                <Button
+                  onClick={() => setShowTaskModal(false)}
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" size="sm">
+                  {editingTaskId ? 'Save Changes' : 'Create Task'}
+                </Button>
+              </div>
+            </form>
           </Surface>
         </div>
       )}
 
-      {/* TAB 3: TASKS */}
-      {activeTab === 'tasks' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div>
-              <h2 style={{ margin: '0 0 4px', fontSize: '18px', fontWeight: 800 }}>
-                Task Catalog Management ({tasks.length})
-              </h2>
-              <p
-                style={{
-                  margin: 0,
-                  fontSize: '13px',
-                  color: 'var(--aiims-text-secondary, #64748b)',
-                }}
+      {/* Evaluator Invite Modal */}
+      {showCreateEvalModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.7)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1100,
+            padding: 16,
+          }}
+        >
+          <Surface style={{ width: '100%', maxWidth: 460, borderRadius: 12, padding: 24 }}>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 18,
+              }}
+            >
+              <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>Invite New Evaluator</h3>
+              <button
+                onClick={() => setShowCreateEvalModal(false)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer' }}
               >
-                Manage interactive tasks evaluated by mentors and peer evaluators.
-              </p>
+                <X size={18} />
+              </button>
             </div>
 
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={openCreateTaskModal}
-              icon={<Plus size={15} />}
-            >
-              Create New Task
-            </Button>
-          </div>
-
-          {/* Task Modal / Form */}
-          {showTaskModal && (
-            <Surface variant="lavender" radius="lg" padding="lg">
-              <h3
+            {createdInviteInfo ? (
+              <div
                 style={{
-                  margin: '0 0 14px',
-                  fontSize: '16px',
-                  fontWeight: 800,
-                  color: 'var(--aiims-lavender-text, #5b21b6)',
+                  padding: 16,
+                  background: '#ecfdf5',
+                  borderRadius: 8,
+                  border: '1px solid #d1fae5',
+                  color: '#065f46',
                 }}
               >
-                {editingTaskId ? `Edit Task (${taskFormId})` : 'Create New AI Task'}
-              </h3>
-              <form onSubmit={handleSaveTask}>
                 <div
                   style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                    gap: '14px',
-                    marginBottom: '14px',
+                    fontWeight: 700,
+                    marginBottom: 8,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
                   }}
                 >
-                  <div>
-                    <label
-                      style={{
-                        display: 'block',
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        marginBottom: '4px',
-                      }}
-                    >
-                      Task Identifier (slug) *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      disabled={!!editingTaskId}
-                      value={taskFormId}
-                      onChange={(e) => setTaskFormId(e.target.value)}
-                      style={{
-                        width: '100%',
-                        padding: '8px 12px',
-                        borderRadius: '6px',
-                        border: '1px solid var(--aiims-border-card)',
-                        boxSizing: 'border-box',
-                      }}
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      style={{
-                        display: 'block',
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        marginBottom: '4px',
-                      }}
-                    >
-                      Task Title *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={taskFormTitle}
-                      onChange={(e) => setTaskFormTitle(e.target.value)}
-                      style={{
-                        width: '100%',
-                        padding: '8px 12px',
-                        borderRadius: '6px',
-                        border: '1px solid var(--aiims-border-card)',
-                        boxSizing: 'border-box',
-                      }}
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      style={{
-                        display: 'block',
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        marginBottom: '4px',
-                      }}
-                    >
-                      Category
-                    </label>
-                    <input
-                      type="text"
-                      value={taskFormCategory}
-                      onChange={(e) => setTaskFormCategory(e.target.value)}
-                      style={{
-                        width: '100%',
-                        padding: '8px 12px',
-                        borderRadius: '6px',
-                        border: '1px solid var(--aiims-border-card)',
-                        boxSizing: 'border-box',
-                      }}
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      style={{
-                        display: 'block',
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        marginBottom: '4px',
-                      }}
-                    >
-                      Level (1 to 4)
-                    </label>
-                    <select
-                      value={taskFormLevel}
-                      onChange={(e) => setTaskFormLevel(Number(e.target.value))}
-                      style={{
-                        width: '100%',
-                        padding: '8px 12px',
-                        borderRadius: '6px',
-                        border: '1px solid var(--aiims-border-card)',
-                        boxSizing: 'border-box',
-                        backgroundColor: 'var(--aiims-bg-card)',
-                      }}
-                    >
-                      <option value={1}>Level 1 - Knowing</option>
-                      <option value={2}>Level 2 - Understanding</option>
-                      <option value={3}>Level 3 - Applying</option>
-                      <option value={4}>Level 4 - Adapting</option>
-                    </select>
-                  </div>
+                  <CheckCircle2 size={18} /> Evaluator Invited
                 </div>
-
-                <div style={{ marginBottom: '16px' }}>
-                  <label
-                    style={{
-                      display: 'block',
-                      fontSize: '12px',
-                      fontWeight: 700,
-                      marginBottom: '4px',
+                <p style={{ fontSize: 13, margin: '0 0 10px' }}>Temporary Password:</p>
+                <div
+                  style={{
+                    padding: '8px 12px',
+                    background: '#fff',
+                    borderRadius: 6,
+                    border: '1px dashed #10b981',
+                    fontFamily: 'monospace',
+                    fontSize: 14,
+                    fontWeight: 700,
+                    color: '#047857',
+                  }}
+                >
+                  {createdInviteInfo.temporaryPassword}
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
+                  <Button
+                    onClick={() => {
+                      setShowCreateEvalModal(false);
+                      setCreatedInviteInfo(null);
                     }}
+                    variant="primary"
+                    size="sm"
                   >
-                    Task Instructions & Rubric Description *
+                    Done
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <form
+                onSubmit={handleCreateEvaluator}
+                style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+              >
+                <div>
+                  <label
+                    style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+                  >
+                    Evaluator Name *
                   </label>
-                  <textarea
-                    rows={3}
+                  <input
+                    type="text"
                     required
-                    value={taskFormDesc}
-                    onChange={(e) => setTaskFormDesc(e.target.value)}
+                    value={evalName}
+                    onChange={(e) => setEvalName(e.target.value)}
                     style={{
                       width: '100%',
                       padding: '8px 12px',
-                      borderRadius: '6px',
-                      border: '1px solid var(--aiims-border-card)',
-                      boxSizing: 'border-box',
-                      fontFamily: 'inherit',
+                      borderRadius: 6,
+                      border: '1px solid var(--border-color, #e2e8f0)',
+                      fontSize: 13,
                     }}
                   />
                 </div>
 
-                <div style={{ display: 'flex', gap: '10px' }}>
-                  <Button variant="primary" size="sm" type="submit">
-                    Save Task
-                  </Button>
+                <div>
+                  <label
+                    style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+                  >
+                    Evaluator Email *
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={evalEmail}
+                    onChange={(e) => setEvalEmail(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '8px 12px',
+                      borderRadius: 6,
+                      border: '1px solid var(--border-color, #e2e8f0)',
+                      fontSize: 13,
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <label
+                    style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+                  >
+                    Temporary Password (Optional)
+                  </label>
+                  <input
+                    type="password"
+                    value={evalTempPassword}
+                    onChange={(e) => setEvalTempPassword(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '8px 12px',
+                      borderRadius: 6,
+                      border: '1px solid var(--border-color, #e2e8f0)',
+                      fontSize: 13,
+                    }}
+                  />
+                </div>
+
+                <div
+                  style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}
+                >
                   <Button
-                    variant="outline"
-                    size="sm"
+                    onClick={() => setShowCreateEvalModal(false)}
                     type="button"
-                    onClick={() => setShowTaskModal(false)}
+                    variant="secondary"
+                    size="sm"
                   >
                     Cancel
                   </Button>
+                  <Button type="submit" variant="primary" size="sm">
+                    Send Invitation
+                  </Button>
                 </div>
               </form>
-            </Surface>
-          )}
-
-          {/* Task Grid */}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
-              gap: '14px',
-            }}
-          >
-            {tasks.map((task) => (
-              <Surface key={task.taskId} variant="bordered" radius="lg" padding="md">
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'flex-start',
-                    marginBottom: '8px',
-                  }}
-                >
-                  <div>
-                    <Badge variant="primary">Level {task.level}</Badge>
-                    <span
-                      style={{
-                        marginLeft: '8px',
-                        fontSize: '12px',
-                        color: 'var(--aiims-text-muted)',
-                      }}
-                    >
-                      {task.category}
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => openEditTaskModal(task)}
-                      icon={<Edit2 size={13} />}
-                    >
-                      Edit
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => handleDeleteTask(task.taskId)}
-                      icon={<Trash2 size={13} color="#e11d48" />}
-                    >
-                      Delete
-                    </Button>
-                  </div>
-                </div>
-
-                <h3 style={{ margin: '0 0 6px', fontSize: '16px', fontWeight: 800 }}>
-                  {task.title}
-                </h3>
-                <p
-                  style={{
-                    margin: 0,
-                    fontSize: '13px',
-                    color: 'var(--aiims-text-secondary)',
-                    lineHeight: 1.4,
-                  }}
-                >
-                  {task.description}
-                </p>
-                <div
-                  style={{ marginTop: '10px', fontSize: '11px', color: 'var(--aiims-text-muted)' }}
-                >
-                  ID: <code>{task.taskId}</code>
-                </div>
-              </Surface>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 4: AUDIT LOGS */}
-      {activeTab === 'audit' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          {/* Filter Bar */}
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '12px',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              <div style={{ position: 'relative' }}>
-                <Search
-                  size={14}
-                  style={{
-                    position: 'absolute',
-                    left: '10px',
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    color: 'var(--aiims-text-muted)',
-                  }}
-                />
-                <input
-                  type="text"
-                  placeholder="Search actor, action, target..."
-                  value={auditSearchQuery}
-                  onChange={(e) => setAuditSearchQuery(e.target.value)}
-                  style={{
-                    padding: '8px 12px 8px 30px',
-                    borderRadius: '6px',
-                    border: '1px solid var(--aiims-border-card)',
-                    fontSize: '13px',
-                    width: '220px',
-                  }}
-                />
-              </div>
-
-              <select
-                value={auditFilterAction}
-                onChange={(e) => setAuditFilterAction(e.target.value)}
-                style={{
-                  padding: '8px 12px',
-                  borderRadius: '6px',
-                  border: '1px solid var(--aiims-border-card)',
-                  fontSize: '13px',
-                  backgroundColor: 'var(--aiims-bg-card)',
-                }}
-              >
-                <option value="ALL">All Actions</option>
-                <option value="CREATE_EVALUATOR">CREATE_EVALUATOR</option>
-                <option value="STATUS_CHANGE">STATUS_CHANGE</option>
-                <option value="CLAIM_SUBMISSION">CLAIM_SUBMISSION</option>
-                <option value="REVIEW_SUBMISSION">REVIEW_SUBMISSION</option>
-                <option value="CREATE_TASK">CREATE_TASK</option>
-                <option value="UPDATE_TASK">UPDATE_TASK</option>
-                <option value="DELETE_TASK">DELETE_TASK</option>
-              </select>
-            </div>
-
-            <span style={{ fontSize: '13px', color: 'var(--aiims-text-secondary)' }}>
-              Showing {filteredAuditLogs.length} events
-            </span>
-          </div>
-
-          {/* Audit Log Table */}
-          <Surface variant="bordered" radius="lg" padding="none" style={{ overflowX: 'auto' }}>
-            <table
-              style={{
-                width: '100%',
-                borderCollapse: 'collapse',
-                textAlign: 'left',
-                fontSize: '13px',
-              }}
-            >
-              <thead>
-                <tr
-                  style={{
-                    backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
-                    borderBottom: '1px solid var(--aiims-border-subtle)',
-                  }}
-                >
-                  <th style={{ padding: '12px 14px', fontWeight: 700 }}>Time</th>
-                  <th style={{ padding: '12px 14px', fontWeight: 700 }}>Actor</th>
-                  <th style={{ padding: '12px 14px', fontWeight: 700 }}>Action</th>
-                  <th style={{ padding: '12px 14px', fontWeight: 700 }}>Target</th>
-                  <th style={{ padding: '12px 14px', fontWeight: 700 }}>Details</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredAuditLogs.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={5}
-                      style={{
-                        padding: '24px',
-                        textAlign: 'center',
-                        color: 'var(--aiims-text-muted)',
-                      }}
-                    >
-                      No audit events matching criteria.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredAuditLogs.map((log, idx) => (
-                    <tr
-                      key={log.id || log._id || idx}
-                      style={{ borderBottom: '1px solid var(--aiims-border-subtle)' }}
-                    >
-                      <td
-                        style={{
-                          padding: '12px 14px',
-                          color: 'var(--aiims-text-secondary)',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {new Date(log.time).toLocaleString()}
-                      </td>
-                      <td style={{ padding: '12px 14px' }}>
-                        <strong>{log.actorName || String(log.actor)}</strong>
-                        <span
-                          style={{
-                            display: 'block',
-                            fontSize: '11px',
-                            color: 'var(--aiims-text-muted)',
-                          }}
-                        >
-                          {log.actorRole}
-                        </span>
-                      </td>
-                      <td style={{ padding: '12px 14px' }}>
-                        <Badge variant="primary">{log.action}</Badge>
-                      </td>
-                      <td style={{ padding: '12px 14px', color: 'var(--aiims-text-secondary)' }}>
-                        {log.target || '—'}
-                      </td>
-                      <td
-                        style={{
-                          padding: '12px 14px',
-                          fontSize: '12px',
-                          color: 'var(--aiims-text-body)',
-                        }}
-                      >
-                        {log.details ? JSON.stringify(log.details) : '—'}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+            )}
           </Surface>
         </div>
       )}
-
-      {/* TAB 5: AI TOOL REPORTS QA */}
-      {activeTab === 'toolReports' && <ToolReportsQAView />}
-
-      {/* TAB 6: SUBMISSIONS REVIEW */}
-      {activeTab === 'submissions' && <AdminSubmissionsReviewView />}
-
-      {/* TAB 7: REWARD APPROVALS */}
-      {activeTab === 'rewards' && <AdminRewardApprovalView />}
-
-      {/* TAB 8: CREDIT ECONOMY CONFIG */}
-      {activeTab === 'creditConfig' && <AdminCreditEconomyView />}
     </div>
   );
 };

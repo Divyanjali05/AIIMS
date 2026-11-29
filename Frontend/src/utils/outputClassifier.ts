@@ -10,7 +10,7 @@
  * ============================================================================
  */
 
-export type OutputType = 'website' | 'code' | 'markdown';
+export type OutputType = 'image' | 'svg' | 'website' | 'code' | 'markdown' | 'text';
 
 export interface ExtractedWebsite {
   fullDocument: string;
@@ -27,57 +27,131 @@ export interface ExtractedCodeSnippet {
 }
 
 /**
- * Normalizes and analyzes AI text output to determine appropriate rendering mode.
+ * Safely unescapes or extracts content from API wrapper JSON or malformed responses.
  */
-export const detectOutputType = (rawOutput: string): OutputType => {
-  if (!rawOutput || typeof rawOutput !== 'string') {
+export const cleanAndExtractContent = (raw: string): string => {
+  if (!raw || typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (typeof parsed.output === 'string') return parsed.output;
+      if (typeof parsed.response === 'string') return parsed.response;
+      if (typeof parsed.content === 'string') return parsed.content;
+      if (typeof parsed.text === 'string') return parsed.text;
+      if (typeof parsed.summary === 'string') return parsed.summary;
+    } catch {
+      // not valid JSON, leave as is
+    }
+  }
+  return raw;
+};
+
+/**
+ * Normalizes and analyzes AI text output to determine appropriate rendering mode.
+ * Honors explicit expectedOutputType task metadata first before applying heuristics.
+ */
+export const detectOutputType = (rawOutput: string, expectedOutputType?: string): OutputType => {
+  const cleaned = cleanAndExtractContent(rawOutput);
+  const text = cleaned.trim();
+
+  // 0. Explicit task metadata check (direct classification, do not guess)
+  if (expectedOutputType) {
+    const normExpected = expectedOutputType.toLowerCase().trim();
+    if (normExpected === 'image') return 'image';
+    if (normExpected === 'svg') return 'svg';
+    if (normExpected === 'website' || normExpected === 'html') return 'website';
+    if (normExpected === 'code') return 'code';
+    if (
+      normExpected === 'markdown' ||
+      normExpected === 'schema' ||
+      normExpected === 'workflow' ||
+      normExpected === 'prompt' ||
+      normExpected === 'summary' ||
+      normExpected === 'report' ||
+      normExpected === 'analysis' ||
+      normExpected === 'sop' ||
+      normExpected === 'text'
+    ) {
+      // If direct image URL, still treat as image; otherwise it's markdown
+      const isDirectImg =
+        /^https?:\/\/[^\s]+?\.(?:png|jpe?g|webp|gif|svg|avif)(?:\?[^\s]*)?$/i.test(text) ||
+        /^https?:\/\/images\.unsplash\.com\/[^\s]+$/i.test(text);
+      if (isDirectImg) return 'image';
+      return 'markdown';
+    }
+  }
+
+  if (!text) {
     return 'markdown';
   }
 
-  const text = rawOutput.trim();
+  // 1. Direct Image URL or Data URI Check
+  const isDirectImageUrl =
+    /^https?:\/\/[^\s]+?\.(?:png|jpe?g|webp|gif|svg|avif)(?:\?[^\s]*)?$/i.test(text) ||
+    /^https?:\/\/images\.unsplash\.com\/[^\s]+$/i.test(text) ||
+    /^data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(text);
 
-  // 1. Explicit HTML document or comprehensive HTML code block check
+  if (isDirectImageUrl) {
+    return 'image';
+  }
+
+  // 2. SVG Vector Check (pure SVG markup or ```svg code fence)
+  const isSvgMarkup =
+    /^<svg[\s\S]*?<\/svg>$/i.test(text) ||
+    /^```(?:xml|svg)\s*<svg[\s\S]*?<\/svg>\s*```$/i.test(text);
+
+  if (isSvgMarkup) {
+    return 'svg';
+  }
+
+  // 3. Explicit HTML document
   const hasDocType = /<!DOCTYPE\s+html/i.test(text);
   const hasHtmlTag = /<html[\s>]/i.test(text);
   const hasBodyTag = /<body[\s>]/i.test(text);
-  const hasHtmlBlock = /```(?:html|htm|xml)\s*([\s\S]*?)```/i.test(text);
 
-  // If output contains full HTML document structure
   if (hasDocType || hasHtmlTag || hasBodyTag) {
     return 'website';
   }
 
-  if (hasHtmlBlock) {
-    const htmlMatch = text.match(/```(?:html|htm|xml)\s*([\s\S]*?)```/i);
-    const innerHtml = htmlMatch ? htmlMatch[1] : '';
-    // If the HTML block contains layout, UI or tags, it's a website preview
-    const hasWebTags =
-      /<(?:header|nav|main|section|article|footer|aside|form|table|button|div|style|script|p|h[1-6])[\s>]/i.test(
-        innerHtml
-      );
-    if (hasWebTags) {
-      return 'website';
-    }
-  }
-
-  // Strip code blocks to evaluate prose vs raw un-fenced HTML markup
-  const textWithoutCode = text.replace(/```[\s\S]*?```/g, '').trim();
-  const rawHtmlWebTags = /<(?:header|nav|main|section|article|footer|aside|form|button)[\s>]/i.test(
-    textWithoutCode
-  );
-  if (/<div[\s\S]*?<\/div>/i.test(textWithoutCode) && rawHtmlWebTags) {
-    return 'website';
-  }
-
-  // 2. Check for Pure Code Snippets (JS, TS, Python, SQL, C++, etc.)
-  // If the content is primarily a code fence or starts with function/class definitions
+  // 4. Code Blocks
   const codeBlockMatch = text.match(/^```([a-zA-Z0-9_-]+)?\s*([\s\S]*?)```$/);
   if (codeBlockMatch) {
     const lang = (codeBlockMatch[1] || '').toLowerCase();
-    if (['html', 'htm', 'xml'].includes(lang)) {
-      return 'website';
+    if (['html', 'htm'].includes(lang)) {
+      const innerHtml = codeBlockMatch[2];
+      const hasWebTags =
+        /<(?:header|nav|main|section|article|footer|aside|form|table|button|div|style|script|p|h[1-6])[\s>]/i.test(
+          innerHtml
+        );
+      if (hasWebTags) {
+        return 'website';
+      }
     }
-    return 'code';
+    if (
+      [
+        'javascript',
+        'js',
+        'typescript',
+        'ts',
+        'tsx',
+        'jsx',
+        'python',
+        'py',
+        'sql',
+        'json',
+        'css',
+        'bash',
+        'sh',
+        'rust',
+        'go',
+        'java',
+        'c',
+        'cpp',
+      ].includes(lang)
+    ) {
+      return 'code';
+    }
   }
 
   // Check if text is predominantly a programming function or algorithm
@@ -90,6 +164,7 @@ export const detectOutputType = (rawOutput: string): OutputType => {
   }
 
   // Check if text contains multiple code blocks without major markdown prose
+  const textWithoutCode = text.replace(/```[\s\S]*?```/g, '').trim();
   const allCodeBlocks = text.match(/```[\s\S]*?```/g) || [];
 
   if (allCodeBlocks.length === 1 && textWithoutCode.length < 120) {

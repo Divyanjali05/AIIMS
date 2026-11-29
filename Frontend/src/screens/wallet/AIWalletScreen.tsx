@@ -141,7 +141,7 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
   );
 
   const [activeSection, setActiveSection] = useState<
-    'matching' | 'wallet' | 'discover' | 'compare' | 'gaps' | 'learn' | 'analyze' | 'admin'
+    'matching' | 'wallet' | 'discover' | 'compare' | 'learn' | 'analyze' | 'admin'
   >('matching');
   const [catalog, setCatalog] = useState<AITool[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -948,25 +948,19 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
             id: 'discover',
             label:
               state.profile?.role === 'admin'
-                ? '3. 13 Domain Cards & Catalog'
-                : '3. 13 Domain Cards',
+                ? '3. 33 Domain Cards & Catalog'
+                : '3. 33 Domain Cards & Explorer',
             icon: Compass,
-            badge: `${catalog.length}`,
+            badge: '33',
           },
           { id: 'compare', label: '4. Task Comparison', icon: ArrowRightLeft, badge: undefined },
-          {
-            id: 'gaps',
-            label: '5. Toolkit Gaps',
-            icon: Layers,
-            badge: gapData?.toolGaps ? `${gapData.toolGaps.length}` : undefined,
-          },
-          { id: 'learn', label: '6. Learn AI', icon: BookOpen, badge: undefined },
-          { id: 'analyze', label: '7. Prompt Analysis', icon: Sparkles, badge: undefined },
+          { id: 'learn', label: '5. Learn AI', icon: BookOpen, badge: undefined },
+          { id: 'analyze', label: '6. Prompt Analysis', icon: Sparkles, badge: undefined },
           ...(state.profile?.role === 'admin'
             ? [
                 {
                   id: 'admin',
-                  label: '8. Pipeline',
+                  label: '7. Pipeline',
                   icon: ShieldCheck,
                   badge: adminDashboard ? `${adminDashboard.pendingCandidates || 0}` : undefined,
                 },
@@ -1046,12 +1040,15 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
       {/* ========================================================================= */}
       {activeSection === 'discover' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-          {/* 13 Domain Cards Discovery Section */}
+          {/* 33 Domain Cards Discovery & Capability Gaps Section */}
           <DomainCardsSection
             onAddTool={handleAddToolWithFeedback}
             onOpenConfirmation={(t) => setConfirmationModalTool(t)}
+            onOpenToolDetail={handleOpenToolDetail}
             userToolIds={userTools.map((t) => t.toolId)}
+            userTools={userToolsWithDetails}
             confirmedToolIds={confirmedToolIds}
+            catalog={catalog}
           />
           {/* HERO NATURAL-LANGUAGE REQUIREMENT BOX */}
           <Surface variant="gradient-hero" radius="lg" padding="lg">
@@ -2285,287 +2282,7 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
       )}
 
       {/* ========================================================================= */}
-      {/* SECTION 4: TOOLKIT GAPS */}
-      {/* ========================================================================= */}
-      {activeSection === 'gaps' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          <Surface variant="gradient-hero" radius="lg" padding="md">
-            <div>
-              <h2
-                style={{
-                  margin: '0 0 4px 0',
-                  fontSize: '18px',
-                  fontWeight: 800,
-                  color: 'var(--aiims-text-heading)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                }}
-              >
-                <BarChart2 size={20} style={{ color: 'var(--aiims-primary)' }} />
-                <span>
-                  {currentAudienceMode === 'entrepreneur'
-                    ? 'Startup Toolkit Coverage & Ecosystem Capability Gaps'
-                    : 'Academic Toolkit Coverage & Capability Gaps'}
-                </span>
-              </h2>
-              <p style={{ margin: 0, fontSize: '13px', color: 'var(--aiims-text-secondary)' }}>
-                {currentAudienceMode === 'entrepreneur'
-                  ? 'Capability audit across startup workflows, unintegrated ecosystem tools, and domain coverage.'
-                  : 'Automated coverage analysis across 35+ major AI domains based on your current AI Wallet tools.'}
-              </p>
-            </div>
-          </Surface>
-
-          {/* STARTUP CAPABILITY GAPS PANEL (Audience-specific for entrepreneur mode) */}
-          {currentAudienceMode === 'entrepreneur' && (
-            <Surface
-              variant="bordered"
-              radius="lg"
-              padding="lg"
-              style={{ borderLeft: '4px solid var(--aiims-warning, #f59e0b)' }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginBottom: '14px',
-                  flexWrap: 'wrap',
-                  gap: '10px',
-                }}
-              >
-                <div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      marginBottom: '4px',
-                    }}
-                  >
-                    <Badge variant="warning" icon={<AlertCircle size={12} />}>
-                      STARTUP CAPABILITY GAPS
-                    </Badge>
-                    <span
-                      style={{
-                        fontSize: '11px',
-                        color: 'var(--aiims-tint-amber-text)',
-                        fontWeight: 700,
-                      }}
-                    >
-                      Ecosystem Capability Audit
-                    </span>
-                  </div>
-                  <h3
-                    style={{
-                      fontSize: '18px',
-                      fontWeight: 800,
-                      color: 'var(--aiims-text-heading)',
-                      margin: '0 0 4px',
-                    }}
-                  >
-                    Identified Missing Startup Capabilities
-                  </h3>
-                  <p style={{ fontSize: '13px', color: 'var(--aiims-text-secondary)', margin: 0 }}>
-                    The following capability categories represent critical startup workflow gaps
-                    currently unrepresented or unintegrated in the active tool catalogue.
-                  </p>
-                </div>
-              </div>
-
-              <div
-                className="aiims-card-grid"
-                style={{
-                  gridTemplateColumns:
-                    'repeat(auto-fit, minmax(var(--aiims-card-min-width-desktop, 260px), 1fr))',
-                  gap: '14px',
-                }}
-              >
-                {STARTUP_CAPABILITY_GAPS.map((gap, idx) => (
-                  <div
-                    key={idx}
-                    style={{
-                      padding: '16px',
-                      borderRadius: 'var(--aiims-card-radius, 12px)',
-                      backgroundColor: 'var(--aiims-tint-amber-bg)',
-                      border: '1px solid var(--aiims-tint-amber-border)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      justifyContent: 'space-between',
-                      gap: '12px',
-                    }}
-                  >
-                    <div>
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'flex-start',
-                          justifyContent: 'space-between',
-                          gap: '8px',
-                          marginBottom: '8px',
-                        }}
-                      >
-                        <div>
-                          <h4
-                            style={{
-                              margin: '0 0 2px',
-                              fontSize: '15px',
-                              fontWeight: 800,
-                              color: 'var(--aiims-text-heading)',
-                            }}
-                          >
-                            {gap.title}
-                          </h4>
-                          <span
-                            style={{
-                              fontSize: '11px',
-                              color: 'var(--aiims-tint-amber-text)',
-                              fontWeight: 700,
-                            }}
-                          >
-                            {gap.subheading}
-                          </span>
-                        </div>
-                        <span
-                          style={{
-                            fontSize: '9.5px',
-                            fontWeight: 800,
-                            padding: '3px 7px',
-                            borderRadius: '6px',
-                            backgroundColor: 'var(--aiims-bg-card)',
-                            color: 'var(--aiims-tint-amber-text)',
-                            border: '1px solid var(--aiims-tint-amber-border)',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {gap.badge}
-                        </span>
-                      </div>
-
-                      <p
-                        style={{
-                          margin: '0 0 8px',
-                          fontSize: '12.5px',
-                          color: 'var(--aiims-text-body)',
-                          lineHeight: 1.45,
-                        }}
-                      >
-                        {gap.description}
-                      </p>
-                    </div>
-
-                    <div
-                      style={{
-                        padding: '8px 10px',
-                        backgroundColor: 'var(--aiims-bg-card)',
-                        borderRadius: '8px',
-                        border: '1px dashed var(--aiims-tint-amber-border)',
-                        fontSize: '11px',
-                        color: 'var(--aiims-tint-amber-text)',
-                        lineHeight: 1.4,
-                      }}
-                    >
-                      ⚠️ <em>{gap.statusNote}</em>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </Surface>
-          )}
-
-          {gapData && (
-            <Surface variant="bordered" radius="lg" padding="lg">
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginBottom: '16px',
-                }}
-              >
-                <div>
-                  <h3
-                    style={{
-                      fontSize: '18px',
-                      fontWeight: 800,
-                      color: 'var(--aiims-text-heading)',
-                      margin: '0 0 2px',
-                    }}
-                  >
-                    Toolkit Domain Coverage: {gapData.coveredCount} of {gapData.totalDomains}{' '}
-                    Domains Covered
-                  </h3>
-                  <p style={{ fontSize: '13px', color: 'var(--aiims-text-muted)', margin: 0 }}>
-                    Adding tools across missing domains rounds out your capabilities for real-world
-                    tasks.
-                  </p>
-                </div>
-              </div>
-
-              {/* Gaps List */}
-              <div className="aiims-card-grid" style={{ gap: '14px' }}>
-                {gapData.gaps.map((gap: any, idx: number) => (
-                  <div
-                    key={idx}
-                    style={{
-                      padding: '14px',
-                      borderRadius: 'var(--aiims-card-radius, 12px)',
-                      backgroundColor: 'var(--aiims-tint-amber-bg)',
-                      border: '1px solid var(--aiims-tint-amber-border)',
-                    }}
-                  >
-                    <div
-                      style={{
-                        fontSize: '11px',
-                        fontWeight: 800,
-                        color: 'var(--aiims-tint-amber-text)',
-                        textTransform: 'uppercase',
-                        marginBottom: '4px',
-                      }}
-                    >
-                      UNREPRESENTED DOMAIN
-                    </div>
-                    <div
-                      style={{
-                        fontSize: '15px',
-                        fontWeight: 800,
-                        color: 'var(--aiims-text-heading)',
-                        marginBottom: '6px',
-                      }}
-                    >
-                      {gap.domain}
-                    </div>
-                    <p
-                      style={{
-                        fontSize: '12px',
-                        color: 'var(--aiims-tint-amber-text)',
-                        margin: '0 0 12px',
-                        lineHeight: 1.4,
-                      }}
-                    >
-                      Subdomains: {gap.subdomains.slice(0, 3).join(', ')}
-                    </p>
-                    <Button
-                      variant="amber"
-                      size="sm"
-                      onClick={() => {
-                        setActiveSection('discover');
-                        handleExecuteRequirementSearch(gap.recommendedQuery);
-                      }}
-                    >
-                      Find {gap.domain} Tools →
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            </Surface>
-          )}
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* SECTION 7: LEARN AI (RESOURCES, TUTORIALS & CASE STUDIES) */}
+      {/* SECTION 5: LEARN AI (RESOURCES, TUTORIALS & CASE STUDIES) */}
       {/* ========================================================================= */}
       {activeSection === 'learn' && (
         <LearnAISection

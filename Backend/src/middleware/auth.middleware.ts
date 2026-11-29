@@ -227,6 +227,39 @@ export const requireAuth = (req: AuthenticatedRequest, res: Response, next: Next
 };
 
 /**
+ * Role hierarchy helper: determines whether a user's role satisfies any of the required roles.
+ * super_admin satisfies super_admin, admin, evaluator, reviewer, mentor.
+ * admin satisfies admin, evaluator, reviewer, mentor.
+ * mentor / reviewer satisfies evaluator.
+ */
+export const isRoleAuthorized = (userRole: UserRole, allowedRoles: UserRole[]): boolean => {
+  if (allowedRoles.includes(userRole)) return true;
+  if (userRole === 'super_admin') {
+    if (
+      allowedRoles.includes('admin') ||
+      allowedRoles.includes('evaluator') ||
+      allowedRoles.includes('reviewer') ||
+      allowedRoles.includes('mentor')
+    ) {
+      return true;
+    }
+  }
+  if (userRole === 'admin') {
+    if (
+      allowedRoles.includes('evaluator') ||
+      allowedRoles.includes('reviewer') ||
+      allowedRoles.includes('mentor')
+    ) {
+      return true;
+    }
+  }
+  if ((userRole === 'mentor' || userRole === 'reviewer') && allowedRoles.includes('evaluator')) {
+    return true;
+  }
+  return false;
+};
+
+/**
  * Role-based access control guard middleware.
  * Returns 401 if unauthenticated.
  * Returns 403 if authenticated user's role is not within the permitted roles or if account is disabled.
@@ -248,7 +281,7 @@ export const requireRole = (...roles: UserRole[]) => {
 
     const userRole = (req.user.role as UserRole) || 'learner';
 
-    if (!roles.includes(userRole)) {
+    if (!isRoleAuthorized(userRole, roles)) {
       return res.status(403).json({
         error: `Access denied. Role '${userRole}' is not authorized to access this resource. Required: ${roles.join(' or ')}.`,
         code: 'FORBIDDEN',

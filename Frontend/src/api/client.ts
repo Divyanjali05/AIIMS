@@ -1003,6 +1003,7 @@ export const apiClient = {
     taskObjective?: string;
     userPrompt: string;
     contextData?: string;
+    expectedOutputType?: string;
   }) {
     const res = await apiFetch(`${API_BASE}/clarity/run`, {
       method: 'POST',
@@ -2012,6 +2013,189 @@ export const apiClient = {
     const qs = query.toString();
     const res = await apiFetch(`${API_BASE}/admin/ledger/transactions${qs ? `?${qs}` : ''}`, {
       headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  // 17. Executive Admin Dashboard Analytics
+  async adminGetDashboardAnalytics() {
+    const res = await apiFetch(`${API_BASE}/admin/dashboard/analytics`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  // 18. Learner Management
+  async adminListLearners(params?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    track?: string;
+    status?: string;
+    sortBy?: string;
+    sortOrder?: 'asc' | 'desc';
+  }) {
+    const query = new URLSearchParams();
+    if (params?.page) query.set('page', String(params.page));
+    if (params?.limit) query.set('limit', String(params.limit));
+    if (params?.search) query.set('search', params.search);
+    if (params?.track) query.set('track', params.track);
+    if (params?.status) query.set('status', params.status);
+    if (params?.sortBy) query.set('sortBy', params.sortBy);
+    if (params?.sortOrder) query.set('sortOrder', params.sortOrder);
+
+    const qs = query.toString();
+    const res = await apiFetch(`${API_BASE}/admin/learners${qs ? `?${qs}` : ''}`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async adminGetLearnerById(id: string) {
+    const res = await apiFetch(`${API_BASE}/admin/learners/${encodeURIComponent(id)}`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async adminUpdateLearnerStatus(id: string, isActive: boolean, reason?: string) {
+    const res = await apiFetch(`${API_BASE}/admin/learners/${encodeURIComponent(id)}/status`, {
+      method: 'PATCH',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ isActive, reason }),
+    });
+    return res.json();
+  },
+
+  // 19. Admin Wallet Credit Adjustments
+  async adminAdjustLearnerBalance(payload: {
+    userId: string;
+    amount: number;
+    reason: string;
+    category?: string;
+  }) {
+    const res = await apiFetch(`${API_BASE}/admin/wallet/adjust`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  // 20. Admin AI Tools Management
+  async adminListTools(params?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    category?: string;
+    status?: string;
+  }) {
+    const query = new URLSearchParams();
+    if (params?.page) query.set('page', String(params.page));
+    if (params?.limit) query.set('limit', String(params.limit));
+    if (params?.search) query.set('search', params.search);
+    if (params?.category) query.set('category', params.category);
+    if (params?.status) query.set('status', params.status);
+
+    const qs = query.toString();
+    const res = await apiFetch(`${API_BASE}/admin/tools${qs ? `?${qs}` : ''}`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async adminCreateTool(payload: any) {
+    const res = await apiFetch(`${API_BASE}/admin/tools`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  async adminUpdateTool(id: string, payload: any) {
+    const res = await apiFetch(`${API_BASE}/admin/tools/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  async adminToggleToolStatus(id: string, activeStatus: boolean) {
+    const res = await apiFetch(`${API_BASE}/admin/tools/${encodeURIComponent(id)}/status`, {
+      method: 'PATCH',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ activeStatus }),
+    });
+    return res.json();
+  },
+
+  // 21. Admin 10 Learning Modules Management
+  async adminGetModulesOverview() {
+    const res = await apiFetch(`${API_BASE}/admin/modules/overview`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  // 22. Admin Announcements & Notifications
+  async adminListNotifications() {
+    const res = await apiFetch(`${API_BASE}/admin/notifications`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async adminBroadcastNotification(payload: {
+    title: string;
+    message: string;
+    targetTrack?: string;
+  }) {
+    const res = await apiFetch(`${API_BASE}/admin/notifications/broadcast`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  // 23. Admin Staff & RBAC Management
+  async adminListStaff() {
+    const res = await apiFetch(`${API_BASE}/admin/staff`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async adminCreateStaff(payload: {
+    name: string;
+    email: string;
+    role: string;
+    password?: string;
+  }) {
+    const res = await apiFetch(`${API_BASE}/admin/staff`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  async adminUpdateStaffRole(id: string, role: string) {
+    const res = await apiFetch(`${API_BASE}/admin/staff/${encodeURIComponent(id)}/role`, {
+      method: 'PATCH',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ role }),
+    });
+    return res.json();
+  },
+
+  async adminUpdateStaffStatus(id: string, isActive: boolean) {
+    const res = await apiFetch(`${API_BASE}/admin/staff/${encodeURIComponent(id)}/status`, {
+      method: 'PATCH',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ isActive }),
     });
     return res.json();
   },

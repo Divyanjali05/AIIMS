@@ -1255,11 +1255,11 @@ export const getAdminDashboard = async (_req: Request, res: Response) => {
 
 /**
  * GET /wallet/domain-cards
- * Returns the 13 canonical domain categories populated with verified tools.
+ * Returns all 33 canonical domain categories populated with verified tools.
  */
 export const getDomainCards = async (_req: Request, res: Response) => {
   const tools = await ToolCatalogService.getCatalogAsync();
-  const domainCards = DomainTaxonomyService.getThirteenDomainCards(tools);
+  const domainCards = DomainTaxonomyService.getAllThirtyThreeDomainCards(tools);
   return res.json({
     success: true,
     totalDomains: domainCards.length,

@@ -43,6 +43,7 @@
     "test:focus-rebuild": "ts-node src/scripts/verifyFocusRebuild.ts",
     "test:my-ai-journey": "ts-node src/scripts/verifyMyAIJourney.ts",
     "test:wallet": "ts-node src/scripts/verifyWalletAndMatching.ts",
+    "test:admin": "ts-node src/scripts/verifyAdminPanel.ts",
     "test:questionbank": "ts-node src/scripts/verifyQuestionBank.ts",
     "test:t3": "ts-node src/scripts/verifyT3LearnerJourney.ts",
     "test:evaluation": "ts-node src/scripts/testEvaluationSystem.ts",

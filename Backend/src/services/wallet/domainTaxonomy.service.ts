@@ -1362,6 +1362,206 @@ export class DomainTaxonomyService {
     });
   }
 
+  public static readonly DOMAIN_ICON_MAP: Record<string, string> = {
+    'Education & Learning': 'BookOpen',
+    'Software & Technology': 'Code',
+    'Research & Knowledge': 'Compass',
+    'Data & Analytics': 'BarChart2',
+    Business: 'Briefcase',
+    Marketing: 'Send',
+    'Design & Creative': 'Palette',
+    Video: 'Video',
+    'Audio & Voice': 'Volume2',
+    'Health & Wellness': 'Activity',
+    Finance: 'DollarSign',
+    Legal: 'Shield',
+    'HR & Recruitment': 'Users',
+    'Real Estate': 'Home',
+    Engineering: 'Cpu',
+    Science: 'Atom',
+    'Government & GovTech': 'Landmark',
+    'Travel & Hospitality': 'Plane',
+    'Retail & E-commerce': 'ShoppingBag',
+    Manufacturing: 'Factory',
+    Agriculture: 'Sprout',
+    'Media & Journalism': 'Newspaper',
+    'Communication & Languages': 'Globe',
+    'Personal Productivity': 'Zap',
+    'Creator Economy': 'Sparkles',
+    'Architecture & Construction': 'Building',
+    Automotive: 'Car',
+    Sports: 'Trophy',
+    Fashion: 'Shirt',
+    'Food & Restaurants': 'Utensils',
+    'Nonprofit & Social Impact': 'Heart',
+    'Career & Professional Development': 'GraduationCap',
+    'Security & Risk': 'Lock',
+  };
+
+  public static readonly DOMAIN_DESCRIPTION_MAP: Record<string, string> = {
+    'Education & Learning':
+      'AI tutoring, academic writing, research paper summarization, and exam preparation.',
+    'Software & Technology':
+      'Agentic coding, multi-file refactoring, code review, debugging, and terminal workflows.',
+    'Research & Knowledge':
+      'Deep academic literature discovery, semantic paper search, fact-checking, and citation analysis.',
+    'Data & Analytics':
+      'Tabular data analysis, automated regression modeling, interactive charts, and SQL querying.',
+    Business:
+      'Executive decision support, pitch decks, workflow orchestration, and competitive intelligence.',
+    Marketing: 'Growth copywriting, SEO optimization, email campaigns, and audience engagement.',
+    'Design & Creative':
+      'Photorealistic image synthesis, vector art, UI mockups, and visual branding.',
+    Video: 'Cinematic video generation, timeline editing, automatic subtitling, and AI avatars.',
+    'Audio & Voice':
+      'Voice cloning, studio speech synthesis, podcast editing, and music generation.',
+    'Health & Wellness':
+      'Clinical literature review, diagnostic assistance, symptom analysis, and wellness tracking.',
+    Finance:
+      'Financial modeling, portfolio analysis, automated accounting, and valuation synthesis.',
+    Legal: 'Contract analysis, legal clause extraction, regulatory compliance, and risk auditing.',
+    'HR & Recruitment':
+      'Talent sourcing, resume parsing, candidate evaluation, and interview planning.',
+    'Real Estate':
+      'Property valuation, market comps, virtual staging, and architectural floorplans.',
+    Engineering:
+      'CAD design, structural simulation, thermal analysis, and embedded systems modeling.',
+    Science: 'Molecular dynamics, bioinformatics, protein folding, and experimental simulation.',
+    'Government & GovTech':
+      'Civic services, policy analysis, public records retrieval, and constituent comms.',
+    'Travel & Hospitality':
+      'Itinerary planning, dynamic pricing, concierge bots, and guest sentiment analysis.',
+    'Retail & E-commerce':
+      'Product catalog tagging, recommendation engines, inventory forecasting, and pricing.',
+    Manufacturing:
+      'Predictive maintenance, supply chain optimization, and production defect detection.',
+    Agriculture:
+      'Crop yield prediction, satellite soil analysis, pest detection, and precision irrigation.',
+    'Media & Journalism':
+      'Fact-checking, automated news drafting, investigative journalism, and headline synthesis.',
+    'Communication & Languages':
+      'Real-time multilingual translation, cultural localization, and speech-to-speech chat.',
+    'Personal Productivity':
+      'Calendar scheduling, automated email triage, note-taking, and daily habit tracking.',
+    'Creator Economy':
+      'Thumbnail generation, YouTube script drafting, short-form clipping, and sponsorships.',
+    'Architecture & Construction':
+      'BIM modeling, generative architectural layouts, site safety, and cost estimation.',
+    Automotive:
+      'Autonomous driving perception, telemetry analysis, predictive maintenance, and EV routing.',
+    Sports: 'Athletic performance analytics, video play breakdown, and game strategy modeling.',
+    Fashion: 'Virtual try-on, trend forecasting, apparel pattern design, and sustainable supply.',
+    'Food & Restaurants':
+      'Recipe formulation, menu engineering, kitchen inventory, and food safety compliance.',
+    'Nonprofit & Social Impact':
+      'Grant proposal drafting, donor engagement, impact assessment, and volunteer routing.',
+    'Career & Professional Development':
+      'Mock interview simulation, resume tailoring, skill gap analysis, and career mapping.',
+    'Security & Risk':
+      'Static code security auditing, threat detection, log anomaly analysis, and fraud prevention.',
+  };
+
+  /**
+   * Returns all 33 canonical domain cards populated with active, verified tools from the catalog.
+   * Matches tools across categories, domains, subdomains, capabilities, and tasks.
+   */
+  public static getAllThirtyThreeDomainCards(allTools: AITool[] = []): DomainCard[] {
+    const verifiedTools = allTools.filter(
+      (t) =>
+        t.activeStatus &&
+        t.verificationStatus !== 'UNVERIFIED' &&
+        t.verificationStatus !== 'DISCOVERED' &&
+        t.verificationStatus !== 'REJECTED'
+    );
+
+    return this.taxonomy.map((node) => {
+      const nodeDomainLower = node.domain.toLowerCase();
+      const slug = node.domain
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)/g, '');
+
+      const matchingTools = verifiedTools.filter((t) => {
+        // Direct category match
+        const matchesCategory = t.category === node.categoryMapping;
+        // Direct domain array match
+        const matchesDomain = (t.domains || []).some((d: string) => {
+          const dLower = d.toLowerCase();
+          return (
+            dLower === nodeDomainLower ||
+            dLower.includes(nodeDomainLower) ||
+            nodeDomainLower.includes(dLower) ||
+            dLower.includes(slug)
+          );
+        });
+        // Subdomain match
+        const matchesSubdomain = (t.subdomains || []).some((s: string) =>
+          node.subdomains.some((ds) => ds.toLowerCase() === s.toLowerCase())
+        );
+        // Tasks or capabilities match
+        const matchesTaskOrCap =
+          (t.taskMappings || []).some(
+            (tm: string) =>
+              node.capabilities.some((kc) => kc.toLowerCase().includes(tm.toLowerCase())) ||
+              node.tasks.some((task) => task.toLowerCase().includes(tm.toLowerCase()))
+          ) ||
+          (t.capabilities || []).some((cap: string) =>
+            node.capabilities.some((kc) => kc.toLowerCase() === cap.toLowerCase())
+          );
+        // Keywords match
+        const matchesKeyword = (t.tags || []).some((tag: string) =>
+          node.keywords.some((kw) => kw.toLowerCase() === tag.toLowerCase())
+        );
+
+        return (
+          matchesDomain || matchesCategory || matchesSubdomain || matchesTaskOrCap || matchesKeyword
+        );
+      });
+
+      // Deduplicate tools within this card
+      const uniqueToolsMap = new Map<string, (typeof matchingTools)[0]>();
+      for (const t of matchingTools) {
+        if (!uniqueToolsMap.has(t.id)) {
+          uniqueToolsMap.set(t.id, t);
+        }
+      }
+      const uniqueTools = Array.from(uniqueToolsMap.values());
+
+      const formattedTools = uniqueTools.map((t) => ({
+        id: t.id,
+        name: t.name,
+        provider: t.provider,
+        description: t.shortDescription || t.description,
+        capabilities: t.capabilities || [],
+        officialWebsite: t.officialWebsite || t.websiteUrl || '',
+        pricingSummary: t.pricingDetails?.summary || t.pricing || 'Free tier available',
+        pricingType: t.pricingDetails?.type || 'FREEMIUM',
+        freeTierAvailable: Boolean(t.pricingDetails?.freeTierAvailable ?? true),
+        skillLevel: t.skillLevel || 'Beginner',
+        marketTier: t.marketTier ?? null,
+        pricingSourceUrl: t.pricingSourceUrl,
+        pricingVerifiedAt: t.pricingVerifiedAt,
+        lastVerifiedAt: t.pricingDetails?.lastVerifiedAt || t.lastVerifiedAt || '2026-11',
+      }));
+
+      return {
+        id: slug,
+        title: node.domain,
+        description:
+          DomainTaxonomyService.DOMAIN_DESCRIPTION_MAP[node.domain] ||
+          `AI tools and capabilities for ${node.domain}.`,
+        category: node.categoryMapping,
+        keyCapabilities: node.capabilities,
+        subdomains: node.subdomains,
+        targetAudience: 'both' as const,
+        icon: DomainTaxonomyService.DOMAIN_ICON_MAP[node.domain] || 'Compass',
+        tools: formattedTools,
+        totalTools: formattedTools.length,
+        hasFreeTier: formattedTools.some((t) => t.freeTierAvailable),
+      };
+    });
+  }
+
   /**
    * Resolves an arbitrary string (spec name, legacy synonym, or canonical ID) to a canonical domain ID.
    */

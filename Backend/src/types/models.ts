@@ -10,7 +10,7 @@ import { DevicePlatform } from '../utils/deviceIdentifier';
 // Identity, Auth & Security
 // ============================================================================
 
-export type UserRole = 'learner' | 'evaluator' | 'admin';
+export type UserRole = 'learner' | 'evaluator' | 'admin' | 'super_admin' | 'mentor' | 'reviewer';
 
 export interface ICreditTransaction {
   id: string;

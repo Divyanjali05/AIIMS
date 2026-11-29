@@ -35,7 +35,8 @@ export interface ClarityRichMetadata {
   whyItMatters: string;
   missionSummary: string;
   missionSteps: string[];
-  expectedOutputType: 'prompt' | 'website' | 'schema' | 'workflow';
+  expectedOutputType:
+    'prompt' | 'website' | 'schema' | 'workflow' | 'image' | 'code' | 'markdown' | 'svg';
   expectedOutputPreview: string;
   visualReference: ClarityVisualReference;
 }

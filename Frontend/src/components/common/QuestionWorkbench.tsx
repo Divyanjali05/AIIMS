@@ -16,6 +16,7 @@ import {
   Loader2,
   ArrowLeft,
   History,
+  Lock,
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { useLearner } from '../../context/LearnerContext';
@@ -46,6 +47,7 @@ export interface QuestionWorkbenchProps {
   scenarioInput?: string;
   outputRequirements?: string[];
   maxCharacters?: number;
+  expectedOutputType?: string;
   onBack?: () => void;
   // Optional timer / attempt count from host screens
   timeRemainingFormatted?: string;
@@ -65,6 +67,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
   scenarioInput,
   outputRequirements = [],
   maxCharacters = 5000,
+  expectedOutputType,
   onBack,
   timeRemainingFormatted,
   attemptNumber,
@@ -150,10 +153,14 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
           const latest = res.submissions[0];
           setSubmission(latest);
 
-          // Populate prompt if editor is currently empty
+          const isSubmittedStatus = ['submitted', 'in_review', 'accepted', 'approved'].includes(
+            (latest.status || '').toLowerCase()
+          );
+
+          // Populate prompt if editor is empty or task is submitted
           const meta = latest.rubricScores || {};
           const priorPrompt = meta.userPrompt || latest.answerContent;
-          if (priorPrompt && !localStorage.getItem(storageDraftKey)) {
+          if (priorPrompt && (isSubmittedStatus || !localStorage.getItem(storageDraftKey))) {
             setUserPrompt(priorPrompt);
           }
 
@@ -161,7 +168,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
           if (meta.aiOutput) {
             const initialRecord: PromptRunRecord = {
               id: `run-saved-${latest.id}`,
-              prompt: priorPrompt,
+              prompt: priorPrompt || '',
               output: meta.aiOutput,
               model: meta.modelUsed || 'AI Provider',
               executionTimeMs: meta.executionTimeMs || 0,
@@ -184,8 +191,22 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
     };
   }, [questionId, storageDraftKey]);
 
+  // Determine frozen vs editable states
+  const isSubmissionFrozen = Boolean(
+    submission &&
+    ['submitted', 'in_review', 'accepted', 'approved'].includes(
+      (submission.status || '').toLowerCase()
+    )
+  );
+
+  const isRevisionAllowed = Boolean(
+    submission &&
+    ['revision_requested', 'rejected'].includes((submission.status || '').toLowerCase())
+  );
+
   // 3. Draft auto-save handler
   const handlePromptChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    if (isSubmissionFrozen) return;
     const text = e.target.value;
     if (text.length <= maxCharacters) {
       setUserPrompt(text);
@@ -196,6 +217,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
   };
 
   const handlePromptPaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (isSubmissionFrozen) return;
     const text = e.clipboardData.getData('text');
     if (!text || text.trim().length === 0) return;
 
@@ -238,6 +260,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
   };
 
   const handleClearDraft = () => {
+    if (isSubmissionFrozen) return;
     if (window.confirm('Clear your prompt draft? This cannot be undone.')) {
       setUserPrompt('');
       try {
@@ -248,8 +271,8 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
 
   // 4. Run Prompt handler (real AI execution via secure backend)
   const handleRunPrompt = async () => {
-    if (!userPrompt.trim()) {
-      setRunError('Please enter a prompt before running.');
+    if (!userPrompt.trim() || isSubmissionFrozen) {
+      if (!isSubmissionFrozen) setRunError('Please enter a prompt before running.');
       return;
     }
     if (isRunning) return;
@@ -267,6 +290,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
         taskTitle: questionTitle,
         userPrompt: userPrompt.trim(),
         contextData: scenarioInput,
+        expectedOutputType,
       });
 
       const latency = res.executionTimeMs || Date.now() - startTime;
@@ -305,6 +329,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
 
   // 5. Submit for Admin Review handler
   const handleSubmitForAdminReview = async () => {
+    if (isSubmissionFrozen) return;
     const currentRun = activeRunIndex >= 0 ? runHistory[activeRunIndex] : null;
     const finalPrompt = userPrompt.trim() || currentRun?.prompt || '';
     let finalOutput = currentRun?.output || '';
@@ -499,7 +524,8 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
   const hasGeneratedOutput = Boolean(
     activeRun && activeRun.output && activeRun.output.trim().length > 0
   );
-  const isSubmissionReady = isPromptLengthValid && (hasGeneratedOutput || Boolean(assignmentId));
+  const isSubmissionReady =
+    !isSubmissionFrozen && isPromptLengthValid && (hasGeneratedOutput || Boolean(assignmentId));
 
   // Compute status guidance message
   let submitGuidance = {
@@ -509,7 +535,19 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
     color: 'var(--aiims-text-muted, #64748b)',
   };
 
-  if (submission) {
+  if (isSubmissionFrozen) {
+    submitGuidance = {
+      title: 'Submission Confirmed',
+      message: 'Your task was successfully submitted and is awaiting Admin Review.',
+      color: '#059669',
+    };
+  } else if (isRevisionAllowed) {
+    submitGuidance = {
+      title: 'Changes Requested by Admin',
+      message: 'Refine your prompt solution below and resubmit for evaluation.',
+      color: '#ea580c',
+    };
+  } else if (submission) {
     submitGuidance = {
       title: 'Submission Confirmed',
       message: `Your task was submitted on ${new Date(submission.submittedAt).toLocaleDateString()} and is recorded for review.`,
@@ -857,6 +895,45 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
         </div>
       )}
 
+      {/* SUBMISSION CONFIRMED FREEZE BANNER */}
+      {isSubmissionFrozen && (
+        <div
+          style={{
+            marginBottom: '20px',
+            padding: '16px 20px',
+            borderRadius: '12px',
+            backgroundColor: '#ecfdf5',
+            border: '1.5px solid #10b981',
+            boxShadow: '0 4px 12px rgba(16, 185, 129, 0.08)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '6px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <CheckCircle2 size={18} color="#059669" />
+            <strong style={{ fontSize: '15px', color: '#065f46' }}>Submission Confirmed</strong>
+            <span
+              style={{
+                padding: '2px 8px',
+                borderRadius: '9999px',
+                backgroundColor: '#059669',
+                color: '#ffffff',
+                fontSize: '11px',
+                fontWeight: 700,
+                textTransform: 'uppercase',
+                letterSpacing: '0.04em',
+              }}
+            >
+              Submitted
+            </span>
+          </div>
+          <p style={{ margin: 0, fontSize: '13.5px', color: '#047857', lineHeight: 1.5 }}>
+            Your task was successfully submitted and is awaiting Admin Review.
+          </p>
+        </div>
+      )}
+
       {/* MAIN TWO-COLUMN / VERTICAL LAYOUT */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
         {/* SECTION B: PROBLEM STATEMENT (MAXIMUM VISUAL PROMINENCE) */}
@@ -1030,7 +1107,22 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
               <span style={{ fontSize: '14px', fontWeight: 800, color: '#0f172a' }}>
                 Prompt Editor
               </span>
-              <span style={{ fontSize: '12px', color: '#64748b' }}>(Autosaved to draft)</span>
+              {isSubmissionFrozen ? (
+                <span
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    color: '#059669',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                  }}
+                >
+                  <Lock size={13} /> Submission Locked (Read-Only)
+                </span>
+              ) : (
+                <span style={{ fontSize: '12px', color: '#64748b' }}>(Autosaved to draft)</span>
+              )}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <span
@@ -1042,7 +1134,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
               >
                 {userPrompt.length} / {maxCharacters}
               </span>
-              {userPrompt.trim().length > 0 && (
+              {userPrompt.trim().length > 0 && !isSubmissionFrozen && (
                 <>
                   <button
                     type="button"
@@ -1084,8 +1176,13 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
             value={userPrompt}
             onChange={handlePromptChange}
             onPaste={handlePromptPaste}
-            placeholder="Write your prompt here to solve the scenario. E.g., 'You are an AI assistant. Analyze the input data provided above and generate...'"
-            disabled={isRunning}
+            placeholder={
+              isSubmissionFrozen
+                ? 'Submission is confirmed and locked for Admin review.'
+                : "Write your prompt here to solve the scenario. E.g., 'You are an AI assistant. Analyze the input data provided above and generate...'"
+            }
+            disabled={isRunning || isSubmissionFrozen}
+            readOnly={isSubmissionFrozen}
             rows={8}
             style={{
               width: '100%',
@@ -1093,15 +1190,20 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
               boxSizing: 'border-box',
               padding: '16px 18px',
               borderRadius: '12px',
-              border: runError ? '1.5px solid #f87171' : '1px solid #cbd5e1',
-              backgroundColor: isRunning ? '#f8fafc' : '#ffffff',
+              border: isSubmissionFrozen
+                ? '1.5px solid #a7f3d0'
+                : runError
+                  ? '1.5px solid #f87171'
+                  : '1px solid #cbd5e1',
+              backgroundColor: isSubmissionFrozen ? '#f8fafc' : isRunning ? '#f8fafc' : '#ffffff',
               fontSize: '14.5px',
               lineHeight: 1.65,
-              color: '#0f172a',
+              color: isSubmissionFrozen ? '#334155' : '#0f172a',
               fontFamily:
                 "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-              resize: 'vertical',
+              resize: isSubmissionFrozen ? 'none' : 'vertical',
               outline: 'none',
+              cursor: isSubmissionFrozen ? 'not-allowed' : 'text',
               transition: 'border-color 0.15s ease',
             }}
           />
@@ -1176,7 +1278,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
               <Button
                 variant="primary"
                 size="md"
-                disabled={isRunning || !userPrompt.trim()}
+                disabled={isSubmissionFrozen || isRunning || !userPrompt.trim()}
                 onClick={handleRunPrompt}
                 icon={
                   isRunning ? (
@@ -1192,17 +1294,23 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
                   fontWeight: 700,
                   fontSize: '14px',
                   boxShadow: '0 4px 6px -1px rgba(99, 102, 241, 0.25)',
+                  cursor: isSubmissionFrozen ? 'not-allowed' : undefined,
+                  opacity: isSubmissionFrozen ? 0.6 : 1,
                 }}
               >
-                {isRunning
-                  ? 'Executing Prompt...'
-                  : runHistory.length > 0
-                    ? 'Run Again'
-                    : 'Run Prompt'}
+                {isSubmissionFrozen
+                  ? 'Locked on Submission'
+                  : isRunning
+                    ? 'Executing Prompt...'
+                    : runHistory.length > 0
+                      ? 'Run Again'
+                      : 'Run Prompt'}
               </Button>
 
               <span style={{ fontSize: '12px', color: '#64748b' }}>
-                Preview operation · Instant execution
+                {isSubmissionFrozen
+                  ? 'Task submitted · Read only'
+                  : 'Preview operation · Instant execution'}
               </span>
             </div>
 
@@ -1240,7 +1348,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
         {/* SECTION E: AI CREATION & INTERACTIVE OUTPUT WORKSPACE */}
         {isRunning && !activeRun && (
           <Surface variant="bordered" radius="lg" padding="lg">
-            <OutputRenderer isRunning={true} />
+            <OutputRenderer isRunning={true} expectedOutputType={expectedOutputType} />
           </Surface>
         )}
 
@@ -1280,7 +1388,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                {activeRun.prompt !== userPrompt && (
+                {activeRun.prompt !== userPrompt && !isSubmissionFrozen && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1311,6 +1419,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
               executionTimeMs={activeRun.executionTimeMs}
               timestamp={activeRun.timestamp}
               isRunning={isRunning}
+              expectedOutputType={expectedOutputType}
             />
 
             {/* Formative Analysis / Strengths (if provided by execution) */}
@@ -1403,7 +1512,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              {activeRun && (
+              {activeRun && !isSubmissionFrozen && (
                 <Button
                   variant="outline"
                   size="md"
@@ -1418,27 +1527,45 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
                   Edit Prompt
                 </Button>
               )}
-              <Button
-                variant={isSubmissionReady ? 'primary' : 'secondary'}
-                size="md"
-                disabled={!isSubmissionReady || isSubmitting}
-                onClick={() => setShowConfirmModal(true)}
-                icon={
-                  isSubmitting ? (
-                    <Loader2 size={16} className="aiims-spin" />
-                  ) : submission ? (
-                    <CheckCircle2 size={15} />
-                  ) : (
-                    <Send size={15} />
-                  )
-                }
-              >
-                {isSubmitting
-                  ? 'Submitting...'
-                  : submission
-                    ? 'Resubmit for Admin Review'
-                    : 'Submit for Admin Review'}
-              </Button>
+              {isSubmissionFrozen ? (
+                <Button
+                  variant="secondary"
+                  size="md"
+                  disabled={true}
+                  icon={<CheckCircle2 size={15} color="#059669" />}
+                  style={{
+                    backgroundColor: '#ecfdf5',
+                    color: '#065f46',
+                    border: '1px solid #a7f3d0',
+                    cursor: 'not-allowed',
+                    fontWeight: 700,
+                  }}
+                >
+                  Submitted for Review
+                </Button>
+              ) : (
+                <Button
+                  variant={isSubmissionReady ? 'primary' : 'secondary'}
+                  size="md"
+                  disabled={!isSubmissionReady || isSubmitting}
+                  onClick={() => setShowConfirmModal(true)}
+                  icon={
+                    isSubmitting ? (
+                      <Loader2 size={16} className="aiims-spin" />
+                    ) : submission ? (
+                      <CheckCircle2 size={15} />
+                    ) : (
+                      <Send size={15} />
+                    )
+                  }
+                >
+                  {isSubmitting
+                    ? 'Submitting...'
+                    : isRevisionAllowed
+                      ? 'Resubmit for Admin Review'
+                      : 'Submit for Admin Review'}
+                </Button>
+              )}
             </div>
           </div>
         </Surface>
