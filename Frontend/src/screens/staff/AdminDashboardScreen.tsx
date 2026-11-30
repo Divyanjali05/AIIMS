@@ -46,6 +46,10 @@ import { AdminToolsManagementView } from './AdminToolsManagementView';
 import { AdminModulesOverviewView } from './AdminModulesOverviewView';
 import { AdminNotificationsView } from './AdminNotificationsView';
 import { AdminStaffRolesView } from './AdminStaffRolesView';
+import { AdminQuestionBankView } from './AdminQuestionBankView';
+import { AdminAssignmentsView } from './AdminAssignmentsView';
+import { AdminFocusConfigView } from './AdminFocusConfigView';
+import { AdminEvaluatorMonitoringView } from './AdminEvaluatorMonitoringView';
 import { useTheme } from '../../context/ThemeContext';
 import { useLearner } from '../../context/LearnerContext';
 
@@ -59,6 +63,10 @@ export type AdminTab =
   | 'toolReports'
   | 'modules'
   | 'tasks'
+  | 'questionBank'
+  | 'assignments'
+  | 'focusConfig'
+  | 'evaluatorMonitor'
   | 'notifications'
   | 'staff'
   | 'evaluators'
@@ -301,10 +309,20 @@ export const AdminDashboardScreen: React.FC = () => {
       ],
     },
     {
+      title: 'Question Bank & Curriculum',
+      items: [
+        { id: 'questionBank', label: 'Question Bank (Clarity & Focus)', icon: BookOpen },
+        { id: 'assignments', label: 'Assignments & Progression', icon: Users },
+        { id: 'focusConfig', label: 'Focus Lab Timers', icon: SlidersHorizontal },
+        { id: 'modules', label: '10 Learning Modules', icon: Layers },
+        { id: 'tasks', label: 'Task Catalogue', icon: BookOpen },
+      ],
+    },
+    {
       title: 'Submissions & Quality',
       items: [
         { id: 'submissions', label: 'Clarity & Focus Reviews', icon: FileText },
-        { id: 'rewards', label: 'High-Score Rewards (≥95%)', icon: Award },
+        { id: 'rewards', label: 'High-Score Rewards (>95%)', icon: Award },
       ],
     },
     {
@@ -316,11 +334,8 @@ export const AdminDashboardScreen: React.FC = () => {
       ],
     },
     {
-      title: 'Curriculum Oversight',
-      items: [
-        { id: 'modules', label: '10 Learning Modules', icon: Layers },
-        { id: 'tasks', label: 'Task Catalogue', icon: BookOpen },
-      ],
+      title: 'AI Intelligence & Evaluator',
+      items: [{ id: 'evaluatorMonitor', label: 'AI Evaluator Telemetry', icon: Activity }],
     },
     {
       title: 'Governance & Security',
@@ -764,6 +779,18 @@ export const AdminDashboardScreen: React.FC = () => {
           {/* TAB: 10 LEARNING MODULES */}
           {activeTab === 'modules' && <AdminModulesOverviewView />}
 
+          {/* TAB: QUESTION BANK (PHASE 1) */}
+          {activeTab === 'questionBank' && <AdminQuestionBankView />}
+
+          {/* TAB: ASSIGNMENTS & PROGRESSION (PHASE 2) */}
+          {activeTab === 'assignments' && <AdminAssignmentsView />}
+
+          {/* TAB: FOCUS LAB TIMERS (PHASE 5) */}
+          {activeTab === 'focusConfig' && <AdminFocusConfigView />}
+
+          {/* TAB: AI EVALUATOR MONITORING (PHASE 6) */}
+          {activeTab === 'evaluatorMonitor' && <AdminEvaluatorMonitoringView />}
+
           {/* TAB: ANNOUNCEMENTS & NOTIFICATIONS */}
           {activeTab === 'notifications' && <AdminNotificationsView />}
 
@@ -1045,7 +1072,15 @@ export const AdminDashboardScreen: React.FC = () => {
                     security events.
                   </p>
                 </div>
-                <div style={{ display: 'flex', gap: 10 }}>
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                  <Button onClick={fetchData} variant="secondary" size="sm">
+                    <RefreshCw
+                      size={13}
+                      className={loading ? 'animate-spin' : ''}
+                      style={{ marginRight: 4 }}
+                    />
+                    Refresh
+                  </Button>
                   <input
                     type="text"
                     placeholder="Search logs by actor, action..."
@@ -1069,6 +1104,18 @@ export const AdminDashboardScreen: React.FC = () => {
                     }}
                   >
                     <option value="ALL">All Actions</option>
+                    <option value="QUESTION_CREATED">Question Created</option>
+                    <option value="QUESTION_UPDATED">Question Updated</option>
+                    <option value="QUESTION_PUBLISHED">Question Published</option>
+                    <option value="QUESTION_ARCHIVED">Question Inactivated</option>
+                    <option value="QUESTION_REASSIGNED">Question Reassigned</option>
+                    <option value="CREDIT_REWARD_APPROVED">Credit Reward Approved (+15 AC)</option>
+                    <option value="STAFF_SESSION_REVOKED">Staff Session Revoked</option>
+                    <option value="STAFF_CREATED">Staff Invited</option>
+                    <option value="STAFF_ROLE_UPDATED">Staff Role Updated</option>
+                    <option value="INFERRED_TOOL_APPROVED">Inferred Tool Approved</option>
+                    <option value="INFERRED_TOOL_REJECTED">Inferred Tool Dismissed</option>
+                    <option value="FOCUS_TIMER_UPDATED">Focus Timers Configured</option>
                     <option value="LEARNER_ACTIVATED">Learner Activated</option>
                     <option value="LEARNER_DEACTIVATED">Learner Deactivated</option>
                     <option value="ADMIN_CREDIT_ADJUSTMENT">Credit Adjustment</option>

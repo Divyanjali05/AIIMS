@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Zap,
   Brain,
   Sparkles,
   GitFork,
@@ -18,18 +19,20 @@ interface ClarityDashboardViewProps {
   levels: ClarityLearningLevel[];
   progressSummary: ClarityProgressSummary | null;
   onSelectLevel: (levelTopic: string) => void;
-  onViewHistory: () => void;
+  onViewHistory?: () => void;
   onOpenAdmin?: () => void;
   isAdmin?: boolean;
+  userCredits?: number;
 }
 
 export const ClarityDashboardView: React.FC<ClarityDashboardViewProps> = ({
   levels,
   progressSummary,
   onSelectLevel,
-  onViewHistory,
+  onViewHistory: _onViewHistory,
   onOpenAdmin,
   isAdmin = false,
+  userCredits = 500,
 }) => {
   // 30 Total questions curriculum calculation
   const totalQuestions = 30;
@@ -190,30 +193,8 @@ export const ClarityDashboardView: React.FC<ClarityDashboardViewProps> = ({
           </div>
 
           {/* Quick Header Actions */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <button
-              type="button"
-              onClick={onViewHistory}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '7px 12px',
-                borderRadius: '8px',
-                border: '1px solid #cbd5e1',
-                backgroundColor: '#ffffff',
-                color: '#334155',
-                fontSize: '12.5px',
-                fontWeight: 600,
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              <History size={14} />
-              <span>Attempt History</span>
-            </button>
-
-            {isAdmin && onOpenAdmin && (
+          {isAdmin && onOpenAdmin && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <button
                 type="button"
                 onClick={onOpenAdmin}
@@ -234,8 +215,8 @@ export const ClarityDashboardView: React.FC<ClarityDashboardViewProps> = ({
                 <Sliders size={14} />
                 <span>Admin Review</span>
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
         {/* Overall Curriculum Progress Bar */}
@@ -385,7 +366,7 @@ export const ClarityDashboardView: React.FC<ClarityDashboardViewProps> = ({
           </div>
         </div>
 
-        {/* Average Score */}
+        {/* AIIMS Credits */}
         <div
           style={{
             backgroundColor: '#ffffff',
@@ -405,15 +386,15 @@ export const ClarityDashboardView: React.FC<ClarityDashboardViewProps> = ({
                 letterSpacing: '0.04em',
               }}
             >
-              Average Score
+              AIIMS Credits
             </span>
-            <Award size={16} color="#8b5cf6" />
+            <Zap size={16} color="#f59e0b" />
           </div>
-          <div style={{ fontSize: '24px', fontWeight: 800, color: '#4338ca', marginTop: '6px' }}>
-            {averageScore > 0 ? `${averageScore}%` : '—'}
+          <div style={{ fontSize: '24px', fontWeight: 800, color: '#b45309', marginTop: '6px' }}>
+            {userCredits} AC
           </div>
           <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
-            Certified rubric evaluation
+            Available balance
           </div>
         </div>
       </div>

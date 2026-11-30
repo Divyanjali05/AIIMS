@@ -758,7 +758,9 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
           ? prevClarityQIds
           : [...prevClarityQIds, question.questionId];
 
-        await tx.user.update({
+        const clarityStatus = updatedClarityQIds.length >= 30 ? 'completed' : 'in_progress';
+
+        const updatedUser = await tx.user.update({
           where: { id: learnerId },
           data: {
             xpPoints: { increment: 50 },
@@ -768,68 +770,23 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
               selectedTopic: assignment.topic,
               completedTopics: updatedCompleted,
               completedQuestionIds: updatedClarityQIds,
-              status: 'completed',
+              status: clarityStatus,
               taskScores: updatedTaskScores,
             }),
             focusData: toJsonInput({
               ...defaultFocus(),
               ...currentFocus,
-              status: 'unlocked',
-            }),
-          },
-        });
-      }
-    });
-
-    const rewardXP = 50;
-    let currentXP = (req.user.xpPoints || 0) + rewardXP;
-    if (isValidId(learnerId)) {
-      const freshUser = await prisma.user.findUnique({ where: { id: learnerId } });
-      if (freshUser) {
-        const userClarity = toRecord(freshUser.clarityData);
-        const userFocus = toRecord(freshUser.focusData);
-        const completed = Array.isArray(userClarity.completedTopics)
-          ? (userClarity.completedTopics as string[])
-          : [];
-        const updatedCompleted = completed.includes(assignment.topic)
-          ? completed
-          : [...completed, assignment.topic];
-        const prevScores = toRecord(userClarity.taskScores);
-        const topicScores = toRecord(prevScores[assignment.topic]);
-        const diffKey = String(assignment.level || 'easy').toLowerCase();
-
-        const updatedUser = await prisma.user.update({
-          where: { id: learnerId },
-          data: {
-            clarityData: toJsonInput({
-              ...defaultClarity(),
-              ...userClarity,
-              selectedTopic: assignment.topic,
-              completedTopics: updatedCompleted,
-              status: 'completed',
-              taskScores: {
-                ...prevScores,
-                [assignment.topic]: {
-                  ...topicScores,
-                  [diffKey]: {
-                    score,
-                    completedAt: submittedAt.toISOString(),
-                    attemptId,
-                  },
-                },
-              },
-            }),
-            focusData: toJsonInput({
-              ...defaultFocus(),
-              ...userFocus,
-              status: 'unlocked',
+              status:
+                currentFocus.status === 'locked' ? 'unlocked' : currentFocus.status || 'unlocked',
             }),
           },
         });
         req.user = userRecordToIUser(updatedUser);
-        currentXP = updatedUser.xpPoints;
       }
-    }
+    });
+
+    const rewardXP = 50;
+    const currentXP = req.user?.xpPoints || 0;
 
     const currentBalance = await creditsLedgerService.getBalance(learnerId);
 
@@ -1353,7 +1310,7 @@ export const getClarityLevels = async (req: AuthenticatedRequest, res: Response)
 
     // Fetch user attempts to calculate completion per level
     const userAttempts = await prisma.questionAttempt.findMany({
-      where: { learnerId },
+      where: { learnerId, questionId: { startsWith: 'clarity-' } },
       select: { questionId: true, topic: true, score: true },
     });
 
@@ -1791,7 +1748,7 @@ export const getClarityProgress = async (req: AuthenticatedRequest, res: Respons
     const learnerId = String(req.user.id || req.user._id);
 
     const attempts = await prisma.questionAttempt.findMany({
-      where: { learnerId },
+      where: { learnerId, questionId: { startsWith: 'clarity-' } },
       select: { questionId: true, topic: true, score: true },
     });
 

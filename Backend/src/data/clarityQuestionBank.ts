@@ -252,7 +252,7 @@ export const CLARITY_30_APPROVED_QUESTIONS: ClarityQuestionDefinition[] = [
   {
     questionId: 'clarity-und-05',
     topic: 'Understanding',
-    level: 'Medium',
+    level: 'Easy',
     track: 'General',
     title: 'Hallucination Trap & Contract Alteration Audit',
     promptText:
@@ -301,7 +301,7 @@ export const CLARITY_30_APPROVED_QUESTIONS: ClarityQuestionDefinition[] = [
   {
     questionId: 'clarity-und-06',
     topic: 'Understanding',
-    level: 'Medium',
+    level: 'Easy',
     track: 'General',
     title: 'Multi-Source Document Conflict Isolation',
     promptText:
@@ -350,7 +350,7 @@ export const CLARITY_30_APPROVED_QUESTIONS: ClarityQuestionDefinition[] = [
   {
     questionId: 'clarity-und-07',
     topic: 'Understanding',
-    level: 'Medium',
+    level: 'Easy',
     track: 'General',
     title: 'Context Window Truncation & Chunking Guard',
     promptText:
@@ -399,7 +399,7 @@ export const CLARITY_30_APPROVED_QUESTIONS: ClarityQuestionDefinition[] = [
   {
     questionId: 'clarity-und-08',
     topic: 'Understanding',
-    level: 'Hard',
+    level: 'Easy',
     track: 'General',
     title: 'Ambiguous Spec Disambiguation Protocol',
     promptText:
@@ -448,7 +448,7 @@ export const CLARITY_30_APPROVED_QUESTIONS: ClarityQuestionDefinition[] = [
   {
     questionId: 'clarity-und-09',
     topic: 'Understanding',
-    level: 'Hard',
+    level: 'Easy',
     track: 'General',
     title: 'Chain-of-Thought Scratchpad with Clean Final Output',
     promptText:
@@ -497,7 +497,7 @@ export const CLARITY_30_APPROVED_QUESTIONS: ClarityQuestionDefinition[] = [
   {
     questionId: 'clarity-und-10',
     topic: 'Understanding',
-    level: 'Hard',
+    level: 'Easy',
     track: 'General',
     title: 'Adversarial Prompt Injection & Boundary Defense',
     promptText:
@@ -550,7 +550,7 @@ export const CLARITY_30_APPROVED_QUESTIONS: ClarityQuestionDefinition[] = [
   {
     questionId: 'clarity-wf-01',
     topic: 'Workflow',
-    level: 'Easy',
+    level: 'Medium',
     track: 'General',
     title: 'Two-Stage Extraction and Summarization Pipeline',
     promptText:
@@ -599,7 +599,7 @@ export const CLARITY_30_APPROVED_QUESTIONS: ClarityQuestionDefinition[] = [
   {
     questionId: 'clarity-wf-02',
     topic: 'Workflow',
-    level: 'Easy',
+    level: 'Medium',
     track: 'General',
     title: 'Repeatable Weekly Sprint Review Digest Workflow',
     promptText:
@@ -648,7 +648,7 @@ export const CLARITY_30_APPROVED_QUESTIONS: ClarityQuestionDefinition[] = [
   {
     questionId: 'clarity-wf-03',
     topic: 'Workflow',
-    level: 'Easy',
+    level: 'Medium',
     track: 'General',
     title: 'Inquiry Triage & Department Routing Schema',
     promptText:
@@ -893,7 +893,7 @@ export const CLARITY_30_APPROVED_QUESTIONS: ClarityQuestionDefinition[] = [
   {
     questionId: 'clarity-wf-08',
     topic: 'Workflow',
-    level: 'Hard',
+    level: 'Medium',
     track: 'General',
     title: 'Multi-Audience Launch Asset Pipeline with Legal Gating',
     promptText:
@@ -942,7 +942,7 @@ export const CLARITY_30_APPROVED_QUESTIONS: ClarityQuestionDefinition[] = [
   {
     questionId: 'clarity-wf-09',
     topic: 'Workflow',
-    level: 'Hard',
+    level: 'Medium',
     track: 'General',
     title: 'Multi-Tiered Fallback & Error Recovery Architecture',
     promptText:
@@ -991,7 +991,7 @@ export const CLARITY_30_APPROVED_QUESTIONS: ClarityQuestionDefinition[] = [
   {
     questionId: 'clarity-wf-10',
     topic: 'Workflow',
-    level: 'Hard',
+    level: 'Medium',
     track: 'General',
     title: 'Asynchronous Webhook Ingestion & Idempotent Processing',
     promptText:
@@ -1044,7 +1044,7 @@ export const CLARITY_30_APPROVED_QUESTIONS: ClarityQuestionDefinition[] = [
   {
     questionId: 'clarity-agt-01',
     topic: 'AI Agents',
-    level: 'Easy',
+    level: 'Hard',
     track: 'General',
     title: 'Delegated Objective with Stopping Condition',
     promptText:
@@ -1088,7 +1088,7 @@ export const CLARITY_30_APPROVED_QUESTIONS: ClarityQuestionDefinition[] = [
   {
     questionId: 'clarity-agt-02',
     topic: 'AI Agents',
-    level: 'Easy',
+    level: 'Hard',
     track: 'General',
     title: 'Research Scout Agent with Read-Only Domain Whitelist',
     promptText:
@@ -1137,7 +1137,7 @@ export const CLARITY_30_APPROVED_QUESTIONS: ClarityQuestionDefinition[] = [
   {
     questionId: 'clarity-agt-03',
     topic: 'AI Agents',
-    level: 'Easy',
+    level: 'Hard',
     track: 'General',
     title: 'Customer Email Drafter with Approval Gate',
     promptText:
@@ -1186,7 +1186,7 @@ export const CLARITY_30_APPROVED_QUESTIONS: ClarityQuestionDefinition[] = [
   {
     questionId: 'clarity-agt-04',
     topic: 'AI Agents',
-    level: 'Medium',
+    level: 'Hard',
     track: 'General',
     title: 'Competitor Intelligence Scout with Tool Boundaries',
     promptText:
@@ -1235,7 +1235,7 @@ export const CLARITY_30_APPROVED_QUESTIONS: ClarityQuestionDefinition[] = [
   {
     questionId: 'clarity-agt-05',
     topic: 'AI Agents',
-    level: 'Medium',
+    level: 'Hard',
     track: 'General',
     title: 'Codebase Docstring & Schema Drift Auditor Agent',
     promptText:
@@ -1284,7 +1284,7 @@ export const CLARITY_30_APPROVED_QUESTIONS: ClarityQuestionDefinition[] = [
   {
     questionId: 'clarity-agt-06',
     topic: 'AI Agents',
-    level: 'Medium',
+    level: 'Hard',
     track: 'General',
     title: 'Bug Reproduction Agent with Sandbox Isolation',
     promptText:
@@ -1333,7 +1333,7 @@ export const CLARITY_30_APPROVED_QUESTIONS: ClarityQuestionDefinition[] = [
   {
     questionId: 'clarity-agt-07',
     topic: 'AI Agents',
-    level: 'Medium',
+    level: 'Hard',
     track: 'General',
     title: 'Database Query Agent with Read-Only Boundary Middleware',
     promptText:

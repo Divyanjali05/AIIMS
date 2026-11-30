@@ -708,160 +708,159 @@ export const CreditsScreen: React.FC = () => {
                 color: 'var(--aiims-text-secondary, #64748b)',
               }}
             >
-              Verifiable reward values awarded upon completion of curriculum milestones.
+              Strict AIIMS Credit Policy: Positive credit rewards are awarded ONLY upon Admin
+              Evaluation.
             </p>
           </div>
           <Badge variant="cyan" size="sm">
-            4 Reward Tiers
+            Admin Evaluation Only
           </Badge>
         </div>
 
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-            gap: '12px',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+            gap: '14px',
           }}
         >
+          {/* 1. Admin Evaluation Reward: Score > 95 */}
           <div
             style={{
-              padding: '16px',
-              backgroundColor: 'var(--aiims-bg-card-hover, #f8fafc)',
+              padding: '18px',
+              backgroundColor: 'var(--aiims-mint-subtle, #ecfdf5)',
               borderRadius: '12px',
-              border: '1px solid var(--aiims-border-card, #e2e8f0)',
+              border: '1.5px solid var(--aiims-mint-border, #a7f3d0)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px',
             }}
           >
-            <div
-              style={{ fontSize: '12px', fontWeight: 800, color: '#4f46e5', marginBottom: '4px' }}
-            >
-              +50 AC · 100 XP
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div
+                style={{
+                  fontSize: '18px',
+                  fontWeight: 900,
+                  color: 'var(--aiims-mint-text, #065f46)',
+                  fontFamily: "'Fredoka', sans-serif",
+                }}
+              >
+                +15 AC
+              </div>
+              <Badge variant="success" size="sm">
+                Score &gt; 95
+              </Badge>
             </div>
             <h3
               style={{
-                margin: '0 0 4px',
-                fontSize: '14px',
-                fontWeight: 700,
+                margin: '2px 0',
+                fontSize: '15px',
+                fontWeight: 800,
                 color: 'var(--aiims-text-heading, #0f172a)',
               }}
             >
-              Baseline Diagnostic
+              Admin Evaluation (High Performance)
             </h3>
             <p
               style={{
                 margin: 0,
-                fontSize: '12px',
-                color: 'var(--aiims-text-secondary, #64748b)',
-                lineHeight: 1.45,
+                fontSize: '12.5px',
+                color: 'var(--aiims-text-secondary, #475569)',
+                lineHeight: 1.5,
               }}
             >
-              Complete 25 experiential challenges across 5 core dimensions.
+              Awarded strictly when an authorized Admin completes evaluation of a submitted Clarity
+              or Focus task with a final score <strong>strictly greater than 95</strong>.
             </p>
+            <div
+              style={{
+                marginTop: '4px',
+                fontSize: '11px',
+                fontWeight: 700,
+                color: 'var(--aiims-mint-text, #047857)',
+              }}
+            >
+              • Idempotent: Awarded exactly once per verified submission
+            </div>
           </div>
 
+          {/* 2. Admin Evaluation: Score <= 95 */}
           <div
             style={{
-              padding: '16px',
+              padding: '18px',
               backgroundColor: 'var(--aiims-bg-card-hover, #f8fafc)',
               borderRadius: '12px',
               border: '1px solid var(--aiims-border-card, #e2e8f0)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px',
             }}
           >
-            <div
-              style={{ fontSize: '12px', fontWeight: 800, color: '#0284c7', marginBottom: '4px' }}
-            >
-              +30 AC · 60 XP
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div
+                style={{
+                  fontSize: '18px',
+                  fontWeight: 900,
+                  color: 'var(--aiims-text-muted, #64748b)',
+                  fontFamily: "'Fredoka', sans-serif",
+                }}
+              >
+                +0 AC
+              </div>
+              <Badge variant="neutral" size="sm">
+                Score &le; 95
+              </Badge>
             </div>
             <h3
               style={{
-                margin: '0 0 4px',
-                fontSize: '14px',
-                fontWeight: 700,
+                margin: '2px 0',
+                fontSize: '15px',
+                fontWeight: 800,
                 color: 'var(--aiims-text-heading, #0f172a)',
               }}
             >
-              Signal Investigation
+              Admin Evaluation (Standard / Passing)
             </h3>
             <p
               style={{
                 margin: 0,
-                fontSize: '12px',
+                fontSize: '12.5px',
                 color: 'var(--aiims-text-secondary, #64748b)',
-                lineHeight: 1.45,
+                lineHeight: 1.5,
               }}
             >
-              Research emerging AI breakthroughs & submit technical reflections.
+              Final scores equal to 95 or lower do not qualify for credit awards. A score of 95
+              receives no reward (must be strictly &gt; 95).
             </p>
+            <div
+              style={{
+                marginTop: '4px',
+                fontSize: '11px',
+                fontWeight: 700,
+                color: 'var(--aiims-text-muted, #64748b)',
+              }}
+            >
+              • Pending evaluation, self-assessments & AI reviews: 0 AC
+            </div>
           </div>
+        </div>
 
-          <div
-            style={{
-              padding: '16px',
-              backgroundColor: 'var(--aiims-bg-card-hover, #f8fafc)',
-              borderRadius: '12px',
-              border: '1px solid var(--aiims-border-card, #e2e8f0)',
-            }}
-          >
-            <div
-              style={{ fontSize: '12px', fontWeight: 800, color: '#059669', marginBottom: '4px' }}
-            >
-              +15 AC · 30 XP
-            </div>
-            <h3
-              style={{
-                margin: '0 0 4px',
-                fontSize: '14px',
-                fontWeight: 700,
-                color: 'var(--aiims-text-heading, #0f172a)',
-              }}
-            >
-              Clarity AI Tasks
-            </h3>
-            <p
-              style={{
-                margin: 0,
-                fontSize: '12px',
-                color: 'var(--aiims-text-secondary, #64748b)',
-                lineHeight: 1.45,
-              }}
-            >
-              Master structured prompt engineering and laboratory tasks.
-            </p>
-          </div>
-
-          <div
-            style={{
-              padding: '16px',
-              backgroundColor: 'var(--aiims-bg-card-hover, #f8fafc)',
-              borderRadius: '12px',
-              border: '1px solid var(--aiims-border-card, #e2e8f0)',
-            }}
-          >
-            <div
-              style={{ fontSize: '12px', fontWeight: 800, color: '#d97706', marginBottom: '4px' }}
-            >
-              +10 AC · 20 XP
-            </div>
-            <h3
-              style={{
-                margin: '0 0 4px',
-                fontSize: '14px',
-                fontWeight: 700,
-                color: 'var(--aiims-text-heading, #0f172a)',
-              }}
-            >
-              Quest Progression
-            </h3>
-            <p
-              style={{
-                margin: 0,
-                fontSize: '12px',
-                color: 'var(--aiims-text-secondary, #64748b)',
-                lineHeight: 1.45,
-              }}
-            >
-              Advance through progressive stages in your 10-stage learning journey.
-            </p>
-          </div>
+        {/* POLICY FOOTNOTE */}
+        <div
+          style={{
+            marginTop: '14px',
+            padding: '10px 14px',
+            backgroundColor: 'var(--aiims-bg-subtle, #f1f5f9)',
+            borderRadius: '8px',
+            fontSize: '12px',
+            color: 'var(--aiims-text-secondary, #475569)',
+            lineHeight: 1.45,
+          }}
+        >
+          <strong>Authoritative Economy Rule:</strong> Automated positive credit grants (welcome
+          grants, diagnostic assessments, signal investigations, quest progression) are strictly
+          disabled across the platform. Submissions for first questions per level are free (0 AC);
+          subsequent question submissions deduct 15 AC with overdraft protection.
         </div>
       </Card>
 

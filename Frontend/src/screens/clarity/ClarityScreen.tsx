@@ -511,31 +511,6 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
           gap: '16px',
         }}
       >
-        <div
-          style={{
-            display: 'flex',
-            gap: '8px',
-            borderBottom: '1px solid var(--aiims-border, #e2e8f0)',
-            paddingBottom: '12px',
-          }}
-        >
-          <Button
-            variant="primary"
-            size="sm"
-            icon={<Zap size={14} />}
-            onClick={() => setActiveMode('task_lab')}
-          >
-            AI Task Lab (30 Tasks)
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            icon={<BookOpen size={14} />}
-            onClick={() => setActiveMode('concept_guide')}
-          >
-            Topic Concepts & Reflections
-          </Button>
-        </div>
         <ClarityTaskLab />
       </div>
     );
@@ -557,32 +532,6 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
           gap: '20px',
         }}
       >
-        <div
-          style={{
-            display: 'flex',
-            gap: '8px',
-            borderBottom: '1px solid var(--aiims-border, #e2e8f0)',
-            paddingBottom: '12px',
-          }}
-        >
-          <Button
-            variant="outline"
-            size="sm"
-            icon={<Zap size={14} />}
-            onClick={() => setActiveMode('task_lab')}
-          >
-            AI Task Lab (30 Tasks)
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            icon={<BookOpen size={14} />}
-            onClick={() => setActiveMode('concept_guide')}
-          >
-            Topic Concepts & Reflections
-          </Button>
-        </div>
-
         <PageHeader
           icon={<Lightbulb size={24} />}
           title="What would you like to understand better?"

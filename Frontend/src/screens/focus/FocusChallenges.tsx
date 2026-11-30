@@ -127,39 +127,37 @@ export const FocusChallenges: React.FC<FocusChallengesProps> = ({
     }
   }, []);
 
-  // Calculate completed count per tier
+  // Calculate completed count per tier directly from authoritative progress
   const completedCountsByTier = useMemo(() => {
-    let easy = 0;
-    let medium = 0;
-    let hard = 0;
-
-    if (categories.length > 0) {
-      for (const cat of categories) {
-        easy += cat.completedByLearner || 0;
-      }
+    const byTier = (progressSummary as any)?.byTier;
+    if (byTier) {
+      return {
+        Easy: byTier.Easy || 0,
+        Medium: byTier.Medium || 0,
+        Hard: byTier.Hard || 0,
+      };
     }
 
     if (historyItems.length > 0) {
       const completedIds = new Set(
         historyItems.filter((h) => h.score >= 0).map((h) => h.questionId)
       );
-      easy = [...completedIds].filter((id) =>
-        (FOCUS_ASSIGNED_30_IDS.Easy || []).includes(id)
-      ).length;
-      medium = [...completedIds].filter((id) =>
-        (FOCUS_ASSIGNED_30_IDS.Medium || []).includes(id)
-      ).length;
-      hard = [...completedIds].filter((id) =>
-        (FOCUS_ASSIGNED_30_IDS.Hard || []).includes(id)
-      ).length;
+      return {
+        Easy: [...completedIds].filter((id) => (FOCUS_ASSIGNED_30_IDS.Easy || []).includes(id))
+          .length,
+        Medium: [...completedIds].filter((id) => (FOCUS_ASSIGNED_30_IDS.Medium || []).includes(id))
+          .length,
+        Hard: [...completedIds].filter((id) => (FOCUS_ASSIGNED_30_IDS.Hard || []).includes(id))
+          .length,
+      };
     }
 
     return {
-      Easy: easy,
-      Medium: medium,
-      Hard: hard,
+      Easy: 0,
+      Medium: 0,
+      Hard: 0,
     };
-  }, [categories, historyItems]);
+  }, [progressSummary, historyItems]);
 
   // Load History
   const loadHistory = async () => {

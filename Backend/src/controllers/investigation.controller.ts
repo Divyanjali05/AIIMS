@@ -242,32 +242,8 @@ export const submitInvestigation = async (req: AuthenticatedRequest, res: Respon
     ? [...currentRadar.investigatedSignalIds]
     : [];
 
-  const alreadyInvestigated = investigatedIds.includes(cleanSignalId);
-  let awardedNow = false;
-
-  if (!alreadyInvestigated) {
-    const ledgerResult = await creditsLedgerService.executeTransaction({
-      userId,
-      type: 'EARN',
-      category: 'REWARD',
-      amount: reward,
-      reason: `Investigated Signal: ${cleanSignalId} (+${reward} AC)`,
-      source: 'RADAR',
-      sourceId: cleanSignalId,
-      idempotencyKey: `investigation::${userId}::${cleanSignalId}`,
-    });
-
-    if (ledgerResult.code === 'DATABASE_UNAVAILABLE') {
-      return res.status(503).json({
-        error: 'Database service unavailable. PostgreSQL connection is required.',
-        code: 'DATABASE_UNAVAILABLE',
-      });
-    }
-
-    if (ledgerResult.success && !ledgerResult.duplicate) {
-      awardedNow = true;
-    }
-  }
+  // Signal investigations award 0 credits under strict credit policy (positive credits only via Admin Evaluation > 95)
+  const awardedNow = false;
 
   // Re-fetch latest row so we never overwrite transactionsData / aiimsCredits touched by ledger transaction
   const latestRow = (await prisma.user.findUnique({ where: { id: userId } })) || userRow;

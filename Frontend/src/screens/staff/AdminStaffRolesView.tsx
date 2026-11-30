@@ -11,6 +11,9 @@ import {
   Key,
   Lock,
   UserCheck,
+  LogOut,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { Surface } from '../../components/common/Surface';
@@ -41,12 +44,19 @@ export const AdminStaffRolesView: React.FC = () => {
   const [role, setRole] = useState<string>('admin');
   const [password, setPassword] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
-  const [createdResult, setCreatedResult] = useState<{ tempPassword?: string } | null>(null);
+  const [createdResult, setCreatedResult] = useState<{
+    tempPassword?: string;
+    inviteToken?: string;
+    inviteUrl?: string;
+    expiresIn?: string;
+  } | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Edit Role Modal State
   const [editingTarget, setEditingTarget] = useState<StaffItem | null>(null);
   const [targetRole, setTargetRole] = useState<string>('admin');
   const [submittingRole, setSubmittingRole] = useState<boolean>(false);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
 
   const fetchStaff = async () => {
     setLoading(true);
@@ -88,7 +98,12 @@ export const AdminStaffRolesView: React.FC = () => {
       });
 
       if (res && res.success) {
-        setCreatedResult({ tempPassword: res.temporaryPassword });
+        setCreatedResult({
+          tempPassword: res.temporaryPassword,
+          inviteToken: res.inviteToken,
+          inviteUrl: res.inviteUrl,
+          expiresIn: res.expiresIn || '48 hours',
+        });
         setSuccessBanner(`Staff member '${name}' created successfully.`);
         fetchStaff();
       } else {
@@ -133,6 +148,36 @@ export const AdminStaffRolesView: React.FC = () => {
     } catch (err: any) {
       setErrorBanner(err?.message || 'Error modifying staff account status.');
     }
+  };
+
+  const handleRevokeSessions = async (member: StaffItem) => {
+    if (
+      !window.confirm(
+        `Revoke all active sessions for ${member.name}? They will be immediately signed out from all devices.`
+      )
+    ) {
+      return;
+    }
+    setRevokingId(member.id);
+    setErrorBanner(null);
+    try {
+      const res = await apiClient.adminRevokeStaffSessions(member.id);
+      if (res && res.success) {
+        setSuccessBanner(res.message || `All active sessions revoked for ${member.name}.`);
+      } else {
+        setErrorBanner(res?.error || 'Failed to revoke active sessions.');
+      }
+    } catch (err: any) {
+      setErrorBanner(err?.message || 'Error revoking sessions.');
+    } finally {
+      setRevokingId(null);
+    }
+  };
+
+  const handleCopy = (text: string, key: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 2500);
   };
 
   return (
@@ -369,6 +414,17 @@ export const AdminStaffRolesView: React.FC = () => {
                           Role
                         </Button>
                         <Button
+                          onClick={() => handleRevokeSessions(member)}
+                          variant="secondary"
+                          size="sm"
+                          title="Revoke Active Sessions"
+                          disabled={revokingId === member.id}
+                          style={{ color: 'var(--coral, #f43f5e)' }}
+                        >
+                          <LogOut size={13} style={{ marginRight: 4 }} />
+                          {revokingId === member.id ? 'Revoking...' : 'Revoke'}
+                        </Button>
+                        <Button
                           onClick={() => handleToggleStatus(member)}
                           variant={member.isActive ? 'danger' : 'secondary'}
                           size="sm"
@@ -440,38 +496,201 @@ export const AdminStaffRolesView: React.FC = () => {
                   borderRadius: 8,
                   border: '1px solid #d1fae5',
                   color: '#065f46',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 12,
                 }}
               >
                 <div
                   style={{
                     fontWeight: 700,
-                    marginBottom: 8,
+                    fontSize: 15,
                     display: 'flex',
                     alignItems: 'center',
                     gap: 6,
                   }}
                 >
-                  <CheckCircle2 size={18} /> Staff Account Created
+                  <CheckCircle2 size={18} /> Staff Account & Invite Token Created
                 </div>
-                <p style={{ fontSize: 13, margin: '0 0 10px' }}>
-                  Please share the temporary password with the user. They will be prompted to reset
-                  it upon first sign-in:
+                <p style={{ fontSize: 13, margin: 0 }}>
+                  Share the temporary credentials or single-use invitation link with the staff
+                  member. The invite token is valid for{' '}
+                  <strong>{createdResult.expiresIn || '48 hours'}</strong>.
                 </p>
-                <div
-                  style={{
-                    padding: '8px 12px',
-                    background: '#fff',
-                    borderRadius: 6,
-                    border: '1px dashed #10b981',
-                    fontFamily: 'monospace',
-                    fontSize: 14,
-                    fontWeight: 700,
-                    color: '#047857',
-                  }}
-                >
-                  {createdResult.tempPassword}
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
+
+                {createdResult.tempPassword && (
+                  <div>
+                    <div
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        color: '#047857',
+                        marginBottom: 4,
+                      }}
+                    >
+                      Temporary Password
+                    </div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '8px 12px',
+                        background: '#fff',
+                        borderRadius: 6,
+                        border: '1px dashed #10b981',
+                        fontFamily: 'monospace',
+                        fontSize: 14,
+                        fontWeight: 700,
+                        color: '#047857',
+                      }}
+                    >
+                      <span>{createdResult.tempPassword}</span>
+                      <Button
+                        type="button"
+                        onClick={() => handleCopy(createdResult.tempPassword!, 'pwd')}
+                        variant="secondary"
+                        size="sm"
+                      >
+                        {copiedKey === 'pwd' ? (
+                          <Check size={13} style={{ color: '#059669' }} />
+                        ) : (
+                          <Copy size={13} />
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {createdResult.inviteToken && (
+                  <div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginBottom: 4,
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 700,
+                          textTransform: 'uppercase',
+                          color: '#047857',
+                        }}
+                      >
+                        Single-Use Invite Token (48h Expiry)
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          background: '#d1fae5',
+                          color: '#065f46',
+                          padding: '2px 6px',
+                          borderRadius: 4,
+                        }}
+                      >
+                        {createdResult.expiresIn || '48h Expiry'}
+                      </span>
+                    </div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '8px 12px',
+                        background: '#fff',
+                        borderRadius: 6,
+                        border: '1px dashed #10b981',
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                        wordBreak: 'break-all',
+                        color: '#047857',
+                        gap: 8,
+                      }}
+                    >
+                      <span
+                        style={{
+                          maxWidth: 320,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {createdResult.inviteToken}
+                      </span>
+                      <Button
+                        type="button"
+                        onClick={() => handleCopy(createdResult.inviteToken!, 'token')}
+                        variant="secondary"
+                        size="sm"
+                      >
+                        {copiedKey === 'token' ? (
+                          <Check size={13} style={{ color: '#059669' }} />
+                        ) : (
+                          <Copy size={13} />
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {createdResult.inviteUrl && (
+                  <div>
+                    <div
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        color: '#047857',
+                        marginBottom: 4,
+                      }}
+                    >
+                      Direct Invitation URL
+                    </div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '8px 12px',
+                        background: '#fff',
+                        borderRadius: 6,
+                        border: '1px dashed #10b981',
+                        fontSize: 12,
+                        color: '#047857',
+                        gap: 8,
+                      }}
+                    >
+                      <span
+                        style={{
+                          maxWidth: 320,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {createdResult.inviteUrl}
+                      </span>
+                      <Button
+                        type="button"
+                        onClick={() => handleCopy(createdResult.inviteUrl!, 'url')}
+                        variant="secondary"
+                        size="sm"
+                      >
+                        {copiedKey === 'url' ? (
+                          <Check size={13} style={{ color: '#059669' }} />
+                        ) : (
+                          <Copy size={13} />
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
                   <Button onClick={() => setShowCreateModal(false)} variant="primary" size="sm">
                     Done
                   </Button>

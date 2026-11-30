@@ -1,17 +1,17 @@
 import type { IUser } from '../types/models';
 
-export const STARTING_CREDITS = 500;
+export const STARTING_CREDITS = 0;
 
 /**
  * Phase 1 Assessment Economy Rules
  * - Assessment submission charge: 100 AC
- * - Score strictly greater than 95%: 50 AC bonus
- * - Score equal to or less than 95%: No bonus
+ * - Positive rewards disabled: The ONLY permitted positive credit reward across AIIMS is
+ *   Admin Evaluation of a student's Clarity/Focus task with score strictly > 95 (+15 AC).
  */
 export const ASSESSMENT_RULES = {
   SUBMISSION_CHARGE: 100,
   HIGH_SCORE_BONUS_THRESHOLD: 95,
-  HIGH_SCORE_BONUS: 50,
+  HIGH_SCORE_BONUS: 0,
   XP_REWARD: 100,
 } as const;
 
@@ -26,24 +26,27 @@ export const WALLET_RULES = {
 
 /**
  * CREDIT_RULES — single source of truth for all reward/cost values.
- * Change values here; do NOT scatter hardcoded amounts through route handlers.
+ * Authoritative Rule: The ONLY permitted positive credit reward across the entire platform is:
+ * Admin evaluation of student Clarity or Focus task with final score STRICTLY GREATER THAN 95 (+15 AC).
+ * All automated positive credit generation mechanisms are strictly disabled.
  */
 export const CREDIT_RULES = {
   ASSESSMENT_SUBMISSION_FEE: { cost: 100 },
-  ASSESSMENT_HIGH_SCORE_BONUS: { credits: 50, threshold: 95 },
-  ASSESSMENT_COMPLETION: { credits: 50, xp: 100 }, // legacy compatibility mirror
+  ASSESSMENT_HIGH_SCORE_BONUS: { credits: 0, threshold: 95 },
+  ASSESSMENT_COMPLETION: { credits: 0, xp: 100 },
   WALLET_OPERATION: { cost: WALLET_RULES.OPERATION_CHARGE },
-  LEVEL_QUEST_COMPLETION: { credits: 10, xp: 50 },
-  SIGNAL_INVESTIGATION: { credits: 30, xp: 100 },
-  CLARITY_TASK_EASY: { credits: 15, xp: 50 },
-  CLARITY_TASK_MEDIUM: { credits: 15, xp: 50 },
-  CLARITY_TASK_ADVANCED: { credits: 15, xp: 50 },
-  WELCOME_BONUS: { credits: STARTING_CREDITS, xp: 0 },
+  LEVEL_QUEST_COMPLETION: { credits: 0, xp: 50 },
+  SIGNAL_INVESTIGATION: { credits: 0, xp: 100 },
+  CLARITY_TASK_EASY: { credits: 0, xp: 50 },
+  CLARITY_TASK_MEDIUM: { credits: 0, xp: 50 },
+  CLARITY_TASK_ADVANCED: { credits: 0, xp: 50 },
+  WELCOME_BONUS: { credits: 0, xp: 0 },
 } as const;
 
 /**
  * FOCUS_CHALLENGE_RULES — Per-level duration thresholds and reward tiers for Focus Practice Challenges.
- * Approved in T3 Owner Decision Record (2026-11-07).
+ * In accordance with strict AIIMS credit policy, automated positive credit rewards are disabled (0 AC).
+ * XP rewards remain active for progression.
  */
 export interface FocusChallengeRule {
   fastThresholdSeconds: number;
@@ -57,22 +60,22 @@ export const FOCUS_CHALLENGE_RULES: Record<string, FocusChallengeRule> = {
   Easy: {
     fastThresholdSeconds: 300,
     normalThresholdSeconds: 600,
-    fastReward: { credits: 20, xp: 50 },
-    normalReward: { credits: 15, xp: 50 },
+    fastReward: { credits: 0, xp: 50 },
+    normalReward: { credits: 0, xp: 50 },
     overtimeReward: { credits: 0, xp: 0 },
   },
   Medium: {
     fastThresholdSeconds: 600,
     normalThresholdSeconds: 1200,
-    fastReward: { credits: 20, xp: 50 },
-    normalReward: { credits: 15, xp: 50 },
+    fastReward: { credits: 0, xp: 50 },
+    normalReward: { credits: 0, xp: 50 },
     overtimeReward: { credits: 0, xp: 0 },
   },
   Hard: {
     fastThresholdSeconds: 900,
     normalThresholdSeconds: 1800,
-    fastReward: { credits: 20, xp: 50 },
-    normalReward: { credits: 15, xp: 50 },
+    fastReward: { credits: 0, xp: 50 },
+    normalReward: { credits: 0, xp: 50 },
     overtimeReward: { credits: 0, xp: 0 },
   },
 };
@@ -116,7 +119,7 @@ export const clarityTaskRewardKey = (
  */
 export const formatUserState = (dbUser: IUser) => {
   // Populate claimedActions from DB transactions and user state for guaranteed client idempotency
-  const claimedSet = new Set<string>(['WELCOME_BONUS']);
+  const claimedSet = new Set<string>();
 
   if (dbUser.assessment?.status === 'completed' || dbUser.assessment?.rewardClaimed) {
     claimedSet.add('DIAGNOSTIC_ASSESSMENT');

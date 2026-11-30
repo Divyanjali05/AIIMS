@@ -37,6 +37,7 @@ export interface EligibleRewardItem {
   approvedAt?: Date;
   approvedBy?: string;
   rejectionReason?: string;
+  transactionId?: string;
 }
 
 export interface GetEligibleRewardsOptions {
@@ -65,10 +66,10 @@ export class RewardApprovalService {
     const threshold = CREDIT_ECONOMY_CONFIG.HIGH_SCORE_THRESHOLD;
 
     try {
-      // Find all attempts with score >= 95
+      // Find all attempts with score strictly > 95 (authoritative rule)
       const attempts = await prisma.questionAttempt.findMany({
         where: {
-          score: { gte: threshold },
+          score: { gt: threshold },
         },
         orderBy: { submittedAt: 'desc' },
         include: {
@@ -155,6 +156,7 @@ export class RewardApprovalService {
           approvedAt,
           approvedBy,
           rejectionReason,
+          transactionId: approved ? approved.id : undefined,
         };
       });
 
@@ -231,10 +233,10 @@ export class RewardApprovalService {
         return { success: false, error: `Attempt ${attemptId} not found.` };
       }
 
-      if (attempt.score < CREDIT_ECONOMY_CONFIG.HIGH_SCORE_THRESHOLD) {
+      if (attempt.score <= CREDIT_ECONOMY_CONFIG.HIGH_SCORE_THRESHOLD) {
         return {
           success: false,
-          error: `Attempt score (${attempt.score}%) is below the ${CREDIT_ECONOMY_CONFIG.HIGH_SCORE_THRESHOLD}% threshold.`,
+          error: `Attempt score (${attempt.score}%) must be strictly greater than ${CREDIT_ECONOMY_CONFIG.HIGH_SCORE_THRESHOLD}% to qualify for a reward.`,
         };
       }
 

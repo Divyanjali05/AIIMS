@@ -17,34 +17,42 @@ export interface RubricCriterion {
 
 export const RUBRIC_CRITERIA: RubricCriterion[] = [
   {
-    id: 'accuracy',
-    name: 'Accuracy & Correctness',
-    description:
-      'Precision of solution, technical correctness, and factual consistency with requirements.',
-    minScore: 1,
-    maxScore: 5,
-  },
-  {
-    id: 'critical_thinking',
-    name: 'Critical Thinking & Reasoning',
-    description:
-      'Depth of analytical reasoning, problem formulation, trade-off analysis, and risk mitigation.',
-    minScore: 1,
-    maxScore: 5,
-  },
-  {
     id: 'clarity',
     name: 'Clarity & Communication',
     description:
-      'Logical structure, readability, precision of prompt wording, and actionable documentation.',
+      'Precision of prompt wording, conciseness, readability, and unambiguous instructions.',
     minScore: 1,
     maxScore: 5,
   },
   {
-    id: 'ai_application',
+    id: 'logical_structure',
+    name: 'Logical Structure',
+    description:
+      'Systematic organization, contextual framing, step-by-step reasoning, and clear deliverable specifications.',
+    minScore: 1,
+    maxScore: 5,
+  },
+  {
+    id: 'constraint_handling',
+    name: 'Constraint Handling',
+    description:
+      'Rigorous adherence to explicit constraints, edge-case guardrails, and format instructions.',
+    minScore: 1,
+    maxScore: 5,
+  },
+  {
+    id: 'practical_ai',
     name: 'Practical AI Application',
     description:
-      'Effectiveness of model context utilization, constraint handling, and workflow efficiency.',
+      'Effectiveness of model context utilization, domain alignment, and real-world workflow applicability.',
+    minScore: 1,
+    maxScore: 5,
+  },
+  {
+    id: 'output_quality',
+    name: 'Output Quality',
+    description:
+      'Relevance, depth, accuracy, and operational usability of the generated AI output.',
     minScore: 1,
     maxScore: 5,
   },

@@ -362,44 +362,21 @@ export class QuestionBankService {
       Math.floor((submittedAt.getTime() - assignedAt.getTime()) / 1000)
     );
 
-    // 5. Calculate Reward Tiers (FOCUS_CHALLENGE_RULES)
+    // 5. XP Progression (Automatic credit rewards strictly disabled: only Admin Evaluation > 95 awards credits)
     const reward = calculateFocusChallengeReward(
       (assignment.level as QuestionLevel) || 'Easy',
       serverDurationSeconds
     );
-    const idempotencyKey = focusChallengeRewardKey(assignmentId);
-    let finalTxId: string | undefined = creditTransactionId;
+    const finalTxId: string | undefined = creditTransactionId;
 
-    if (reward.credits > 0) {
+    if (reward.xp > 0) {
       try {
-        const ledgerResult = await creditsLedgerService.executeTransaction({
-          userId: learnerId,
-          type: 'EARN',
-          category: 'REWARD',
-          amount: reward.credits,
-          reason: `Completed Focus Challenge: ${assignment.topic} (${assignment.level}) - ${reward.tier} (+${reward.credits} AC)`,
-          source: 'FOCUS_CHALLENGE',
-          sourceId: idempotencyKey,
-          idempotencyKey,
+        await prisma.user.update({
+          where: { id: learnerId },
+          data: { xpPoints: { increment: reward.xp } },
         });
-        if (ledgerResult.transaction?.id) {
-          finalTxId = ledgerResult.transaction.id;
-        } else {
-          finalTxId = idempotencyKey;
-        }
-      } catch (txErr: any) {
-        console.warn('[QuestionBank] Credits ledger transaction notice:', txErr.message);
-      }
-
-      if (reward.xp > 0) {
-        try {
-          await prisma.user.update({
-            where: { id: learnerId },
-            data: { xpPoints: { increment: reward.xp } },
-          });
-        } catch (xpErr: any) {
-          console.warn('[QuestionBank] XP update notice:', xpErr.message);
-        }
+      } catch (xpErr: any) {
+        console.warn('[QuestionBank] XP update notice:', xpErr.message);
       }
     }
 

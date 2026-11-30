@@ -90,8 +90,8 @@ async function run() {
 
   record(
     'Initial Balance Verification',
-    initialBalance === 500 && initialXP === 100,
-    `Initial DB balance: ${initialBalance} AC, ${initialXP} XP (Expected: 500 AC, 100 XP)`
+    initialBalance === 0 && initialXP === 100,
+    `Initial DB balance: ${initialBalance} AC, ${initialXP} XP (Expected: 0 AC, 100 XP under strict policy)`
   );
 
   // Unlock assessment & analysis prerequisites so Clarity & Investigation endpoints can process credit rewards

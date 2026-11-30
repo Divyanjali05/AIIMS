@@ -850,7 +850,15 @@ export type AudienceMode = 'student' | 'entrepreneur';
 export type UserRole = 'learner' | 'evaluator' | 'admin' | 'super_admin' | 'mentor' | 'reviewer';
 
 export type SubmissionStatus =
-  'submitted' | 'in_review' | 'feedback_given' | 'revision_requested' | 'accepted';
+  | 'submitted'
+  | 'resubmitted'
+  | 'claimed'
+  | 'in_review'
+  | 'feedback_given'
+  | 'revision_requested'
+  | 'accepted'
+  | 'evaluated'
+  | 'finalized';
 
 export interface RubricCriterion {
   id: string;
@@ -862,34 +870,42 @@ export interface RubricCriterion {
 
 export const RUBRIC_CRITERIA_LIST: RubricCriterion[] = [
   {
-    id: 'accuracy',
-    name: 'Accuracy & Correctness',
-    description:
-      'Precision of solution, technical correctness, and factual consistency with requirements.',
-    minScore: 1,
-    maxScore: 5,
-  },
-  {
-    id: 'critical_thinking',
-    name: 'Critical Thinking & Reasoning',
-    description:
-      'Depth of analytical reasoning, problem formulation, trade-off analysis, and risk mitigation.',
-    minScore: 1,
-    maxScore: 5,
-  },
-  {
     id: 'clarity',
     name: 'Clarity & Communication',
     description:
-      'Logical structure, readability, precision of prompt wording, and actionable documentation.',
+      'Precision of prompt wording, conciseness, readability, and unambiguous instructions.',
     minScore: 1,
     maxScore: 5,
   },
   {
-    id: 'ai_application',
+    id: 'logical_structure',
+    name: 'Logical Structure',
+    description:
+      'Systematic organization, contextual framing, step-by-step reasoning, and clear deliverable specifications.',
+    minScore: 1,
+    maxScore: 5,
+  },
+  {
+    id: 'constraint_handling',
+    name: 'Constraint Handling',
+    description:
+      'Rigorous adherence to explicit constraints, edge-case guardrails, and format instructions.',
+    minScore: 1,
+    maxScore: 5,
+  },
+  {
+    id: 'practical_ai',
     name: 'Practical AI Application',
     description:
-      'Effectiveness of model context utilization, constraint handling, and workflow efficiency.',
+      'Effectiveness of model context utilization, domain alignment, and real-world workflow applicability.',
+    minScore: 1,
+    maxScore: 5,
+  },
+  {
+    id: 'output_quality',
+    name: 'Output Quality',
+    description:
+      'Relevance, depth, accuracy, and operational usability of the generated AI output.',
     minScore: 1,
     maxScore: 5,
   },
@@ -919,7 +935,20 @@ export interface SubmissionItem {
   evaluator?: string | { _id?: string; id?: string; name?: string } | null;
   evaluatorName?: string;
   rubricScores?: RubricScores;
+  score?: number;
+  rawScore?: number;
   writtenFeedback: string;
+  strengths?: string;
+  improvements?: string;
+  questionText?: string;
+  instructions?: string;
+  expectedDeliverables?: string;
+  claimedAt?: string;
+  lockExpiresAt?: string;
+  rewardAwarded?: boolean;
+  rewardTxId?: string;
+  executionHistory?: any[];
+  evaluationVersions?: any[];
   revisionCount: number;
   statusHistory?: StatusHistoryEntry[];
   submittedAt: string;
@@ -931,11 +960,117 @@ export interface SubmissionItem {
   module?: string;
   topic?: string;
   topicId?: string;
+  setNumber?: number;
+  formattedSet?: string;
+  difficulty?: 'Easy' | 'Medium' | 'Hard' | string;
+  sectionName?: string;
+  questionNumber?: number;
+  formattedQuestionNumber?: string;
+  inputRequirements?: string;
+  outputRequirements?: string;
+  scoringRubric?: Array<{
+    criterion: string;
+    maxScore: number;
+    description: string;
+  }>;
   userPrompt?: string;
   aiOutput?: string;
   modelUsed?: string;
   executionTimeMs?: number;
   promptHistory?: any[];
+}
+
+export interface LearnerManagementItem {
+  learnerId: string;
+  learnerName: string;
+  learnerEmail: string;
+  college?: string;
+  track?: string;
+  clarityCount: number;
+  focusCount: number;
+  totalSubmissions: number;
+  pendingCount: number;
+  inProgressCount: number;
+  reviewedCount: number;
+  evaluatedCount: number;
+  finalizedCount: number;
+  rewardsIssuedCount: number;
+  lastSubmissionAt: string | null;
+  lastSubmissionTimestamp: number;
+}
+
+export interface EvaluatorDashboardStats {
+  totalLearners: number;
+  totalSubmissions: number;
+  pendingReviews: number;
+  inProgress: number;
+  evaluated: number;
+  finalized: number;
+  rewardsIssued: number;
+}
+
+export interface EvaluatorLearnersResponse {
+  success: boolean;
+  learners: LearnerManagementItem[];
+  pagination: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+  stats: EvaluatorDashboardStats;
+}
+
+export interface LearnerSubmissionsResponse {
+  success: boolean;
+  learner: {
+    id: string;
+    name: string;
+    email: string;
+    college?: string;
+    track?: string;
+    stage?: string;
+    xpPoints?: number;
+    aiimsCredits?: number;
+  };
+  stats: {
+    totalSubmissions: number;
+    pendingReviews: number;
+    inProgressCount: number;
+    completedReviews: number;
+    clarityStats: {
+      total: number;
+      pending: number;
+      completed: number;
+      easy: { total: number; pending: number };
+      medium: { total: number; pending: number };
+      hard: { total: number; pending: number };
+    };
+    focusStats: {
+      total: number;
+      pending: number;
+      completed: number;
+      sections: Record<string, { total: number; pending: number; completed: number }>;
+    };
+  };
+  clarity: SubmissionItem[];
+  focus: SubmissionItem[];
+}
+
+export interface PendingSummaryResponse {
+  success: boolean;
+  totalPending: number;
+  clarityPending: number;
+  focusPending: number;
+  learnersWithPending: Array<{
+    learnerId: string;
+    learnerName: string;
+    learnerEmail: string;
+    pendingCount: number;
+    clarityPending: number;
+    focusPending: number;
+    latestSubmittedAt: string | null;
+  }>;
 }
 
 export interface TaskItem {

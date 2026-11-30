@@ -17,12 +17,12 @@ import { Badge } from '../../components/common/Badge';
 
 export const AdminCreditEconomyView: React.FC = () => {
   const [config, setConfig] = useState({
-    initialWalletGrant: 500,
+    initialWalletGrant: 0,
     paidSubmissionCharge: 15,
     promptPasteCharge: 5,
     highScoreThreshold: 95,
-    highScoreDefaultReward: 10,
-    baselineAssessmentReward: 50,
+    highScoreDefaultReward: 15,
+    baselineAssessmentReward: 0,
   });
   const [freeQuestions, setFreeQuestions] = useState<any>(null);
   const [transactions, setTransactions] = useState<any[]>([]);

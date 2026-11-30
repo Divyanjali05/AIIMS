@@ -332,7 +332,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
     if (isSubmissionFrozen) return;
     const currentRun = activeRunIndex >= 0 ? runHistory[activeRunIndex] : null;
     const finalPrompt = userPrompt.trim() || currentRun?.prompt || '';
-    let finalOutput = currentRun?.output || '';
+    const finalOutput = currentRun?.output || '';
 
     if (!finalPrompt || finalPrompt.length < 10) {
       setSubmitError('A prompt of at least 10 characters is required for Admin review.');
@@ -340,14 +340,10 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
     }
 
     if (!finalOutput) {
-      if (assignmentId) {
-        finalOutput = 'Submitted directly for rubric evaluation.';
-      } else {
-        setSubmitError(
-          'Please click "Run Prompt" to generate and preview the AI response before submitting for review.'
-        );
-        return;
-      }
+      setSubmitError(
+        'Please click "Run Prompt" to generate and preview the AI response before submitting for review.'
+      );
+      return;
     }
 
     setIsSubmitting(true);
@@ -841,6 +837,50 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
                   ? 'Your prompt and output meet all operational standards. Excellent work!'
                   : 'Please review and adjust your prompt to better address the task objective.')}
             </p>
+            {typeof (submission as any).score === 'number' && (submission as any).score > 0 && (
+              <div
+                style={{
+                  marginTop: '10px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>
+                  Score: {(submission as any).score}%
+                </span>
+                {(submission as any).score >= 95 ? (
+                  <span
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      color: '#059669',
+                      backgroundColor: '#ecfdf5',
+                      padding: '2px 8px',
+                      borderRadius: '4px',
+                      border: '1px solid #a7f3d0',
+                    }}
+                  >
+                    ✨ +15 AC Reward Earned (Score &gt;= 95%)
+                  </span>
+                ) : (
+                  <span
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      color: '#64748b',
+                      backgroundColor: '#f1f5f9',
+                      padding: '2px 8px',
+                      borderRadius: '4px',
+                      border: '1px solid #e2e8f0',
+                    }}
+                  >
+                    0 AC Reward (Score &lt; 95%)
+                  </span>
+                )}
+              </div>
+            )}
             {submission.status !== 'accepted' && (
               <div
                 style={{ marginTop: '10px', fontSize: '12px', fontWeight: 600, color: '#c2410c' }}

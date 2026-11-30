@@ -393,24 +393,18 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
         if (completeClarityTopic) {
           completeClarityTopic(topicName);
         }
-        const normalizedDifficulty: 'easy' | 'medium' | 'advanced' =
-          question.level?.toLowerCase() === 'hard'
-            ? 'advanced'
-            : question.level?.toLowerCase() === 'medium'
-              ? 'medium'
-              : 'easy';
-        if (saveClarityTaskResult) {
-          saveClarityTaskResult(topicName, normalizedDifficulty, {
-            score: res.score || 85,
-            userPrompt: userAnswer.trim(),
-            output: res.overallFeedback || 'Evaluated against rubric standards',
-          });
-        }
         if (refreshLearnerState) {
           await refreshLearnerState();
         }
 
-        setSuccessMessage('Task successfully submitted and is awaiting Admin Review.');
+        const cost = res.creditsDeducted ?? ((question as any).costAC || 0);
+        const bal = typeof res.currentBalance === 'number' ? res.currentBalance : undefined;
+        const balSuffix = typeof bal === 'number' ? ` (Current Balance: ${bal} AC)` : '';
+        const msg =
+          cost > 0
+            ? `Task successfully submitted! ${cost} AC deducted${balSuffix}. Awaiting Admin Review.`
+            : `Free question successfully submitted! (0 AC deducted)${balSuffix}. Awaiting Admin Review.`;
+        setSuccessMessage(msg);
         if (onSubmitSuccess) {
           onSubmitSuccess();
         }
@@ -1237,30 +1231,6 @@ Include:
               </span>
             )}
           </div>
-
-          {/* Dedicated Copy Response Action */}
-          {activeRun?.output && (
-            <button
-              type="button"
-              onClick={handleCopyOutput}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                padding: '5px 12px',
-                borderRadius: '6px',
-                border: '1px solid #cbd5e1',
-                backgroundColor: '#ffffff',
-                color: copiedOutput ? '#059669' : '#475569',
-                fontSize: '12px',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              {copiedOutput ? <Check size={13} /> : <Copy size={13} />}
-              <span>{copiedOutput ? 'Response Copied' : 'Copy Response'}</span>
-            </button>
-          )}
         </div>
 
         {isRunning || activeRun ? (

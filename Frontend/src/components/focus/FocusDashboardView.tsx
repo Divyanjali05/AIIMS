@@ -117,14 +117,14 @@ export const FocusDashboardView: React.FC<FocusDashboardViewProps> = ({
       accentColor: '#8b5cf6',
       timePerQuestion: '30 min / question',
       icon: <Cpu size={24} color="#8b5cf6" />,
-      headline: 'Autonomous Swarms & High-Scale Infrastructure',
+      headline: 'Complex Systems & Process Automation',
       description:
-        'Build adversarial injection firewalls, token-bucket rate limiters in Redis Lua, smart order routers, and double-entry ledgers.',
+        'Architect multi-department approval pipelines, automated returns triagers, intelligent inventory forecasting, and end-to-end enterprise operations.',
       domains: [
-        'Autonomous Swarms',
-        'Low-Latency Routers',
-        'Token Bucket Lua',
-        'Distributed Ledgers',
+        'E-Commerce Operations',
+        'Customer Support Triage',
+        'Inventory Intelligence',
+        'Approval Workflows',
       ],
       completed: Math.min(10, completedCountsByTier.Hard || 0),
       total: 10,
@@ -334,22 +334,6 @@ export const FocusDashboardView: React.FC<FocusDashboardViewProps> = ({
                 fontWeight: 700,
               }}
             >
-              Average Score
-            </div>
-            <div style={{ fontSize: '22px', fontWeight: 800, color: '#4f46e5' }}>
-              {averageScore > 0 ? `${averageScore}%` : '—'}
-            </div>
-          </div>
-
-          <div>
-            <div
-              style={{
-                fontSize: '11.5px',
-                color: '#64748b',
-                textTransform: 'uppercase',
-                fontWeight: 700,
-              }}
-            >
               AIIMS Credits
             </div>
             <div
@@ -365,38 +349,10 @@ export const FocusDashboardView: React.FC<FocusDashboardViewProps> = ({
               <Zap size={18} color="#f59e0b" /> {userCredits} AC
             </div>
           </div>
-
-          <div>
-            <div
-              style={{
-                fontSize: '11.5px',
-                color: '#64748b',
-                textTransform: 'uppercase',
-                fontWeight: 700,
-              }}
-            >
-              XP Points
-            </div>
-            <div
-              style={{
-                fontSize: '22px',
-                fontWeight: 800,
-                color: '#7c3aed',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-              }}
-            >
-              <Award size={18} color="#8b5cf6" /> {userXP} XP
-            </div>
-          </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '10px' }}>
-          <Button variant="outline" size="sm" icon={<History size={14} />} onClick={onViewHistory}>
-            Attempt History
-          </Button>
-          {isAdmin && onOpenAdmin && (
+        {isAdmin && onOpenAdmin && (
+          <div style={{ display: 'flex', gap: '10px' }}>
             <Button
               variant="secondary"
               size="sm"
@@ -405,8 +361,8 @@ export const FocusDashboardView: React.FC<FocusDashboardViewProps> = ({
             >
               Admin Review
             </Button>
-          )}
-        </div>
+          </div>
+        )}
       </Surface>
 
       {/* 3. THREE DIFFICULTY SECTION CARDS */}

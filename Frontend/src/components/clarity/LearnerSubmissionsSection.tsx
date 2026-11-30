@@ -1052,7 +1052,14 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                           </div>
 
                           {feedbackInfo.scoreSummary && (
-                            <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px' }}>
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '8px',
+                                flexWrap: 'wrap',
+                              }}
+                            >
                               <span
                                 style={{
                                   fontSize: '18px',
@@ -1070,6 +1077,40 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                               <span style={{ fontSize: '12px', color: '#64748b' }}>
                                 ({feedbackInfo.scoreSummary.formatted} points)
                               </span>
+                              {feedbackInfo.scoreSummary.percentage >= 95 ? (
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                    padding: '3px 8px',
+                                    borderRadius: '6px',
+                                    backgroundColor: '#ecfdf5',
+                                    border: '1px solid #a7f3d0',
+                                    color: '#059669',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  ✨ +15 AC Awarded
+                                </span>
+                              ) : (
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    padding: '3px 8px',
+                                    borderRadius: '6px',
+                                    backgroundColor: '#f8fafc',
+                                    border: '1px solid #e2e8f0',
+                                    color: '#64748b',
+                                    fontSize: '11px',
+                                    fontWeight: 600,
+                                  }}
+                                >
+                                  0 AC Awarded (Score &lt; 95%)
+                                </span>
+                              )}
                             </div>
                           )}
                         </div>

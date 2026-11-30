@@ -61,6 +61,7 @@ export const AdminSubmissionsReviewView: React.FC = () => {
   const [reviewDecision, setReviewDecision] = useState<
     'accepted' | 'revision_requested' | 'rejected'
   >('accepted');
+  const [reviewScore, setReviewScore] = useState<number | ''>(96);
   const [reviewFeedback, setReviewFeedback] = useState<string>('');
   const [isSubmittingReview, setIsSubmittingReview] = useState<boolean>(false);
   const [showConfirmModal, setShowConfirmModal] = useState<boolean>(false);
@@ -120,6 +121,9 @@ export const AdminSubmissionsReviewView: React.FC = () => {
           ? 'revision_requested'
           : 'accepted'
     );
+    const existingScore =
+      (sub.rubricScores as any)?.score ?? (sub.rubricScores as any)?.overallScore;
+    setReviewScore(typeof existingScore === 'number' ? existingScore : 96);
     setSelectedVersionIdx(-1);
     setCopiedPrompt(false);
     setCopiedOutput(false);
@@ -138,9 +142,11 @@ export const AdminSubmissionsReviewView: React.FC = () => {
 
     try {
       const subId = String(selectedSubmission.id || selectedSubmission._id);
+      const numericScore = reviewScore === '' ? undefined : Number(reviewScore);
       const res = await apiClient.adminReviewSubmission(subId, {
         decision: reviewDecision,
         feedback: reviewFeedback.trim(),
+        score: numericScore,
       });
 
       if (res && res.success) {
@@ -1240,6 +1246,70 @@ export const AdminSubmissionsReviewView: React.FC = () => {
                     </div>
                   </div>
 
+                  {/* Evaluation Score Input (Strict Rule: Score > 95 awards +15 AC) */}
+                  <div style={{ marginBottom: '14px' }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginBottom: '6px',
+                      }}
+                    >
+                      <span style={{ fontSize: '12px', fontWeight: 700, color: '#475569' }}>
+                        Evaluation Score (0 - 100):
+                      </span>
+                      {typeof reviewScore === 'number' && (
+                        <span
+                          style={{
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            padding: '2px 8px',
+                            borderRadius: '6px',
+                            backgroundColor: reviewScore > 95 ? '#ecfdf5' : '#f1f5f9',
+                            color: reviewScore > 95 ? '#047857' : '#64748b',
+                            border: `1px solid ${reviewScore > 95 ? '#a7f3d0' : '#e2e8f0'}`,
+                          }}
+                        >
+                          {reviewScore > 95
+                            ? 'Qualifies for +15 AC Reward (Score > 95)'
+                            : reviewScore === 95
+                              ? 'Score of 95 does NOT qualify (0 AC)'
+                              : '0 AC Reward (Score <= 95)'}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={reviewScore}
+                        onChange={(e) =>
+                          setReviewScore(
+                            e.target.value === ''
+                              ? ''
+                              : Math.max(0, Math.min(100, Number(e.target.value)))
+                          )
+                        }
+                        placeholder="e.g. 96"
+                        style={{
+                          width: '120px',
+                          padding: '8px 12px',
+                          borderRadius: '8px',
+                          border: '1px solid #cbd5e1',
+                          fontSize: '14px',
+                          fontWeight: 700,
+                          color: '#0f172a',
+                          outline: 'none',
+                        }}
+                      />
+                      <span style={{ fontSize: '12px', color: '#64748b' }}>
+                        Note: Strictly score &gt; 95 awards +15 AC. Scores &le; 95 award 0 AC.
+                      </span>
+                    </div>
+                  </div>
+
                   {/* Feedback Textarea */}
                   <div style={{ marginBottom: '16px' }}>
                     <div
@@ -1369,6 +1439,24 @@ export const AdminSubmissionsReviewView: React.FC = () => {
                     ? 'REJECTED'
                     : 'CHANGES REQUESTED'}
               </strong>
+              {typeof reviewScore === 'number' && (
+                <span>
+                  {' '}
+                  with score <strong>{reviewScore}/100</strong> (
+                  <span
+                    style={{
+                      fontWeight: 700,
+                      color:
+                        reviewDecision === 'accepted' && reviewScore > 95 ? '#059669' : '#64748b',
+                    }}
+                  >
+                    {reviewDecision === 'accepted' && reviewScore > 95
+                      ? '+15 AC Credit Reward'
+                      : '0 AC Reward'}
+                  </span>
+                  )
+                </span>
+              )}
               ? The learner will immediately see this status and your written feedback on their
               dashboard.
             </p>

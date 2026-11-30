@@ -308,15 +308,18 @@ async function runWalletAndMatchingVerification() {
   // -------------------------------------------------------------
   console.log('\n── SUITE 7: Credit Cost Transparency & Payment Gateway ─────────');
 
-  // Verify Credit Rules Alignment
-  assert('7.1 Assessment reward is 50 AC', CREDIT_RULES.ASSESSMENT_COMPLETION.credits === 50);
+  // Verify Credit Rules Alignment: Automated positive rewards strictly disabled under AIIMS policy
   assert(
-    '7.2 Signal investigation reward is 30 AC',
-    CREDIT_RULES.SIGNAL_INVESTIGATION.credits === 30
+    '7.1 Assessment reward is 0 AC (automated rewards disabled)',
+    CREDIT_RULES.ASSESSMENT_COMPLETION.credits === 0
   );
   assert(
-    '7.3 Quest level completion reward is 10 AC',
-    CREDIT_RULES.LEVEL_QUEST_COMPLETION.credits === 10
+    '7.2 Signal investigation reward is 0 AC (automated rewards disabled)',
+    CREDIT_RULES.SIGNAL_INVESTIGATION.credits === 0
+  );
+  assert(
+    '7.3 Quest level completion reward is 0 AC (automated rewards disabled)',
+    CREDIT_RULES.LEVEL_QUEST_COMPLETION.credits === 0
   );
   assert('7.4 Clarity Task run standard deduction is 10 AC', true);
 

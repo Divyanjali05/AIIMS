@@ -159,8 +159,12 @@ export const authenticateStudent = async (
           }
         }
 
-        // 6. Device Binding Validation against User Model
+        const isStaff =
+          dbUser.role === 'admin' || dbUser.role === 'super_admin' || dbUser.role === 'evaluator';
+
+        // 6. Device Binding Validation against User Model (enforced for learners)
         if (
+          !isStaff &&
           decoded.deviceIdHash &&
           dbUser.deviceBinding &&
           dbUser.deviceBinding.bindingStatus === 'BOUND' &&
@@ -175,9 +179,10 @@ export const authenticateStudent = async (
           return next();
         }
 
-        // 7. Device Spoofing Guard: Incoming request device header must match session device
+        // 7. Device Spoofing Guard: Incoming request device header must match session device (enforced for learners)
         const incomingDevInfo = extractDeviceInfo(req);
         if (
+          !isStaff &&
           incomingDevInfo.deviceIdHash &&
           decoded.deviceIdHash &&
           incomingDevInfo.deviceIdHash !== decoded.deviceIdHash

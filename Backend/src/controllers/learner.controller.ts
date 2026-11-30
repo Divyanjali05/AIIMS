@@ -32,18 +32,23 @@ export const getLearnerState = async (req: AuthenticatedRequest, res: Response) 
   const userId = String(req.user?.id || req.user?._id || '');
   if (isValidId(userId) && isDatabaseConnected()) {
     try {
-      const [authoritativeBalance, attemptCount, progressionCount, attempts] = await Promise.all([
-        creditsLedgerService.getBalance(userId),
-        prisma.questionAttempt.count({ where: { learnerId: userId } }),
-        prisma.learnerClarityProgression.count({ where: { learnerId: userId } }),
-        prisma.questionAttempt.findMany({
-          where: { learnerId: userId },
-          select: { questionId: true, topic: true, track: true },
-        }),
-      ]);
+      const [authoritativeBalance, ledgerHistory, attemptCount, progressionCount, attempts] =
+        await Promise.all([
+          creditsLedgerService.getBalance(userId),
+          creditsLedgerService.getLedgerHistory(userId, { limit: 50 }),
+          prisma.questionAttempt.count({ where: { learnerId: userId } }),
+          prisma.learnerClarityProgression.count({ where: { learnerId: userId } }),
+          prisma.questionAttempt.findMany({
+            where: { learnerId: userId },
+            select: { questionId: true, topic: true, track: true },
+          }),
+        ]);
 
       if (typeof authoritativeBalance === 'number' && req.user) {
         req.user.aiimsCredits = authoritativeBalance;
+      }
+      if (ledgerHistory?.transactions && req.user) {
+        req.user.transactions = ledgerHistory.transactions as any;
       }
 
       const completedQuestionIds = Array.from(

@@ -65,6 +65,7 @@ import { StaffHeader } from './components/staff/StaffHeader';
 import { StaffLoginScreen } from './screens/staff/StaffLoginScreen';
 import { EvaluatorQueueScreen } from './screens/staff/EvaluatorQueueScreen';
 import { EvaluationReviewScreen } from './screens/staff/EvaluationReviewScreen';
+import { LearnerSubmissionsScreen } from './screens/staff/LearnerSubmissionsScreen';
 import { AdminDashboardScreen } from './screens/staff/AdminDashboardScreen';
 
 const mapPathToTab = (path: string): string => {
@@ -74,6 +75,7 @@ const mapPathToTab = (path: string): string => {
   if (cleanPath === 'terms') return 'terms';
   if (cleanPath === 'refunds') return 'refunds';
   if (cleanPath.startsWith('staff/review/')) return cleanPath;
+  if (cleanPath.startsWith('staff/learner/')) return cleanPath;
   if (cleanPath === 'staff/login') return 'staff/login';
   if (cleanPath === 'staff/queue') return 'staff/queue';
   if (cleanPath === 'staff/admin') return 'staff/admin';
@@ -433,6 +435,9 @@ const AppContent: React.FC = () => {
     const reviewId = currentPath.startsWith('/staff/review/')
       ? rawPath.replace(/^\/staff\/review\/?/i, '').split('/')[0]
       : '';
+    const staffLearnerId = currentPath.startsWith('/staff/learner/')
+      ? rawPath.replace(/^\/staff\/learner\/?/i, '').split('/')[0]
+      : '';
 
     return (
       <div
@@ -464,9 +469,29 @@ const AppContent: React.FC = () => {
                 window.history.pushState(null, '', target);
                 setActiveTabState(mapPathToTab(target));
               }}
+              onSelectLearner={(lid) => {
+                const target = `/staff/learner/${lid}`;
+                window.history.pushState(null, '', target);
+                setActiveTabState(mapPathToTab(target));
+              }}
               onNavigate={(path) => {
                 window.history.pushState(null, '', path);
                 setActiveTabState(mapPathToTab(path));
+              }}
+            />
+          )}
+
+          {currentPath.startsWith('/staff/learner') && (
+            <LearnerSubmissionsScreen
+              learnerId={staffLearnerId}
+              onBack={() => {
+                window.history.pushState(null, '', '/staff/queue');
+                setActiveTabState('staff/queue');
+              }}
+              onReviewSubmission={(id) => {
+                const target = `/staff/review/${id}`;
+                window.history.pushState(null, '', target);
+                setActiveTabState(mapPathToTab(target));
               }}
             />
           )}

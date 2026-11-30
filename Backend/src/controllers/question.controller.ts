@@ -13,6 +13,7 @@ import {
 import { questionBankService } from '../services/questionBank.service';
 import { aiQuestionGeneratorService } from '../services/aiQuestionGenerator.service';
 import { creditsLedgerService } from '../services/creditsLedger.service';
+import { writeAuditLog } from '../services/auditLog.service';
 import { IQuestionBank } from '../types/models';
 import { isValidId, toArray, withLegacyId } from '../utils/id';
 import { toJsonInput, defaultClarity, defaultFocus } from '../utils/userMapper';
@@ -287,7 +288,7 @@ export const adminListQuestionsHandler = async (req: AuthenticatedRequest, res: 
       });
     }
 
-    const { topic, level, track, status, source } = req.query as Record<string, string>;
+    const { topic, level, track, status, source, search } = req.query as Record<string, string>;
     const where: Prisma.QuestionBankWhereInput = {};
 
     if (topic) where.topic = topic;
@@ -295,15 +296,33 @@ export const adminListQuestionsHandler = async (req: AuthenticatedRequest, res: 
     if (track) where.track = track;
     if (status) where.status = status;
     if (source) where.source = source;
+    if (search && search.trim()) {
+      where.OR = [
+        { title: { contains: search.trim(), mode: 'insensitive' } },
+        { promptText: { contains: search.trim(), mode: 'insensitive' } },
+        { questionId: { contains: search.trim(), mode: 'insensitive' } },
+      ];
+    }
 
     const rows = await prisma.questionBank.findMany({
       where,
       orderBy: { createdAt: 'desc' },
+      include: {
+        _count: {
+          select: {
+            assignments: true,
+            attempts: true,
+          },
+        },
+      },
     });
 
     const questions = rows.map((q) => ({
       ...withLegacyId(q),
       scoringRubric: toArray(q.scoringRubric),
+      expectedCriteria: toArray(q.expectedCriteria),
+      assignmentsCount: (q as any)._count?.assignments ?? 0,
+      attemptsCount: (q as any)._count?.attempts ?? 0,
     }));
 
     return res.status(200).json({ count: questions.length, questions });
@@ -327,6 +346,26 @@ export const adminCreateQuestionHandler = async (req: AuthenticatedRequest, res:
 
     const adminId = String(req.user?.id || req.user?._id || 'admin');
     const data = parseResult.data;
+
+    // Validate duplicate question by ID, Title, or Prompt Text
+    const existingDuplicate = await prisma.questionBank.findFirst({
+      where: {
+        OR: [
+          data.questionId ? { questionId: data.questionId } : undefined,
+          { title: { equals: data.title.trim(), mode: 'insensitive' } },
+          { promptText: { equals: data.promptText.trim(), mode: 'insensitive' } },
+        ].filter(Boolean) as Prisma.QuestionBankWhereInput[],
+      },
+    });
+
+    if (existingDuplicate) {
+      return res.status(409).json({
+        error: 'A question with this title or prompt text already exists in the Question Bank.',
+        code: 'DUPLICATE_QUESTION',
+        duplicateQuestionId: existingDuplicate.questionId,
+      });
+    }
+
     const questionId =
       data.questionId ||
       `qb-human-${data.topic.toLowerCase().replace(/[^a-z0-9]/g, '-')}-${Date.now().toString(36)}`;
@@ -343,6 +382,22 @@ export const adminCreateQuestionHandler = async (req: AuthenticatedRequest, res:
     };
 
     const saved = await questionBankService.saveQuestion(newQuestion);
+
+    await writeAuditLog({
+      actor: adminId,
+      actorName: req.user?.name || 'Administrator',
+      actorRole: req.user?.role || 'admin',
+      action: 'QUESTION_CREATED',
+      target: saved.questionId,
+      targetType: 'QuestionBank',
+      details: {
+        title: saved.title,
+        topic: saved.topic,
+        level: saved.level,
+        status: saved.status,
+      },
+    });
+
     return res.status(201).json({ success: true, question: saved });
   } catch (err: any) {
     if (isDbUnavailableError(err)) {
@@ -386,6 +441,30 @@ export const adminUpdateQuestionHandler = async (req: AuthenticatedRequest, res:
     }
 
     const d = parseResult.data;
+
+    // Validate duplicate if title or promptText changed
+    if (d.title || d.promptText) {
+      const duplicate = await prisma.questionBank.findFirst({
+        where: {
+          questionId: { not: id },
+          OR: [
+            d.title ? { title: { equals: d.title.trim(), mode: 'insensitive' } } : undefined,
+            d.promptText
+              ? { promptText: { equals: d.promptText.trim(), mode: 'insensitive' } }
+              : undefined,
+          ].filter(Boolean) as Prisma.QuestionBankWhereInput[],
+        },
+      });
+
+      if (duplicate) {
+        return res.status(409).json({
+          error: 'Another question with this title or prompt text already exists.',
+          code: 'DUPLICATE_QUESTION',
+          duplicateQuestionId: duplicate.questionId,
+        });
+      }
+    }
+
     const updateData: Prisma.QuestionBankUpdateInput = {
       version: { increment: 1 },
       ...(d.topic !== undefined ? { topic: d.topic } : {}),
@@ -404,6 +483,21 @@ export const adminUpdateQuestionHandler = async (req: AuthenticatedRequest, res:
     const updated = await prisma.questionBank.update({
       where: { questionId: id },
       data: updateData,
+    });
+
+    const adminId = String(req.user?.id || req.user?._id || 'admin');
+    await writeAuditLog({
+      actor: adminId,
+      actorName: req.user?.name || 'Administrator',
+      actorRole: req.user?.role || 'admin',
+      action: 'QUESTION_UPDATED',
+      target: id,
+      targetType: 'QuestionBank',
+      details: {
+        newVersion: updated.version,
+        title: updated.title,
+        status: updated.status,
+      },
     });
 
     return res.status(200).json({
@@ -458,6 +552,25 @@ export const adminUpdateStatusHandler = async (req: AuthenticatedRequest, res: R
         reviewedBy: adminId,
         reviewedAt: new Date(),
         reviewNotes: note ?? null,
+      },
+    });
+
+    await writeAuditLog({
+      actor: adminId,
+      actorName: req.user?.name || 'Administrator',
+      actorRole: req.user?.role || 'admin',
+      action:
+        status === 'INACTIVE'
+          ? 'QUESTION_ARCHIVED'
+          : status === 'APPROVED'
+            ? 'QUESTION_PUBLISHED'
+            : 'QUESTION_STATUS_UPDATED',
+      target: id,
+      targetType: 'QuestionBank',
+      details: {
+        previousStatus: existing.status,
+        newStatus: status,
+        notes: note,
       },
     });
 

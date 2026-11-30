@@ -315,7 +315,7 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
           title="Copy generated code or text"
         >
           {isCopied ? <Check size={13} /> : <Copy size={13} />}
-          <span>{isCopied ? 'Copied!' : 'Copy Code'}</span>
+          <span>{isCopied ? 'Copied!' : outputType === 'code' ? 'Copy Code' : 'Copy Output'}</span>
         </button>
 
         <button

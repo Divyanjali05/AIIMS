@@ -54,6 +54,30 @@ export const AdminToolsManagementView: React.FC = () => {
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
 
+  // Sub-tabs: 'catalog' | 'inferred' | 'domains' (Phase 7)
+  const [subTab, setSubTab] = useState<'catalog' | 'inferred' | 'domains'>('catalog');
+
+  // Inferred Tools State (Phase 7)
+  const [inferredTools, setInferredTools] = useState<any[]>([]);
+  const [inferredLoading, setInferredLoading] = useState<boolean>(false);
+  const [inferredStatusFilter, setInferredStatusFilter] = useState<string>('ALL');
+  const [inferredSearch, setInferredSearch] = useState<string>('');
+  const [reviewingItem, setReviewingItem] = useState<any | null>(null);
+  const [reviewDecision, setReviewDecision] = useState<'APPROVE' | 'REJECT'>('APPROVE');
+  const [reviewNotes, setReviewNotes] = useState<string>('');
+  const [reviewSubmitting, setReviewSubmitting] = useState<boolean>(false);
+
+  // 33 Domains Overview State (Phase 7)
+  const [domainsData, setDomainsData] = useState<{
+    totalDomains: number;
+    coveredDomains: number;
+    gapDomains: number;
+    totalVerifiedTools: number;
+    coveragePct: string;
+    domains: any[];
+  } | null>(null);
+  const [domainsLoading, setDomainsLoading] = useState<boolean>(false);
+
   // Add / Edit Modal State
   const [showModal, setShowModal] = useState<boolean>(false);
   const [editingTool, setEditingTool] = useState<ToolItem | null>(null);
@@ -103,6 +127,70 @@ export const AdminToolsManagementView: React.FC = () => {
   useEffect(() => {
     fetchTools();
   }, [page, categoryFilter, statusFilter]);
+
+  const fetchInferredTools = async () => {
+    setInferredLoading(true);
+    try {
+      const res = await apiClient.adminListInferredTools({
+        status: inferredStatusFilter !== 'ALL' ? inferredStatusFilter : undefined,
+        search: inferredSearch || undefined,
+      });
+      if (res && res.success) {
+        setInferredTools(res.tools || []);
+      }
+    } catch (err: any) {
+      setErrorBanner(err?.message || 'Failed to load inferred tools.');
+    } finally {
+      setInferredLoading(false);
+    }
+  };
+
+  const fetchDomainRules = async () => {
+    setDomainsLoading(true);
+    try {
+      const res = await apiClient.adminGetDomainRules();
+      if (res && res.success) {
+        setDomainsData(res);
+      }
+    } catch (err: any) {
+      setErrorBanner(err?.message || 'Failed to load domain rules.');
+    } finally {
+      setDomainsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (subTab === 'inferred') {
+      fetchInferredTools();
+    } else if (subTab === 'domains') {
+      fetchDomainRules();
+    }
+  }, [subTab, inferredStatusFilter]);
+
+  const handleReviewInferredToolSubmit = async () => {
+    if (!reviewingItem) return;
+    setReviewSubmitting(true);
+    try {
+      const res = await apiClient.adminReviewInferredTool({
+        learnerId: reviewingItem.learnerId,
+        toolName: reviewingItem.toolName,
+        decision: reviewDecision,
+        notes: reviewNotes,
+      });
+      if (res && res.success) {
+        setSuccessBanner(res.message || 'Inferred tool reviewed successfully.');
+        setReviewingItem(null);
+        setReviewNotes('');
+        fetchInferredTools();
+      } else {
+        setErrorBanner(res?.error || 'Failed to review inferred tool.');
+      }
+    } catch (err: any) {
+      setErrorBanner(err?.message || 'Error reviewing inferred tool.');
+    } finally {
+      setReviewSubmitting(false);
+    }
+  };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -317,359 +405,1027 @@ export const AdminToolsManagementView: React.FC = () => {
         </div>
       )}
 
-      {/* Filter Bar */}
-      <Surface style={{ padding: 16 }}>
-        <form
-          onSubmit={handleSearchSubmit}
-          style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}
+      {/* Sub-Tabs: Verified Catalog | Inferred Tools Review | 33 Domains & Rules */}
+      <div
+        style={{
+          display: 'flex',
+          gap: 8,
+          borderBottom: '1px solid var(--border-color, #e2e8f0)',
+          paddingBottom: 8,
+        }}
+      >
+        <button
+          onClick={() => setSubTab('catalog')}
+          style={{
+            padding: '8px 16px',
+            borderRadius: 6,
+            border: 'none',
+            background: subTab === 'catalog' ? 'var(--aiims-purple, #6366f1)' : 'transparent',
+            color: subTab === 'catalog' ? '#fff' : 'var(--text-secondary, #64748b)',
+            fontWeight: subTab === 'catalog' ? 700 : 500,
+            fontSize: 13,
+            cursor: 'pointer',
+          }}
         >
-          <div style={{ flex: '1 1 240px', position: 'relative' }}>
-            <Search
-              size={16}
-              style={{
-                position: 'absolute',
-                left: 12,
-                top: '50%',
-                transform: 'translateY(-50%)',
-                color: 'var(--text-secondary, #64748b)',
-              }}
-            />
-            <input
-              type="text"
-              placeholder="Search by tool name, provider, or capability..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '9px 12px 9px 36px',
-                borderRadius: 8,
-                border: '1px solid var(--border-color, #e2e8f0)',
-                background: 'var(--surface-primary, #ffffff)',
-                color: 'var(--text-primary, #0f172a)',
-                fontSize: 13,
-                outline: 'none',
-              }}
-            />
-          </div>
+          Verified Catalog ({totalCount || tools.length})
+        </button>
+        <button
+          onClick={() => setSubTab('inferred')}
+          style={{
+            padding: '8px 16px',
+            borderRadius: 6,
+            border: 'none',
+            background: subTab === 'inferred' ? 'var(--aiims-purple, #6366f1)' : 'transparent',
+            color: subTab === 'inferred' ? '#fff' : 'var(--text-secondary, #64748b)',
+            fontWeight: subTab === 'inferred' ? 700 : 500,
+            fontSize: 13,
+            cursor: 'pointer',
+          }}
+        >
+          Inferred AI Tools Review {inferredTools.length > 0 && `(${inferredTools.length})`}
+        </button>
+        <button
+          onClick={() => setSubTab('domains')}
+          style={{
+            padding: '8px 16px',
+            borderRadius: 6,
+            border: 'none',
+            background: subTab === 'domains' ? 'var(--aiims-purple, #6366f1)' : 'transparent',
+            color: subTab === 'domains' ? '#fff' : 'var(--text-secondary, #64748b)',
+            fontWeight: subTab === 'domains' ? 700 : 500,
+            fontSize: 13,
+            cursor: 'pointer',
+          }}
+        >
+          33 Canonical Domains & Recommendation Rules
+        </button>
+      </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span
-              style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-secondary, #64748b)' }}
+      {subTab === 'catalog' && (
+        <>
+          {/* Filter Bar */}
+          <Surface style={{ padding: 16 }}>
+            <form
+              onSubmit={handleSearchSubmit}
+              style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}
             >
-              Category:
-            </span>
-            <select
-              value={categoryFilter}
-              onChange={(e) => {
-                setCategoryFilter(e.target.value);
-                setPage(1);
-              }}
-              style={{
-                padding: '8px 12px',
-                borderRadius: 8,
-                border: '1px solid var(--border-color, #e2e8f0)',
-                background: 'var(--surface-primary, #ffffff)',
-                color: 'var(--text-primary, #0f172a)',
-                fontSize: 13,
-              }}
-            >
-              <option value="ALL">All Categories</option>
-              <option value="Reasoning & Writing">Reasoning & Writing</option>
-              <option value="Coding & Development">Coding & Development</option>
-              <option value="Image Generation">Image Generation</option>
-              <option value="Video Generation">Video Generation</option>
-              <option value="Audio & Voice">Audio & Voice</option>
-              <option value="Research & Search">Research & Search</option>
-              <option value="Productivity & Automation">Productivity & Automation</option>
-              <option value="Data & Analytics">Data & Analytics</option>
-            </select>
-          </div>
+              <div style={{ flex: '1 1 240px', position: 'relative' }}>
+                <Search
+                  size={16}
+                  style={{
+                    position: 'absolute',
+                    left: 12,
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    color: 'var(--text-secondary, #64748b)',
+                  }}
+                />
+                <input
+                  type="text"
+                  placeholder="Search by tool name, provider, or capability..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '9px 12px 9px 36px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border-color, #e2e8f0)',
+                    background: 'var(--surface-primary, #ffffff)',
+                    color: 'var(--text-primary, #0f172a)',
+                    fontSize: 13,
+                    outline: 'none',
+                  }}
+                />
+              </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span
-              style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-secondary, #64748b)' }}
-            >
-              Status:
-            </span>
-            <select
-              value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value);
-                setPage(1);
-              }}
-              style={{
-                padding: '8px 12px',
-                borderRadius: 8,
-                border: '1px solid var(--border-color, #e2e8f0)',
-                background: 'var(--surface-primary, #ffffff)',
-                color: 'var(--text-primary, #0f172a)',
-                fontSize: 13,
-              }}
-            >
-              <option value="ALL">All Status</option>
-              <option value="active">Active Only</option>
-              <option value="inactive">Inactive</option>
-            </select>
-          </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span
+                  style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-secondary, #64748b)' }}
+                >
+                  Category:
+                </span>
+                <select
+                  value={categoryFilter}
+                  onChange={(e) => {
+                    setCategoryFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border-color, #e2e8f0)',
+                    background: 'var(--surface-primary, #ffffff)',
+                    color: 'var(--text-primary, #0f172a)',
+                    fontSize: 13,
+                  }}
+                >
+                  <option value="ALL">All Categories</option>
+                  <option value="Reasoning & Writing">Reasoning & Writing</option>
+                  <option value="Coding & Development">Coding & Development</option>
+                  <option value="Image Generation">Image Generation</option>
+                  <option value="Video Generation">Video Generation</option>
+                  <option value="Audio & Voice">Audio & Voice</option>
+                  <option value="Research & Search">Research & Search</option>
+                  <option value="Productivity & Automation">Productivity & Automation</option>
+                  <option value="Data & Analytics">Data & Analytics</option>
+                </select>
+              </div>
 
-          <Button type="submit" variant="primary" size="sm">
-            Search
-          </Button>
-        </form>
-      </Surface>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span
+                  style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-secondary, #64748b)' }}
+                >
+                  Status:
+                </span>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => {
+                    setStatusFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border-color, #e2e8f0)',
+                    background: 'var(--surface-primary, #ffffff)',
+                    color: 'var(--text-primary, #0f172a)',
+                    fontSize: 13,
+                  }}
+                >
+                  <option value="ALL">All Status</option>
+                  <option value="active">Active Only</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+              </div>
 
-      {/* Tools Table */}
-      <Surface style={{ overflow: 'hidden', padding: 0 }}>
-        <div style={{ overflowX: 'auto' }}>
-          <table
-            style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}
-          >
-            <thead>
-              <tr
+              <Button type="submit" variant="primary" size="sm">
+                Search
+              </Button>
+            </form>
+          </Surface>
+
+          {/* Tools Table */}
+          <Surface style={{ overflow: 'hidden', padding: 0 }}>
+            <div style={{ overflowX: 'auto' }}>
+              <table
                 style={{
-                  background: 'rgba(0,0,0,0.02)',
-                  borderBottom: '1px solid var(--border-color, #e2e8f0)',
-                  color: 'var(--text-secondary, #64748b)',
-                  fontWeight: 600,
+                  width: '100%',
+                  borderCollapse: 'collapse',
+                  textAlign: 'left',
+                  fontSize: 13,
                 }}
               >
-                <th style={{ padding: '12px 16px' }}>Tool & Provider</th>
-                <th style={{ padding: '12px 16px' }}>Category & Domains</th>
-                <th style={{ padding: '12px 16px' }}>Pricing Tier</th>
-                <th style={{ padding: '12px 16px' }}>Capabilities</th>
-                <th style={{ padding: '12px 16px' }}>Verification</th>
-                <th style={{ padding: '12px 16px' }}>Status</th>
-                <th style={{ padding: '12px 16px', textAlign: 'right' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading && tools.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={7}
-                    style={{
-                      padding: 40,
-                      textAlign: 'center',
-                      color: 'var(--text-secondary, #64748b)',
-                    }}
-                  >
-                    <RefreshCw
-                      size={24}
-                      className="animate-spin"
-                      style={{ margin: '0 auto 8px', color: 'var(--aiims-purple, #6366f1)' }}
-                    />
-                    Loading tools catalog...
-                  </td>
-                </tr>
-              ) : tools.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={7}
-                    style={{
-                      padding: 40,
-                      textAlign: 'center',
-                      color: 'var(--text-secondary, #64748b)',
-                    }}
-                  >
-                    No AI tools matched your search or filters.
-                  </td>
-                </tr>
-              ) : (
-                tools.map((tool) => (
+                <thead>
                   <tr
-                    key={tool.id}
                     style={{
+                      background: 'rgba(0,0,0,0.02)',
                       borderBottom: '1px solid var(--border-color, #e2e8f0)',
-                      transition: 'background-color 0.15s ease',
+                      color: 'var(--text-secondary, #64748b)',
+                      fontWeight: 600,
                     }}
                   >
-                    {/* Tool Name & Provider */}
-                    <td style={{ padding: '14px 16px' }}>
-                      <div
+                    <th style={{ padding: '12px 16px' }}>Tool & Provider</th>
+                    <th style={{ padding: '12px 16px' }}>Category & Domains</th>
+                    <th style={{ padding: '12px 16px' }}>Pricing Tier</th>
+                    <th style={{ padding: '12px 16px' }}>Capabilities</th>
+                    <th style={{ padding: '12px 16px' }}>Verification</th>
+                    <th style={{ padding: '12px 16px' }}>Status</th>
+                    <th style={{ padding: '12px 16px', textAlign: 'right' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {loading && tools.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={7}
                         style={{
-                          fontWeight: 600,
-                          color: 'var(--text-primary, #0f172a)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 6,
+                          padding: 40,
+                          textAlign: 'center',
+                          color: 'var(--text-secondary, #64748b)',
                         }}
                       >
-                        <span>{tool.name}</span>
-                        {tool.officialWebsite && (
-                          <a
-                            href={tool.officialWebsite}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            style={{ color: 'var(--aiims-purple, #6366f1)' }}
-                            title="Visit Official Website"
+                        <RefreshCw
+                          size={24}
+                          className="animate-spin"
+                          style={{ margin: '0 auto 8px', color: 'var(--aiims-purple, #6366f1)' }}
+                        />
+                        Loading tools catalog...
+                      </td>
+                    </tr>
+                  ) : tools.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        style={{
+                          padding: 40,
+                          textAlign: 'center',
+                          color: 'var(--text-secondary, #64748b)',
+                        }}
+                      >
+                        No AI tools matched your search or filters.
+                      </td>
+                    </tr>
+                  ) : (
+                    tools.map((tool) => (
+                      <tr
+                        key={tool.id}
+                        style={{
+                          borderBottom: '1px solid var(--border-color, #e2e8f0)',
+                          transition: 'background-color 0.15s ease',
+                        }}
+                      >
+                        {/* Tool Name & Provider */}
+                        <td style={{ padding: '14px 16px' }}>
+                          <div
+                            style={{
+                              fontWeight: 600,
+                              color: 'var(--text-primary, #0f172a)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 6,
+                            }}
                           >
-                            <ExternalLink size={12} />
-                          </a>
-                        )}
-                      </div>
+                            <span>{tool.name}</span>
+                            {tool.officialWebsite && (
+                              <a
+                                href={tool.officialWebsite}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{ color: 'var(--aiims-purple, #6366f1)' }}
+                                title="Visit Official Website"
+                              >
+                                <ExternalLink size={12} />
+                              </a>
+                            )}
+                          </div>
+                          <div
+                            style={{
+                              fontSize: 12,
+                              color: 'var(--text-secondary, #64748b)',
+                              marginTop: 2,
+                            }}
+                          >
+                            {tool.provider} • ID: {tool.id}
+                          </div>
+                        </td>
+
+                        {/* Category & Domains */}
+                        <td style={{ padding: '14px 16px' }}>
+                          <div style={{ fontWeight: 500 }}>{tool.category}</div>
+                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
+                            {(tool.domains || []).slice(0, 2).map((d, i) => (
+                              <span
+                                key={i}
+                                style={{
+                                  fontSize: 10,
+                                  padding: '2px 6px',
+                                  borderRadius: 4,
+                                  background: 'rgba(99, 102, 241, 0.08)',
+                                  color: 'var(--aiims-purple, #6366f1)',
+                                  fontWeight: 500,
+                                }}
+                              >
+                                {d}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+
+                        {/* Pricing */}
+                        <td style={{ padding: '14px 16px' }}>
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 600,
+                              padding: '3px 8px',
+                              borderRadius: 6,
+                              background:
+                                tool.pricing === 'Free'
+                                  ? '#dcfce7'
+                                  : tool.pricing === 'Freemium'
+                                    ? '#e0e7ff'
+                                    : '#fef3c7',
+                              color:
+                                tool.pricing === 'Free'
+                                  ? '#166534'
+                                  : tool.pricing === 'Freemium'
+                                    ? '#3730a3'
+                                    : '#92400e',
+                            }}
+                          >
+                            {tool.pricing || 'Freemium'}
+                          </span>
+                        </td>
+
+                        {/* Capabilities */}
+                        <td style={{ padding: '14px 16px', maxWidth: 220 }}>
+                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                            {(tool.capabilities || []).slice(0, 3).map((cap, i) => (
+                              <span
+                                key={i}
+                                style={{
+                                  fontSize: 10,
+                                  padding: '2px 6px',
+                                  borderRadius: 4,
+                                  background: 'rgba(0,0,0,0.04)',
+                                  color: 'var(--text-secondary, #64748b)',
+                                }}
+                              >
+                                {cap}
+                              </span>
+                            ))}
+                            {(tool.capabilities?.length || 0) > 3 && (
+                              <span
+                                style={{ fontSize: 10, color: 'var(--text-secondary, #64748b)' }}
+                              >
+                                +{tool.capabilities.length - 3}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* Verification */}
+                        <td style={{ padding: '14px 16px' }}>
+                          <Badge
+                            variant={tool.verificationStatus === 'VERIFIED' ? 'success' : 'neutral'}
+                          >
+                            {tool.verificationStatus || 'VERIFIED'}
+                          </Badge>
+                        </td>
+
+                        {/* Active Status */}
+                        <td style={{ padding: '14px 16px' }}>
+                          <Badge variant={tool.activeStatus ? 'success' : 'coral'}>
+                            {tool.activeStatus ? 'Active' : 'Inactive'}
+                          </Badge>
+                        </td>
+
+                        {/* Actions */}
+                        <td style={{ padding: '14px 16px', textAlign: 'right' }}>
+                          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                            <Button
+                              onClick={() => handleOpenEditModal(tool)}
+                              variant="secondary"
+                              size="sm"
+                              title="Edit Tool"
+                            >
+                              <Edit2 size={13} style={{ marginRight: 4 }} />
+                              Edit
+                            </Button>
+                            <Button
+                              onClick={() => handleToggleStatus(tool)}
+                              variant={tool.activeStatus ? 'danger' : 'secondary'}
+                              size="sm"
+                              title={tool.activeStatus ? 'Deactivate' : 'Activate'}
+                            >
+                              {tool.activeStatus ? (
+                                <XCircle size={13} />
+                              ) : (
+                                <CheckCircle2 size={13} />
+                              )}
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Pagination Footer */}
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                padding: '12px 16px',
+                borderTop: '1px solid var(--border-color, #e2e8f0)',
+                background: 'rgba(0,0,0,0.01)',
+              }}
+            >
+              <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>
+                Showing {tools.length} of {totalCount} tools in catalog (Page {page} of {totalPages}
+                )
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <Button
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={page <= 1}
+                  variant="secondary"
+                  size="sm"
+                >
+                  <ChevronLeft size={14} style={{ marginRight: 4 }} /> Previous
+                </Button>
+                <Button
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={page >= totalPages}
+                  variant="secondary"
+                  size="sm"
+                >
+                  Next <ChevronRight size={14} style={{ marginLeft: 4 }} />
+                </Button>
+              </div>
+            </div>
+          </Surface>
+        </>
+      )}
+
+      {/* TAB 2: INFERRED AI TOOLS (PHASE 7) */}
+      {subTab === 'inferred' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {/* Inferred Filter Bar */}
+          <Surface style={{ padding: 16 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
+              <div style={{ flex: '1 1 240px', position: 'relative' }}>
+                <Search
+                  size={16}
+                  style={{
+                    position: 'absolute',
+                    left: 12,
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    color: 'var(--text-secondary, #64748b)',
+                  }}
+                />
+                <input
+                  type="text"
+                  placeholder="Search inferred tools by tool name, learner name, or email..."
+                  value={inferredSearch}
+                  onChange={(e) => setInferredSearch(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && fetchInferredTools()}
+                  style={{
+                    width: '100%',
+                    padding: '9px 12px 9px 36px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border-color, #e2e8f0)',
+                    background: 'var(--surface-primary, #ffffff)',
+                    color: 'var(--text-primary, #0f172a)',
+                    fontSize: 13,
+                    outline: 'none',
+                  }}
+                />
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span
+                  style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-secondary, #64748b)' }}
+                >
+                  Status:
+                </span>
+                <select
+                  value={inferredStatusFilter}
+                  onChange={(e) => setInferredStatusFilter(e.target.value)}
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border-color, #e2e8f0)',
+                    background: 'var(--surface-primary, #ffffff)',
+                    color: 'var(--text-primary, #0f172a)',
+                    fontSize: 13,
+                    outline: 'none',
+                  }}
+                >
+                  <option value="ALL">All Statuses</option>
+                  <option value="INFERRED_UNCONFIRMED">Inferred / Unconfirmed</option>
+                  <option value="CONFIRMED">Approved / Confirmed</option>
+                  <option value="DISMISSED">Dismissed / Rejected</option>
+                </select>
+              </div>
+              <Button onClick={fetchInferredTools} variant="secondary" size="sm">
+                <RefreshCw size={14} className={inferredLoading ? 'animate-spin' : ''} />
+              </Button>
+            </div>
+          </Surface>
+
+          {/* Inferred Tools Table */}
+          <Surface style={{ padding: 0, overflow: 'hidden' }}>
+            <div style={{ overflowX: 'auto' }}>
+              <table
+                style={{
+                  width: '100%',
+                  borderCollapse: 'collapse',
+                  textAlign: 'left',
+                  fontSize: 13,
+                }}
+              >
+                <thead>
+                  <tr
+                    style={{
+                      background: 'rgba(0,0,0,0.02)',
+                      borderBottom: '1px solid var(--border-color, #e2e8f0)',
+                      color: 'var(--text-secondary, #64748b)',
+                      fontWeight: 600,
+                    }}
+                  >
+                    <th style={{ padding: '12px 16px' }}>Learner</th>
+                    <th style={{ padding: '12px 16px' }}>Inferred Tool</th>
+                    <th style={{ padding: '12px 16px' }}>Category</th>
+                    <th style={{ padding: '12px 16px' }}>Source Activity</th>
+                    <th style={{ padding: '12px 16px' }}>Date</th>
+                    <th style={{ padding: '12px 16px' }}>Status</th>
+                    <th style={{ padding: '12px 16px', textAlign: 'right' }}>Admin Review</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {inferredLoading ? (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        style={{
+                          padding: 40,
+                          textAlign: 'center',
+                          color: 'var(--text-secondary, #64748b)',
+                        }}
+                      >
+                        <RefreshCw
+                          size={24}
+                          className="animate-spin"
+                          style={{ margin: '0 auto 8px', color: 'var(--aiims-purple, #6366f1)' }}
+                        />
+                        Loading inferred AI tools...
+                      </td>
+                    </tr>
+                  ) : inferredTools.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        style={{
+                          padding: 40,
+                          textAlign: 'center',
+                          color: 'var(--text-secondary, #64748b)',
+                        }}
+                      >
+                        No inferred AI tools found matching the criteria.
+                      </td>
+                    </tr>
+                  ) : (
+                    inferredTools.map((item, idx) => (
+                      <tr
+                        key={`${item.learnerId}-${item.toolName}-${idx}`}
+                        style={{ borderBottom: '1px solid var(--border-color, #e2e8f0)' }}
+                      >
+                        <td style={{ padding: '12px 16px' }}>
+                          <div style={{ fontWeight: 600, color: 'var(--text-primary, #0f172a)' }}>
+                            {item.learnerName}
+                          </div>
+                          <div style={{ fontSize: 11, color: 'var(--text-secondary, #64748b)' }}>
+                            {item.learnerEmail}
+                          </div>
+                        </td>
+                        <td style={{ padding: '12px 16px' }}>
+                          <div style={{ fontWeight: 700, color: 'var(--aiims-purple, #6366f1)' }}>
+                            {item.toolName}
+                          </div>
+                        </td>
+                        <td style={{ padding: '12px 16px' }}>
+                          <Badge variant="neutral">{item.category || 'General AI'}</Badge>
+                        </td>
+                        <td
+                          style={{
+                            padding: '12px 16px',
+                            fontSize: 12,
+                            maxWidth: 200,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {item.sourcePrompt || 'Clarity Task Execution'}
+                        </td>
+                        <td
+                          style={{
+                            padding: '12px 16px',
+                            fontSize: 12,
+                            color: 'var(--text-secondary, #64748b)',
+                          }}
+                        >
+                          {new Date(item.inferredAt).toLocaleDateString()}
+                        </td>
+                        <td style={{ padding: '12px 16px' }}>
+                          <Badge
+                            variant={
+                              item.status === 'CONFIRMED' || item.status === 'APPROVED'
+                                ? 'success'
+                                : item.status === 'DISMISSED' || item.status === 'REJECTED'
+                                  ? 'coral'
+                                  : 'primary'
+                            }
+                          >
+                            {item.status}
+                          </Badge>
+                        </td>
+                        <td style={{ padding: '12px 16px', textAlign: 'right' }}>
+                          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                            <Button
+                              onClick={() => {
+                                setReviewingItem(item);
+                                setReviewDecision('APPROVE');
+                              }}
+                              variant="secondary"
+                              size="sm"
+                              style={{ color: '#059669' }}
+                            >
+                              <CheckCircle2 size={13} style={{ marginRight: 4 }} />
+                              Approve
+                            </Button>
+                            <Button
+                              onClick={() => {
+                                setReviewingItem(item);
+                                setReviewDecision('REJECT');
+                              }}
+                              variant="secondary"
+                              size="sm"
+                              style={{ color: '#dc2626' }}
+                            >
+                              <XCircle size={13} style={{ marginRight: 4 }} />
+                              Dismiss
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Surface>
+        </div>
+      )}
+
+      {/* TAB 3: 33 CANONICAL DOMAINS & RECOMMENDATION RULES (PHASE 7) */}
+      {subTab === 'domains' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          {/* Domains Header Metrics */}
+          {domainsLoading ? (
+            <Surface style={{ padding: 30, textAlign: 'center' }}>
+              <RefreshCw
+                size={24}
+                className="animate-spin"
+                style={{ margin: '0 auto 8px', color: 'var(--aiims-purple, #6366f1)' }}
+              />
+              Loading 33 ecosystem domains taxonomy...
+            </Surface>
+          ) : domainsData ? (
+            <>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                  gap: 14,
+                }}
+              >
+                <Surface style={{ padding: 16 }}>
+                  <div
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: 'var(--text-secondary, #64748b)',
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    Total Domains
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 26,
+                      fontWeight: 800,
+                      marginTop: 4,
+                      color: 'var(--aiims-purple, #6366f1)',
+                    }}
+                  >
+                    {domainsData.totalDomains}
+                  </div>
+                  <div
+                    style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 2 }}
+                  >
+                    Full Canonical AI Taxonomy
+                  </div>
+                </Surface>
+                <Surface style={{ padding: 16 }}>
+                  <div
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: 'var(--text-secondary, #64748b)',
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    Covered Domains
+                  </div>
+                  <div style={{ fontSize: 26, fontWeight: 800, marginTop: 4, color: '#059669' }}>
+                    {domainsData.coveredDomains}
+                  </div>
+                  <div
+                    style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 2 }}
+                  >
+                    ≥1 Verified Catalog Tool
+                  </div>
+                </Surface>
+                <Surface style={{ padding: 16 }}>
+                  <div
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: 'var(--text-secondary, #64748b)',
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    Capability Gaps
+                  </div>
+                  <div style={{ fontSize: 26, fontWeight: 800, marginTop: 4, color: '#f59e0b' }}>
+                    {domainsData.gapDomains}
+                  </div>
+                  <div
+                    style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 2 }}
+                  >
+                    Needs Additional Catalog Tools
+                  </div>
+                </Surface>
+                <Surface style={{ padding: 16 }}>
+                  <div
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: 'var(--text-secondary, #64748b)',
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    Ecosystem Coverage
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 26,
+                      fontWeight: 800,
+                      marginTop: 4,
+                      color: 'var(--aiims-purple, #6366f1)',
+                    }}
+                  >
+                    {domainsData.coveragePct}%
+                  </div>
+                  <div
+                    style={{
+                      width: '100%',
+                      height: 6,
+                      background: '#e2e8f0',
+                      borderRadius: 3,
+                      marginTop: 8,
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: `${domainsData.coveragePct}%`,
+                        height: '100%',
+                        background: 'var(--aiims-purple, #6366f1)',
+                      }}
+                    />
+                  </div>
+                </Surface>
+              </div>
+
+              {/* 33 Domain Cards Grid */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+                  gap: 16,
+                }}
+              >
+                {domainsData.domains.map((dom) => (
+                  <Surface
+                    key={dom.domainKey || dom.id || dom.name}
+                    style={{
+                      padding: 18,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      borderRadius: 10,
+                      border: '1px solid var(--border-color, #e2e8f0)',
+                    }}
+                  >
+                    <div>
                       <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'flex-start',
+                          gap: 8,
+                          marginBottom: 8,
+                        }}
+                      >
+                        <div>
+                          <div
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 700,
+                              color: 'var(--text-secondary, #64748b)',
+                              textTransform: 'uppercase',
+                            }}
+                          >
+                            {dom.category || 'Domain'}
+                          </div>
+                          <h4
+                            style={{
+                              margin: '4px 0 0',
+                              fontSize: 16,
+                              fontWeight: 700,
+                              color: 'var(--text-primary, #0f172a)',
+                            }}
+                          >
+                            {dom.name}
+                          </h4>
+                        </div>
+                        <Badge variant={(dom.totalTools ?? 0) > 0 ? 'success' : 'coral'}>
+                          {(dom.totalTools ?? 0) > 0 ? 'Covered' : 'Gap'}
+                        </Badge>
+                      </div>
+                      <p
                         style={{
                           fontSize: 12,
                           color: 'var(--text-secondary, #64748b)',
-                          marginTop: 2,
+                          margin: '0 0 12px',
+                          lineHeight: 1.5,
                         }}
                       >
-                        {tool.provider} • ID: {tool.id}
-                      </div>
-                    </td>
+                        {dom.description ||
+                          'Core capability within the AIIMS 33-domain AI competence framework.'}
+                      </p>
+                    </div>
 
-                    {/* Category & Domains */}
-                    <td style={{ padding: '14px 16px' }}>
-                      <div style={{ fontWeight: 500 }}>{tool.category}</div>
-                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
-                        {(tool.domains || []).slice(0, 2).map((d, i) => (
-                          <span
-                            key={i}
-                            style={{
-                              fontSize: 10,
-                              padding: '2px 6px',
-                              borderRadius: 4,
-                              background: 'rgba(99, 102, 241, 0.08)',
-                              color: 'var(--aiims-purple, #6366f1)',
-                              fontWeight: 500,
-                            }}
-                          >
-                            {d}
-                          </span>
-                        ))}
+                    <div
+                      style={{
+                        borderTop: '1px solid var(--border-color, #f1f5f9)',
+                        paddingTop: 10,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                      }}
+                    >
+                      <div
+                        style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}
+                      >
+                        <span style={{ color: 'var(--text-secondary, #64748b)' }}>
+                          Primary Recommendation:
+                        </span>
+                        <span style={{ fontWeight: 600, color: 'var(--aiims-purple, #6366f1)' }}>
+                          {dom.primaryTool || dom.primaryRecommendation || 'Pending Curation'}
+                        </span>
                       </div>
-                    </td>
-
-                    {/* Pricing */}
-                    <td style={{ padding: '14px 16px' }}>
-                      <span
+                      <div
+                        style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}
+                      >
+                        <span style={{ color: 'var(--text-secondary, #64748b)' }}>
+                          Catalog Tools:
+                        </span>
+                        <span style={{ fontWeight: 600 }}>{dom.totalTools ?? 0}</span>
+                      </div>
+                      <div
                         style={{
                           fontSize: 11,
-                          fontWeight: 600,
-                          padding: '3px 8px',
-                          borderRadius: 6,
-                          background:
-                            tool.pricing === 'Free'
-                              ? '#dcfce7'
-                              : tool.pricing === 'Freemium'
-                                ? '#e0e7ff'
-                                : '#fef3c7',
-                          color:
-                            tool.pricing === 'Free'
-                              ? '#166534'
-                              : tool.pricing === 'Freemium'
-                                ? '#3730a3'
-                                : '#92400e',
+                          color: 'var(--text-secondary, #94a3b8)',
+                          fontStyle: 'italic',
+                          marginTop: 4,
                         }}
                       >
-                        {tool.pricing || 'Freemium'}
-                      </span>
-                    </td>
-
-                    {/* Capabilities */}
-                    <td style={{ padding: '14px 16px', maxWidth: 220 }}>
-                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                        {(tool.capabilities || []).slice(0, 3).map((cap, i) => (
-                          <span
-                            key={i}
-                            style={{
-                              fontSize: 10,
-                              padding: '2px 6px',
-                              borderRadius: 4,
-                              background: 'rgba(0,0,0,0.04)',
-                              color: 'var(--text-secondary, #64748b)',
-                            }}
-                          >
-                            {cap}
-                          </span>
-                        ))}
-                        {(tool.capabilities?.length || 0) > 3 && (
-                          <span style={{ fontSize: 10, color: 'var(--text-secondary, #64748b)' }}>
-                            +{tool.capabilities.length - 3}
-                          </span>
-                        )}
+                        Rule: Auto-recommended when task prompts match &apos;{dom.name}&apos;
+                        keyword clusters.
                       </div>
-                    </td>
-
-                    {/* Verification */}
-                    <td style={{ padding: '14px 16px' }}>
-                      <Badge
-                        variant={tool.verificationStatus === 'VERIFIED' ? 'success' : 'neutral'}
-                      >
-                        {tool.verificationStatus || 'VERIFIED'}
-                      </Badge>
-                    </td>
-
-                    {/* Active Status */}
-                    <td style={{ padding: '14px 16px' }}>
-                      <Badge variant={tool.activeStatus ? 'success' : 'coral'}>
-                        {tool.activeStatus ? 'Active' : 'Inactive'}
-                      </Badge>
-                    </td>
-
-                    {/* Actions */}
-                    <td style={{ padding: '14px 16px', textAlign: 'right' }}>
-                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-                        <Button
-                          onClick={() => handleOpenEditModal(tool)}
-                          variant="secondary"
-                          size="sm"
-                          title="Edit Tool"
-                        >
-                          <Edit2 size={13} style={{ marginRight: 4 }} />
-                          Edit
-                        </Button>
-                        <Button
-                          onClick={() => handleToggleStatus(tool)}
-                          variant={tool.activeStatus ? 'danger' : 'secondary'}
-                          size="sm"
-                          title={tool.activeStatus ? 'Deactivate' : 'Activate'}
-                        >
-                          {tool.activeStatus ? <XCircle size={13} /> : <CheckCircle2 size={13} />}
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                    </div>
+                  </Surface>
+                ))}
+              </div>
+            </>
+          ) : null}
         </div>
+      )}
 
-        {/* Pagination Footer */}
+      {/* Review Inferred Tool Modal */}
+      {reviewingItem && (
         <div
           style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.7)',
             display: 'flex',
-            justifyContent: 'space-between',
             alignItems: 'center',
-            padding: '12px 16px',
-            borderTop: '1px solid var(--border-color, #e2e8f0)',
-            background: 'rgba(0,0,0,0.01)',
+            justifyContent: 'center',
+            zIndex: 1100,
+            padding: 16,
           }}
         >
-          <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>
-            Showing {tools.length} of {totalCount} tools in catalog (Page {page} of {totalPages})
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Button
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={page <= 1}
-              variant="secondary"
-              size="sm"
+          <Surface style={{ width: '100%', maxWidth: 480, borderRadius: 12, padding: 24 }}>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 18,
+              }}
             >
-              <ChevronLeft size={14} style={{ marginRight: 4 }} /> Previous
-            </Button>
-            <Button
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              disabled={page >= totalPages}
-              variant="secondary"
-              size="sm"
-            >
-              Next <ChevronRight size={14} style={{ marginLeft: 4 }} />
-            </Button>
-          </div>
+              <h3
+                style={{
+                  fontSize: 18,
+                  fontWeight: 700,
+                  margin: 0,
+                  color: 'var(--text-primary, #0f172a)',
+                }}
+              >
+                Review Inferred AI Tool
+              </h3>
+              <button
+                onClick={() => setReviewingItem(null)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  color: 'var(--text-secondary, #64748b)',
+                }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>
+                  Learner:
+                </div>
+                <div style={{ fontWeight: 600, fontSize: 14 }}>
+                  {reviewingItem.learnerName} ({reviewingItem.learnerEmail})
+                </div>
+              </div>
+
+              <div>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>
+                  Inferred Tool:
+                </div>
+                <div
+                  style={{ fontWeight: 700, fontSize: 16, color: 'var(--aiims-purple, #6366f1)' }}
+                >
+                  {reviewingItem.toolName}
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                  Review Decision *
+                </label>
+                <select
+                  value={reviewDecision}
+                  onChange={(e) => setReviewDecision(e.target.value as 'APPROVE' | 'REJECT')}
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    borderRadius: 6,
+                    border: '1px solid var(--border-color, #e2e8f0)',
+                    fontSize: 13,
+                  }}
+                >
+                  <option value="APPROVE">Approve & Confirm in Learner Toolkit</option>
+                  <option value="REJECT">Dismiss / Reject Inference</option>
+                </select>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                  Audit & Review Notes (Optional)
+                </label>
+                <textarea
+                  rows={3}
+                  placeholder="e.g. Verified official AI tool presence in learner's prompt workflow."
+                  value={reviewNotes}
+                  onChange={(e) => setReviewNotes(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    borderRadius: 6,
+                    border: '1px solid var(--border-color, #e2e8f0)',
+                    fontSize: 13,
+                  }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
+                <Button onClick={() => setReviewingItem(null)} variant="secondary" size="sm">
+                  Cancel
+                </Button>
+                <Button
+                  onClick={handleReviewInferredToolSubmit}
+                  disabled={reviewSubmitting}
+                  variant={reviewDecision === 'APPROVE' ? 'primary' : 'danger'}
+                  size="sm"
+                >
+                  {reviewSubmitting
+                    ? 'Submitting...'
+                    : reviewDecision === 'APPROVE'
+                      ? 'Confirm Tool'
+                      : 'Dismiss Tool'}
+                </Button>
+              </div>
+            </div>
+          </Surface>
         </div>
-      </Surface>
+      )}
 
       {/* Add / Edit Tool Modal */}
       {showModal && (

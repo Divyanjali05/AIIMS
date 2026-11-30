@@ -356,11 +356,15 @@ export const apiClient = {
     return res.json();
   },
 
-  async submitAssessment(answers: Record<string, unknown>, scores?: Record<string, unknown>) {
+  async submitAssessment(
+    answers: Record<string, unknown>,
+    scores?: Record<string, unknown>,
+    attemptId?: string
+  ) {
     const res = await apiFetch(`${API_BASE}/assessments/submit`, {
       method: 'POST',
       headers: getAuthHeaders(),
-      body: JSON.stringify({ answers, scores }),
+      body: JSON.stringify({ answers, scores, attemptId }),
     });
     return res.json();
   },
@@ -1289,6 +1293,8 @@ export const apiClient = {
     params: {
       decision: 'accepted' | 'revision_requested' | 'rejected';
       feedback: string;
+      score?: number;
+      rubricScores?: Record<string, any>;
     }
   ) {
     const res = await apiFetch(`${API_BASE}/admin/submissions/${id}/review`, {
@@ -1300,11 +1306,82 @@ export const apiClient = {
   },
 
   // 14. Evaluator Queue & Scoring
-  async getEvaluationQueue() {
-    const res = await apiFetch(`${API_BASE}/evaluator/queue`, {
+  async getEvaluatorLearners(params?: {
+    search?: string;
+    module?: string;
+    status?: string;
+    sortBy?: string;
+    page?: number;
+    limit?: number;
+    startDate?: string;
+    endDate?: string;
+  }) {
+    const queryEntries: [string, string][] = [];
+    if (params) {
+      for (const [key, val] of Object.entries(params)) {
+        if (val !== undefined && val !== null && val !== '') {
+          queryEntries.push([key, String(val)]);
+        }
+      }
+    }
+    const qs = queryEntries.length > 0 ? `?${new URLSearchParams(queryEntries).toString()}` : '';
+    const res = await apiFetch(`${API_BASE}/evaluator/learners${qs}`, {
       headers: getAuthHeaders(),
     });
     return res.json();
+  },
+
+  async getLearnerSubmissions(learnerId: string) {
+    const res = await apiFetch(`${API_BASE}/evaluator/learners/${learnerId}/submissions`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async getPendingSummary() {
+    const res = await apiFetch(`${API_BASE}/evaluator/pending-summary`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async getEvaluationQueue(params?: {
+    status?: string;
+    module?: string;
+    difficulty?: string;
+    section?: string;
+    search?: string;
+    sort?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const queryEntries: [string, string][] = [];
+    if (params) {
+      for (const [key, val] of Object.entries(params)) {
+        if (val !== undefined && val !== null && val !== '') {
+          queryEntries.push([key, String(val)]);
+        }
+      }
+    }
+    const qs = queryEntries.length > 0 ? `?${new URLSearchParams(queryEntries).toString()}` : '';
+    const res = await apiFetch(`${API_BASE}/evaluator/queue${qs}`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async evaluatorGetSubmissionById(id: string) {
+    const res = await apiFetch(`${API_BASE}/evaluator/submissions/${id}`, {
+      headers: getAuthHeaders(),
+    });
+    if (res.ok) {
+      return res.json();
+    }
+    // Fallback to legacy route if needed
+    const fallback = await apiFetch(`${API_BASE}/submissions/${id}`, {
+      headers: getAuthHeaders(),
+    });
+    return fallback.json();
   },
 
   async claimSubmission(id: string) {
@@ -1315,12 +1392,37 @@ export const apiClient = {
     return res.json();
   },
 
+  async releaseSubmission(id: string) {
+    const res = await apiFetch(`${API_BASE}/evaluator/submissions/${id}/release`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async executeEvaluatorPrompt(
+    id: string,
+    params: { prompt?: string; testInput?: string; expectedOutputType?: string }
+  ) {
+    const res = await apiFetch(`${API_BASE}/evaluator/submissions/${id}/execute`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(params),
+    });
+    return res.json();
+  },
+
   async submitReview(
     id: string,
     params: {
       rubricScores: Record<string, number>;
       writtenFeedback: string;
-      decision: 'accepted' | 'revision_requested';
+      strengths?: string;
+      improvements?: string;
+      decision: 'accepted' | 'revision_requested' | 'finalized';
+      score?: number;
+      isCorrection?: boolean;
+      idempotencyKey?: string;
     }
   ) {
     const res = await apiFetch(`${API_BASE}/evaluator/submissions/${id}/review`, {
@@ -1412,10 +1514,27 @@ export const apiClient = {
     return res.json();
   },
 
-  async getAdminAuditLogs(params?: { page?: number; limit?: number }) {
+  async getAdminAuditLogs(params?: {
+    page?: number;
+    limit?: number;
+    actor?: string;
+    action?: string;
+    target?: string;
+    targetType?: string;
+    startDate?: string;
+    endDate?: string;
+    search?: string;
+  }) {
     const query = new URLSearchParams();
     if (params?.page) query.set('page', String(params.page));
     if (params?.limit) query.set('limit', String(params.limit));
+    if (params?.actor) query.set('actor', params.actor);
+    if (params?.action) query.set('action', params.action);
+    if (params?.target) query.set('target', params.target);
+    if (params?.targetType) query.set('targetType', params.targetType);
+    if (params?.startDate) query.set('startDate', params.startDate);
+    if (params?.endDate) query.set('endDate', params.endDate);
+    if (params?.search) query.set('search', params.search);
     const qs = query.toString() ? `?${query.toString()}` : '';
     const res = await apiFetch(`${API_BASE}/admin/audit-logs${qs}`, {
       headers: getAuthHeaders(),
@@ -1581,7 +1700,7 @@ export const apiClient = {
 
   /** Admin: updates an existing question. */
   async adminUpdateQuestion(id: string, data: any) {
-    const res = await apiFetch(`${API_BASE}/admin/questions/${id}`, {
+    const res = await apiFetch(`${API_BASE}/admin/questions/${encodeURIComponent(id)}`, {
       method: 'PUT',
       headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
@@ -1591,7 +1710,7 @@ export const apiClient = {
 
   /** Admin: updates question status (approval, active, inactive, etc.). */
   async adminUpdateQuestionStatus(id: string, status: string, note?: string) {
-    const res = await apiFetch(`${API_BASE}/admin/questions/${id}/status`, {
+    const res = await apiFetch(`${API_BASE}/admin/questions/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
       headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ status, note }),
@@ -2196,6 +2315,147 @@ export const apiClient = {
       method: 'PATCH',
       headers: getAuthHeaders(),
       body: JSON.stringify({ isActive }),
+    });
+    return res.json();
+  },
+
+  async adminRevokeStaffSessions(id: string) {
+    const res = await apiFetch(
+      `${API_BASE}/admin/staff/${encodeURIComponent(id)}/revoke-sessions`,
+      {
+        method: 'POST',
+        headers: getAuthHeaders(),
+      }
+    );
+    return res.json();
+  },
+
+  // 24. Admin Question Bank Management (Clarity 30 & Focus 30/45)
+  async adminListQuestions(params?: {
+    topic?: string;
+    level?: string;
+    track?: string;
+    status?: string;
+    source?: string;
+    search?: string;
+  }) {
+    const query = new URLSearchParams();
+    if (params?.topic && params.topic !== 'ALL') query.set('topic', params.topic);
+    if (params?.level && params.level !== 'ALL') query.set('level', params.level);
+    if (params?.track && params.track !== 'ALL') query.set('track', params.track);
+    if (params?.status && params.status !== 'ALL') query.set('status', params.status);
+    if (params?.source && params.source !== 'ALL') query.set('source', params.source);
+    if (params?.search) query.set('search', params.search);
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    const res = await apiFetch(`${API_BASE}/admin/questions${qs}`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  // 25. Admin Question Assignments & Progression
+  async adminListAssignments(params?: {
+    page?: number;
+    limit?: number;
+    status?: string;
+    level?: string;
+    track?: string;
+    learnerId?: string;
+    questionId?: string;
+    search?: string;
+  }) {
+    const query = new URLSearchParams();
+    if (params?.page) query.set('page', String(params.page));
+    if (params?.limit) query.set('limit', String(params.limit));
+    if (params?.status && params.status !== 'ALL') query.set('status', params.status);
+    if (params?.level && params.level !== 'ALL') query.set('level', params.level);
+    if (params?.track && params.track !== 'ALL') query.set('track', params.track);
+    if (params?.learnerId) query.set('learnerId', params.learnerId);
+    if (params?.questionId) query.set('questionId', params.questionId);
+    if (params?.search) query.set('search', params.search);
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    const res = await apiFetch(`${API_BASE}/admin/assignments${qs}`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async adminGetAssignmentById(assignmentId: string) {
+    const res = await apiFetch(
+      `${API_BASE}/admin/assignments/${encodeURIComponent(assignmentId)}`,
+      {
+        headers: getAuthHeaders(),
+      }
+    );
+    return res.json();
+  },
+
+  async adminReassignQuestion(payload: { learnerId: string; questionId: string; reason?: string }) {
+    const res = await apiFetch(`${API_BASE}/admin/assignments/reassign`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  // 26. Focus Timer Configuration
+  async adminGetFocusTimerConfig() {
+    const res = await apiFetch(`${API_BASE}/admin/focus/config`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async adminUpdateFocusTimerConfig(payload: {
+    timers: { Easy?: number; Medium?: number; Hard?: number };
+    subsequentPriceAC?: number;
+  }) {
+    const res = await apiFetch(`${API_BASE}/admin/focus/config`, {
+      method: 'PUT',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  // 27. AI Evaluator Monitoring & Diagnostics
+  async adminGetEvaluatorMonitoring() {
+    const res = await apiFetch(`${API_BASE}/admin/evaluator-monitor`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  // 28. Inferred AI Tools & 33 Domain Rules
+  async adminListInferredTools(params?: { status?: string; search?: string }) {
+    const query = new URLSearchParams();
+    if (params?.status && params.status !== 'ALL') query.set('status', params.status);
+    if (params?.search) query.set('search', params.search);
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    const res = await apiFetch(`${API_BASE}/admin/inferred-tools${qs}`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async adminReviewInferredTool(payload: {
+    learnerId: string;
+    toolName: string;
+    decision: 'APPROVE' | 'REJECT';
+    notes?: string;
+  }) {
+    const res = await apiFetch(`${API_BASE}/admin/inferred-tools/review`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  async adminGetDomainRules() {
+    const res = await apiFetch(`${API_BASE}/admin/tools/domains-overview`, {
+      headers: getAuthHeaders(),
     });
     return res.json();
   },

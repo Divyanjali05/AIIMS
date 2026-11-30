@@ -226,6 +226,7 @@ export const ClarityTaskLab: React.FC<ClarityTaskLabProps> = () => {
         onViewHistory={handleViewHistory}
         onOpenAdmin={isAdmin ? handleOpenAdmin : undefined}
         isAdmin={isAdmin}
+        userCredits={state.profile?.aiimsCredits ?? 500}
       />
     );
   }

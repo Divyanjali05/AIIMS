@@ -42,6 +42,16 @@ import {
   adminCreateStaff,
   adminUpdateStaffRole,
   adminUpdateStaffStatus,
+  adminRevokeStaffSessions,
+  adminListAssignments,
+  adminGetAssignmentById,
+  adminReassignQuestion,
+  adminGetFocusTimerConfig,
+  adminUpdateFocusTimerConfig,
+  adminGetEvaluatorMonitoring,
+  adminListInferredTools,
+  adminReviewInferredTool,
+  adminGetDomainRules,
 } from '../controllers/admin.controller';
 import {
   adminListQuestionsHandler,
@@ -236,5 +246,53 @@ router.patch(
   requireRole('admin', 'super_admin'),
   adminUpdateStaffStatus
 );
+router.post(
+  '/admin/staff/:id/revoke-sessions',
+  requireAuth,
+  requireRole('admin', 'super_admin'),
+  adminRevokeStaffSessions
+);
+
+// Admin Question Assignments (Phase 2)
+router.get(
+  '/admin/assignments',
+  requireAuth,
+  requireRole('admin', 'evaluator'),
+  adminListAssignments
+);
+router.get(
+  '/admin/assignments/:assignmentId',
+  requireAuth,
+  requireRole('admin', 'evaluator'),
+  adminGetAssignmentById
+);
+router.post(
+  '/admin/assignments/reassign',
+  requireAuth,
+  requireRole('admin'),
+  adminReassignQuestion
+);
+
+// Admin Focus Execution Timer Configuration (Phase 5)
+router.get('/admin/focus/config', requireAuth, requireRole('admin'), adminGetFocusTimerConfig);
+router.put('/admin/focus/config', requireAuth, requireRole('admin'), adminUpdateFocusTimerConfig);
+
+// Admin AI Evaluator Monitoring & Diagnostics (Phase 6)
+router.get(
+  '/admin/evaluator-monitor',
+  requireAuth,
+  requireRole('admin'),
+  adminGetEvaluatorMonitoring
+);
+
+// Admin AI Tool Inferred Tools & Domain Rules (Phase 7)
+router.get('/admin/inferred-tools', requireAuth, requireRole('admin'), adminListInferredTools);
+router.post(
+  '/admin/inferred-tools/review',
+  requireAuth,
+  requireRole('admin'),
+  adminReviewInferredTool
+);
+router.get('/admin/tools/domains-overview', requireAuth, requireRole('admin'), adminGetDomainRules);
 
 export default router;

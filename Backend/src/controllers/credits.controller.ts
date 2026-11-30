@@ -101,14 +101,11 @@ export const getWallet = async (req: AuthenticatedRequest, res: Response) => {
   }
 
   const userId = String(req.user.id || req.user._id);
-  const ledger = await creditsLedgerService.getLedgerHistory(userId, { limit: 50 });
+  const ledger = await creditsLedgerService.getLedgerHistory(userId, { limit: 100 });
 
   return res.json({
     balance: ledger.balance,
-    transactions:
-      req.user.transactions && req.user.transactions.length > 0
-        ? req.user.transactions
-        : ledger.transactions,
+    transactions: ledger.transactions,
     ledger: ledger.transactions,
     totalEarned: ledger.totalEarned,
     totalSpent: ledger.totalSpent,
@@ -213,74 +210,12 @@ export const awardLevel = async (req: AuthenticatedRequest, res: Response) => {
     return res.status(400).json({ error: 'Valid positive levelId is required' });
   }
 
-  const rewardAmount = CREDIT_RULES.LEVEL_QUEST_COMPLETION.credits;
+  const rewardAmount = CREDIT_RULES.LEVEL_QUEST_COMPLETION.credits; // 0 AC under strict credit policy
   const xpAmount = CREDIT_RULES.LEVEL_QUEST_COMPLETION.xp;
-  const sourceId = `LEVEL_0${numLevel}`;
-  const altSourceId = `LEVEL_${numLevel}`;
   const userId = String(req.user.id || req.user._id);
-  const idempotencyKey = `quest_level::${userId}::${numLevel}`;
 
-  // 1. Check whether already awarded in user transactions mirror (including legacy altSourceId)
-  const alreadyAwarded = req.user.transactions?.some(
-    (t) => t.sourceId === sourceId || t.sourceId === altSourceId
-  );
-
-  if (alreadyAwarded) {
-    const currentBal = await creditsLedgerService.getBalance(userId);
-    return res.json({
-      awarded: false,
-      message: `Level 0${numLevel} credits already awarded`,
-      amount: 0,
-      currentBalance: currentBal,
-      previousBalance: currentBal,
-      newBalance: currentBal,
-    });
-  }
-
-  // 2. Server-authoritative credit grant via PostgreSQL CreditLedger
-  const txResult = await creditsLedgerService.executeTransaction({
-    userId,
-    type: 'EARN',
-    category: 'REWARD',
-    amount: rewardAmount,
-    reason: `Completed AI Quest Level 0${numLevel} (+${rewardAmount} AC)`,
-    source: 'ASSESSMENT',
-    sourceId,
-    idempotencyKey,
-  });
-
-  if (txResult.code === 'DATABASE_UNAVAILABLE') {
-    return res.status(503).json({
-      error: 'Database service unavailable. PostgreSQL connection is required.',
-      code: 'DATABASE_UNAVAILABLE',
-    });
-  }
-
-  if (txResult.duplicate) {
-    const latestRow = isValidId(userId)
-      ? await prisma.user.findUnique({ where: { id: userId } })
-      : null;
-    const currentBal = latestRow?.aiimsCredits ?? txResult.balance ?? req.user.aiimsCredits;
-    return res.json({
-      awarded: false,
-      message: `Level 0${numLevel} credits already awarded`,
-      amount: 0,
-      currentBalance: currentBal,
-      previousBalance: currentBal,
-      newBalance: currentBal,
-    });
-  }
-
-  if (!txResult.success) {
-    return res.status(400).json({
-      error: txResult.error || 'Failed to award quest level credits',
-      code: txResult.code || 'TRANSACTION_FAILED',
-      currentBalance: txResult.balance ?? req.user.aiimsCredits,
-    });
-  }
-
-  // 3. Increment XP points atomically in PostgreSQL (without touching credits/transactions)
-  if (isValidId(userId)) {
+  // Quest progression awards 0 credits under strict credit policy (positive credits ONLY via Admin Evaluation > 95)
+  if (xpAmount > 0 && isValidId(userId)) {
     const updatedRow = await prisma.user.update({
       where: { id: userId },
       data: { xpPoints: { increment: xpAmount } },
@@ -288,14 +223,14 @@ export const awardLevel = async (req: AuthenticatedRequest, res: Response) => {
     req.user = userRecordToIUser(updatedRow);
   }
 
-  const finalBal = txResult.balance ?? req.user.aiimsCredits;
-
+  const currentBal = await creditsLedgerService.getBalance(userId);
   return res.json({
-    awarded: true,
-    amount: rewardAmount,
-    previousBalance: txResult.previousBalance ?? finalBal - rewardAmount,
-    newBalance: finalBal,
-    transaction: txResult.transaction,
+    awarded: false,
+    message: `Quest Level 0${numLevel} completed. Quest progression awards 0 AC under strict credit policy.`,
+    amount: 0,
+    previousBalance: currentBal,
+    newBalance: currentBal,
+    xpAwarded: xpAmount,
   });
 };
 

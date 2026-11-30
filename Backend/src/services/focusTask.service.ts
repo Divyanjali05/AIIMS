@@ -65,6 +65,37 @@ export interface FocusCategorySummary {
 
 export class FocusTaskService {
   /**
+   * Returns current tier timer durations in seconds.
+   */
+  public static getTimerDurations(): Record<'Easy' | 'Medium' | 'Hard', number> {
+    return { ...FOCUS_TIER_DURATIONS };
+  }
+
+  /**
+   * Updates tier timer durations. Validates ranges (60s to 7200s).
+   * Note: Active ongoing learner attempts have immutable targetEndTime calculated at start,
+   * so updating durations preserves existing deadlines and never resets active sessions.
+   */
+  public static updateTimerDurations(
+    newDurations: Partial<Record<'Easy' | 'Medium' | 'Hard', number>>
+  ): Record<'Easy' | 'Medium' | 'Hard', number> {
+    if (newDurations.Easy !== undefined && newDurations.Easy >= 60 && newDurations.Easy <= 7200) {
+      FOCUS_TIER_DURATIONS.Easy = Math.round(newDurations.Easy);
+    }
+    if (
+      newDurations.Medium !== undefined &&
+      newDurations.Medium >= 60 &&
+      newDurations.Medium <= 7200
+    ) {
+      FOCUS_TIER_DURATIONS.Medium = Math.round(newDurations.Medium);
+    }
+    if (newDurations.Hard !== undefined && newDurations.Hard >= 60 && newDurations.Hard <= 7200) {
+      FOCUS_TIER_DURATIONS.Hard = Math.round(newDurations.Hard);
+    }
+    return { ...FOCUS_TIER_DURATIONS };
+  }
+
+  /**
    * Returns metadata and approved question counts for the 3 canonical categories.
    */
   public static async getCategories(learnerId?: string): Promise<FocusCategorySummary[]> {
@@ -134,9 +165,15 @@ export class FocusTaskService {
           hardCount = hard;
 
           if (learnerId && isValidId(learnerId)) {
-            completedCount = await prisma.questionAttempt.count({
-              where: { learnerId, topic: cat.category },
+            const catAttempts = await prisma.questionAttempt.findMany({
+              where: {
+                learnerId,
+                topic: cat.category,
+                questionId: { startsWith: 'focus-' },
+              },
+              select: { questionId: true },
             });
+            completedCount = new Set(catAttempts.map((a) => a.questionId)).size;
           }
         } catch {
           // Fall back to static catalog count
@@ -780,9 +817,27 @@ export class FocusTaskService {
 
       // Product Decision D4: NO automatic AC rewards. Award XP cleanly inside transaction:
       if (isValidId(learnerId)) {
+        const userRow = await tx.user.findUnique({
+          where: { id: learnerId },
+          select: { focusData: true },
+        });
+        const currentFocus = toRecord(userRow?.focusData);
+        const existingFocusQIds: string[] = Array.isArray(currentFocus.completedQuestionIds)
+          ? (currentFocus.completedQuestionIds as string[])
+          : [];
+        const updatedFocusQIds = Array.from(new Set([...existingFocusQIds, assignment.questionId]));
+        const focusStatus = updatedFocusQIds.length >= 30 ? 'completed' : 'in_progress';
+
         await tx.user.update({
           where: { id: learnerId },
-          data: { xpPoints: { increment: rewardXP } },
+          data: {
+            xpPoints: { increment: rewardXP },
+            focusData: toJsonInput({
+              ...currentFocus,
+              completedQuestionIds: updatedFocusQIds,
+              status: focusStatus,
+            }),
+          },
         });
       }
     });
@@ -849,17 +904,25 @@ export class FocusTaskService {
    * Computes learner focus progress and completion statistics.
    */
   public static async getProgress(learnerId: string): Promise<any> {
-    if (!isDatabaseConnected()) {
+    if (!isDatabaseConnected() || !isValidId(learnerId)) {
       return {
+        totalChallenges: 30,
         totalCompleted: 0,
+        remaining: 30,
         averageScore: 0,
+        byTier: { Easy: 0, Medium: 0, Hard: 0 },
         byCategory: {},
+        status: 'in_progress',
       };
     }
 
     const attempts = await prisma.questionAttempt.findMany({
-      where: { learnerId },
+      where: {
+        learnerId,
+        questionId: { startsWith: 'focus-' },
+      },
       select: {
+        questionId: true,
         topic: true,
         level: true,
         score: true,
@@ -867,14 +930,35 @@ export class FocusTaskService {
       },
     });
 
-    const totalCompleted = attempts.length;
+    const distinctAttemptMap = new Map<string, (typeof attempts)[0]>();
+    for (const a of attempts) {
+      if (!distinctAttemptMap.has(a.questionId)) {
+        distinctAttemptMap.set(a.questionId, a);
+      }
+    }
+    const distinctAttempts = Array.from(distinctAttemptMap.values());
+    const totalCompleted = distinctAttempts.length;
+    const remaining = Math.max(0, 30 - totalCompleted);
+
     const averageScore =
       totalCompleted > 0
-        ? Math.round(attempts.reduce((acc, a) => acc + a.score, 0) / totalCompleted)
+        ? Math.round(distinctAttempts.reduce((acc, a) => acc + a.score, 0) / totalCompleted)
         : 0;
 
+    const byTier: Record<'Easy' | 'Medium' | 'Hard', number> = {
+      Easy: 0,
+      Medium: 0,
+      Hard: 0,
+    };
+
+    for (const a of distinctAttempts) {
+      if (a.level === 'Easy' || a.level === 'Medium' || a.level === 'Hard') {
+        byTier[a.level as 'Easy' | 'Medium' | 'Hard']++;
+      }
+    }
+
     const byCategory: Record<string, { completed: number; avgScore: number }> = {};
-    for (const a of attempts) {
+    for (const a of distinctAttempts) {
       if (!byCategory[a.topic]) {
         byCategory[a.topic] = { completed: 0, avgScore: 0 };
       }
@@ -882,16 +966,20 @@ export class FocusTaskService {
     }
 
     for (const cat of Object.keys(byCategory)) {
-      const catAttempts = attempts.filter((a) => a.topic === cat);
+      const catAttempts = distinctAttempts.filter((a) => a.topic === cat);
       byCategory[cat].avgScore = Math.round(
         catAttempts.reduce((acc, a) => acc + a.score, 0) / catAttempts.length
       );
     }
 
     return {
+      totalChallenges: 30,
       totalCompleted,
+      remaining,
       averageScore,
+      byTier,
       byCategory,
+      status: totalCompleted >= 30 ? 'completed' : 'in_progress',
     };
   }
 

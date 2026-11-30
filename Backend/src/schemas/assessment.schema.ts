@@ -9,6 +9,8 @@ export const submitAssessmentSchema = z.object({
     .optional()
     .default({}),
   scores: z.record(z.string(), z.unknown()).optional(),
+  attemptId: z.string().optional(),
+  idempotencyKey: z.string().optional(),
 });
 
 export type SubmitAssessmentInput = z.infer<typeof submitAssessmentSchema>;

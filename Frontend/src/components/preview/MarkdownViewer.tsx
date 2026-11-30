@@ -394,54 +394,6 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ content, height 
         overflow: 'hidden',
       }}
     >
-      {/* Header bar */}
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          padding: '8px 16px',
-          backgroundColor: '#f8fafc',
-          borderBottom: '1px solid #e2e8f0',
-          userSelect: 'none',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <FileText size={14} color="#6366f1" />
-          <span
-            style={{
-              fontSize: '11.5px',
-              fontWeight: 700,
-              color: '#475569',
-              textTransform: 'uppercase',
-            }}
-          >
-            Explanatory Document View
-          </span>
-        </div>
-
-        <button
-          type="button"
-          onClick={handleCopy}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '5px',
-            padding: '4px 10px',
-            borderRadius: '6px',
-            backgroundColor: '#ffffff',
-            color: copied ? '#059669' : '#475569',
-            border: '1px solid #cbd5e1',
-            fontSize: '11.5px',
-            fontWeight: 600,
-            cursor: 'pointer',
-          }}
-        >
-          {copied ? <Check size={12} /> : <Copy size={12} />}
-          <span>{copied ? 'Copied' : 'Copy'}</span>
-        </button>
-      </div>
-
       {/* Document Content Area */}
       <div
         style={{

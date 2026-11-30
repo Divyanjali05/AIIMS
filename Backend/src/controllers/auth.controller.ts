@@ -137,6 +137,40 @@ async function verifyAndBindDevice(
   const userId = String(user.id || user._id);
   const binding = user.deviceBinding;
 
+  // Administrative and staff roles (super_admin, admin, evaluator) have multi-workstation access
+  const isStaffRole =
+    user.role === 'admin' || user.role === 'super_admin' || user.role === 'evaluator';
+  if (isStaffRole) {
+    if (binding?.activeSessionId) {
+      await sessionService.revokeSession(binding.activeSessionId).catch(() => {});
+    }
+    const newSessionId = crypto.randomUUID();
+    const expiresAt = new Date(Date.now() + COOKIE_MAX_AGE_MS);
+    await sessionService.createSession({
+      sessionId: newSessionId,
+      userId,
+      deviceIdHash: devInfo.deviceIdHash,
+      deviceName: devInfo.deviceName,
+      platform: devInfo.platform,
+      expiresAt,
+    });
+    const now = new Date();
+    if (isValidId(userId)) {
+      await prisma.user.update({
+        where: { id: userId },
+        data: {
+          deviceIdHash: devInfo.deviceIdHash,
+          deviceName: devInfo.deviceName,
+          devicePlatform: devInfo.platform,
+          deviceLastSeenAt: now,
+          activeSessionId: newSessionId,
+          bindingStatus: 'BOUND',
+        },
+      });
+    }
+    return { success: true, sessionId: newSessionId, deviceIdHash: devInfo.deviceIdHash };
+  }
+
   const isBound = Boolean(
     binding &&
     binding.bindingStatus === 'BOUND' &&
@@ -876,22 +910,24 @@ export const register = async (req: Request, res: Response) => {
         },
       });
 
-      // 4. Record welcome bonus authoritatively in CreditLedger
-      await tx.creditLedger.create({
-        data: {
-          userId: createdUser.id,
-          type: 'EARN',
-          category: 'REWARD',
-          amount: STARTING_CREDITS,
-          balanceBefore: 0,
-          balanceAfter: STARTING_CREDITS,
-          reason: `Welcome Learning Grant (+${STARTING_CREDITS} AC)`,
-          source: 'SYSTEM',
-          sourceId: 'WELCOME_BONUS',
-          idempotencyKey: `welcome::${createdUser.id}`,
-          status: 'COMPLETED',
-        },
-      });
+      // 4. Initial credit ledger: automated welcome grants disabled under strict admin credit policy
+      if (STARTING_CREDITS > 0) {
+        await tx.creditLedger.create({
+          data: {
+            userId: createdUser.id,
+            type: 'EARN',
+            category: 'REWARD',
+            amount: STARTING_CREDITS,
+            balanceBefore: 0,
+            balanceAfter: STARTING_CREDITS,
+            reason: `Welcome Learning Grant (+${STARTING_CREDITS} AC)`,
+            source: 'SYSTEM',
+            sourceId: 'WELCOME_BONUS',
+            idempotencyKey: `welcome::${createdUser.id}`,
+            status: 'COMPLETED',
+          },
+        });
+      }
 
       let studentProfileDoc: any = null;
       let cohortDoc: { id: string; displayName: string } | null = null;

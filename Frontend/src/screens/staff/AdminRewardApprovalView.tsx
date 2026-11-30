@@ -32,6 +32,7 @@ interface RewardItem {
   approvedAt?: string;
   approvedBy?: string;
   rejectionReason?: string;
+  transactionId?: string;
 }
 
 export const AdminRewardApprovalView: React.FC = () => {
@@ -77,16 +78,16 @@ export const AdminRewardApprovalView: React.FC = () => {
   }, [filterStatus]);
 
   const handleApprove = async (attemptId: string) => {
-    if (!window.confirm('Approve this submission and credit +10 AC to the learner wallet?')) return;
+    if (!window.confirm('Approve this submission and credit +15 AC to the learner wallet?')) return;
     setProcessingId(attemptId);
     setActionError(null);
     try {
       const res = await apiClient.adminApproveReward(attemptId, {
-        rewardAmount: 10,
-        note: 'High-performance reward approved by Admin',
+        rewardAmount: 15,
+        note: 'High-performance reward approved by Admin (Score > 95)',
       });
       if (res && res.success) {
-        setActionSuccess(`Approved! +${res.rewardAmount || 10} AC credited successfully.`);
+        setActionSuccess(`Approved! +${res.rewardAmount || 15} AC credited successfully.`);
         fetchRewards();
       } else {
         setActionError(res?.error || 'Failed to approve reward.');
@@ -359,9 +360,23 @@ export const AdminRewardApprovalView: React.FC = () => {
                     </td>
                     <td style={{ padding: '12px 16px' }}>
                       {item.status === 'APPROVED' && (
-                        <Badge variant="success" size="sm">
-                          Approved (+{item.rewardAmount || 10} AC)
-                        </Badge>
+                        <div>
+                          <Badge variant="success" size="sm">
+                            Approved (+{item.rewardAmount || 15} AC)
+                          </Badge>
+                          {item.transactionId && (
+                            <div
+                              style={{
+                                fontSize: '10.5px',
+                                color: '#64748b',
+                                marginTop: '2px',
+                                fontFamily: 'monospace',
+                              }}
+                            >
+                              Tx: {item.transactionId.substring(0, 14)}...
+                            </div>
+                          )}
+                        </div>
                       )}
                       {item.status === 'PENDING' && (
                         <Badge variant="warning" size="sm">

@@ -477,8 +477,35 @@ export class CreditsLedgerService {
       else if (entry.type === 'REFUND') totalRefunded += entry.amount;
     }
 
+    if (allEntries.length === 0 && legacyTxs.length > 0) {
+      for (const t of legacyTxs) {
+        const txType = (t.type as string) || '';
+        if (txType === 'SPEND') totalSpent += t.amount || 0;
+        else if (txType === 'REFUND') totalRefunded += t.amount || 0;
+        else totalEarned += t.amount || 0;
+      }
+    }
+
+    // Format all entries consistently with reason, description, createdAt, and timestamp
+    const normalizedTransactions = finalTxs.map((t: any) => ({
+      ...t,
+      reason: t.reason || t.description || 'Credit Transaction',
+      description: t.description || t.reason || 'Credit Transaction',
+      balanceBefore: typeof t.balanceBefore === 'number' ? t.balanceBefore : 0,
+      balanceAfter: typeof t.balanceAfter === 'number' ? t.balanceAfter : 0,
+      createdAt:
+        t.createdAt instanceof Date
+          ? t.createdAt.toISOString()
+          : String(t.createdAt || t.timestamp || new Date().toISOString()),
+      timestamp:
+        t.timestamp ||
+        (t.createdAt instanceof Date
+          ? t.createdAt.toISOString()
+          : String(t.createdAt || new Date().toISOString())),
+    }));
+
     return {
-      transactions: finalTxs as Array<{
+      transactions: normalizedTransactions as Array<{
         id?: string;
         type?: CreditTransactionType | string;
         amount: number;
@@ -737,12 +764,20 @@ export class CreditsLedgerService {
 
   /**
    * Authoritative Assessment Submission Charge (-100 AC).
-   * Deducts 100 AC using atomic row locking and idempotency protection.
+   * Authoritative Diagnostic Assessment Submission Fee (-100 AC).
+   * Phase requirement: Deducts exactly 100 AC once per completed attempt
+   * using atomic overdraft protection and deterministic attempt idempotency.
    */
   public async chargeAssessmentSubmission(
     userId: string,
-    idempotencyKey?: string
+    idempotencyKey?: string,
+    attemptId?: string
   ): Promise<TransactionResult> {
+    const key =
+      idempotencyKey ||
+      (attemptId
+        ? `assessment::${userId}::attempt::${attemptId}`
+        : `assessment::${userId}::charge`);
     return this.executeTransaction({
       userId,
       type: 'SPEND',
@@ -750,37 +785,27 @@ export class CreditsLedgerService {
       amount: 100,
       reason: 'Diagnostic Assessment Submission Fee (-100 AC)',
       source: 'ASSESSMENT',
-      sourceId: 'DIAGNOSTIC_ASSESSMENT_CHARGE',
-      idempotencyKey: idempotencyKey || `assessment::${userId}::charge`,
+      sourceId: attemptId || 'DIAGNOSTIC_ASSESSMENT_CHARGE',
+      idempotencyKey: key,
+      metadata: {
+        attemptId: attemptId || 'default',
+        module: 'ASSESSMENT',
+      },
     });
   }
 
   /**
-   * Authoritative Assessment High-Score Bonus (+50 AC).
-   * Awarded strictly when overall score > 95%.
-   * Score equal to 95% or lower receives no bonus (returns null).
-   * Bonus is protected by idempotency to guarantee exact-once issuance.
+   * Diagnostic Assessment High-Score Bonus:
+   * DISABLED under strict credit policy.
+   * The ONLY permitted positive credit reward across AIIMS is:
+   * Admin Evaluation of student Clarity or Focus task with score strictly > 95 (+15 AC).
    */
   public async awardAssessmentBonus(
-    userId: string,
-    score: number,
-    idempotencyKey?: string
+    _userId: string,
+    _score: number,
+    _idempotencyKey?: string
   ): Promise<TransactionResult | null> {
-    if (score <= 95) {
-      return null;
-    }
-
-    return this.executeTransaction({
-      userId,
-      type: 'EARN',
-      category: 'REWARD',
-      amount: 50,
-      reason: `Diagnostic Assessment High-Score Bonus (+50 AC, Score: ${score}%)`,
-      source: 'ASSESSMENT',
-      sourceId: 'ASSESSMENT_HIGH_SCORE_BONUS',
-      idempotencyKey: idempotencyKey || `assessment::${userId}::bonus`,
-      metadata: { score },
-    });
+    return null;
   }
 
   /**

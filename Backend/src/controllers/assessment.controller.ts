@@ -58,29 +58,80 @@ export const submitAssessment = async (req: AuthenticatedRequest, res: Response)
     return res.status(400).json({ error: 'Invalid user identifier', code: 'INVALID_USER_ID' });
   }
 
-  const { answers } = req.body;
+  const { answers, attemptId, idempotencyKey } = req.body;
   const userAnswers = answers || {};
+
+  // 1. Strict Backend Validation: Complete Assessment Submission Verification
+  // Rule: Never deduct credits for incomplete, missing, or abandoned attempts.
+  if (!userAnswers || typeof userAnswers !== 'object' || Object.keys(userAnswers).length === 0) {
+    return res.status(400).json({
+      error: 'Cannot submit assessment: answers payload is empty or invalid.',
+      code: 'EMPTY_ANSWERS',
+    });
+  }
+
+  // Verify all 25 questions in ASSESSMENT_QUESTIONS have valid non-empty responses
+  const missingQuestionIds: number[] = [];
+  for (const q of ASSESSMENT_QUESTIONS) {
+    const val = userAnswers[q.id] ?? userAnswers[String(q.id)];
+    if (val === undefined || val === null || val === '') {
+      missingQuestionIds.push(q.id);
+    } else if (Array.isArray(val) && val.length === 0) {
+      missingQuestionIds.push(q.id);
+    } else if (typeof val === 'string' && val.trim().length === 0) {
+      missingQuestionIds.push(q.id);
+    }
+  }
+
+  if (missingQuestionIds.length > 0) {
+    return res.status(400).json({
+      error: `Cannot submit incomplete assessment. All ${ASSESSMENT_QUESTIONS.length} questions must be answered before submission (missing questions: ${missingQuestionIds.join(', ')}).`,
+      code: 'INCOMPLETE_ASSESSMENT',
+      missingCount: missingQuestionIds.length,
+      missingQuestionIds,
+    });
+  }
 
   const existingRow = await prisma.user.findUnique({ where: { id: userId } });
   if (!existingRow) {
     return res.status(404).json({ error: 'User record not found', code: 'USER_NOT_FOUND' });
   }
 
-  // 1. Authoritative Assessment Submission Fee (-100 AC)
-  // Check available balance and deduct 100 AC atomically with idempotency protection
-  const chargeIdempotencyKey = `assessment::${userId}::charge`;
+  const existingAssessment = {
+    ...defaultAssessment(),
+    ...toRecord(existingRow.assessmentData),
+  };
+
+  const currentAttemptId = attemptId || (existingAssessment as any).attemptId || 'attempt-1';
+  const chargeIdempotencyKey =
+    idempotencyKey || `assessment::${userId}::attempt::${currentAttemptId}`;
+
+  // 2. Pre-charge Balance Check: Prevent negative wallet balances
+  const availableCredits = existingRow.aiimsCredits ?? 0;
+  if (availableCredits < ASSESSMENT_RULES.SUBMISSION_CHARGE) {
+    return res.status(402).json({
+      error: `Insufficient AIIMS Credits to submit assessment. Requires ${ASSESSMENT_RULES.SUBMISSION_CHARGE} AC. Current balance: ${availableCredits} AC.`,
+      code: 'INSUFFICIENT_CREDITS',
+      requiredCredits: ASSESSMENT_RULES.SUBMISSION_CHARGE,
+      currentBalance: availableCredits,
+    });
+  }
+
+  // 3. Authoritative Assessment Submission Fee (-100 AC)
+  // Deduct exactly 100 AC once per completed attempt with atomic idempotency protection
   const chargeResult = await creditsLedgerService.chargeAssessmentSubmission(
     userId,
-    chargeIdempotencyKey
+    chargeIdempotencyKey,
+    currentAttemptId
   );
 
   if (!chargeResult.success) {
     if (chargeResult.code === 'INSUFFICIENT_CREDITS') {
       return res.status(402).json({
-        error: `Insufficient AIIMS Credits to submit assessment. Requires ${ASSESSMENT_RULES.SUBMISSION_CHARGE} AC. Current balance: ${chargeResult.balance ?? existingRow.aiimsCredits} AC.`,
+        error: `Insufficient AIIMS Credits to submit assessment. Requires ${ASSESSMENT_RULES.SUBMISSION_CHARGE} AC. Current balance: ${chargeResult.balance ?? availableCredits} AC.`,
         code: 'INSUFFICIENT_CREDITS',
         requiredCredits: ASSESSMENT_RULES.SUBMISSION_CHARGE,
-        currentBalance: chargeResult.balance ?? existingRow.aiimsCredits,
+        currentBalance: chargeResult.balance ?? availableCredits,
       });
     }
     if (chargeResult.code === 'DATABASE_UNAVAILABLE') {
@@ -147,27 +198,11 @@ export const submitAssessment = async (req: AuthenticatedRequest, res: Response)
   const evaluationResult = evaluateAssessment(userAnswers, openEndedEvaluations);
   const overallScore = evaluationResult.overallScore;
 
-  // 4. Bonus Economy Logic: Score strictly greater than 95% awards 50 AC bonus exactly once
-  // (Score equal to 95% or lower receives no bonus)
-  let bonusAwarded = false;
-  let bonusResult: any = null;
-  const bonusIdempotencyKey = `assessment::${userId}::bonus`;
+  // 4. Bonus Economy Logic: Automated diagnostic assessment bonuses are disabled under strict credit policy.
+  // The ONLY permitted positive credit reward is Admin Evaluation of Clarity/Focus tasks with score > 95 (+15 AC).
+  const bonusAwarded = false;
+  const bonusResult: any = null;
 
-  if (overallScore > ASSESSMENT_RULES.HIGH_SCORE_BONUS_THRESHOLD) {
-    bonusResult = await creditsLedgerService.awardAssessmentBonus(
-      userId,
-      overallScore,
-      bonusIdempotencyKey
-    );
-    if (bonusResult && bonusResult.success && !bonusResult.duplicate) {
-      bonusAwarded = true;
-    }
-  }
-
-  const existingAssessment = {
-    ...defaultAssessment(),
-    ...toRecord(existingRow.assessmentData),
-  };
   const existingAnalysis = {
     ...defaultAnalysis(),
     ...toRecord(existingRow.analysisData),
@@ -179,11 +214,14 @@ export const submitAssessment = async (req: AuthenticatedRequest, res: Response)
   const qualifiesForBonus = overallScore > 95;
   const isRewardClaimed =
     qualifiesForBonus &&
-    (bonusAwarded || Boolean(bonusResult?.duplicate) || Boolean(existingAssessment.highScoreBonusClaimed));
+    (bonusAwarded ||
+      Boolean(bonusResult?.duplicate) ||
+      Boolean(existingAssessment.highScoreBonusClaimed));
 
   const nowIso = new Date().toISOString();
   const nextAssessmentData = {
     ...existingAssessment,
+    attemptId: currentAttemptId,
     status: 'completed',
     answers: userAnswers,
     currentQuestionIndex: 25,
@@ -242,9 +280,10 @@ export const submitAssessment = async (req: AuthenticatedRequest, res: Response)
       ? 'Assessment updated (idempotent submission preserved)'
       : 'Assessment completed and saved to PostgreSQL!',
     chargedCredits: chargeResult.duplicate ? 0 : 100,
-    bonusEarned: overallScore > 95 ? (bonusResult?.duplicate ? 0 : 50) : 0,
+    duplicate: Boolean(chargeResult.duplicate),
+    bonusEarned: 0,
     overallScore,
-    qualifiesForBonus: overallScore > 95,
+    qualifiesForBonus: false,
     rewardClaimed: isRewardClaimed,
     evaluationResult,
     scores: evaluationResult.legacyScores,

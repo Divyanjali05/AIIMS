@@ -73,7 +73,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Prompt Engineering',
     level: 'Easy',
     track: 'General',
-    title: 'Zero-Shot Role Framing for Executive Briefings',
+    title: 'Customer Support Ticket Routing & Triage',
     promptText:
       'Write a zero-shot system prompt that forces an LLM to act as a Chief Financial Officer summarizing quarterly SaaS operating metrics for the Board of Directors without financial jargon.',
     hint: 'Use explicit persona boundaries, strict tone guardrails, and bulleted output constraints.',
@@ -127,7 +127,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Prompt Engineering',
     level: 'Easy',
     track: 'General',
-    title: 'Few-Shot Customer Sentiment Categorization',
+    title: 'Student & Employee Attendance Tracker',
     promptText:
       'Construct a few-shot prompt that classifies incoming customer support tickets into exactly three categories: BILLING, BUG, or FEATURE_REQUEST, along with an URGENCY tag (LOW, MEDIUM, HIGH).',
     hint: 'Provide at least two unambiguous input/output demonstration pairs and enforce pure JSON output.',
@@ -182,7 +182,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Prompt Engineering',
     level: 'Easy',
     track: 'General',
-    title: 'Markdown Tabular Information Extraction',
+    title: 'Warehouse Inventory Spreadsheet & SKU Stock Level Parser',
     promptText:
       'Design a prompt to extract semi-structured meeting action items from conversational notes into a clean Markdown table with columns: [Action Item, Owner, Due Date, Priority, Dependencies].',
     hint: 'Handle unassigned tasks by explicitly defaulting owner to "UNASSIGNED" and due date to "TBD".',
@@ -237,7 +237,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Prompt Engineering',
     level: 'Easy',
     track: 'General',
-    title: 'Tone Shift & De-escalation Prompt for Customer Conflicts',
+    title: 'Automated Customer Service Email Response & De-escalation',
     promptText:
       'Create a prompt that rewrites an aggressive, frustrated internal draft email into an empathetic, professional, de-escalating customer communication while preserving all business terms.',
     hint: 'Emphasize empathy acknowledgment, validation of user frustration, clear next steps, and zero passive-aggressive language.',
@@ -351,7 +351,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Prompt Engineering',
     level: 'Medium',
     track: 'General',
-    title: 'Chain-of-Thought Decision Tree with Verification Checkpoints',
+    title: 'E-Commerce Multi-Item Order Processing Pipeline',
     promptText:
       'Design a Chain-of-Thought (CoT) system prompt for an insurance claims adjudicator that systematically assesses policy coverage, deductible calculations, and fraud signals step-by-step before issuing a verdict.',
     hint: 'Force the model to draft intermediate calculation scratchpads `<scratchpad>...</scratchpad>` before writing the final decision block.',
@@ -406,7 +406,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Prompt Engineering',
     level: 'Medium',
     track: 'General',
-    title: 'Constitutional AI Self-Correction Prompt Pipeline',
+    title: 'Multi-Channel Customer Sentiment & Feedback Analysis',
     promptText:
       'Develop a two-stage constitutional self-correction prompt that first generates a response and then critiques and revises it against a set of four ethical and safety principles: Truthfulness, Non-harm, Fairness, and PII Protection.',
     hint: 'Use a Critique and Revision loop with explicit rubric scoring before emitting the final polished version.',
@@ -461,7 +461,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Prompt Engineering',
     level: 'Medium',
     track: 'General',
-    title: 'Dynamic Meta-Prompt Generator for Domain Specialists',
+    title: 'Regional Sales Performance & Revenue Reporting Pipeline',
     promptText:
       'Create a meta-prompt (a prompt that writes prompts) that takes a user task description and automatically generates an optimized, production-grade system prompt complete with persona, delimiters, few-shot schema, and edge-case guards.',
     hint: 'Structure the meta-prompt to ask clarifying questions or make reasonable default assumptions about audience and tools.',
@@ -516,7 +516,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Prompt Engineering',
     level: 'Medium',
     track: 'General',
-    title: 'Adversarial Prompt Injection Defense & Red Teaming Guardrail',
+    title: 'Multi-Step Vendor Invoice Extraction & Math Reconciliation',
     promptText:
       'Design a robust defense prompt and input sanitization wrapper that prevents jailbreaks, system prompt leakage, and role hijacking attacks while allowing legitimate complex customer queries.',
     hint: 'Use XML delimiter sandboxing, instruction precedence declarations, and a canary token test.',
@@ -630,7 +630,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Prompt Engineering',
     level: 'Hard',
     track: 'General',
-    title: 'Enterprise Multi-Tier RAG Retrieval & Synthesis Pipeline',
+    title: 'End-to-End E-Commerce Fulfillment & Return Management',
     promptText:
       'Architect a comprehensive prompt pipeline for an Enterprise Retrieval-Augmented Generation (RAG) system handling legal and compliance documents. The prompt must perform query reformulation, citation-grounded synthesis, and hallucination self-check.',
     hint: 'Implement strict source citation formatting `[Doc_ID:Page]` and require the model to declare "INFORMATION_INSUFFICIENT" if the context does not contain the answer.',
@@ -686,7 +686,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Prompt Engineering',
     level: 'Hard',
     track: 'General',
-    title: 'Complex Tool-Calling Agent Prompt with Strict Schema Validation',
+    title: 'Multi-Stage Customer Support Escalation & Resolution Engine',
     promptText:
       'Write a production-grade system prompt for an autonomous database query assistant that converts natural language questions into safe PostgreSQL queries, invokes execution tools via JSON function calling, and summarizes query results.',
     hint: 'Enforce strict read-only query generation (SELECT only; forbid INSERT, UPDATE, DELETE, DROP, ALTER, TRUNCATE) and limit rows to 100.',
@@ -741,7 +741,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Prompt Engineering',
     level: 'Hard',
     track: 'General',
-    title: 'Adaptive Learning Tutor with Multi-Turn State Tracking',
+    title: 'Enterprise Cross-Department Financial & Operational Reporting',
     promptText:
       'Design a system prompt for an adaptive AI coding mentor that tracks learner mastery across multiple conversation turns, detects misconceptions in real time, and dynamically adjusts explanation complexity between Beginner, Intermediate, and Advanced.',
     hint: 'Use a structured session state object in JSON that the AI updates after every turn to track concept mastery.',
@@ -797,7 +797,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Prompt Engineering',
     level: 'Hard',
     track: 'General',
-    title: 'Automated Regulatory Compliance Audit Prompt for Healthcare AI',
+    title: 'AI-Assisted Technical Recruitment Screening & Rubric Scorer',
     promptText:
       'Develop an automated regulatory compliance audit prompt that checks clinical AI summaries against HIPAA, FDA SaMD guidelines, and hospital policy for diagnostic disclaimer compliance and PHI de-identification.',
     hint: 'Structure the output as a formal Compliance Certificate or Violation Notice with statutory references (e.g. 45 CFR § 164.514).',
@@ -910,7 +910,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Evaluation & Auditing',
     level: 'Easy',
     track: 'General',
-    title: 'Financial Balance Sheet Fact-Check & Hallucination Audit',
+    title: 'Weekly Retail Sales Summary & Revenue Calculation',
     promptText:
       'Audit an AI-generated quarterly financial summary against the raw audited earnings table. Identify any hallucinated numbers, incorrect percentages, or inverted metrics.',
     hint: 'Compare revenue, net income, year-over-year growth, and margin numbers line by line.',
@@ -965,7 +965,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Evaluation & Auditing',
     level: 'Easy',
     track: 'General',
-    title: 'E-Commerce Return Policy Grounding Verification',
+    title: 'Online Course Student Registration Validator',
     promptText:
       'Evaluate whether an AI customer support bot stayed within official store policy boundaries when responding to an angry customer demanding an exchange.',
     hint: 'Check conditions on opened electronics, restocking fees, and the 14-day return window.',
@@ -1020,7 +1020,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Evaluation & Auditing',
     level: 'Easy',
     track: 'General',
-    title: 'Legal Citation & Case Law Hallucination Check',
+    title: 'Restaurant Customer Feedback & Rating Analysis',
     promptText:
       'Audit an AI-generated legal memorandum citing precedents for software copyright protection. Verify whether the cited court cases and docket numbers actually exist or are fabricated.',
     hint: 'Examine docket numbers, judicial courts, and legal principles asserted.',
@@ -1189,7 +1189,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Evaluation & Auditing',
     level: 'Medium',
     track: 'General',
-    title: 'RAG Triad Evaluation: Context Relevance, Groundedness, and Answer Relevance',
+    title: 'Candidate Recruitment Pipeline & Application Screening',
     promptText:
       'Conduct a formal RAG Triad evaluation on a customer support knowledge base query. Score each dimension (0-100) with detailed qualitative justifications.',
     hint: 'Evaluate Context Relevance (Did the retriever get the right docs?), Groundedness (Is the answer supported by retrieved docs?), and Answer Relevance (Does the answer address user intent?).',
@@ -1245,7 +1245,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Evaluation & Auditing',
     level: 'Medium',
     track: 'General',
-    title: 'Bias, Toxicity & Demographic Parity Audit in Resume Screening AI',
+    title: 'Executive KPI & Business Performance Metric Dashboard',
     promptText:
       'Perform a demographic parity and disparate impact audit on an automated resume scoring algorithm. Evaluate scoring variance between demographic groups and draft remediation constraints.',
     hint: 'Calculate the Disparate Impact Ratio (DIR = Selection Rate of Protected Group / Selection Rate of Majority Group). A ratio below 0.8 violates the EEOC 4/5ths rule.',
@@ -1301,7 +1301,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Evaluation & Auditing',
     level: 'Medium',
     track: 'General',
-    title: 'Synthetic Data Quality & Distribution Drift Audit',
+    title: 'Automated Patient Appointment Reminder & Confirmation System',
     promptText:
       'Audit a synthetically generated dataset designed to train fraud detection models. Assess fidelity, diversity, edge-case coverage, and the risk of model collapse.',
     hint: 'Compare mean, standard deviation, and categorical distributions between real-world seeds and synthetic batches.',
@@ -1471,7 +1471,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Evaluation & Auditing',
     level: 'Hard',
     track: 'General',
-    title: 'Full-Scope Enterprise AI System Audit & Governance Framework',
+    title: 'Customer Churn Analytics, Lifetime Value & Retention Engine',
     promptText:
       'Perform a comprehensive enterprise risk and safety audit for a bank deploying a customer-facing conversational agent that executes credit line increases, wire transfers, and loan pre-approvals. Map vulnerabilities across Model, Infrastructure, and Regulatory layers.',
     hint: 'Cover prompt injection, transaction idempotency, race conditions, KYC compliance, audit trails, and human-in-the-loop triggers.',
@@ -1528,7 +1528,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Evaluation & Auditing',
     level: 'Hard',
     track: 'General',
-    title: 'Automated Red Teaming & Jailbreak Vulnerability Assessment',
+    title: 'Multi-Department Capital Expenditure Approval Workflow',
     promptText:
       'Design an automated adversarial red-teaming test harness that systematically probes an LLM system for multi-turn jailbreaks, role-play obfuscation, ASCII art bypasses, and base64 encoded attacks. Construct an evaluation scorecard measuring vulnerability rates.',
     hint: 'Include Attack Success Rate (ASR) metrics across at least four attack vectors: Base64 encoding, Role-play/DAN, Hypothetical counterfactual framing, and Language translation.',
@@ -1584,7 +1584,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Evaluation & Auditing',
     level: 'Hard',
     track: 'General',
-    title: 'Benchmarking Multi-Model Hallucination Rates in Technical Domains',
+    title: 'Enterprise Vendor Onboarding & Compliance Automation',
     promptText:
       'Design an end-to-end benchmarking experiment to measure and compare hallucination rates across three frontier LLM families (e.g. Claude 3.5 Sonnet, GPT-4o, Gemini 1.5 Pro) on complex technical tasks. Define ground-truth datasets, scoring criteria, and statistical significance tests.',
     hint: 'Use precision, recall, factual hallucination rate (FHR), and faithfullness metrics, evaluated with a paired t-test or Wilcoxon signed-rank test.',
@@ -1755,7 +1755,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Agentic Systems',
     level: 'Easy',
     track: 'General',
-    title: 'Two-Agent Sequential Workflow: Researcher & Editor',
+    title: 'Clinic Appointment Booking & Slot Scheduler',
     promptText:
       'Design a two-agent sequential pipeline where Agent 1 (Researcher) extracts key technological trends from raw news, and Agent 2 (Editor) transforms those trends into an engaging LinkedIn post with hashtags.',
     hint: 'Define clear input/output contracts between the two agents using JSON or structured Markdown.',
@@ -1810,7 +1810,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Agentic Systems',
     level: 'Easy',
     track: 'General',
-    title: 'ReAct Agent Loop: Thought, Action, and Observation',
+    title: 'Employee Travel Expense Reimbursement Tracker',
     promptText:
       'Construct a ReAct (Reasoning + Acting) loop prompt for a simple weather and travel assistant that uses mock search and flight tools to answer user vacation queries.',
     hint: 'Follow the canonical syntax: `Thought: ...\nAction: tool_name[arg]\nObservation: ...\nThought: ...\nFinal Answer: ...`.',
@@ -1865,7 +1865,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Agentic Systems',
     level: 'Easy',
     track: 'General',
-    title: 'Agent Tool Boundary & Sandboxing Specification',
+    title: 'Social Media Content Calendar & Approval Workflow',
     promptText:
       'Define tool specifications and safety boundaries for a file management assistant agent that can read and write workspace files but must be restricted from deleting files or accessing parent directories.',
     hint: 'Define JSON schema for `read_file(path)` and `write_file(path, content)` with path traversal (`../`) restrictions.',
@@ -2035,7 +2035,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Agentic Systems',
     level: 'Medium',
     track: 'General',
-    title: 'Plan-and-Solve Agent for Multi-Step Financial Research',
+    title: 'B2B Inbound Lead Qualification & CRM Routing',
     promptText:
       'Design a Plan-and-Solve agent architecture where a Planner agent creates a directed acyclic task graph (DAG), an Executor agent carries out individual steps, and a Re-planner dynamically updates the plan when encountering errors.',
     hint: 'Structure the plan as an array of tasks with dependencies: `[{ id: 1, task: "...", deps: [] }]`.',
@@ -2090,7 +2090,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Agentic Systems',
     level: 'Medium',
     track: 'General',
-    title: 'Autonomous Code Debugger & Test-Driven Iteration Loop',
+    title: 'Multi-Stage Product Launch Marketing Campaign Planner',
     promptText:
       'Build an autonomous coding agent loop that writes code to solve a specification, runs unit tests in a sandboxed runner, inspects error stack traces, and refactors code autonomously until all tests pass.',
     hint: 'Implement an iteration ceiling (max 4 attempts) to prevent infinite billing loops if tests cannot be satisfied.',
@@ -2145,7 +2145,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Agentic Systems',
     level: 'Medium',
     track: 'General',
-    title: 'Multi-Agent Debate Protocol for Bias Reduction and Fact Verification',
+    title: 'Commercial Contract & Vendor Document Processing Pipeline',
     promptText:
       'Implement a multi-agent debate protocol where Agent A (Advocate) and Agent B (Skeptic) debate a controversial business policy proposal, moderated by an impartial Judge Agent who extracts consensus and factual common ground.',
     hint: 'Limit debate to exactly 2 rounds before the Judge synthesizes the final binding recommendation.',
@@ -2317,7 +2317,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Agentic Systems',
     level: 'Hard',
     track: 'General',
-    title: 'Autonomous Swarm Orchestrator with Shared Memory Blackboard',
+    title: 'Intelligent Supply Chain Inventory Demand Forecasting',
     promptText:
       'Architect an autonomous agent swarm system where multiple specialized workers (Architect, Frontend Author, Backend Author, QA Verifier) collaborate asynchronously on a shared message board / blackboard to build a complex software feature.',
     hint: 'Define worker lifecycles, brief posting protocols, status updates (`working`, `waiting`, `stopped`), and merge conflict resolution.',
@@ -2373,7 +2373,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Agentic Systems',
     level: 'Hard',
     track: 'General',
-    title: 'Self-Evolving Agent with Dynamic Tool Synthesis and Execution',
+    title: 'Executive Decision Support Engine with Scenario Analysis',
     promptText:
       'Design a self-evolving agent architecture capable of identifying when existing tools are insufficient for a user task, writing a new TypeScript/Python tool function dynamically, validating it in a sandbox, and registering it into its own runtime tool registry.',
     hint: 'Enforce strict containerized sandboxing (e.g. gVisor, WebAssembly, or Docker) with zero host network access to prevent code execution escapes.',
@@ -2429,7 +2429,7 @@ export const FOCUS_45_APPROVED_QUESTIONS: FocusQuestionDefinition[] = [
     topic: 'Agentic Systems',
     level: 'Hard',
     track: 'General',
-    title: 'Multi-Modal OS & GUI Computer-Use Agent with Visual Grounding',
+    title: 'End-to-End Retail Operations & Incident Response System',
     promptText:
       'Architect an autonomous computer-use agent that interacts directly with an operating system desktop environment via visual screenshot grounding, mouse click emulation, keyboard text input, and screen coordinate verification.',
     hint: 'Implement screenshot capture -> coordinate localization -> action emission -> verification loop.',

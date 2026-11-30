@@ -332,6 +332,14 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
       setShowSubmitModal(false);
       return;
     }
+    const unAnswered = ASSESSMENT_QUESTIONS.filter((q) => !isQuestionAnswered(q));
+    if (unAnswered.length > 0) {
+      setValidationError(
+        `Please complete all 25 challenges before submitting (${unAnswered.length} remaining).`
+      );
+      setShowSubmitModal(false);
+      return;
+    }
     try {
       setIsSubmitting(true);
       setShowSubmitModal(false);
@@ -3228,21 +3236,20 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                     </button>
                     <button
                       type="button"
-                      disabled={isSubmitting}
-                      onClick={executeFinalSubmission}
+                      onClick={handleJumpToFirstUnanswered}
                       style={{
                         flex: 1,
                         padding: '9px 14px',
                         borderRadius: '8px',
-                        border: '1px solid #ef4444',
-                        backgroundColor: '#fef2f2',
-                        color: '#dc2626',
+                        border: '1px solid var(--aiims-primary, #6366f1)',
+                        backgroundColor: 'var(--aiims-primary-light, #eef2ff)',
+                        color: 'var(--aiims-primary, #6366f1)',
                         fontSize: '13px',
                         fontWeight: 700,
-                        cursor: isSubmitting ? 'not-allowed' : 'pointer',
+                        cursor: 'pointer',
                       }}
                     >
-                      {isSubmitting ? 'Submitting...' : 'Submit Anyway'}
+                      Jump to First Unanswered →
                     </button>
                   </div>
                 </>

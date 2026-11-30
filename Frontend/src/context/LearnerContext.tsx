@@ -171,7 +171,7 @@ const initialLearnerState: LearnerState = {
     targetGoal: 'Explore AI Architectures & Intelligence',
     stage: 'Knowing',
     xpPoints: 0,
-    aiimsCredits: 500,
+    aiimsCredits: 0,
   },
   academicProfile: undefined,
   assessment: {
@@ -234,18 +234,9 @@ const initialLearnerState: LearnerState = {
     status: 'locked',
   },
   credits: {
-    balance: 500,
-    transactions: [
-      {
-        id: 'tx-welcome-01',
-        description: 'Account Welcome Bonus',
-        amount: 500,
-        type: 'EARN',
-        timestamp: 'Just now',
-        actionKey: 'WELCOME_BONUS',
-      },
-    ],
-    claimedActions: ['WELCOME_BONUS'],
+    balance: 0,
+    transactions: [],
+    claimedActions: [],
   },
   notifications: [
     {
@@ -789,7 +780,7 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   };
 
-  const completeAssessment = async () => {
+  const completeAssessment = async (attemptId?: string) => {
     const nowStr = new Date().toLocaleDateString('en-GB', {
       day: 'numeric',
       month: 'short',
@@ -802,7 +793,13 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     let chargedCredits = 100;
     let bonusEarned = 0;
 
-    const serverRes = await apiClient.submitAssessment(state.assessment.answers || {});
+    const currentAttemptId =
+      attemptId || (state.assessment as any)?.attemptId || `attempt-${Date.now()}`;
+    const serverRes = await apiClient.submitAssessment(
+      state.assessment.answers || {},
+      undefined,
+      currentAttemptId
+    );
     if (serverRes?.error) {
       throw new Error(serverRes.error);
     }
@@ -820,41 +817,12 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     setState((prev) => {
-      if (
-        prev.assessment.status === 'completed' ||
-        prev.credits.claimedActions.includes(actionKey)
-      ) {
-        return prev; // Idempotent check
-      }
-
       const calculated = calculateScoresFromAnswers(prev.assessment.answers || {});
       const finalEvalResult = serverEvaluationResult || calculated.evaluationResult;
       const newBalance =
         typeof serverUpdatedBalance === 'number'
           ? serverUpdatedBalance
           : Math.max(0, prev.credits.balance - chargedCredits + bonusEarned);
-
-      const generatedTransactions: CreditTransactionItem[] = [];
-      if (chargedCredits > 0) {
-        generatedTransactions.push({
-          id: `tx-assessment-fee-${Date.now()}`,
-          description: 'Assessment Submission Fee (-100 AC)',
-          amount: chargedCredits,
-          type: 'SPEND',
-          timestamp: nowStr,
-          actionKey: `${actionKey}_FEE`,
-        });
-      }
-      if (bonusEarned > 0) {
-        generatedTransactions.push({
-          id: `tx-assessment-bonus-${Date.now()}`,
-          description: `Assessment High Score Bonus (+${bonusEarned} AC)`,
-          amount: bonusEarned,
-          type: 'EARN',
-          timestamp: nowStr,
-          actionKey: `${actionKey}_BONUS`,
-        });
-      }
 
       const newNotif: AppNotification = {
         id: `notif-assessment-${Date.now()}`,
@@ -876,11 +844,9 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         assessment: {
           ...prev.assessment,
           status: 'completed',
+          attemptId: currentAttemptId,
           completedAt: nowStr,
-          rewardClaimed:
-            typeof serverRes?.rewardClaimed === 'boolean'
-              ? serverRes.rewardClaimed
-              : finalEvalResult.overallScore > 95 && bonusEarned > 0,
+          rewardClaimed: false,
           scores: finalEvalResult.legacyScores,
           evaluationResult: finalEvalResult,
         },
@@ -904,9 +870,9 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           selectedTrack: null,
         },
         credits: {
+          ...prev.credits,
           balance: newBalance,
-          transactions: [...generatedTransactions, ...prev.credits.transactions],
-          claimedActions: [...prev.credits.claimedActions, actionKey],
+          claimedActions: Array.from(new Set([...prev.credits.claimedActions, actionKey])),
         },
         aiWallet: {
           ...prev.aiWallet,
@@ -944,6 +910,9 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         notifications: [newNotif, ...prev.notifications],
       };
     });
+
+    // Authoritatively re-sync wallet and credits ledger from server
+    refreshCredits().catch(() => {});
   };
 
   const unlockAnalysis = () => {
@@ -1160,12 +1129,14 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ? prevTopCompleted
         : [...prevTopCompleted, questionId];
 
+      const focusStatus = updatedCompleted.length >= 30 ? 'completed' : 'in_progress';
+
       return {
         ...prev,
         completedQuestionIds: updatedTopCompleted,
         focus: {
           ...prevFocus,
-          status: 'completed',
+          status: focusStatus,
           selectedTrack: trackTitle || prevFocus.selectedTrack || 'AI Workflow Design',
           completedQuestionIds: updatedCompleted,
         },
@@ -1686,6 +1657,9 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         notifications: [newNotif, ...prev.notifications],
       };
     });
+
+    // Authoritatively re-sync wallet and credits ledger from server
+    refreshCredits().catch(() => {});
   };
 
   const completeRelevance = useCallback((_signalId?: string) => {
@@ -1824,13 +1798,15 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ? prev.clarity.completedTopics
         : [...prev.clarity.completedTopics, topicName];
 
+      const clarityStatus = updatedCompleted.length >= 30 ? 'completed' : 'in_progress';
+
       return {
         ...prev,
         clarity: {
           ...prev.clarity,
           selectedTopic: topicName,
           completedTopics: updatedCompleted,
-          status: 'completed',
+          status: clarityStatus,
         },
         focus: {
           ...prev.focus,
@@ -1845,7 +1821,7 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     difficulty: 'easy' | 'medium' | 'advanced',
     result: any
   ) => {
-    // 1. Immediately record task execution in state
+    // Record task execution in local state without artificial credit rewards or premature module completion
     setState((prev) => {
       const prevScores = prev.clarity.taskScores || {};
       const topicScores = prevScores[topicName] || {};
@@ -1861,11 +1837,13 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ? prev.clarity.completedTopics
         : [...prev.clarity.completedTopics, topicName];
 
+      const clarityStatus = updatedCompleted.length >= 30 ? 'completed' : 'in_progress';
+
       return {
         ...prev,
         clarity: {
           ...prev.clarity,
-          status: 'completed',
+          status: clarityStatus,
           selectedTopic: topicName,
           completedTopics: updatedCompleted,
           taskScores: {
@@ -1879,127 +1857,6 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         },
       };
     });
-
-    const taskId = `task-${difficulty}`;
-    // 2. Sync to authoritative server endpoint
-    apiClient
-      .saveClarityTaskScore({
-        topic: topicName,
-        difficulty,
-        taskId,
-        score: result.score,
-        userPrompt: result.userPrompt,
-        output: result.output,
-      })
-      .then((serverRes) => {
-        if (serverRes?.success) {
-          setState((prev) => {
-            const actionKey =
-              serverRes.actionKey || `clarity::${topicName}::${difficulty}::${taskId}`;
-            const isAlreadyClaimed = prev.credits.claimedActions.includes(actionKey);
-
-            if (!serverRes.awarded || isAlreadyClaimed) {
-              // Already awarded previously: synchronize authoritative balance without duplicate tx
-              return {
-                ...prev,
-                profile: {
-                  ...prev.profile,
-                  xpPoints: serverRes.totalXP ?? prev.profile.xpPoints,
-                  aiimsCredits: serverRes.totalCredits ?? prev.profile.aiimsCredits,
-                },
-                credits: {
-                  ...prev.credits,
-                  balance: serverRes.totalCredits ?? prev.credits.balance,
-                  claimedActions: isAlreadyClaimed
-                    ? prev.credits.claimedActions
-                    : [...prev.credits.claimedActions, actionKey],
-                },
-              };
-            }
-
-            // First-time award from server
-            const nowStr = new Date().toLocaleDateString('en-GB', {
-              day: 'numeric',
-              month: 'short',
-              year: 'numeric',
-            });
-            const newTx: CreditTransactionItem = serverRes.transaction
-              ? {
-                  id: serverRes.transaction.id,
-                  description: serverRes.transaction.description,
-                  amount: serverRes.transaction.amount,
-                  type: serverRes.transaction.type || 'EARN',
-                  timestamp: serverRes.transaction.timestamp || nowStr,
-                  actionKey,
-                }
-              : {
-                  id: `tx-task-${Date.now()}`,
-                  description: `Level 2 AI Task (${difficulty.toUpperCase()}): ${topicName} (+${serverRes.rewardCredits || 15} AC)`,
-                  amount: serverRes.rewardCredits || 15,
-                  type: 'EARN',
-                  timestamp: nowStr,
-                  actionKey,
-                };
-
-            return {
-              ...prev,
-              profile: {
-                ...prev.profile,
-                xpPoints: serverRes.totalXP ?? prev.profile.xpPoints + 50,
-                aiimsCredits: serverRes.totalCredits ?? prev.profile.aiimsCredits + 15,
-              },
-              credits: {
-                ...prev.credits,
-                balance: serverRes.totalCredits ?? prev.credits.balance + 15,
-                transactions: [newTx, ...prev.credits.transactions],
-                claimedActions: [...prev.credits.claimedActions, actionKey],
-              },
-            };
-          });
-        }
-      })
-      .catch((err) => {
-        console.warn(
-          'Failed to sync task score to server, applying idempotent local fallback:',
-          err
-        );
-        setState((prev) => {
-          const actionKey = `clarity::${topicName}::${difficulty}::${taskId}`;
-          if (prev.credits.claimedActions.includes(actionKey)) return prev;
-
-          const rewardCredits = 15;
-          const rewardXP = 50;
-          const nowStr = new Date().toLocaleDateString('en-GB', {
-            day: 'numeric',
-            month: 'short',
-            year: 'numeric',
-          });
-          const tx: CreditTransactionItem = {
-            id: `tx-task-${Date.now()}`,
-            description: `Level 2 AI Task (${difficulty.toUpperCase()}): ${topicName} (+${rewardCredits} AC)`,
-            amount: rewardCredits,
-            type: 'EARN',
-            timestamp: nowStr,
-            actionKey,
-          };
-
-          const newBal = prev.credits.balance + rewardCredits;
-          return {
-            ...prev,
-            profile: {
-              ...prev.profile,
-              xpPoints: prev.profile.xpPoints + rewardXP,
-              aiimsCredits: newBal,
-            },
-            credits: {
-              ...prev.credits,
-              balance: newBal,
-              transactions: [tx, ...prev.credits.transactions],
-              claimedActions: [...prev.credits.claimedActions, actionKey],
-            },
-          };
-        });
-      });
   };
 
   const login = async (

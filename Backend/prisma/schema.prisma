@@ -325,13 +325,27 @@ model Submission {
   learnerEmail      String?   @map("learner_email")
   taskId            String    @map("task_id")
   taskTitle         String?   @map("task_title")
+  module            String    @default("CLARITY") // CLARITY | FOCUS
+  questionText      String?   @default("") @map("question_text")
+  instructions      String?   @default("")
+  expectedDeliverables String? @default("") @map("expected_deliverables")
   answerContent     String    @map("answer_content")
-  status            String    @default("submitted") // submitted | in_review | feedback_given | revision_requested | accepted
+  status            String    @default("submitted") // submitted | claimed | in_review | evaluated | finalized | revision_requested | resubmitted
   evaluatorId       String?   @map("evaluator_id")
   evaluator         User?     @relation("EvaluatorSubmissions", fields: [evaluatorId], references: [id], onDelete: SetNull)
   evaluatorName     String?   @map("evaluator_name")
   rubricScores      Json      @default("{}") @map("rubric_scores")
+  score             Float?    @default(0)
+  rawScore          Int?      @default(0) @map("raw_score")
   writtenFeedback   String    @default("") @map("written_feedback")
+  strengths         String?   @default("")
+  improvements      String?   @default("")
+  claimedAt         DateTime? @map("claimed_at")
+  lockExpiresAt     DateTime? @map("lock_expires_at")
+  rewardAwarded     Boolean   @default(false) @map("reward_awarded")
+  rewardTxId        String?   @map("reward_tx_id")
+  executionHistory  Json      @default("[]") @map("execution_history")
+  evaluationVersions Json     @default("[]") @map("evaluation_versions")
   revisionCount     Int       @default(0) @map("revision_count")
   statusHistory     Json      @default("[]") @map("status_history")
   submittedAt       DateTime  @default(now()) @map("submitted_at")
@@ -343,6 +357,7 @@ model Submission {
   @@index([learnerId, createdAt(sort: Desc)])
   @@index([evaluatorId, reviewedAt(sort: Desc)])
   @@index([taskId])
+  @@index([module])
   @@map("submissions")
 }
 
