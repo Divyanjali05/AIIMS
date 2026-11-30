@@ -1747,10 +1747,10 @@ export const adminGetDashboardAnalytics = async (_req: AuthenticatedRequest, res
       prisma.user.count({ where: { role: 'learner', createdAt: { gte: weekAgo } } }),
       prisma.user.count({ where: { role: 'learner', createdAt: { gte: monthAgo } } }),
       prisma.user.count({ where: { assessmentStatus: 'completed' } }),
-      prisma.questionAttempt.count(),
-      prisma.focusSession.count({ where: { status: 'completed' } }),
-      prisma.submission.count({ where: { status: 'submitted' } }),
-      prisma.submission.count({ where: { status: 'accepted' } }),
+      prisma.submission.count({ where: { module: 'CLARITY' } }),
+      prisma.submission.count({ where: { module: 'FOCUS' } }),
+      prisma.submission.count({ where: { status: { in: ['submitted', 'resubmitted'] } } }),
+      prisma.submission.count({ where: { status: { in: ['accepted', 'finalized'] } } }),
       prisma.submission.count({
         where: { status: { in: ['rejected', 'revision_requested', 'feedback_given'] } },
       }),
@@ -1806,8 +1806,8 @@ export const adminGetDashboardAnalytics = async (_req: AuthenticatedRequest, res
         prisma.user.count({
           where: { role: 'learner', createdAt: { gte: dayStart, lt: dayEnd } },
         }),
-        prisma.questionAttempt.count({
-          where: { submittedAt: { gte: dayStart, lt: dayEnd } },
+        prisma.submission.count({
+          where: { createdAt: { gte: dayStart, lt: dayEnd } },
         }),
       ]);
 
@@ -2528,9 +2528,9 @@ export const adminGetModulesOverview = async (_req: AuthenticatedRequest, res: R
         id: 'clarity',
         title: 'Clarity Tasks',
         description: 'Guided prompt engineering challenges calibrated to learner skill gaps.',
-        activeLearners: await prisma.questionAttempt.count(),
-        completedLearners: await prisma.questionAttempt.count({
-          where: { evaluationStatus: 'EVALUATED' },
+        activeLearners: await prisma.submission.count({ where: { module: 'CLARITY' } }),
+        completedLearners: await prisma.submission.count({
+          where: { module: 'CLARITY', status: { in: ['finalized', 'accepted'] } },
         }),
         status: 'ACTIVE',
       },
@@ -2538,8 +2538,10 @@ export const adminGetModulesOverview = async (_req: AuthenticatedRequest, res: R
         id: 'focus',
         title: 'Focus Execution',
         description: 'Timed multi-level challenges with server-authoritative timer.',
-        activeLearners: await prisma.focusSession.count(),
-        completedLearners: await prisma.focusSession.count({ where: { status: 'completed' } }),
+        activeLearners: await prisma.submission.count({ where: { module: 'FOCUS' } }),
+        completedLearners: await prisma.submission.count({
+          where: { module: 'FOCUS', status: { in: ['finalized', 'accepted'] } },
+        }),
         status: 'ACTIVE',
       },
       {
@@ -3518,21 +3520,26 @@ export const adminGetEvaluatorMonitoring = async (_req: AuthenticatedRequest, re
 
     const [totalAttempts, highScoringAttempts, pendingSubmissions, recentEvaluations, errorLogs] =
       await Promise.all([
-        prisma.questionAttempt.count(),
-        prisma.questionAttempt.count({ where: { score: { gt: 95 } } }),
-        prisma.submission.count({ where: { status: { in: ['submitted', 'in_review'] } } }),
-        prisma.questionAttempt.findMany({
+        prisma.submission.count({ where: { status: { in: ['finalized', 'accepted'] } } }),
+        prisma.submission.count({
+          where: { status: { in: ['finalized', 'accepted'] }, score: { gt: 95 } },
+        }),
+        prisma.submission.count({
+          where: { status: { in: ['submitted', 'in_review', 'resubmitted'] } },
+        }),
+        prisma.submission.findMany({
+          where: { status: { in: ['finalized', 'accepted'] } },
           orderBy: { submittedAt: 'desc' },
           take: 15,
           select: {
-            attemptId: true,
-            questionId: true,
-            topic: true,
-            level: true,
+            id: true,
+            taskId: true,
+            taskTitle: true,
+            module: true,
             score: true,
-            evaluationStatus: true,
-            timeTakenSeconds: true,
+            status: true,
             submittedAt: true,
+            learnerName: true,
           },
         }),
         prisma.auditLog.findMany({
@@ -3571,6 +3578,17 @@ export const adminGetEvaluatorMonitoring = async (_req: AuthenticatedRequest, re
       },
     ];
 
+    const mappedRecentEvaluations = recentEvaluations.map((s) => ({
+      attemptId: s.id,
+      questionId: s.taskId || s.id.slice(0, 8),
+      topic: s.taskTitle || s.module,
+      level: s.module,
+      score: s.score || 0,
+      evaluationStatus: s.status,
+      timeTakenSeconds: 0,
+      submittedAt: s.submittedAt ? s.submittedAt.toISOString() : new Date().toISOString(),
+    }));
+
     return res.json({
       success: true,
       timestamp: new Date().toISOString(),
@@ -3582,7 +3600,7 @@ export const adminGetEvaluatorMonitoring = async (_req: AuthenticatedRequest, re
         failureRatePct:
           totalAttempts > 0 ? ((errorLogs.length / totalAttempts) * 100).toFixed(1) : 0,
       },
-      recentEvaluations,
+      recentEvaluations: mappedRecentEvaluations,
       diagnosticLogs: errorLogs.map((log) => ({
         id: log.id,
         action: log.action,
