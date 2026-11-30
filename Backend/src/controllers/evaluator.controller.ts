@@ -1213,14 +1213,29 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
     return res.status(404).json({ error: 'Submission not found.' });
   }
 
-  const rubricScores = req.body.rubricScores || req.body.scores;
-  const writtenFeedback = req.body.writtenFeedback ?? req.body.feedback;
+  let rubricScores = req.body.rubricScores || req.body.scores;
+  if (!rubricScores && (typeof req.body.score === 'number' || req.body.score !== undefined)) {
+    const numericScore = Number(req.body.score);
+    const validNumeric = isNaN(numericScore) ? 80 : Math.min(100, Math.max(0, numericScore));
+    const scaled = Math.min(5, Math.max(1, Math.round((validNumeric / 100) * 5)));
+    rubricScores = {
+      clarity: scaled,
+      logical_structure: scaled,
+      constraint_handling: scaled,
+      practical_ai: scaled,
+      output_quality: scaled,
+    };
+  }
+  const writtenFeedback = req.body.writtenFeedback ?? req.body.feedback ?? '';
   const strengths = req.body.strengths || '';
   const improvements = req.body.improvements || '';
   const isCorrection = Boolean(req.body.isCorrection);
-  let decision = req.body.decision || req.body.status;
+  let decision = req.body.decision || req.body.status || 'finalized';
   if (typeof decision === 'string') {
     decision = decision.toLowerCase();
+    if (decision === 'reviewed') {
+      decision = 'finalized';
+    }
   }
   const user = req.user!;
   const evaluatorIdStr = String(user.id || user._id);
@@ -1456,5 +1471,388 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
     });
   } catch (err: any) {
     return res.status(500).json({ error: 'Failed to submit review.', details: err.message });
+  }
+};
+
+/**
+ * GET /evaluator/dashboard
+ * Clean dashboard with 4 statistics + recently submitted, pending reviews, recently evaluated
+ * Real PostgreSQL records only.
+ */
+export const getEvaluatorDashboardSummary = async (_req: AuthenticatedRequest, res: Response) => {
+  if (!isDatabaseConnected()) {
+    return res.status(503).json({
+      error: 'Database service unavailable. PostgreSQL connection is required.',
+      code: 'DATABASE_UNAVAILABLE',
+    });
+  }
+
+  try {
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    const [
+      totalSubmissions,
+      pendingReviews,
+      reviewedToday,
+      reviewedAllTime,
+      scoredAgg,
+      clarityCount,
+      focusCount,
+      recentPending,
+    ] = await Promise.all([
+      // 1. Total Submissions count in PostgreSQL
+      prisma.submission.count(),
+      // 2. Pending Reviews count
+      prisma.submission.count({
+        where: { status: { in: ['submitted', 'resubmitted', 'in_review', 'claimed'] } },
+      }),
+      // 3. Reviewed Today count (reviewedAt >= startOfToday)
+      prisma.submission.count({
+        where: {
+          status: { in: ['reviewed', 'finalized', 'accepted', 'evaluated'] },
+          reviewedAt: { gte: startOfToday },
+        },
+      }),
+      // Completed reviews all time
+      prisma.submission.count({
+        where: { status: { in: ['reviewed', 'finalized', 'accepted', 'evaluated'] } },
+      }),
+      // 4. Average Evaluation Score calculated directly in PostgreSQL engine
+      prisma.submission.aggregate({
+        _avg: { score: true },
+        where: {
+          status: { in: ['reviewed', 'finalized', 'accepted', 'evaluated'] },
+          score: { gt: 0 },
+        },
+      }),
+      // Submission distribution: Clarity
+      prisma.submission.count({ where: { module: 'CLARITY' } }),
+      // Submission distribution: Focus
+      prisma.submission.count({ where: { module: 'FOCUS' } }),
+      // Small list of recent pending submissions (FIFO: oldest first)
+      prisma.submission.findMany({
+        where: { status: { in: ['submitted', 'resubmitted', 'in_review', 'claimed'] } },
+        take: 5,
+        orderBy: { submittedAt: 'asc' },
+        select: {
+          id: true,
+          learnerName: true,
+          learnerEmail: true,
+          taskTitle: true,
+          module: true,
+          questionText: true,
+          answerContent: true,
+          status: true,
+          submittedAt: true,
+          evaluatorId: true,
+          evaluatorName: true,
+        },
+      }),
+    ]);
+
+    const averageEvaluationScore = scoredAgg._avg.score
+      ? Math.round(scoredAgg._avg.score * 10) / 10
+      : 0;
+
+    const summary = {
+      totalSubmissions,
+      totalSubmittedPrompts: totalSubmissions, // backwards-compatible alias
+      pendingReviews,
+      reviewedToday,
+      reviewedPrompts: reviewedAllTime, // backwards-compatible alias
+      completedReviews: reviewedAllTime,
+      averageScore: averageEvaluationScore,
+      averageEvaluationScore,
+      distribution: {
+        clarity: clarityCount,
+        focus: focusCount,
+        total: clarityCount + focusCount,
+      },
+    };
+
+    return res.json({
+      success: true,
+      status: 'success',
+      data: {
+        summary,
+        stats: summary,
+        recentPending,
+      },
+      stats: summary,
+      summary,
+      recentPending,
+      recentSubmissions: recentPending, // backwards-compatible alias
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to retrieve evaluator dashboard statistics.',
+      details: err?.message,
+    });
+  }
+};
+
+/**
+ * GET /evaluator/prompts or GET /evaluator/queue
+ * Scalable Review Queue with database-level search, filter, sort, and pagination.
+ * Supports limit: 25, 50, 100.
+ */
+export const getSubmittedPromptsList = async (req: AuthenticatedRequest, res: Response) => {
+  if (!isDatabaseConnected()) {
+    return res.status(503).json({
+      error: 'Database service unavailable. PostgreSQL connection is required.',
+      code: 'DATABASE_UNAVAILABLE',
+    });
+  }
+
+  const {
+    search = '',
+    status = 'all',
+    module: moduleFilter = 'all',
+    dateRange = 'all',
+    page = '1',
+    limit = '25',
+    sort = 'oldest',
+  } = req.query as Record<string, string>;
+
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const parsedLimit = parseInt(limit, 10);
+  const limitNum = [25, 50, 100].includes(parsedLimit) ? parsedLimit : 25;
+  const skip = (pageNum - 1) * limitNum;
+
+  try {
+    const where: any = {};
+
+    // 1. Status Filter
+    if (status && status !== 'all') {
+      if (status.toLowerCase() === 'pending') {
+        where.status = { in: ['submitted', 'resubmitted', 'in_review', 'claimed'] };
+      } else if (status.toLowerCase() === 'reviewed') {
+        where.status = { in: ['reviewed', 'finalized', 'accepted', 'evaluated'] };
+      } else {
+        where.status = status;
+      }
+    }
+
+    // 2. Module Filter (Clarity vs Focus)
+    if (moduleFilter && moduleFilter !== 'all') {
+      where.module = moduleFilter.toUpperCase();
+    }
+
+    // 3. Date Range Filter
+    if (dateRange && dateRange !== 'all') {
+      const now = new Date();
+      if (dateRange === 'today') {
+        const startOfToday = new Date();
+        startOfToday.setHours(0, 0, 0, 0);
+        where.submittedAt = { gte: startOfToday };
+      } else if (dateRange === '7days') {
+        const past7Days = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+        where.submittedAt = { gte: past7Days };
+      } else if (dateRange === '30days') {
+        const past30Days = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+        where.submittedAt = { gte: past30Days };
+      }
+    }
+
+    // 4. Search Filter
+    if (search && search.trim()) {
+      const q = search.trim();
+      where.OR = [
+        { learnerName: { contains: q, mode: 'insensitive' } },
+        { learnerEmail: { contains: q, mode: 'insensitive' } },
+        { taskTitle: { contains: q, mode: 'insensitive' } },
+        { answerContent: { contains: q, mode: 'insensitive' } },
+      ];
+    }
+
+    // 5. Database-level Sorting (Default: Oldest pending FIFO)
+    let orderBy: any[] = [{ submittedAt: 'asc' }];
+    if (sort === 'newest') {
+      orderBy = [{ submittedAt: 'desc' }];
+    }
+
+    // 6. Database Pagination & Total Count
+    const [total, prompts] = await Promise.all([
+      prisma.submission.count({ where }),
+      prisma.submission.findMany({
+        where,
+        orderBy,
+        skip,
+        take: limitNum,
+        select: {
+          id: true,
+          learnerId: true,
+          learnerName: true,
+          learnerEmail: true,
+          taskId: true,
+          taskTitle: true,
+          module: true,
+          questionText: true,
+          instructions: true,
+          expectedDeliverables: true,
+          answerContent: true,
+          status: true,
+          score: true,
+          writtenFeedback: true,
+          submittedAt: true,
+          reviewedAt: true,
+          evaluatorId: true,
+          evaluatorName: true,
+          claimedAt: true,
+          lockExpiresAt: true,
+        },
+      }),
+    ]);
+
+    const totalPages = Math.ceil(total / limitNum) || 1;
+
+    const mappedItems = prompts.map((p) => {
+      const isReviewed = ['reviewed', 'finalized', 'accepted', 'evaluated'].includes(p.status);
+      const isClaimed = p.status === 'claimed' || p.status === 'in_review';
+      return {
+        id: p.id,
+        learnerName: p.learnerName || 'Learner',
+        learnerEmail: p.learnerEmail || '—',
+        submittedPrompt: p.answerContent,
+        taskTitle: p.taskTitle || p.taskId,
+        questionText: p.questionText,
+        instructions: p.instructions,
+        expectedDeliverables: p.expectedDeliverables,
+        module: p.module,
+        submissionType: p.module,
+        submissionDate: p.submittedAt,
+        submittedAt: p.submittedAt,
+        status: isReviewed ? ('Reviewed' as const) : ('Pending' as const),
+        rawStatus: p.status,
+        score: p.score,
+        writtenFeedback: p.writtenFeedback,
+        reviewedDate: p.reviewedAt,
+        reviewedAt: p.reviewedAt,
+        evaluatorId: p.evaluatorId,
+        evaluatorName: p.evaluatorName,
+        isClaimed,
+      };
+    });
+
+    return res.json({
+      success: true,
+      queue: mappedItems,
+      prompts: mappedItems,
+      pagination: {
+        page: pageNum,
+        limit: limitNum,
+        total,
+        totalPages,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to retrieve review queue.',
+      details: err?.message,
+    });
+  }
+};
+
+/**
+ * GET /evaluator/history
+ * Review History: previously evaluated submissions
+ */
+export const getReviewHistoryList = async (req: AuthenticatedRequest, res: Response) => {
+  if (!isDatabaseConnected()) {
+    return res.status(503).json({
+      error: 'Database service unavailable. PostgreSQL connection is required.',
+      code: 'DATABASE_UNAVAILABLE',
+    });
+  }
+
+  const {
+    search = '',
+    module: moduleFilter = 'all',
+    page = '1',
+    limit = '25',
+  } = req.query as Record<string, string>;
+
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const parsedLimit = parseInt(limit, 10);
+  const limitNum = [25, 50, 100].includes(parsedLimit) ? parsedLimit : 25;
+  const skip = (pageNum - 1) * limitNum;
+
+  try {
+    const where: any = {
+      status: { in: ['reviewed', 'finalized', 'accepted', 'evaluated'] },
+    };
+
+    if (moduleFilter && moduleFilter !== 'all') {
+      where.module = moduleFilter.toUpperCase();
+    }
+
+    if (search && search.trim()) {
+      const q = search.trim();
+      where.OR = [
+        { learnerName: { contains: q, mode: 'insensitive' } },
+        { learnerEmail: { contains: q, mode: 'insensitive' } },
+        { taskTitle: { contains: q, mode: 'insensitive' } },
+        { answerContent: { contains: q, mode: 'insensitive' } },
+        { writtenFeedback: { contains: q, mode: 'insensitive' } },
+      ];
+    }
+
+    const [total, history] = await Promise.all([
+      prisma.submission.count({ where }),
+      prisma.submission.findMany({
+        where,
+        orderBy: [{ reviewedAt: 'desc' }, { submittedAt: 'desc' }],
+        skip,
+        take: limitNum,
+        select: {
+          id: true,
+          learnerId: true,
+          learnerName: true,
+          learnerEmail: true,
+          taskId: true,
+          taskTitle: true,
+          module: true,
+          questionText: true,
+          instructions: true,
+          answerContent: true,
+          score: true,
+          writtenFeedback: true,
+          submittedAt: true,
+          reviewedAt: true,
+          evaluatorName: true,
+        },
+      }),
+    ]);
+
+    const totalPages = Math.ceil(total / limitNum) || 1;
+
+    return res.json({
+      success: true,
+      history: history.map((h) => ({
+        id: h.id,
+        learnerName: h.learnerName || 'Learner',
+        learnerEmail: h.learnerEmail || '—',
+        module: h.module || 'CLARITY',
+        submittedPrompt: h.answerContent,
+        taskTitle: h.taskTitle || h.taskId,
+        questionText: h.questionText,
+        evaluationScore: h.score || 0,
+        feedback: h.writtenFeedback || 'No written feedback provided.',
+        reviewedDate: h.reviewedAt || h.submittedAt,
+        evaluatorName: h.evaluatorName || 'Staff Evaluator',
+      })),
+      pagination: {
+        page: pageNum,
+        limit: limitNum,
+        total,
+        totalPages,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to retrieve review history.',
+      details: err?.message,
+    });
   }
 };

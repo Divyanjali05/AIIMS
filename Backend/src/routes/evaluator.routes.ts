@@ -11,6 +11,9 @@ import {
   getLearnersList,
   getLearnerSubmissions,
   getPendingSummary,
+  getEvaluatorDashboardSummary,
+  getSubmittedPromptsList,
+  getReviewHistoryList,
 } from '../controllers/evaluator.controller';
 
 const router = Router();
@@ -19,6 +22,24 @@ const router = Router();
 router.use('/evaluator', evaluatorRateLimiter);
 
 // Evaluator endpoints (guarded by requireRole('evaluator', 'admin', 'super_admin'))
+router.get(
+  '/evaluator/dashboard',
+  requireAuth,
+  requireRole('evaluator', 'admin', 'super_admin'),
+  getEvaluatorDashboardSummary
+);
+router.get(
+  '/evaluator/prompts',
+  requireAuth,
+  requireRole('evaluator', 'admin', 'super_admin'),
+  getSubmittedPromptsList
+);
+router.get(
+  '/evaluator/history',
+  requireAuth,
+  requireRole('evaluator', 'admin', 'super_admin'),
+  getReviewHistoryList
+);
 router.get(
   '/evaluator/learners',
   requireAuth,
@@ -41,7 +62,7 @@ router.get(
   '/evaluator/queue',
   requireAuth,
   requireRole('evaluator', 'admin', 'super_admin'),
-  getEvaluationQueue
+  getSubmittedPromptsList
 );
 router.get(
   '/evaluator/submissions/:id',
@@ -69,6 +90,12 @@ router.post(
 );
 router.post(
   '/evaluator/submissions/:id/review',
+  requireAuth,
+  requireRole('evaluator', 'admin', 'super_admin'),
+  submitReview
+);
+router.post(
+  '/evaluator/review/:id',
   requireAuth,
   requireRole('evaluator', 'admin', 'super_admin'),
   submitReview

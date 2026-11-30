@@ -1415,11 +1415,12 @@ export const apiClient = {
   async submitReview(
     id: string,
     params: {
-      rubricScores: Record<string, number>;
-      writtenFeedback: string;
+      rubricScores?: Record<string, number>;
+      writtenFeedback?: string;
+      feedback?: string;
       strengths?: string;
       improvements?: string;
-      decision: 'accepted' | 'revision_requested' | 'finalized';
+      decision?: 'accepted' | 'revision_requested' | 'finalized' | 'reviewed';
       score?: number;
       isCorrection?: boolean;
       idempotencyKey?: string;
@@ -1429,6 +1430,70 @@ export const apiClient = {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify(params),
+    });
+    return res.json();
+  },
+
+  async getEvaluatorDashboard() {
+    const res = await apiFetch(`${API_BASE}/evaluator/dashboard`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async getSubmittedPrompts(params?: {
+    search?: string;
+    status?: string;
+    module?: string;
+    dateRange?: string;
+    page?: number;
+    limit?: number;
+    sort?: string;
+  }) {
+    const queryEntries: [string, string][] = [];
+    if (params) {
+      for (const [key, val] of Object.entries(params)) {
+        if (val !== undefined && val !== null && val !== '') {
+          queryEntries.push([key, String(val)]);
+        }
+      }
+    }
+    const qs = queryEntries.length > 0 ? `?${new URLSearchParams(queryEntries).toString()}` : '';
+    const res = await apiFetch(`${API_BASE}/evaluator/prompts${qs}`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async getReviewQueue(params?: {
+    search?: string;
+    status?: string;
+    module?: string;
+    dateRange?: string;
+    page?: number;
+    limit?: number;
+    sort?: string;
+  }) {
+    return this.getSubmittedPrompts(params);
+  },
+
+  async getReviewHistory(params?: {
+    search?: string;
+    module?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const queryEntries: [string, string][] = [];
+    if (params) {
+      for (const [key, val] of Object.entries(params)) {
+        if (val !== undefined && val !== null && val !== '') {
+          queryEntries.push([key, String(val)]);
+        }
+      }
+    }
+    const qs = queryEntries.length > 0 ? `?${new URLSearchParams(queryEntries).toString()}` : '';
+    const res = await apiFetch(`${API_BASE}/evaluator/history${qs}`, {
+      headers: getAuthHeaders(),
     });
     return res.json();
   },

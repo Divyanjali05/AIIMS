@@ -14,6 +14,8 @@ import {
   RefreshCw,
   ArrowRight,
   CheckCircle,
+  FileText,
+  History,
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useLearner } from '../../context/LearnerContext';
@@ -160,12 +162,12 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
             <div style={{ fontSize: '11px', color: 'var(--aiims-text-secondary, #64748b)' }}>
               {isAdmin
                 ? 'System Administration & Quality Auditing'
-                : 'Evaluation & Mentoring Queue'}
+                : 'Prompt Evaluation & Review Portal'}
             </div>
           </div>
         </div>
 
-        {/* Portal Navigation Links */}
+        {/* Portal Navigation Links - Dashboard, Review Queue, Review History */}
         <nav
           style={{
             display: 'flex',
@@ -175,7 +177,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
           }}
         >
           <button
-            onClick={() => onNavigate('/staff/queue')}
+            onClick={() => onNavigate('/staff/queue?tab=dashboard')}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -183,48 +185,85 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
               padding: '6px 12px',
               borderRadius: '8px',
               border: 'none',
-              background: currentPath.startsWith('/staff/queue')
-                ? 'var(--aiims-sky-subtle, #e0f2fe)'
-                : 'transparent',
-              color: currentPath.startsWith('/staff/queue')
-                ? 'var(--aiims-sky-text, #0369a1)'
-                : 'var(--aiims-text-secondary, #64748b)',
+              background:
+                currentPath === '/staff/queue' ||
+                currentPath.includes('tab=dashboard') ||
+                currentPath === '/staff/dashboard'
+                  ? 'var(--aiims-sky-subtle, #e0f2fe)'
+                  : 'transparent',
+              color:
+                currentPath === '/staff/queue' ||
+                currentPath.includes('tab=dashboard') ||
+                currentPath === '/staff/dashboard'
+                  ? 'var(--aiims-sky-text, #0369a1)'
+                  : 'var(--aiims-text-secondary, #64748b)',
               fontWeight: 700,
               fontSize: '13px',
               cursor: 'pointer',
               transition: 'all 0.15s ease',
             }}
           >
-            <ClipboardList size={15} />
-            Queue
+            <LayoutDashboard size={15} />
+            Dashboard
           </button>
 
-          {isAdmin && (
-            <button
-              onClick={() => onNavigate('/staff/admin')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '6px 12px',
-                borderRadius: '8px',
-                border: 'none',
-                background: currentPath.startsWith('/staff/admin')
-                  ? 'var(--aiims-mint-subtle, #d1fae5)'
+          <button
+            onClick={() => onNavigate('/staff/queue?tab=queue')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '6px 12px',
+              borderRadius: '8px',
+              border: 'none',
+              background:
+                currentPath.includes('tab=queue') ||
+                currentPath.includes('tab=prompts') ||
+                currentPath === '/staff/prompts'
+                  ? 'var(--aiims-sky-subtle, #e0f2fe)'
                   : 'transparent',
-                color: currentPath.startsWith('/staff/admin')
-                  ? 'var(--aiims-mint-text, #065f46)'
+              color:
+                currentPath.includes('tab=queue') ||
+                currentPath.includes('tab=prompts') ||
+                currentPath === '/staff/prompts'
+                  ? 'var(--aiims-sky-text, #0369a1)'
                   : 'var(--aiims-text-secondary, #64748b)',
-                fontWeight: 700,
-                fontSize: '13px',
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              <LayoutDashboard size={15} />
-              Admin Console
-            </button>
-          )}
+              fontWeight: 700,
+              fontSize: '13px',
+              cursor: 'pointer',
+              transition: 'all 0.15s ease',
+            }}
+          >
+            <FileText size={15} />
+            Review Queue
+          </button>
+
+          <button
+            onClick={() => onNavigate('/staff/queue?tab=history')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '6px 12px',
+              borderRadius: '8px',
+              border: 'none',
+              background:
+                currentPath.includes('tab=history') || currentPath === '/staff/history'
+                  ? 'var(--aiims-sky-subtle, #e0f2fe)'
+                  : 'transparent',
+              color:
+                currentPath.includes('tab=history') || currentPath === '/staff/history'
+                  ? 'var(--aiims-sky-text, #0369a1)'
+                  : 'var(--aiims-text-secondary, #64748b)',
+              fontWeight: 700,
+              fontSize: '13px',
+              cursor: 'pointer',
+              transition: 'all 0.15s ease',
+            }}
+          >
+            <History size={15} />
+            Review History
+          </button>
         </nav>
       </div>
 
