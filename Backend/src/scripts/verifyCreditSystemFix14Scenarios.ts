@@ -31,6 +31,7 @@ import { FocusTaskService } from '../services/focusTask.service';
 import { rubricEvaluatorService } from '../services/rubricEvaluator.service';
 import { ClaudeService } from '../services/anthropic/claude.service';
 import { creditsLedgerService } from '../services/creditsLedger.service';
+import { runHistoricalCreditAudit } from './auditAndFixHistoricalCredits';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
 import { defaultAnalysis, defaultAssessment } from '../utils/userMapper';
 
@@ -669,6 +670,79 @@ async function main() {
     for (const entry of learnerLedger) {
       console.log(
         `  - ${entry.reason}: ${entry.type === 'SPEND' ? (entry.amount === 0 ? '0' : `-${entry.amount}`) : `+${entry.amount}`} AC (${entry.balanceBefore} -> ${entry.balanceAfter})`
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // SCENARIO 15: Engine policy safeguards & Historical audit idempotency
+    // -------------------------------------------------------------------------
+    console.log('\n[15] Engine Policy Safeguards & Historical Audit Idempotency');
+    const blockedPaste = await creditsLedgerService.executeTransaction({
+      userId: learnerId,
+      type: 'SPEND',
+      category: 'TASK_USAGE',
+      amount: 5,
+      reason: 'Prompt Paste Charge in CLARITY (EASY / clarity-und-03): -5 AC',
+      source: 'CLARITY_TASK',
+      sourceId: `paste_test_${Date.now()}`,
+      idempotencyKey: `paste-guard-test-${Date.now()}`,
+    });
+    assert(
+      !blockedPaste.success && blockedPaste.code === 'PASTE_CHARGE_DISABLED',
+      `Ledger engine blocked -5 AC prompt paste SPEND (${blockedPaste.code})`
+    );
+
+    const blockedClarityEarn = await creditsLedgerService.executeTransaction({
+      userId: learnerId,
+      type: 'EARN',
+      category: 'REWARD',
+      amount: 15,
+      reason: 'Completed Clarity AI Task: Understanding (EASY) (+15 AC)',
+      source: 'CLARITY_TASK',
+      sourceId: `clarity_auto_earn_${Date.now()}`,
+      idempotencyKey: `clarity-earn-guard-test-${Date.now()}`,
+    });
+    assert(
+      !blockedClarityEarn.success && blockedClarityEarn.code === 'COMPLETION_REWARD_DISABLED',
+      `Ledger engine blocked +15 AC CLARITY_TASK EARN (${blockedClarityEarn.code})`
+    );
+
+    const blockedFocusEarn = await creditsLedgerService.executeTransaction({
+      userId: learnerId,
+      type: 'EARN',
+      category: 'REWARD',
+      amount: 15,
+      reason: 'Completed Focus Challenge (+15 AC)',
+      source: 'FOCUS_TASK',
+      sourceId: `focus_auto_earn_${Date.now()}`,
+      idempotencyKey: `focus-earn-guard-test-${Date.now()}`,
+    });
+    assert(
+      !blockedFocusEarn.success && blockedFocusEarn.code === 'COMPLETION_REWARD_DISABLED',
+      `Ledger engine blocked +15 AC FOCUS_TASK EARN (${blockedFocusEarn.code})`
+    );
+
+    const auditReport = await runHistoricalCreditAudit(true);
+    assert(
+      auditReport.adjustmentsApplied.every((a) => a.duplicate === true),
+      `Historical audit is strictly idempotent (${auditReport.adjustmentsApplied.length} entries checked, all duplicate: true)`
+    );
+
+    const divyaUser = await prisma.user.findUnique({ where: { email: 'divyanjali68@gmail.com' } });
+    if (divyaUser) {
+      const divyaRec = await creditsLedgerService.reconcileBalance(divyaUser.id);
+      assert(
+        divyaRec.isReconciled && divyaRec.discrepancy === 0 && divyaRec.currentBalance === 370,
+        `divyanjali68@gmail.com reconciles cleanly to 370 AC (got ${divyaRec.currentBalance} AC, discrepancy ${divyaRec.discrepancy})`
+      );
+    }
+
+    const vasuUser = await prisma.user.findUnique({ where: { email: 'vasu@gmail.com' } });
+    if (vasuUser) {
+      const vasuRec = await creditsLedgerService.reconcileBalance(vasuUser.id);
+      assert(
+        vasuRec.isReconciled && vasuRec.discrepancy === 0 && vasuRec.currentBalance === 400,
+        `vasu@gmail.com reconciles cleanly to 400 AC (got ${vasuRec.currentBalance} AC, discrepancy ${vasuRec.discrepancy})`
       );
     }
   } finally {

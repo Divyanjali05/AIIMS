@@ -20,7 +20,6 @@ import {
   Shield,
   UserCheck,
   History,
-  ArrowLeft,
   ChevronRight,
   Mail,
 } from 'lucide-react';
@@ -693,26 +692,6 @@ export const AdminDashboardScreen: React.FC = () => {
             >
               {isDarkMode ? <Sun size={18} /> : <Moon size={18} />}
             </button>
-
-            {/* Back to Learner Portal */}
-            <a
-              href="/home"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                fontSize: 13,
-                fontWeight: 600,
-                color: 'var(--aiims-purple, #6366f1)',
-                textDecoration: 'none',
-                padding: '6px 12px',
-                borderRadius: 6,
-                background: 'rgba(99, 102, 241, 0.08)',
-              }}
-            >
-              <ArrowLeft size={14} />
-              Learner Portal
-            </a>
           </div>
         </header>
 

@@ -43,7 +43,7 @@ export const CreditsScreen: React.FC = () => {
   const [activeFilter, setActiveFilter] = useState<'ALL' | 'EARN' | 'SPEND' | 'REFUND'>('ALL');
   const [ledgerTxs, setLedgerTxs] = useState<LedgerItem[]>([]);
   const [stats, setStats] = useState({
-    balance: state.credits.balance || 100,
+    balance: state.credits.balance ?? 0,
     totalEarned: 0,
     totalSpent: 0,
     totalRefunded: 0,
@@ -1163,7 +1163,21 @@ export const CreditsScreen: React.FC = () => {
                               fontWeight: 700,
                             }}
                           >
-                            REFUND
+                            {tx.source === 'AUDIT_ADJUSTMENT' ? 'AUDIT REFUND' : 'REFUND'}
+                          </span>
+                        )}
+                        {!isRefund && tx.category === 'ADJUSTMENT' && (
+                          <span
+                            style={{
+                              padding: '1px 6px',
+                              backgroundColor: '#fef3c7',
+                              color: '#92400e',
+                              borderRadius: '4px',
+                              fontSize: '10px',
+                              fontWeight: 700,
+                            }}
+                          >
+                            AUDIT ADJUSTMENT
                           </span>
                         )}
                       </div>

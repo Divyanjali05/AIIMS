@@ -20,6 +20,7 @@ import { evaluateAssessment, AssessmentEvaluationResult } from '../services/asse
 import { playSessionCompleteSound, playBreakCompleteSound } from '../utils/focusAudio';
 import { sendFocusNotification } from '../utils/focusNotifications';
 import { ENTREPRENEUR_MODE_ENABLED } from '../config/appConfig';
+import { normalizeSystemRole } from '../utils/roleRouting';
 
 export interface CreditTransactionItem {
   id: string;
@@ -411,7 +412,7 @@ interface LearnerContextType {
     userId: string,
     code: string,
     isBackupCode?: boolean
-  ) => Promise<{ success: boolean; user?: any; error?: string; warning?: string }>;
+  ) => Promise<{ success: boolean; user?: any; role?: string; error?: string; warning?: string }>;
   verifyEmailOtp: (
     challengeId: string,
     otp: string
@@ -427,7 +428,7 @@ interface LearnerContextType {
   register: (
     data: RegistrationPayload
   ) => Promise<{ success: boolean; error?: string; code?: string; field?: string }>;
-  logout: () => void;
+  logout: () => Promise<void>;
   markNotificationRead: (id: string) => void;
   clearNotifications: () => void;
   resetState: () => void;
@@ -437,6 +438,27 @@ const LearnerContext = createContext<LearnerContextType | undefined>(undefined);
 
 const LOCAL_STORAGE_KEY = 'aiims_learner_state_v3';
 
+const clearCachedSessionStorage = (options?: {
+  activeEmail?: string;
+  clearActiveTab?: boolean;
+}) => {
+  try {
+    const keepEmail = options?.activeEmail?.toLowerCase().trim();
+    const keepKey = keepEmail ? `aiims_learner_state_${keepEmail}` : null;
+    localStorage.removeItem(LOCAL_STORAGE_KEY);
+    if (options?.clearActiveTab !== false) {
+      localStorage.removeItem('aiims_active_tab');
+    }
+    Object.keys(localStorage).forEach((key) => {
+      if (key.startsWith('aiims_learner_state_') && key !== keepKey) {
+        localStorage.removeItem(key);
+      }
+    });
+  } catch (e) {
+    console.warn('Failed to clean cached session storage', e);
+  }
+};
+
 export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
@@ -444,61 +466,7 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const lastSyncedPayloadRef = useRef<string | null>(null);
 
   const [state, setState] = useState<LearnerState>(() => {
-    try {
-      // Try to load cached user-scoped state first
-      const scopedByEmail = Object.keys(localStorage).find(
-        (k) => k.startsWith('aiims_learner_state_') && !k.endsWith('_v3') && !k.endsWith('_v4')
-      );
-      if (scopedByEmail) {
-        const scoped = localStorage.getItem(scopedByEmail);
-        if (scoped) {
-          const parsed = JSON.parse(scoped);
-          const resolvedMode = resolveAudienceMode(
-            parsed.aiWallet?.audienceMode,
-            parsed.academicProfile?.primaryGoal || parsed.profile?.targetGoal
-          );
-          return {
-            ...initialLearnerState,
-            ...parsed,
-            focus: {
-              ...initialLearnerState.focus,
-              ...(parsed.focus || {}),
-            },
-            aiWallet: {
-              ...initialLearnerState.aiWallet,
-              ...(parsed.aiWallet || {}),
-              audienceMode: resolvedMode,
-            },
-          };
-        }
-      }
-      const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        // Only load if there's a real user (not the old hardcoded demo)
-        if (parsed?.profile?.email && parsed.profile.email !== 'divya@example.com') {
-          const resolvedMode = resolveAudienceMode(
-            parsed.aiWallet?.audienceMode,
-            parsed.academicProfile?.primaryGoal || parsed.profile?.targetGoal
-          );
-          return {
-            ...initialLearnerState,
-            ...parsed,
-            focus: {
-              ...initialLearnerState.focus,
-              ...(parsed.focus || {}),
-            },
-            aiWallet: {
-              ...initialLearnerState.aiWallet,
-              ...(parsed.aiWallet || {}),
-              audienceMode: resolvedMode,
-            },
-          };
-        }
-      }
-    } catch (e) {
-      console.error('Failed to load learner state from storage', e);
-    }
+    // Never trust unauthenticated localStorage role across sessions; wait for /auth/me verification.
     return initialLearnerState;
   });
 
@@ -511,43 +479,75 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       .then(async (res) => {
         if (!isMounted) return;
         if (res?.user || res?.id || res?.email) {
-          setIsAuthenticated(true);
-          try {
-            const stateRes = await apiClient.getLearnerState();
-            if (isMounted && stateRes?.success && stateRes?.state) {
-              const loaded = stateRes.state;
-              if (loaded.profile && loaded.credits) {
-                loaded.credits.balance = loaded.profile.aiimsCredits;
+          const verifiedRole = normalizeSystemRole(
+            res.user?.role || res.role || res.state?.profile?.role
+          );
+          const verifiedEmail = String(
+            res.user?.email || res.email || res.state?.profile?.email || ''
+          );
+          clearCachedSessionStorage({
+            activeEmail: verifiedRole === 'learner' ? verifiedEmail : undefined,
+            clearActiveTab: verifiedRole !== 'learner',
+          });
+
+          let resolvedState = res.state;
+          if (verifiedRole === 'learner') {
+            try {
+              const stateRes = await apiClient.getLearnerState();
+              if (isMounted && stateRes?.success && stateRes?.state) {
+                resolvedState = stateRes.state;
               }
-              lastSyncedPayloadRef.current = JSON.stringify(
-                buildWritableLearnerStatePayload(loaded)
+            } catch (stateErr) {
+              console.warn(
+                'Network issue fetching live state, preserving restored session:',
+                stateErr
               );
-              setState(loaded);
-            } else if (isMounted && res.state) {
-              lastSyncedPayloadRef.current = JSON.stringify(
-                buildWritableLearnerStatePayload(res.state)
-              );
-              setState(res.state);
-            }
-          } catch (stateErr) {
-            console.warn(
-              'Network issue fetching live state, preserving restored session:',
-              stateErr
-            );
-            if (isMounted && res.state) {
-              lastSyncedPayloadRef.current = JSON.stringify(
-                buildWritableLearnerStatePayload(res.state)
-              );
-              setState(res.state);
             }
           }
+
+          if (!isMounted) return;
+
+          if (resolvedState) {
+            const hydratedState: LearnerState = {
+              ...initialLearnerState,
+              ...resolvedState,
+              profile: {
+                ...initialLearnerState.profile,
+                ...(resolvedState.profile || {}),
+                ...(res.user || {}),
+                role: verifiedRole,
+              },
+            };
+            if (hydratedState.profile && hydratedState.credits) {
+              hydratedState.credits.balance =
+                hydratedState.profile.aiimsCredits ?? hydratedState.credits.balance ?? 0;
+            }
+            lastSyncedPayloadRef.current = JSON.stringify(
+              buildWritableLearnerStatePayload(hydratedState)
+            );
+            setState(hydratedState);
+          } else {
+            setState((prev) => ({
+              ...prev,
+              profile: {
+                ...prev.profile,
+                ...(res.user || {}),
+                role: verifiedRole,
+              },
+            }));
+          }
+
+          // Only mark authenticated after state carries the backend-verified role
+          setIsAuthenticated(true);
         } else {
+          clearCachedSessionStorage({ clearActiveTab: false });
           setIsAuthenticated(false);
         }
       })
       .catch((err) => {
         console.warn('Session check failed or unauthenticated:', err);
         if (isMounted) {
+          clearCachedSessionStorage({ clearActiveTab: false });
           setIsAuthenticated(false);
         }
       })
@@ -563,9 +563,14 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, []);
 
-  // Sync state to scoped localStorage and PostgreSQL on updates
+  // Sync state to scoped localStorage and PostgreSQL on updates (Learners only; Staff/Admin never sync learner state)
   useEffect(() => {
-    if (!state.profile?.email) return;
+    if (!isAuthenticated || !state.profile?.email) return;
+
+    const currentRole = normalizeSystemRole(state.profile.role);
+    if (currentRole !== 'learner') {
+      return;
+    }
 
     try {
       // Scope localStorage key to user email (prevents cross-user state bleed)
@@ -577,7 +582,7 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     // Auto-sync writable fields to database if authenticated and not hydrating
-    if (isAuthenticated && !isHydratingRef.current) {
+    if (!isHydratingRef.current) {
       const writablePayload = buildWritableLearnerStatePayload(state);
       const serializedPayload = JSON.stringify(writablePayload);
       if (serializedPayload === lastSyncedPayloadRef.current) {
@@ -1580,9 +1585,8 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }));
   };
 
-  // Strictly Idempotent Investigation Reward Handling
   const investigateSignal = (signalId: string, notes?: string, serverRes?: any) => {
-    const rewardAmount = 30;
+    const rewardAmount = 0; // Signal investigation awards 0 AC under strict credit policy (XP only)
     const actionKey = `INVESTIGATE_SIGNAL_${signalId}`;
     const nowStr = new Date().toLocaleDateString('en-GB', {
       day: 'numeric',
@@ -1918,23 +1922,43 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       isHydratingRef.current = false;
       const userObj = data.user || data.state?.profile;
+      const verifiedRole = normalizeSystemRole(userObj?.role || data.role);
+      clearCachedSessionStorage({
+        activeEmail: verifiedRole === 'learner' ? userObj?.email || email : undefined,
+        clearActiveTab: true,
+      });
       if (data.state) {
-        lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(data.state));
-        setIsAuthenticated(true);
-        setState(data.state);
-      } else if (data.user) {
-        setIsAuthenticated(true);
-        setState((prev) => ({
-          ...prev,
+        const nextState: LearnerState = {
+          ...initialLearnerState,
+          ...data.state,
           profile: {
-            ...prev.profile,
-            ...data.user,
+            ...initialLearnerState.profile,
+            ...(data.state.profile || {}),
+            ...(data.user || {}),
+            role: verifiedRole,
           },
-        }));
+        };
+        lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(nextState));
+        setState(nextState);
+        setIsAuthenticated(true);
+      } else if (data.user) {
+        setState({
+          ...initialLearnerState,
+          profile: {
+            ...initialLearnerState.profile,
+            ...data.user,
+            role: verifiedRole,
+          },
+        });
+        setIsAuthenticated(true);
       } else {
         setIsAuthenticated(true);
       }
-      return { success: true, user: userObj };
+      return {
+        success: true,
+        user: userObj ? { ...userObj, role: verifiedRole } : { role: verifiedRole },
+        role: verifiedRole,
+      };
     } catch (err: any) {
       console.warn('Login network or runtime error:', err);
       const errMsg = String(err?.message || '');
@@ -1967,7 +1991,7 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     userId: string,
     code: string,
     isBackupCode: boolean = false
-  ): Promise<{ success: boolean; user?: any; error?: string; warning?: string }> => {
+  ): Promise<{ success: boolean; user?: any; role?: string; error?: string; warning?: string }> => {
     try {
       const data = await apiClient.totpVerifyLogin(userId, code, isBackupCode);
       if (data.token) {
@@ -1976,24 +2000,46 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (data.error) {
         return { success: false, error: data.error };
       }
+      isHydratingRef.current = false;
       const userObj = data.user || data.state?.profile;
+      const verifiedRole = normalizeSystemRole(userObj?.role || data.role);
+      clearCachedSessionStorage({
+        activeEmail: verifiedRole === 'learner' ? userObj?.email : undefined,
+        clearActiveTab: true,
+      });
       if (data.state) {
-        lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(data.state));
-        setIsAuthenticated(true);
-        setState(data.state);
-      } else if (data.user) {
-        setIsAuthenticated(true);
-        setState((prev) => ({
-          ...prev,
+        const nextState: LearnerState = {
+          ...initialLearnerState,
+          ...data.state,
           profile: {
-            ...prev.profile,
-            ...data.user,
+            ...initialLearnerState.profile,
+            ...(data.state.profile || {}),
+            ...(data.user || {}),
+            role: verifiedRole,
           },
-        }));
+        };
+        lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(nextState));
+        setState(nextState);
+        setIsAuthenticated(true);
+      } else if (data.user) {
+        setState({
+          ...initialLearnerState,
+          profile: {
+            ...initialLearnerState.profile,
+            ...data.user,
+            role: verifiedRole,
+          },
+        });
+        setIsAuthenticated(true);
       } else {
         setIsAuthenticated(true);
       }
-      return { success: true, user: userObj, warning: data.warning };
+      return {
+        success: true,
+        user: userObj ? { ...userObj, role: verifiedRole } : { role: verifiedRole },
+        role: verifiedRole,
+        warning: data.warning,
+      };
     } catch (err: any) {
       return {
         success: false,
@@ -2016,23 +2062,43 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       isHydratingRef.current = false;
       const userObj = data.user || data.state?.profile;
+      const verifiedRole = normalizeSystemRole(userObj?.role || data.role);
+      clearCachedSessionStorage({
+        activeEmail: verifiedRole === 'learner' ? userObj?.email : undefined,
+        clearActiveTab: true,
+      });
       if (data.state) {
-        lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(data.state));
-        setIsAuthenticated(true);
-        setState(data.state);
-      } else if (data.user) {
-        setIsAuthenticated(true);
-        setState((prev) => ({
-          ...prev,
+        const nextState: LearnerState = {
+          ...initialLearnerState,
+          ...data.state,
           profile: {
-            ...prev.profile,
-            ...data.user,
+            ...initialLearnerState.profile,
+            ...(data.state.profile || {}),
+            ...(data.user || {}),
+            role: verifiedRole,
           },
-        }));
+        };
+        lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(nextState));
+        setState(nextState);
+        setIsAuthenticated(true);
+      } else if (data.user) {
+        setState({
+          ...initialLearnerState,
+          profile: {
+            ...initialLearnerState.profile,
+            ...data.user,
+            role: verifiedRole,
+          },
+        });
+        setIsAuthenticated(true);
       } else {
         setIsAuthenticated(true);
       }
-      return { success: true, user: userObj, role: data.user?.role || data.role };
+      return {
+        success: true,
+        user: userObj ? { ...userObj, role: verifiedRole } : { role: verifiedRole },
+        role: verifiedRole,
+      };
     } catch (err: any) {
       return {
         success: false,
@@ -2103,30 +2169,45 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         payload.track === 'Entrepreneur' || payload.primaryGoal === 'ENTREPRENEURSHIP'
           ? 'entrepreneur'
           : 'student';
+      const verifiedRole = normalizeSystemRole(resData.user?.role || resData.state?.profile?.role);
+      clearCachedSessionStorage({
+        activeEmail: verifiedRole === 'learner' ? resData.user?.email || payload.email : undefined,
+        clearActiveTab: true,
+      });
       if (resData.state) {
         const nextState: LearnerState = {
           ...initialLearnerState,
           ...resData.state,
+          profile: {
+            ...initialLearnerState.profile,
+            ...(resData.state.profile || {}),
+            ...(resData.user || {}),
+            role: verifiedRole,
+          },
           aiWallet: {
             ...(resData.state.aiWallet || initialLearnerState.aiWallet),
             audienceMode: resData.state.aiWallet?.audienceMode || defaultMode,
           },
         };
         lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(nextState));
-        setIsAuthenticated(true);
         setState(nextState);
-      } else if (resData.user) {
         setIsAuthenticated(true);
-        setState((prev) => ({
-          ...prev,
-          profile: { ...prev.profile, ...resData.user },
-          academicProfile: resData.academicProfile || prev.academicProfile,
-          entrepreneurProfile: resData.entrepreneurProfile || prev.entrepreneurProfile,
-          aiWallet: {
-            ...prev.aiWallet,
-            audienceMode: prev.aiWallet?.audienceMode || defaultMode,
+      } else if (resData.user) {
+        setState({
+          ...initialLearnerState,
+          profile: {
+            ...initialLearnerState.profile,
+            ...resData.user,
+            role: verifiedRole,
           },
-        }));
+          academicProfile: resData.academicProfile,
+          entrepreneurProfile: resData.entrepreneurProfile,
+          aiWallet: {
+            ...initialLearnerState.aiWallet,
+            audienceMode: defaultMode,
+          },
+        });
+        setIsAuthenticated(true);
       } else {
         setIsAuthenticated(true);
       }
@@ -2159,11 +2240,14 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
-  const logout = () => {
-    apiClient.logout().catch((err) => {
+  const logout = async (): Promise<void> => {
+    try {
+      await apiClient.logout();
+    } catch (err) {
       console.warn('Backend logout warning:', err);
-    });
+    }
     lastSyncedPayloadRef.current = null;
+    clearCachedSessionStorage({ clearActiveTab: true });
     setAuthToken(null);
     setIsAuthenticated(false);
     setState(initialLearnerState);

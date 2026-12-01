@@ -228,7 +228,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
     try {
       const res = await verifyTotp(totpUserId, cleanCode, useBackupCode);
       if (res.success) {
-        if (onSuccess) onSuccess(res.user?.role || totpUserRole);
+        if (onSuccess) onSuccess(res.user?.role || res.role || totpUserRole);
       } else {
         setErrorMessage(res.error || 'Invalid 2FA verification code.');
       }

@@ -131,6 +131,30 @@ export class CreditsLedgerService {
       return { success: false, error: `Invalid transaction type: ${type}` };
     }
 
+    // Policy Safeguards: Prevent any future prompt paste charges or automatic +15 AC task completion rewards
+    if (
+      type === 'SPEND' &&
+      source !== 'AUDIT_ADJUSTMENT' &&
+      (/prompt\s*paste\s*charge/i.test(params.reason || '') ||
+        String(params.sourceId || '').startsWith('paste_') ||
+        String(idempotencyKey || '').startsWith('paste-'))
+    ) {
+      return {
+        success: false,
+        code: 'PASTE_CHARGE_DISABLED',
+        error: 'Prompt pasting is free (0 AC). Separate prompt paste charges are disabled.',
+      };
+    }
+
+    if (type === 'EARN' && (source === 'CLARITY_TASK' || source === 'FOCUS_TASK')) {
+      return {
+        success: false,
+        code: 'COMPLETION_REWARD_DISABLED',
+        error:
+          'Automatic task completion rewards are disabled. Positive credits are granted solely via evaluator finalization (> 95).',
+      };
+    }
+
     const user = await this.resolveUser(tx, userId);
     if (!user) {
       return {
@@ -329,6 +353,30 @@ export class CreditsLedgerService {
     }
     if (!['EARN', 'SPEND', 'REFUND', 'ADJUSTMENT'].includes(type)) {
       return { success: false, error: `Invalid transaction type: ${type}` };
+    }
+
+    // Policy Safeguards: Prevent any future prompt paste charges or automatic +15 AC task completion rewards
+    if (
+      type === 'SPEND' &&
+      source !== 'AUDIT_ADJUSTMENT' &&
+      (/prompt\s*paste\s*charge/i.test(params.reason || '') ||
+        String(params.sourceId || '').startsWith('paste_') ||
+        String(idempotencyKey || '').startsWith('paste-'))
+    ) {
+      return {
+        success: false,
+        code: 'PASTE_CHARGE_DISABLED',
+        error: 'Prompt pasting is free (0 AC). Separate prompt paste charges are disabled.',
+      };
+    }
+
+    if (type === 'EARN' && (source === 'CLARITY_TASK' || source === 'FOCUS_TASK')) {
+      return {
+        success: false,
+        code: 'COMPLETION_REWARD_DISABLED',
+        error:
+          'Automatic task completion rewards are disabled. Positive credits are granted solely via evaluator finalization (> 95).',
+      };
     }
 
     if (!isDatabaseConnected()) {
