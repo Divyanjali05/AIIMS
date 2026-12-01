@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   AlertCircle,
   Clock,
@@ -35,6 +36,7 @@ export { RUBRIC_CRITERIA_LIST };
 interface EvaluationReviewScreenProps {
   submissionId: string;
   onBackToQueue: () => void;
+  onNextPending?: (nextSubmissionId: string) => void;
 }
 
 type OutputViewTab = 'preview' | 'raw' | 'logs' | 'error';
@@ -42,6 +44,7 @@ type OutputViewTab = 'preview' | 'raw' | 'logs' | 'error';
 export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
   submissionId,
   onBackToQueue,
+  onNextPending,
 }) => {
   const [submission, setSubmission] = useState<SubmissionItem | null>(null);
   const [loading, setLoading] = useState(true);
@@ -49,6 +52,7 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
   const [isExecuting, setIsExecuting] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
+  const [nextPending, setNextPending] = useState<{ id: string; taskTitle?: string } | null>(null);
 
   // Center Panel: Prompt editing state
   const [promptMode, setPromptMode] = useState<'original' | 'test'>('original');
@@ -103,6 +107,18 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
             if (sub.writtenFeedback) setWrittenFeedback(sub.writtenFeedback);
             if (sub.strengths) setStrengths(sub.strengths);
             if (sub.improvements) setImprovements(sub.improvements);
+
+            apiClient
+              .getNextPendingSubmission({
+                excludeId: submissionId,
+                learnerId: String((sub as any).learner || (sub as any).learnerId || ''),
+              })
+              .then((nextRes) => {
+                if (isMounted && nextRes?.success && nextRes.nextSubmission?.id) {
+                  setNextPending(nextRes.nextSubmission);
+                }
+              })
+              .catch(() => {});
 
             // Populate execution history if available
             if (Array.isArray(sub.executionHistory) && sub.executionHistory.length > 0) {
@@ -252,10 +268,22 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
         setSuccessBanner(
           `Evaluation finalized successfully! Status: ${
             decision === 'accepted' ? 'Finalized & Approved' : 'Revision Requested'
-          }.${qualifiesForReward ? ' +15 AC reward awarded (Score >= 95%).' : ''}`
+          }.${qualifiesForReward ? ' +10 AC reward awarded (Score > 95%).' : ''}`
         );
         setSubmission(res.submission);
         setIsCorrectionMode(false);
+        const learnerRef = String(
+          (res.submission as any)?.learner ||
+            (res.submission as any)?.learnerId ||
+            (submission as any)?.learner ||
+            ''
+        );
+        apiClient
+          .getNextPendingSubmission({ excludeId: submissionId, learnerId: learnerRef })
+          .then((nextRes) => {
+            setNextPending(nextRes?.success ? nextRes.nextSubmission || null : null);
+          })
+          .catch(() => {});
       } else {
         setErrorBanner(res?.error || 'Failed to submit review.');
       }
@@ -360,7 +388,7 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           <Button onClick={onBackToQueue} variant="secondary" size="sm">
-            <ArrowLeft size={15} style={{ marginRight: '6px' }} /> Back to Queue
+            <ArrowLeft size={15} style={{ marginRight: '6px' }} /> Back to Submitted Prompts
           </Button>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -466,11 +494,25 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
             fontSize: '13px',
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '10px',
             marginBottom: '16px',
           }}
         >
-          <CheckCircle2 size={16} /> {successBanner}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <CheckCircle2 size={16} /> <span>{successBanner}</span>
+          </div>
+          {nextPending && onNextPending && (
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => onNextPending(nextPending.id)}
+              icon={<ArrowRight size={14} />}
+            >
+              Next Pending{nextPending.taskTitle ? `: ${nextPending.taskTitle}` : ''}
+            </Button>
+          )}
         </div>
       )}
 
@@ -1377,7 +1419,7 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
 
             <Badge variant={qualifiesForReward ? 'success' : 'neutral'} size="md">
               {qualifiesForReward
-                ? '+15 AC Reward Qualified (Score > 95%)'
+                ? '+10 AC Reward Qualified (Score > 95%)'
                 : '0 AC Reward (Score <= 95%)'}
             </Badge>
           </div>

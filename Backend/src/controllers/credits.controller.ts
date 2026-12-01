@@ -16,10 +16,10 @@ export const getCreditCosts = async (_req: AuthenticatedRequest, res: Response) 
     success: true,
     costs: {
       clarityRun: {
-        cost: 10,
+        cost: 0,
         freeTrialCount: 1,
         unit: 'AC',
-        description: 'Execute AI prompt in Clarity Task Lab',
+        description: 'Test AI prompt in Clarity Task Lab (Free)',
       },
       focusSession: {
         cost: 0,
@@ -27,11 +27,12 @@ export const getCreditCosts = async (_req: AuthenticatedRequest, res: Response) 
         description: 'Timed focus and restorative break intervals (Free)',
       },
       focusChallenge: {
-        cost: 0,
-        rewardFast: 20,
-        rewardNormal: 15,
+        cost: 15,
+        firstPerLevelFree: true,
+        highScoreBonus: 10,
         unit: 'AC',
-        description: 'Focus Practice Challenges (Fast: +20 AC, Normal: +15 AC, Overtime: 0 AC)',
+        description:
+          'Focus Challenge submission (1st question per level Free, subsequent -15 AC; Evaluator Bonus +10 AC for score > 95)',
       },
       toolMatching: {
         cost: 0,
@@ -45,12 +46,10 @@ export const getCreditCosts = async (_req: AuthenticatedRequest, res: Response) 
       },
       diagnosticAssessment: {
         cost: 100,
-        bonusReward: 50,
-        bonusThreshold: 95,
+        bonusReward: 0,
         xp: 100,
         unit: 'AC',
-        description:
-          'Baseline AI capability diagnostic assessment (Cost: 100 AC, Bonus: +50 AC for score > 95%)',
+        description: 'Baseline Assessment Completion (Cost: -100 AC, deducted once)',
       },
       signalInvestigation: {
         cost: 0,
@@ -67,11 +66,13 @@ export const getCreditCosts = async (_req: AuthenticatedRequest, res: Response) 
         description: 'Completing learning quest level',
       },
       clarityTaskCompletion: {
-        cost: 0,
-        reward: CREDIT_RULES.CLARITY_TASK_EASY.credits,
+        cost: 15,
+        firstPerLevelFree: true,
+        highScoreBonus: 10,
         xp: CREDIT_RULES.CLARITY_TASK_EASY.xp,
         unit: 'AC',
-        description: 'Completing Clarity task evaluation',
+        description:
+          'Clarity Question Submission (1st question per level Free, subsequent -15 AC; Evaluator Bonus +10 AC for score > 95)',
       },
     },
     paymentGateway: {
@@ -307,9 +308,7 @@ export const investCredits = async (req: AuthenticatedRequest, res: Response) =>
 
 /**
  * POST /credits/paste-event
- * Validates and records a prompt paste event.
- * If question is one of the 6 free questions: 0 AC.
- * If paid question: deducts 5 AC atomically with idempotency protection.
+ * Pasting text in a prompt editor is always FREE (0 AC).
  */
 export const recordPasteEvent = async (req: AuthenticatedRequest, res: Response) => {
   if (!req.user) {
@@ -319,45 +318,21 @@ export const recordPasteEvent = async (req: AuthenticatedRequest, res: Response)
   const userId = String(req.user.id || req.user._id);
   const { pasteEventId, module: mod, level, questionId, textLength } = req.body;
 
-  if (!pasteEventId || !questionId) {
-    return res.status(400).json({
-      error: 'Missing required pasteEventId or questionId',
-      code: 'INVALID_PAYLOAD',
-    });
-  }
-
   const result = await creditsLedgerService.processPasteEvent({
     userId,
-    pasteEventId: String(pasteEventId),
+    pasteEventId: String(pasteEventId || `paste-${Date.now()}`),
     module: String(mod || 'CLARITY'),
     level: String(level || 'Easy'),
-    questionId: String(questionId),
+    questionId: String(questionId || 'prompt-editor'),
     textLength: Number(textLength || 0),
   });
 
-  if (!result.success) {
-    if (result.code === 'INSUFFICIENT_CREDITS') {
-      return res.status(402).json({
-        error:
-          result.error || 'Insufficient AIIMS Credits balance to paste prompt (5 AC required).',
-        code: 'INSUFFICIENT_CREDITS',
-        requiredCredits: 5,
-        currentBalance: result.balance ?? 0,
-        walletUrl: '/wallet',
-      });
-    }
-    return res.status(400).json({
-      error: result.error || 'Failed to process paste event',
-      code: result.code || 'PASTE_EVENT_FAILED',
-    });
-  }
-
   return res.status(200).json({
     success: true,
-    duplicate: result.duplicate ?? false,
-    isFree: result.isFree ?? false,
-    creditsDeducted: result.creditsDeducted,
-    balance: result.balance,
+    duplicate: false,
+    isFree: true,
+    creditsDeducted: 0,
+    balance: result.balance ?? req.user.aiimsCredits ?? 0,
     pasteEventId: result.pasteEventId,
   });
 };

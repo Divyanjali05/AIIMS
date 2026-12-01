@@ -1,13 +1,108 @@
+import { Prisma } from '@prisma/client';
 import {
   CREDIT_ECONOMY_CONFIG,
   FREE_QUESTIONS_DEFINITIONS,
   ALL_FREE_QUESTION_IDS,
 } from '../config/creditEconomy.config';
+import { prisma, isDatabaseConnected } from '../config/prisma';
+
+const CLARITY_TOPICS = [
+  'Understanding',
+  'Workflow',
+  'AI Agents',
+  'Checking AI',
+  'Using AI',
+  'Solving with AI',
+  'Adapting to AI',
+];
+
+const FOCUS_TOPICS = ['Prompt Engineering', 'Evaluation & Auditing', 'Agentic Systems'];
 
 export class FreeQuestionsService {
   /**
-   * Evaluates authoritatively on the backend whether a question is one of the 6 free questions.
-   * Never trusts client-supplied free-question flags.
+   * Normalizes arbitrary level strings ('easy', 'Level 1', 'Foundational', etc.)
+   * to the canonical difficulty tier ('Easy' | 'Medium' | 'Hard').
+   */
+  public static normalizeLevel(levelName: string): 'Easy' | 'Medium' | 'Hard' {
+    const clean = (levelName || '').trim().toLowerCase();
+    if (
+      clean === 'hard' ||
+      clean.includes('3') ||
+      clean.includes('agent') ||
+      clean.includes('advanced')
+    ) {
+      return 'Hard';
+    }
+    if (
+      clean === 'medium' ||
+      clean.includes('2') ||
+      clean.includes('workflow') ||
+      clean.includes('intermediate')
+    ) {
+      return 'Medium';
+    }
+    return 'Easy';
+  }
+
+  /**
+   * Authoritative PostgreSQL check:
+   * First accepted/completed submission by `learnerId` in a given module ('CLARITY' | 'FOCUS')
+   * and level ('Easy' | 'Medium' | 'Hard') is FREE (0 AC). Every subsequent submission is 15 AC.
+   */
+  public static async isFirstSubmissionInLevelFree(
+    learnerId: string,
+    moduleName: 'CLARITY' | 'FOCUS' | string,
+    levelName: string,
+    dbClient?: Prisma.TransactionClient
+  ): Promise<boolean> {
+    if (!learnerId || !isDatabaseConnected()) {
+      return false;
+    }
+
+    const client = dbClient || prisma;
+    const cleanMod = (moduleName || '').trim().toUpperCase();
+    const canonicalLevel = this.normalizeLevel(levelName);
+
+    const moduleFilter: Prisma.QuestionAttemptWhereInput =
+      cleanMod === 'FOCUS'
+        ? {
+            OR: [{ questionId: { startsWith: 'focus-' } }, { topic: { in: FOCUS_TOPICS } }],
+          }
+        : {
+            OR: [{ questionId: { startsWith: 'clarity-' } }, { topic: { in: CLARITY_TOPICS } }],
+          };
+
+    const priorAcceptedCount = await client.questionAttempt.count({
+      where: {
+        learnerId,
+        level: canonicalLevel,
+        ...moduleFilter,
+      },
+    });
+
+    return priorAcceptedCount === 0;
+  }
+
+  /**
+   * Returns authoritative submission pricing for a learner, module, and level from PostgreSQL.
+   */
+  public static async getSubmissionChargeForLearner(
+    learnerId: string,
+    moduleName: 'CLARITY' | 'FOCUS' | string,
+    levelName: string,
+    dbClient?: Prisma.TransactionClient
+  ): Promise<{ isFree: boolean; costAC: number; level: 'Easy' | 'Medium' | 'Hard' }> {
+    const level = this.normalizeLevel(levelName);
+    const isFree = await this.isFirstSubmissionInLevelFree(learnerId, moduleName, level, dbClient);
+    return {
+      isFree,
+      costAC: isFree ? 0 : CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE,
+      level,
+    };
+  }
+
+  /**
+   * Evaluates canonical question IDs (legacy static check preserved for reference helpers).
    */
   public static isFreeQuestion(
     moduleName: 'CLARITY' | 'FOCUS' | string,
@@ -92,17 +187,14 @@ export class FreeQuestionsService {
   }
 
   /**
-   * Returns authoritative prompt-paste cost for a question (0 AC if free, 5 AC if paid).
+   * Returns authoritative prompt-paste cost (always 0 AC — prompt pasting is never charged).
    */
   public static getPasteCharge(
-    moduleName: 'CLARITY' | 'FOCUS' | string,
-    levelName: string,
-    questionId: string
+    _moduleName: 'CLARITY' | 'FOCUS' | string,
+    _levelName: string,
+    _questionId: string
   ): number {
-    if (this.isFreeQuestion(moduleName, levelName, questionId)) {
-      return 0;
-    }
-    return CREDIT_ECONOMY_CONFIG.PROMPT_PASTE_CHARGE;
+    return 0;
   }
 
   /**

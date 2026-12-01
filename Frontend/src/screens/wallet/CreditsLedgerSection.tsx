@@ -538,10 +538,10 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                   style={{
                     padding: '10px 12px',
                     fontWeight: 800,
-                    color: 'var(--aiims-tint-emerald-text)',
+                    color: 'var(--aiims-text-heading)',
                   }}
                 >
-                  +15 to +20 AC (+50 XP)
+                  0 AC / -15 AC (+50 XP)
                 </td>
                 <td
                   style={{
@@ -550,8 +550,8 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                     fontSize: '12px',
                   }}
                 >
-                  Fast completion (first half of limit): +20 AC. Normal completion: +15 AC.
-                  Over-time: 0 AC (attempt and score retained).
+                  First question per level is Free (0 AC). Subsequent submissions deduct 15 AC.
+                  Evaluator bonus: +10 AC when score &gt; 95.
                 </td>
               </tr>
               <tr style={{ borderBottom: '1px solid var(--aiims-border-card)' }}>

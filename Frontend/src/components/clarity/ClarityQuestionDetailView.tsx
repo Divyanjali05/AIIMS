@@ -67,10 +67,6 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
   const [copiedInput, setCopiedInput] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [copiedOutput, setCopiedOutput] = useState(false);
-  const [pasteNotice, setPasteNotice] = useState<{
-    message: string;
-    type: 'info' | 'warning';
-  } | null>(null);
 
   // Active AI run & preview state
   const [isRunning, setIsRunning] = useState(false);
@@ -243,54 +239,6 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
     setTimeout(() => setCopiedPrompt(false), 2000);
   };
 
-  const handlePromptPaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    if (isLocked) return;
-    const text = e.clipboardData.getData('text');
-    if (!text || text.trim().length === 0) return;
-
-    const pasteEventId = `paste_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const lvl = (question.level || levelTopic || 'L1').toUpperCase();
-
-    try {
-      const res = await apiClient.recordPasteEvent({
-        pasteEventId,
-        module: 'CLARITY',
-        level: lvl,
-        questionId: question.questionId,
-        textLength: text.length,
-      });
-
-      if (res.isFree) {
-        setPasteNotice({
-          message: 'Free Question: Prompt paste incurs 0 AC charge.',
-          type: 'info',
-        });
-      } else if (res.success) {
-        if (typeof setAuthoritativeBalance === 'function' && typeof res.balance === 'number') {
-          setAuthoritativeBalance(res.balance);
-        }
-        if (refreshCredits) {
-          await refreshCredits();
-        }
-        if (refreshLearnerState) {
-          await refreshLearnerState();
-        }
-        setPasteNotice({
-          message: `Prompt Paste Charged: -5 AC (New Balance: ${res.balance} AC)`,
-          type: 'info',
-        });
-      } else if (res.code === 'INSUFFICIENT_CREDITS' || res.status === 402) {
-        setPasteNotice({
-          message:
-            'Insufficient Credits (5 AC required to paste). Please recharge in your AI Wallet.',
-          type: 'warning',
-        });
-      }
-    } catch (err: any) {
-      console.warn('[ClarityQuestionDetailView] Paste charge check failed', err);
-    }
-  };
-
   const handleCopyOutput = () => {
     if (!activeRun?.output) return;
     navigator.clipboard.writeText(activeRun.output);
@@ -415,7 +363,7 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
       console.error('[Clarity] Submit error:', err);
       if (err.status === 402 || err.code === 'INSUFFICIENT_CREDITS') {
         setErrorMessage(
-          'Insufficient AIIMS Credits (10 AC required). Please earn credits to submit.'
+          'Insufficient AIIMS Credits (15 AC required). Please earn credits to submit.'
         );
       } else {
         setErrorMessage(err.message || 'Submission failed.');
@@ -1067,7 +1015,6 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
           disabled={isLocked}
           readOnly={isLocked}
           onChange={(e) => setUserAnswer(e.target.value)}
-          onPaste={handlePromptPaste}
           placeholder={`Formulate your prompt solution here...
 
 Include:
@@ -1091,41 +1038,6 @@ Include:
             minHeight: '220px',
           }}
         />
-
-        {pasteNotice && (
-          <div
-            style={{
-              padding: '8px 12px',
-              borderRadius: '8px',
-              backgroundColor: pasteNotice.type === 'warning' ? '#fef3c7' : '#ecfdf5',
-              color: pasteNotice.type === 'warning' ? '#92400e' : '#065f46',
-              border: `1px solid ${pasteNotice.type === 'warning' ? '#fde68a' : '#a7f3d0'}`,
-              fontSize: '12px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <AlertCircle size={14} />
-              <span>{pasteNotice.message}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setPasteNotice(null)}
-              style={{
-                background: 'none',
-                border: 'none',
-                color: 'inherit',
-                cursor: 'pointer',
-                fontSize: '11px',
-                fontWeight: 600,
-              }}
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
 
         {/* Validation & Run Prompt Action Bar */}
         <div

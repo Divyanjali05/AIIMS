@@ -1,7 +1,7 @@
 export type ProgressionStage =
   'Knowing' | 'Understanding' | 'Recognising' | 'Applying' | 'Adapting';
 
-export type UserRole = 'learner' | 'evaluator' | 'admin' | 'super_admin' | 'mentor' | 'reviewer';
+export type UserRole = 'learner' | 'evaluator' | 'admin';
 
 export interface UserProfile {
   id: string;

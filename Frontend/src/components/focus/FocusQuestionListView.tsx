@@ -213,7 +213,7 @@ export const FocusQuestionListView: React.FC<FocusQuestionListViewProps> = ({
                 borderRadius: '6px',
               }}
             >
-              {isFirstAttemptFree ? '1st Attempt: FREE' : 'Subsequent: 20 AC'}
+              {isFirstAttemptFree ? '1st Attempt: FREE' : 'Subsequent: 15 AC'}
             </span>
           </div>
         </div>

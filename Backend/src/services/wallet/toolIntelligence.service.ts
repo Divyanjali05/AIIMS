@@ -25,15 +25,15 @@ export interface IntelligenceRunStatus {
  */
 export class ToolIntelligenceService {
   private static runStatus: IntelligenceRunStatus = {
-    lastRunTimestamp: new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString(),
-    sourcesCollected: 4,
-    candidatesProcessed: 4,
-    newToolsDiscovered: 2,
-    existingToolsUpdated: 1,
-    unchangedToolsSkipped: 1,
-    evidenceItemsRecorded: 8,
+    lastRunTimestamp: '',
+    sourcesCollected: 0,
+    candidatesProcessed: 0,
+    newToolsDiscovered: 0,
+    existingToolsUpdated: 0,
+    unchangedToolsSkipped: 0,
+    evidenceItemsRecorded: 0,
     failedSources: [],
-    status: 'COMPLETED',
+    status: 'IDLE',
   };
 
   private static isRunning = false;

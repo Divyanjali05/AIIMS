@@ -1077,7 +1077,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                               <span style={{ fontSize: '12px', color: '#64748b' }}>
                                 ({feedbackInfo.scoreSummary.formatted} points)
                               </span>
-                              {feedbackInfo.scoreSummary.percentage >= 95 ? (
+                              {feedbackInfo.scoreSummary.percentage > 95 ? (
                                 <span
                                   style={{
                                     display: 'inline-flex',
@@ -1092,7 +1092,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                                     fontWeight: 700,
                                   }}
                                 >
-                                  ✨ +15 AC Awarded
+                                  ✨ +10 AC Awarded
                                 </span>
                               ) : (
                                 <span

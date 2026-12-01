@@ -716,7 +716,7 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
                             {getStatusBadge(sub.status)}
                             {typeof sub.score === 'number' && sub.score > 0 && (
                               <span style={{ fontSize: '12px', fontWeight: 700, color: '#059669' }}>
-                                Score: {sub.score}% {sub.rewardAwarded && '· +15 AC'}
+                                Score: {sub.score}% {sub.rewardAwarded && '· +10 AC'}
                               </span>
                             )}
                           </div>
@@ -1196,7 +1196,7 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
                             {getStatusBadge(sub.status)}
                             {typeof sub.score === 'number' && sub.score > 0 && (
                               <span style={{ fontSize: '12px', fontWeight: 700, color: '#059669' }}>
-                                Score: {sub.score}% {sub.rewardAwarded && '· +15 AC'}
+                                Score: {sub.score}% {sub.rewardAwarded && '· +10 AC'}
                               </span>
                             )}
                           </div>

@@ -847,7 +847,7 @@ export type AudienceMode = 'student' | 'entrepreneur';
 // EVALUATOR & TASK SUBMISSION TYPES
 // ==========================================
 
-export type UserRole = 'learner' | 'evaluator' | 'admin' | 'super_admin' | 'mentor' | 'reviewer';
+export type UserRole = 'learner' | 'evaluator' | 'admin';
 
 export type SubmissionStatus =
   | 'submitted'

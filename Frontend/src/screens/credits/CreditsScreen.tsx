@@ -745,7 +745,7 @@ export const CreditsScreen: React.FC = () => {
                   fontFamily: "'Fredoka', sans-serif",
                 }}
               >
-                +15 AC
+                +10 AC
               </div>
               <Badge variant="success" size="sm">
                 Score &gt; 95
@@ -1174,16 +1174,19 @@ export const CreditsScreen: React.FC = () => {
                     style={{
                       fontSize: '14.5px',
                       fontWeight: 800,
-                      color: isEarn
-                        ? 'var(--aiims-card-mint-text, #059669)'
-                        : isRefund
-                          ? 'var(--aiims-card-violet-text, #7c3aed)'
-                          : 'var(--aiims-card-rose-text, #e11d48)',
+                      color:
+                        tx.amount === 0
+                          ? 'var(--aiims-text-secondary, #475569)'
+                          : isEarn
+                            ? 'var(--aiims-card-mint-text, #059669)'
+                            : isRefund
+                              ? 'var(--aiims-card-violet-text, #7c3aed)'
+                              : 'var(--aiims-card-rose-text, #e11d48)',
                       fontFamily: "'Fredoka', sans-serif",
                       flexShrink: 0,
                     }}
                   >
-                    {isSpend ? `-${tx.amount}` : `+${tx.amount}`} AC
+                    {tx.amount === 0 ? '0' : isSpend ? `-${tx.amount}` : `+${tx.amount}`} AC
                   </div>
                 </div>
               );

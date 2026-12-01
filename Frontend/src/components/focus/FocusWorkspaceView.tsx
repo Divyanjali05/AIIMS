@@ -130,51 +130,6 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
   // Warning thresholds triggers
   const [warned5Min, setWarned5Min] = useState(false);
   const [warned1Min, setWarned1Min] = useState(false);
-  const [pasteNotice, setPasteNotice] = useState<{
-    message: string;
-    type: 'info' | 'warning';
-  } | null>(null);
-
-  const handlePromptPaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const text = e.clipboardData.getData('text');
-    if (!text || text.trim().length === 0) return;
-
-    const pasteEventId = `paste_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const lvl = (question.level || tier).toUpperCase();
-
-    try {
-      const res = await apiClient.recordPasteEvent({
-        pasteEventId,
-        module: 'FOCUS',
-        level: lvl,
-        questionId: question.questionId,
-        textLength: text.length,
-      });
-
-      if (res.isFree) {
-        setPasteNotice({
-          message: 'Free Question: Prompt paste incurs 0 AC charge.',
-          type: 'info',
-        });
-      } else if (res.success) {
-        if (typeof setAuthoritativeBalance === 'function' && typeof res.balance === 'number') {
-          setAuthoritativeBalance(res.balance);
-        }
-        setPasteNotice({
-          message: `Prompt Paste Charged: -5 AC (New Balance: ${res.balance} AC)`,
-          type: 'info',
-        });
-      } else if (res.code === 'INSUFFICIENT_CREDITS' || res.status === 402) {
-        setPasteNotice({
-          message:
-            'Insufficient Credits (5 AC required to paste). Please recharge in your AI Wallet.',
-          type: 'warning',
-        });
-      }
-    } catch (err: any) {
-      console.warn('[FocusWorkspaceView] Paste charge check failed', err);
-    }
-  };
 
   // 1. Initialize or resume active Focus attempt with server timestamps
   useEffect(() => {
@@ -195,7 +150,7 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
           setDurationSeconds(res.durationSeconds || initialDuration);
           setRemainingSeconds(res.remainingSeconds);
           setIsFirstAttemptFree(res.isFirstAttemptFree ?? true);
-          setCostAC(res.costAC ?? 20);
+          setCostAC(res.costAC ?? 15);
 
           const taskLocked = Boolean(
             res.isLocked ||
@@ -599,7 +554,7 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
         setErrorMessage('Time limit expired. The task is locked and cannot be submitted.');
       } else if (err.status === 402 || err.code === 'INSUFFICIENT_CREDITS') {
         setErrorMessage(
-          `Insufficient AIIMS Credits (20 AC required). Please earn credits to submit.`
+          `Insufficient AIIMS Credits (15 AC required). Please earn credits to submit.`
         );
       } else {
         setErrorMessage(err.message || 'Submission failed.');
@@ -1363,7 +1318,6 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
             value={answer}
             disabled={isLocked || isExpired}
             onChange={(e) => setAnswer(e.target.value)}
-            onPaste={handlePromptPaste}
             placeholder={`Enter your ${meta.workspaceType} solution here...\n\nFollow the technical requirements and format guidelines above.`}
             style={{
               width: '100%',
@@ -1380,42 +1334,6 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
               resize: 'vertical',
             }}
           />
-
-          {pasteNotice && (
-            <div
-              style={{
-                marginTop: '8px',
-                padding: '8px 12px',
-                borderRadius: '8px',
-                backgroundColor: pasteNotice.type === 'warning' ? '#fef3c7' : '#ecfdf5',
-                color: pasteNotice.type === 'warning' ? '#92400e' : '#065f46',
-                border: `1px solid ${pasteNotice.type === 'warning' ? '#fde68a' : '#a7f3d0'}`,
-                fontSize: '12px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <AlertTriangle size={14} />
-                <span>{pasteNotice.message}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPasteNotice(null)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: 'inherit',
-                  cursor: 'pointer',
-                  fontSize: '11px',
-                  fontWeight: 600,
-                }}
-              >
-                Dismiss
-              </button>
-            </div>
-          )}
 
           {/* Char and Line Counters */}
           <div

@@ -124,7 +124,7 @@ describe('AIIMS Post-Implementation Audit & End-to-End Validation', () => {
       expect(finalBal).toBe(500);
     });
 
-    it('1.3 Paid question submissions deduct exactly 15 AC and paste events deduct 5 AC', async () => {
+    it('1.3 Paid question submissions deduct exactly 15 AC and paste events deduct 0 AC', async () => {
       const userId = 'user-paid-audit-01';
       await seedUser(userId, 500);
 
@@ -134,7 +134,7 @@ describe('AIIMS Post-Implementation Audit & End-to-End Validation', () => {
         type: 'SPEND',
         category: 'TASK_USAGE',
         amount: CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE,
-        reason: 'Clarity AI Task Submission (-15 AC)',
+        reason: 'Clarity Question Submission',
         source: 'CLARITY',
         sourceId: 'clarity-und-02',
         idempotencyKey: 'clarity-sub-asg-paid-01',
@@ -150,7 +150,7 @@ describe('AIIMS Post-Implementation Audit & End-to-End Validation', () => {
         type: 'SPEND',
         category: 'TASK_USAGE',
         amount: CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE,
-        reason: 'Focus Task Submission (-15 AC)',
+        reason: 'Focus Question Submission',
         source: 'FOCUS',
         sourceId: 'focus-pe-easy-02',
         idempotencyKey: 'focus-sub-asg-paid-02',
@@ -160,7 +160,7 @@ describe('AIIMS Post-Implementation Audit & End-to-End Validation', () => {
       expect(focusSub.success).toBe(true);
       expect(focusSub.newBalance).toBe(470);
 
-      // Paid prompt paste event (5 AC)
+      // Prompt paste event is completely FREE (0 AC)
       const pasteRes = await creditsLedgerService.processPasteEvent({
         userId,
         pasteEventId: 'paste-paid-evt-01',
@@ -171,12 +171,12 @@ describe('AIIMS Post-Implementation Audit & End-to-End Validation', () => {
       });
 
       expect(pasteRes.success).toBe(true);
-      expect(pasteRes.isFree).toBe(false);
-      expect(pasteRes.creditsDeducted).toBe(5);
-      expect(pasteRes.balance).toBe(465);
+      expect(pasteRes.isFree).toBe(true);
+      expect(pasteRes.creditsDeducted).toBe(0);
+      expect(pasteRes.balance).toBe(470);
 
       const bal = await creditsLedgerService.getBalance(userId);
-      expect(bal).toBe(465);
+      expect(bal).toBe(470);
     });
 
     it('1.4 High-performance Clarity/Focus reward (+10 AC) requires score >= 95% and Admin approval', async () => {
@@ -344,27 +344,26 @@ describe('AIIMS Post-Implementation Audit & End-to-End Validation', () => {
   // 3. Duplicate and Abuse Testing
   // ==========================================================================
   describe('3. Duplicate and Abuse Testing', () => {
-    it('3.1 Replayed paste event IDs deduct 0 AC and do not alter balance', async () => {
+    it('3.1 Paste events always deduct 0 AC and never alter balance', async () => {
       const userId = 'user-paste-replay-01';
       await seedUser(userId, 500);
 
       const pasteEventId = 'unique-paste-id-9988';
 
-      // First paste event -> -5 AC
       const first = await creditsLedgerService.processPasteEvent({
         userId,
         pasteEventId,
         module: 'CLARITY',
         level: 'Workflow',
-        questionId: 'clarity-wf-02', // paid
+        questionId: 'clarity-wf-02',
         textLength: 100,
       });
 
       expect(first.success).toBe(true);
-      expect(first.creditsDeducted).toBe(5);
-      expect(first.balance).toBe(495);
+      expect(first.isFree).toBe(true);
+      expect(first.creditsDeducted).toBe(0);
+      expect(first.balance).toBe(500);
 
-      // Second paste event with identical pasteEventId -> 0 AC deducted
       const second = await creditsLedgerService.processPasteEvent({
         userId,
         pasteEventId,
@@ -375,13 +374,11 @@ describe('AIIMS Post-Implementation Audit & End-to-End Validation', () => {
       });
 
       expect(second.success).toBe(true);
-      expect(second.duplicate).toBe(true);
       expect(second.creditsDeducted).toBe(0);
-      expect(second.balance).toBe(495);
+      expect(second.balance).toBe(500);
 
-      // Ensure balance remains strictly 495 AC
       const finalBal = await creditsLedgerService.getBalance(userId);
-      expect(finalBal).toBe(495);
+      expect(finalBal).toBe(500);
     });
 
     it('3.2 Concurrent parallel submissions with same idempotency key execute exactly once', async () => {

@@ -5,15 +5,11 @@ import {
   AlertCircle,
   Plus,
   RefreshCw,
-  Search,
   BookOpen,
   BarChart3,
-  ShieldCheck,
   Trash2,
   Edit2,
   FileText,
-  Award,
-  Coins,
   Menu,
   X,
   Sun,
@@ -26,30 +22,21 @@ import {
   History,
   ArrowLeft,
   ChevronRight,
-  ExternalLink,
-  SlidersHorizontal,
-  Activity,
-  LogOut,
+  Mail,
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
-import { EvaluatorItem, TaskItem, AuditLogItem, AdminSummaryMetrics } from '../../types';
+import { EvaluatorItem, TaskItem, AuditLogItem } from '../../types';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
-import { ToolReportsQAView } from './ToolReportsQAView';
 import { AdminSubmissionsReviewView } from './AdminSubmissionsReviewView';
-import { AdminRewardApprovalView } from './AdminRewardApprovalView';
-import { AdminCreditEconomyView } from './AdminCreditEconomyView';
 import { AdminOverviewDashboardView } from './AdminOverviewDashboardView';
 import { AdminLearnersView } from './AdminLearnersView';
 import { AdminToolsManagementView } from './AdminToolsManagementView';
-import { AdminModulesOverviewView } from './AdminModulesOverviewView';
 import { AdminNotificationsView } from './AdminNotificationsView';
 import { AdminStaffRolesView } from './AdminStaffRolesView';
 import { AdminQuestionBankView } from './AdminQuestionBankView';
 import { AdminAssignmentsView } from './AdminAssignmentsView';
-import { AdminFocusConfigView } from './AdminFocusConfigView';
-import { AdminEvaluatorMonitoringView } from './AdminEvaluatorMonitoringView';
 import { useTheme } from '../../context/ThemeContext';
 import { useLearner } from '../../context/LearnerContext';
 
@@ -57,21 +44,14 @@ export type AdminTab =
   | 'overview'
   | 'learners'
   | 'submissions'
-  | 'rewards'
-  | 'creditConfig'
   | 'tools'
-  | 'toolReports'
-  | 'modules'
   | 'tasks'
   | 'questionBank'
   | 'assignments'
-  | 'focusConfig'
-  | 'evaluatorMonitor'
   | 'notifications'
   | 'staff'
   | 'evaluators'
-  | 'audit'
-  | 'reports';
+  | 'audit';
 
 export const AdminDashboardScreen: React.FC = () => {
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
@@ -85,18 +65,18 @@ export const AdminDashboardScreen: React.FC = () => {
   const { state } = useLearner();
   const currentUser = state?.profile;
 
-  // 1. Reports Data
-  const [reports, setReports] = useState<AdminSummaryMetrics | null>(null);
-
-  // 2. Evaluators Data
+  // Evaluators Data
   const [evaluators, setEvaluators] = useState<EvaluatorItem[]>([]);
   const [showCreateEvalModal, setShowCreateEvalModal] = useState(false);
   const [evalName, setEvalName] = useState('');
   const [evalEmail, setEvalEmail] = useState('');
-  const [evalTempPassword, setEvalTempPassword] = useState('');
+  const [resendingEvalId, setResendingEvalId] = useState<string | null>(null);
+  const [deleteEvaluatorTarget, setDeleteEvaluatorTarget] = useState<EvaluatorItem | null>(null);
   const [createdInviteInfo, setCreatedInviteInfo] = useState<{
-    temporaryPassword?: string;
-    setPasswordUrl?: string;
+    evaluatorId?: string;
+    evaluatorEmail?: string;
+    emailSent?: boolean;
+    emailError?: string;
   } | null>(null);
 
   // 3. Tasks Data
@@ -119,12 +99,7 @@ export const AdminDashboardScreen: React.FC = () => {
     setLoading(true);
     setErrorBanner(null);
     try {
-      if (activeTab === 'reports') {
-        const res = await apiClient.getAdminSummaryReport();
-        if (res && res.success && res.summary) {
-          setReports(res.summary);
-        }
-      } else if (activeTab === 'evaluators') {
+      if (activeTab === 'evaluators') {
         const res = await apiClient.getEvaluators();
         if (res && res.success && Array.isArray(res.evaluators)) {
           setEvaluators(res.evaluators);
@@ -163,15 +138,26 @@ export const AdminDashboardScreen: React.FC = () => {
       const res = await apiClient.createEvaluator({
         name: evalName.trim(),
         email: evalEmail.trim(),
-        password: evalTempPassword.trim() || undefined,
       });
 
       if (res && res.success) {
-        setSuccessBanner(`Evaluator ${res.evaluator?.name} invited successfully!`);
-        setCreatedInviteInfo(res.invite || null);
+        setCreatedInviteInfo({
+          evaluatorId: res.evaluator?.id,
+          evaluatorEmail: res.evaluator?.email || evalEmail.trim(),
+          emailSent: Boolean(res.emailSent),
+          emailError: res.emailError,
+        });
+        if (res.emailSent) {
+          setSuccessBanner(res.message || `Evaluator ${res.evaluator?.name} invited via email.`);
+        } else {
+          setErrorBanner(
+            res.emailError
+              ? `Evaluator account created, but email delivery failed: ${res.emailError}`
+              : 'Evaluator account created, but activation email delivery failed.'
+          );
+        }
         setEvalName('');
         setEvalEmail('');
-        setEvalTempPassword('');
         const updated = await apiClient.getEvaluators();
         if (updated?.evaluators) setEvaluators(updated.evaluators);
       } else {
@@ -179,6 +165,58 @@ export const AdminDashboardScreen: React.FC = () => {
       }
     } catch (err: any) {
       setErrorBanner(err.message || 'Failed to create evaluator.');
+    }
+  };
+
+  const handleResendEvaluatorInvite = async (evalId: string, emailAddress: string) => {
+    setResendingEvalId(evalId);
+    setErrorBanner(null);
+    setSuccessBanner(null);
+    try {
+      const res = await apiClient.resendEvaluatorInvite(evalId);
+      if (res && res.success && res.emailSent) {
+        setSuccessBanner(res.message || `Activation email re-sent to ${emailAddress}.`);
+        if (createdInviteInfo?.evaluatorId === evalId) {
+          setCreatedInviteInfo({
+            ...createdInviteInfo,
+            emailSent: true,
+            emailError: undefined,
+          });
+        }
+      } else {
+        const errMsg = res?.emailError || res?.error || 'SMTP delivery failed.';
+        setErrorBanner(`Failed to deliver activation email to ${emailAddress}: ${errMsg}`);
+        if (createdInviteInfo?.evaluatorId === evalId) {
+          setCreatedInviteInfo({
+            ...createdInviteInfo,
+            emailSent: false,
+            emailError: errMsg,
+          });
+        }
+      }
+    } catch (err: any) {
+      setErrorBanner(err?.message || 'Failed to resend activation email.');
+    } finally {
+      setResendingEvalId(null);
+    }
+  };
+
+  const handleConfirmDeleteEvaluator = async () => {
+    if (!deleteEvaluatorTarget) return;
+    const evalId = String(deleteEvaluatorTarget.id || deleteEvaluatorTarget._id || '');
+    if (!evalId) return;
+    try {
+      const res = await apiClient.adminDeleteUser(evalId);
+      if (res && res.success) {
+        setSuccessBanner(res.message || `Evaluator ${deleteEvaluatorTarget.name} removed.`);
+        setDeleteEvaluatorTarget(null);
+        const updated = await apiClient.getEvaluators();
+        if (updated?.evaluators) setEvaluators(updated.evaluators);
+      } else {
+        setErrorBanner(res?.error || 'Failed to deactivate evaluator.');
+      }
+    } catch (err: any) {
+      setErrorBanner(err?.message || 'Failed to delete evaluator.');
     }
   };
 
@@ -299,50 +337,34 @@ export const AdminDashboardScreen: React.FC = () => {
     return true;
   });
 
-  // Navigation Items Definition
+  // Navigation Items Definition (Strictly 3 Permitted Roles & Existing PostgreSQL Tables)
   const navSections = [
     {
       title: 'Operations',
       items: [
-        { id: 'overview', label: 'Executive Dashboard', icon: BarChart3 },
-        { id: 'learners', label: 'Learner Management', icon: Users },
+        { id: 'overview', label: 'Dashboard', icon: BarChart3 },
+        { id: 'learners', label: 'Users (Students & Entrepreneurs)', icon: Users },
+        { id: 'evaluators', label: 'Evaluators', icon: UserCheck },
       ],
     },
     {
-      title: 'Question Bank & Curriculum',
+      title: 'Assignments & Submissions',
       items: [
-        { id: 'questionBank', label: 'Question Bank (Clarity & Focus)', icon: BookOpen },
-        { id: 'assignments', label: 'Assignments & Progression', icon: Users },
-        { id: 'focusConfig', label: 'Focus Lab Timers', icon: SlidersHorizontal },
-        { id: 'modules', label: '10 Learning Modules', icon: Layers },
+        { id: 'assignments', label: 'Assignments', icon: Layers },
+        { id: 'submissions', label: 'Prompt Submissions', icon: FileText },
+        { id: 'questionBank', label: 'Question Bank', icon: BookOpen },
         { id: 'tasks', label: 'Task Catalogue', icon: BookOpen },
       ],
     },
     {
-      title: 'Submissions & Quality',
-      items: [
-        { id: 'submissions', label: 'Clarity & Focus Reviews', icon: FileText },
-        { id: 'rewards', label: 'High-Score Rewards (>95%)', icon: Award },
-      ],
-    },
-    {
-      title: 'Ecosystem & Economy',
-      items: [
-        { id: 'creditConfig', label: 'AI Wallet & Ledger', icon: Coins },
-        { id: 'tools', label: 'AI Tools (33 Domains)', icon: Wrench },
-        { id: 'toolReports', label: 'Community Tool QA', icon: ShieldCheck },
-      ],
-    },
-    {
-      title: 'AI Intelligence & Evaluator',
-      items: [{ id: 'evaluatorMonitor', label: 'AI Evaluator Telemetry', icon: Activity }],
+      title: 'Ecosystem',
+      items: [{ id: 'tools', label: 'AI Tools Catalog', icon: Wrench }],
     },
     {
       title: 'Governance & Security',
       items: [
+        { id: 'staff', label: 'Roles & Access (RBAC)', icon: Shield },
         { id: 'notifications', label: 'Announcements', icon: Megaphone },
-        { id: 'staff', label: 'Admin Users & RBAC', icon: Shield },
-        { id: 'evaluators', label: 'Evaluator Panel', icon: UserCheck },
         { id: 'audit', label: 'System Audit Logs', icon: History },
       ],
     },
@@ -567,7 +589,7 @@ export const AdminDashboardScreen: React.FC = () => {
                   {currentUser?.name || 'Administrator'}
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--text-secondary, #64748b)' }}>
-                  {currentUser?.role === 'super_admin' ? 'Super Admin' : 'Admin'}
+                  Admin (Super Admin)
                 </div>
               </div>
             </div>
@@ -753,48 +775,30 @@ export const AdminDashboardScreen: React.FC = () => {
 
         {/* Tab Content Views */}
         <main style={{ flex: 1, padding: 24 }}>
-          {/* TAB: EXECUTIVE DASHBOARD */}
+          {/* TAB: DASHBOARD OVERVIEW */}
           {activeTab === 'overview' && (
             <AdminOverviewDashboardView onNavigateTab={(tab) => setActiveTab(tab as AdminTab)} />
           )}
 
-          {/* TAB: LEARNERS MANAGEMENT */}
+          {/* TAB: USERS (STUDENTS & ENTREPRENEURS) */}
           {activeTab === 'learners' && <AdminLearnersView />}
 
-          {/* TAB: SUBMISSIONS REVIEW */}
+          {/* TAB: PROMPT SUBMISSIONS (READ-ONLY) */}
           {activeTab === 'submissions' && <AdminSubmissionsReviewView />}
 
-          {/* TAB: REWARD APPROVALS */}
-          {activeTab === 'rewards' && <AdminRewardApprovalView />}
-
-          {/* TAB: CREDIT ECONOMY & WALLET */}
-          {activeTab === 'creditConfig' && <AdminCreditEconomyView />}
-
-          {/* TAB: AI TOOLS (33 DOMAINS) */}
+          {/* TAB: AI TOOLS CATALOG */}
           {activeTab === 'tools' && <AdminToolsManagementView />}
 
-          {/* TAB: TOOL REPORTS QA */}
-          {activeTab === 'toolReports' && <ToolReportsQAView />}
-
-          {/* TAB: 10 LEARNING MODULES */}
-          {activeTab === 'modules' && <AdminModulesOverviewView />}
-
-          {/* TAB: QUESTION BANK (PHASE 1) */}
+          {/* TAB: QUESTION BANK */}
           {activeTab === 'questionBank' && <AdminQuestionBankView />}
 
-          {/* TAB: ASSIGNMENTS & PROGRESSION (PHASE 2) */}
+          {/* TAB: ASSIGNMENTS */}
           {activeTab === 'assignments' && <AdminAssignmentsView />}
-
-          {/* TAB: FOCUS LAB TIMERS (PHASE 5) */}
-          {activeTab === 'focusConfig' && <AdminFocusConfigView />}
-
-          {/* TAB: AI EVALUATOR MONITORING (PHASE 6) */}
-          {activeTab === 'evaluatorMonitor' && <AdminEvaluatorMonitoringView />}
 
           {/* TAB: ANNOUNCEMENTS & NOTIFICATIONS */}
           {activeTab === 'notifications' && <AdminNotificationsView />}
 
-          {/* TAB: ADMIN STAFF & RBAC */}
+          {/* TAB: ROLES & ACCESS (RBAC) */}
           {activeTab === 'staff' && <AdminStaffRolesView />}
 
           {/* TAB: EVALUATORS */}
@@ -817,7 +821,7 @@ export const AdminDashboardScreen: React.FC = () => {
                       color: 'var(--text-primary, #0f172a)',
                     }}
                   >
-                    Evaluator Staff Management
+                    Evaluators
                   </h3>
                   <p
                     style={{
@@ -826,7 +830,8 @@ export const AdminDashboardScreen: React.FC = () => {
                       margin: '4px 0 0',
                     }}
                   >
-                    Invite evaluation panel members and review active evaluator accounts.
+                    Invite evaluators via secure activation email and manage existing evaluator
+                    accounts in PostgreSQL.
                   </p>
                 </div>
                 <Button onClick={() => setShowCreateEvalModal(true)} variant="primary" size="sm">
@@ -890,7 +895,7 @@ export const AdminDashboardScreen: React.FC = () => {
                             {ev.email}
                           </td>
                           <td style={{ padding: '12px 16px' }}>
-                            <Badge variant="primary">{ev.role}</Badge>
+                            <Badge variant="primary">Evaluator</Badge>
                           </td>
                           <td style={{ padding: '12px 16px' }}>
                             <Badge variant={ev.isActive ? 'success' : 'coral'}>
@@ -898,13 +903,39 @@ export const AdminDashboardScreen: React.FC = () => {
                             </Badge>
                           </td>
                           <td style={{ padding: '12px 16px', textAlign: 'right' }}>
-                            <Button
-                              onClick={() => handleToggleEvaluatorStatus(ev)}
-                              variant={ev.isActive ? 'danger' : 'secondary'}
-                              size="sm"
-                            >
-                              {ev.isActive ? 'Deactivate' : 'Activate'}
-                            </Button>
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                              {ev.isActive && (
+                                <Button
+                                  onClick={() =>
+                                    handleResendEvaluatorInvite(String(ev.id || ev._id), ev.email)
+                                  }
+                                  variant="secondary"
+                                  size="sm"
+                                  disabled={resendingEvalId === String(ev.id || ev._id)}
+                                  title="Resend Activation Email"
+                                >
+                                  <Mail size={13} style={{ marginRight: 4 }} />
+                                  {resendingEvalId === String(ev.id || ev._id)
+                                    ? 'Sending...'
+                                    : 'Resend Invite'}
+                                </Button>
+                              )}
+                              <Button
+                                onClick={() => handleToggleEvaluatorStatus(ev)}
+                                variant="secondary"
+                                size="sm"
+                              >
+                                {ev.isActive ? 'Deactivate' : 'Activate'}
+                              </Button>
+                              <Button
+                                onClick={() => setDeleteEvaluatorTarget(ev)}
+                                variant="danger"
+                                size="sm"
+                                title="Delete / Deactivate Evaluator"
+                              >
+                                <Trash2 size={13} />
+                              </Button>
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -1109,7 +1140,7 @@ export const AdminDashboardScreen: React.FC = () => {
                     <option value="QUESTION_PUBLISHED">Question Published</option>
                     <option value="QUESTION_ARCHIVED">Question Inactivated</option>
                     <option value="QUESTION_REASSIGNED">Question Reassigned</option>
-                    <option value="CREDIT_REWARD_APPROVED">Credit Reward Approved (+15 AC)</option>
+                    <option value="CREDIT_REWARD_APPROVED">Credit Reward Approved (+10 AC)</option>
                     <option value="STAFF_SESSION_REVOKED">Staff Session Revoked</option>
                     <option value="STAFF_CREATED">Staff Invited</option>
                     <option value="STAFF_ROLE_UPDATED">Staff Role Updated</option>
@@ -1217,11 +1248,6 @@ export const AdminDashboardScreen: React.FC = () => {
                 </table>
               </Surface>
             </div>
-          )}
-
-          {/* Fallback Legacy Tab: Reports */}
-          {activeTab === 'reports' && (
-            <AdminOverviewDashboardView onNavigateTab={(tab) => setActiveTab(tab as AdminTab)} />
           )}
         </main>
       </div>
@@ -1418,10 +1444,10 @@ export const AdminDashboardScreen: React.FC = () => {
               <div
                 style={{
                   padding: 16,
-                  background: '#ecfdf5',
+                  background: createdInviteInfo.emailSent ? '#ecfdf5' : '#fef2f2',
                   borderRadius: 8,
-                  border: '1px solid #d1fae5',
-                  color: '#065f46',
+                  border: createdInviteInfo.emailSent ? '1px solid #d1fae5' : '1px solid #fecaca',
+                  color: createdInviteInfo.emailSent ? '#065f46' : '#991b1b',
                 }}
               >
                 <div
@@ -1433,24 +1459,40 @@ export const AdminDashboardScreen: React.FC = () => {
                     gap: 6,
                   }}
                 >
-                  <CheckCircle2 size={18} /> Evaluator Invited
+                  {createdInviteInfo.emailSent ? (
+                    <>
+                      <CheckCircle2 size={18} /> Evaluator Account Created &amp; Invited
+                    </>
+                  ) : (
+                    <>
+                      <AlertCircle size={18} /> Evaluator Created — Email Delivery Failed
+                    </>
+                  )}
                 </div>
-                <p style={{ fontSize: 13, margin: '0 0 10px' }}>Temporary Password:</p>
-                <div
-                  style={{
-                    padding: '8px 12px',
-                    background: '#fff',
-                    borderRadius: 6,
-                    border: '1px dashed #10b981',
-                    fontFamily: 'monospace',
-                    fontSize: 14,
-                    fontWeight: 700,
-                    color: '#047857',
-                  }}
-                >
-                  {createdInviteInfo.temporaryPassword}
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
+                <p style={{ fontSize: 13, margin: '0 0 10px' }}>
+                  {createdInviteInfo.emailSent
+                    ? `Activation email delivered to ${createdInviteInfo.evaluatorEmail} so the evaluator can set their password securely.`
+                    : `Activation email could not be sent to ${createdInviteInfo.evaluatorEmail}: ${createdInviteInfo.emailError || 'SMTP service is not configured.'}. Once SMTP is configured, use Resend Activation Email.`}
+                </p>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+                  {!createdInviteInfo.emailSent && createdInviteInfo.evaluatorId && (
+                    <Button
+                      onClick={() =>
+                        handleResendEvaluatorInvite(
+                          createdInviteInfo.evaluatorId!,
+                          createdInviteInfo.evaluatorEmail || ''
+                        )
+                      }
+                      disabled={resendingEvalId === createdInviteInfo.evaluatorId}
+                      variant="secondary"
+                      size="sm"
+                    >
+                      <Mail size={13} style={{ marginRight: 5 }} />
+                      {resendingEvalId === createdInviteInfo.evaluatorId
+                        ? 'Sending...'
+                        : 'Resend Activation Email'}
+                    </Button>
+                  )}
                   <Button
                     onClick={() => {
                       setShowCreateEvalModal(false);
@@ -1510,24 +1552,17 @@ export const AdminDashboardScreen: React.FC = () => {
                   />
                 </div>
 
-                <div>
-                  <label
-                    style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
-                  >
-                    Temporary Password (Optional)
-                  </label>
-                  <input
-                    type="password"
-                    value={evalTempPassword}
-                    onChange={(e) => setEvalTempPassword(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: '8px 12px',
-                      borderRadius: 6,
-                      border: '1px solid var(--border-color, #e2e8f0)',
-                      fontSize: 13,
-                    }}
-                  />
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    background: 'rgba(99, 102, 241, 0.06)',
+                    fontSize: 12,
+                    color: 'var(--text-secondary, #475569)',
+                  }}
+                >
+                  A secure activation link will be sent via email so the evaluator sets their own
+                  password. Admins never view or store evaluator passwords.
                 </div>
 
                 <div
@@ -1547,6 +1582,41 @@ export const AdminDashboardScreen: React.FC = () => {
                 </div>
               </form>
             )}
+          </Surface>
+        </div>
+      )}
+
+      {/* Delete Evaluator Confirmation Modal */}
+      {deleteEvaluatorTarget && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.7)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1100,
+            padding: 16,
+          }}
+        >
+          <Surface style={{ width: '100%', maxWidth: 420, borderRadius: 12, padding: 24 }}>
+            <h3 style={{ fontSize: 18, fontWeight: 700, margin: '0 0 8px' }}>
+              Confirm Evaluator Removal
+            </h3>
+            <p style={{ fontSize: 13, color: 'var(--text-secondary, #64748b)', marginBottom: 18 }}>
+              Are you sure you want to deactivate evaluator{' '}
+              <strong>{deleteEvaluatorTarget.name}</strong> ({deleteEvaluatorTarget.email}) and
+              revoke all active sessions? Existing evaluations and scores remain preserved.
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <Button onClick={() => setDeleteEvaluatorTarget(null)} variant="secondary" size="sm">
+                Cancel
+              </Button>
+              <Button onClick={handleConfirmDeleteEvaluator} variant="danger" size="sm">
+                Confirm Remove
+              </Button>
+            </div>
           </Surface>
         </div>
       )}

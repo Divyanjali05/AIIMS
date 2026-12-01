@@ -137,9 +137,8 @@ async function verifyAndBindDevice(
   const userId = String(user.id || user._id);
   const binding = user.deviceBinding;
 
-  // Administrative and staff roles (super_admin, admin, evaluator) have multi-workstation access
-  const isStaffRole =
-    user.role === 'admin' || user.role === 'super_admin' || user.role === 'evaluator';
+  // Administrative and staff roles (admin, evaluator) have multi-workstation access
+  const isStaffRole = user.role === 'admin' || user.role === 'evaluator';
   if (isStaffRole) {
     if (binding?.activeSessionId) {
       await sessionService.revokeSession(binding.activeSessionId).catch(() => {});
@@ -1421,16 +1420,24 @@ export const setPassword = async (req: Request, res: Response) => {
 
   if (typeof inviteToken === 'string' && inviteToken.trim()) {
     const cleanToken = inviteToken.trim();
+    const tokenHash = crypto.createHash('sha256').update(cleanToken).digest('hex');
     userRow = await prisma.user.findFirst({
       where: {
         email: normalizedEmail,
-        inviteToken: cleanToken,
+        isActive: true,
+        OR: [{ inviteToken: tokenHash }, { inviteToken: cleanToken }],
         inviteTokenExpires: { gt: new Date() },
       },
     });
   } else if (currentPassword && typeof currentPassword === 'string') {
     const candidate = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (candidate) {
+      if (candidate.isActive === false) {
+        return res.status(403).json({
+          error: 'Account has been disabled. Please contact support.',
+          code: 'ACCOUNT_DISABLED',
+        });
+      }
       const { match } = await verifyPassword(candidate.password, currentPassword);
       if (!match) {
         return res.status(401).json({ error: 'Current password is incorrect.' });

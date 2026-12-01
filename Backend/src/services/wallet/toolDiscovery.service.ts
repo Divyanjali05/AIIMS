@@ -16,16 +16,12 @@ export interface DiscoveryJobStatus {
  */
 export class ToolDiscoveryService {
   private static discoveryLog: DiscoveryJobStatus = {
-    lastRunTimestamp: new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString(),
-    totalToolsScanned: 15,
-    newToolsDiscovered: 2,
-    toolsUpdated: 2,
-    status: 'COMPLETED',
-    sourceLogs: [
-      { source: 'Anthropic Technical Bulletins', status: 'SUCCESS', count: 1 },
-      { source: 'GitHub Public AI Releases', status: 'SUCCESS', count: 1 },
-      { source: 'HuggingFace & AI Directory Aggregators', status: 'SUCCESS', count: 1 },
-    ],
+    lastRunTimestamp: '',
+    totalToolsScanned: 0,
+    newToolsDiscovered: 0,
+    toolsUpdated: 0,
+    status: 'IDLE',
+    sourceLogs: [],
   };
 
   private static isJobRunning = false;
@@ -85,9 +81,11 @@ export class ToolDiscoveryService {
         toolsUpdated: intelStatus.existingToolsUpdated,
         status: intelStatus.status,
         sourceLogs: [
-          { source: 'Anthropic Technical Bulletins', status: 'SUCCESS', count: 1 },
-          { source: 'GitHub Public AI Releases', status: 'SUCCESS', count: 1 },
-          { source: 'HuggingFace & AI Directory Aggregators', status: 'SUCCESS', count: 1 },
+          {
+            source: 'Enabled External Sources',
+            status: intelStatus.failedSources.length > 0 ? 'FAILED' : 'SUCCESS',
+            count: intelStatus.candidatesProcessed,
+          },
         ],
       };
     } catch (err: any) {

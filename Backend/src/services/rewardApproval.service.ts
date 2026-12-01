@@ -251,7 +251,7 @@ export class RewardApprovalService {
         };
       }
 
-      const amountToCredit = rewardAmount ?? CREDIT_ECONOMY_CONFIG.HIGH_SCORE_DEFAULT_REWARD;
+      const amountToCredit = CREDIT_ECONOMY_CONFIG.HIGH_SCORE_DEFAULT_REWARD; // Authoritative +10 AC
 
       // Execute credit transaction with exact idempotency key
       const result: TransactionResult = await creditsLedgerService.executeTransaction({
@@ -259,7 +259,7 @@ export class RewardApprovalService {
         type: 'EARN',
         category: 'REWARD',
         amount: amountToCredit,
-        reason: `High-Performance Reward (+${amountToCredit} AC) - Score ${attempt.score}% on ${attempt.questionId}`,
+        reason: `${attempt.questionId?.startsWith('focus-') ? 'Focus' : 'Clarity'} Evaluation Bonus (Score: ${attempt.score})`,
         source: 'REWARD_APPROVAL',
         sourceId: attemptId,
         idempotencyKey: `reward-high-score-${attemptId}`,
@@ -270,6 +270,7 @@ export class RewardApprovalService {
           approvedBy: adminId,
           adminName,
           note: note || '',
+          requestedAmountIgnored: rewardAmount,
         },
       });
 

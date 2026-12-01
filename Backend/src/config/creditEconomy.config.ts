@@ -3,23 +3,21 @@
  * ============================================================================
  * AIIMS Master Credit Economy Configuration
  *
- * Rules:
- *  - Initial Wallet Balance: 500 AC (awarded once via WELCOME_BONUS)
- *  - 6 Free Questions (Clarity Level 1 Q1, Level 2 Q1, Level 3 Q1; Focus Level 1 Q1, Level 2 Q1, Level 3 Q1)
- *  - Paid Submission Charge: 15 AC
- *  - Paid Prompt Paste Charge: 5 AC
- *  - High-Performance Score Threshold: 95
- *  - Approved High-Performance Reward: 10 AC (Requires Admin Approval)
- *  - Baseline Assessment High Score Reward: 50 AC (Score >= 95)
+ * Authoritative Business Rules:
+ *  - Baseline Assessment Completion: -100 AC (deducted strictly once per completed attempt; 0 AC bonus)
+ *  - Clarity & Focus First Question in each level (Easy, Medium, Hard): FREE (0 AC)
+ *  - Clarity & Focus Subsequent Question Submissions: -15 AC (only on accepted submission)
+ *  - Prompt Paste Charge: 0 AC (disabled)
+ *  - Evaluator Finalization Bonus (Clarity & Focus only): +10 AC when score > 95 (<= 95 gives 0 AC)
  * ============================================================================
  */
 
 export const CREDIT_ECONOMY_CONFIG = {
   INITIAL_WALLET_GRANT: 0,
   PAID_SUBMISSION_CHARGE: 15,
-  PROMPT_PASTE_CHARGE: 5,
+  PROMPT_PASTE_CHARGE: 0,
   HIGH_SCORE_THRESHOLD: 95,
-  HIGH_SCORE_DEFAULT_REWARD: 15,
+  HIGH_SCORE_DEFAULT_REWARD: 10,
   BASELINE_ASSESSMENT_REWARD: 0,
 } as const;
 

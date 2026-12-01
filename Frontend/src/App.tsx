@@ -62,7 +62,6 @@ import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { LockedInterfaceScreen } from './components/common/LockedInterfaceScreen';
 import { getFeatureAccess } from './services/featureAccessService';
 import { StaffHeader } from './components/staff/StaffHeader';
-import { StaffLoginScreen } from './screens/staff/StaffLoginScreen';
 import { EvaluatorQueueScreen } from './screens/staff/EvaluatorQueueScreen';
 import { EvaluationReviewScreen } from './screens/staff/EvaluationReviewScreen';
 import { LearnerSubmissionsScreen } from './screens/staff/LearnerSubmissionsScreen';
@@ -81,11 +80,11 @@ const mapPathToTab = (path: string): string => {
     cleanPath === 'staff/queue' ||
     cleanPath === 'staff/dashboard' ||
     cleanPath === 'staff/prompts' ||
-    cleanPath === 'staff/history' ||
-    cleanPath === 'staff/admin' ||
-    cleanPath === 'staff'
+    cleanPath === 'staff/history'
   )
     return 'staff/queue';
+  if (cleanPath === 'staff/admin') return 'staff/admin';
+  if (cleanPath === 'staff') return 'staff';
   if (cleanPath === 'problem-solver' || cleanPath === 'solver') return 'solver';
   if (cleanPath === 'profile' || cleanPath === 'settings') return 'settings';
   if (cleanPath === 'wallet' || cleanPath === 'ai-wallet' || cleanPath === 'aiwallet')
@@ -263,22 +262,32 @@ const AppContent: React.FC = () => {
           return;
         }
 
-        // 2. Evaluator/Reviewer/Mentor opened /staff/admin -> redirect to /staff/queue
-        if (
-          (userRole === 'evaluator' || userRole === 'reviewer' || userRole === 'mentor') &&
-          currentPath === '/staff/admin'
-        ) {
+        // 2. Strict separation of Admin and Evaluator portals
+        if (userRole === 'evaluator' && currentPath === '/staff/admin') {
           window.history.replaceState(null, '', '/staff/queue');
           setActiveTabState('staff/queue');
+          return;
+        }
+        if (
+          userRole === 'admin' &&
+          (currentPath.startsWith('/staff/queue') ||
+            currentPath.startsWith('/staff/review') ||
+            currentPath.startsWith('/staff/learner') ||
+            currentPath === '/staff/dashboard' ||
+            currentPath === '/staff/prompts' ||
+            currentPath === '/staff/history')
+        ) {
+          window.history.replaceState(null, '', '/staff/admin');
+          setActiveTabState('staff/admin');
           return;
         }
 
         // 3. Authenticated user accessing auth routes or staff login
         if (['/', '/login', '/register', '/index.html'].includes(currentPath)) {
           const targetTab =
-            userRole === 'admin' || userRole === 'super_admin'
+            userRole === 'admin'
               ? 'staff/admin'
-              : userRole === 'evaluator' || userRole === 'reviewer' || userRole === 'mentor'
+              : userRole === 'evaluator'
                 ? 'staff/queue'
                 : intendedRouteRef.current ||
                   (activeTabRef.current === 'hero' ? 'hero' : activeTabRef.current || 'home');
@@ -288,9 +297,9 @@ const AppContent: React.FC = () => {
           setIntendedRoute(null);
         } else if (currentPath === '/staff/login' || currentPath === '/staff') {
           const targetPath =
-            userRole === 'admin' || userRole === 'super_admin'
+            userRole === 'admin'
               ? '/staff/admin'
-              : userRole === 'evaluator' || userRole === 'reviewer' || userRole === 'mentor'
+              : userRole === 'evaluator'
                 ? '/staff/queue'
                 : '/home';
           window.history.replaceState(null, '', targetPath);
@@ -396,14 +405,12 @@ const AppContent: React.FC = () => {
 
     const handleLoginSuccess = (userRole?: string) => {
       const role = userRole || state?.profile?.role || 'learner';
-      if (
-        role === 'admin' ||
-        role === 'super_admin' ||
-        role === 'evaluator' ||
-        role === 'reviewer' ||
-        role === 'mentor'
-      ) {
-        const target = '/staff/dashboard';
+      if (role === 'admin') {
+        const target = '/staff/admin';
+        window.history.pushState(null, '', target);
+        setActiveTabState(mapPathToTab(target));
+      } else if (role === 'evaluator') {
+        const target = '/staff/queue';
         window.history.pushState(null, '', target);
         setActiveTabState(mapPathToTab(target));
       } else {
@@ -430,15 +437,8 @@ const AppContent: React.FC = () => {
   const userRole = state?.profile?.role || 'learner';
   const currentPath = window.location.pathname.toLowerCase();
 
-  // STAFF PORTAL WORKSPACE (for Evaluator & Admin users accessing /staff/*)
-  if (
-    (userRole === 'evaluator' ||
-      userRole === 'admin' ||
-      userRole === 'super_admin' ||
-      userRole === 'reviewer' ||
-      userRole === 'mentor') &&
-    currentPath.startsWith('/staff')
-  ) {
+  // STAFF PORTAL WORKSPACE (strictly separated: Admin vs Evaluator)
+  if ((userRole === 'evaluator' || userRole === 'admin') && currentPath.startsWith('/staff')) {
     const rawPath = window.location.pathname;
     const reviewId = currentPath.startsWith('/staff/review/')
       ? rawPath.replace(/^\/staff\/review\/?/i, '').split('/')[0]
@@ -470,29 +470,30 @@ const AppContent: React.FC = () => {
             paddingBottom: 'calc(32px + env(safe-area-inset-bottom, 0px))',
           }}
         >
-          {(currentPath.startsWith('/staff/queue') ||
-            currentPath.startsWith('/staff/dashboard') ||
-            currentPath.startsWith('/staff/prompts') ||
-            currentPath.startsWith('/staff/history')) && (
-            <EvaluatorQueueScreen
-              onSelectSubmission={(id) => {
-                const target = `/staff/review/${id}`;
-                window.history.pushState(null, '', target);
-                setActiveTabState(mapPathToTab(target));
-              }}
-              onSelectLearner={(lid: string) => {
-                const target = `/staff/learner/${lid}`;
-                window.history.pushState(null, '', target);
-                setActiveTabState(mapPathToTab(target));
-              }}
-              onNavigate={(path) => {
-                window.history.pushState(null, '', path);
-                setActiveTabState(mapPathToTab(path));
-              }}
-            />
-          )}
+          {userRole === 'evaluator' &&
+            (currentPath.startsWith('/staff/queue') ||
+              currentPath.startsWith('/staff/dashboard') ||
+              currentPath.startsWith('/staff/prompts') ||
+              currentPath.startsWith('/staff/history')) && (
+              <EvaluatorQueueScreen
+                onSelectSubmission={(id) => {
+                  const target = `/staff/review/${id}`;
+                  window.history.pushState(null, '', target);
+                  setActiveTabState(mapPathToTab(target));
+                }}
+                onSelectLearner={(lid) => {
+                  const target = `/staff/learner/${lid}`;
+                  window.history.pushState(null, '', target);
+                  setActiveTabState(mapPathToTab(target));
+                }}
+                onNavigate={(path) => {
+                  window.history.pushState(null, '', path);
+                  setActiveTabState(mapPathToTab(path));
+                }}
+              />
+            )}
 
-          {currentPath.startsWith('/staff/learner') && (
+          {userRole === 'evaluator' && currentPath.startsWith('/staff/learner') && (
             <LearnerSubmissionsScreen
               learnerId={staffLearnerId}
               onBack={() => {
@@ -507,28 +508,24 @@ const AppContent: React.FC = () => {
             />
           )}
 
-          {currentPath.startsWith('/staff/review') && (
+          {userRole === 'evaluator' && currentPath.startsWith('/staff/review') && (
             <EvaluationReviewScreen
+              key={reviewId}
               submissionId={reviewId}
               onBackToQueue={() => {
-                window.history.pushState(null, '', '/staff/queue');
+                window.history.pushState(null, '', '/staff/queue?tab=prompts');
                 setActiveTabState('staff/queue');
+              }}
+              onNextPending={(nextId) => {
+                const target = `/staff/review/${nextId}`;
+                window.history.pushState(null, '', target);
+                setActiveTabState(mapPathToTab(target));
               }}
             />
           )}
 
-          {currentPath.startsWith('/staff/admin') && (
-            <EvaluatorQueueScreen
-              onSelectSubmission={(id) => {
-                const target = `/staff/review/${id}`;
-                window.history.pushState(null, '', target);
-                setActiveTabState(mapPathToTab(target));
-              }}
-              onNavigate={(path) => {
-                window.history.pushState(null, '', path);
-                setActiveTabState(mapPathToTab(path));
-              }}
-            />
+          {userRole === 'admin' && currentPath.startsWith('/staff/admin') && (
+            <AdminDashboardScreen />
           )}
         </main>
       </div>

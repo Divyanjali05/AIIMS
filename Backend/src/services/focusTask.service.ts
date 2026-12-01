@@ -44,7 +44,7 @@ export const FOCUS_TIER_DURATIONS: Record<'Easy' | 'Medium' | 'Hard', number> = 
   Hard: 1800, // 30 minutes
 };
 
-export const FOCUS_SUBSEQUENT_PRICE_AC = 20;
+export const FOCUS_SUBSEQUENT_PRICE_AC = CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE;
 
 export interface FocusCategorySummary {
   category: string;
@@ -414,8 +414,11 @@ export class FocusTaskService {
 
         // If active assignment is still within time, return it to resume!
         if (remainingSeconds > 0) {
-          const isFirstAttemptFree =
-            (await prisma.questionAttempt.count({ where: { learnerId, topic: category } })) === 0;
+          const pricing = await FreeQuestionsService.getSubmissionChargeForLearner(
+            learnerId,
+            'FOCUS',
+            level
+          );
 
           return {
             assignmentId: activeAssignment.assignmentId,
@@ -425,8 +428,8 @@ export class FocusTaskService {
             targetEndTime: targetEndTime.toISOString(),
             remainingSeconds,
             isExisting: true,
-            costAC: isFirstAttemptFree ? 0 : FOCUS_SUBSEQUENT_PRICE_AC,
-            isFirstAttemptFree,
+            costAC: pricing.costAC,
+            isFirstAttemptFree: pricing.isFree,
           };
         } else {
           // Expired active assignment: mark EXPIRED
@@ -495,9 +498,12 @@ export class FocusTaskService {
       },
     });
 
-    // 4. Check Free-Question eligibility (6 canonical questions)
-    const isFree = FreeQuestionsService.isFreeQuestion('FOCUS', level, targetQuestion.questionId);
-    const costAC = isFree ? 0 : CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE;
+    // 4. Check Per-Level Free-Question eligibility (1st in Easy/Medium/Hard is FREE, subsequent 15 AC)
+    const pricing = await FreeQuestionsService.getSubmissionChargeForLearner(
+      learnerId,
+      'FOCUS',
+      level
+    );
 
     return {
       assignmentId,
@@ -507,8 +513,8 @@ export class FocusTaskService {
       targetEndTime: targetEndTime.toISOString(),
       remainingSeconds: durationSeconds,
       isExisting: false,
-      costAC,
-      isFirstAttemptFree: isFree,
+      costAC: pricing.costAC,
+      isFirstAttemptFree: pricing.isFree,
     };
   }
 
@@ -647,54 +653,41 @@ export class FocusTaskService {
       throw expireErr;
     }
 
-    // 4. Calculate Authoritative Credit Pricing:
-    // Exactly 3 Focus questions (Level 1 Q1, Level 2 Q1, Level 3 Q1) are FREE (0 AC).
-    // All other Focus question submissions cost 15 AC.
-    const isFree = FreeQuestionsService.isFreeQuestion(
+    // 4. Non-mutating Pre-Check of Authoritative Per-Level Credit Pricing:
+    // First question submission in each Focus level (Easy, Medium, Hard) is FREE (0 AC).
+    // Every subsequent question submission in that level costs 15 AC (deducted only on accepted submission).
+    const prePricing = await FreeQuestionsService.getSubmissionChargeForLearner(
+      learnerId,
       'FOCUS',
-      assignment.level,
-      assignment.questionId
+      assignment.level
     );
-    const submissionCost = isFree ? 0 : CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE;
-    const isFirstAttemptFree = isFree;
-    const finalIdempotencyKey = idempotencyKey || `focus-sub-${assignmentId}-${Date.now()}`;
-    let creditTransactionId: string | null = null;
+    const finalIdempotencyKey = idempotencyKey || `focus-sub-${assignmentId}`;
 
-    // 5. Pre-charge credits atomically if not free
-    if (submissionCost > 0) {
-      const spendResult = await creditsLedgerService.executeTransaction({
-        userId: learnerId,
-        type: 'SPEND',
-        category: 'TASK_USAGE',
-        amount: submissionCost,
-        reason: `Focus Challenge Submission: ${question.title} (-${submissionCost} AC)`,
-        source: 'FOCUS',
-        sourceId: assignmentId,
-        idempotencyKey: finalIdempotencyKey,
-        relatedTaskId: assignmentId,
+    if (prePricing.costAC > 0) {
+      const existingCharge = await prisma.creditLedger.findUnique({
+        where: {
+          userId_idempotencyKey: {
+            userId: learnerId,
+            idempotencyKey: finalIdempotencyKey,
+          },
+        },
       });
-
-      if (spendResult.conflict) {
-        const conflictErr: any = new Error('Idempotency key reuse conflict');
-        conflictErr.status = 409;
-        throw conflictErr;
+      if (!existingCharge) {
+        const preBalance = await creditsLedgerService.getBalance(learnerId);
+        if (preBalance < prePricing.costAC) {
+          const overdraftErr: any = new Error(
+            `Insufficient AIIMS Credits balance. Submitting this challenge requires ${prePricing.costAC} AC. Current balance: ${preBalance} AC.`
+          );
+          overdraftErr.code = 'INSUFFICIENT_CREDITS';
+          overdraftErr.status = 402;
+          overdraftErr.requiredCredits = prePricing.costAC;
+          overdraftErr.currentBalance = preBalance;
+          throw overdraftErr;
+        }
       }
-
-      if (!spendResult.success) {
-        const overdraftErr: any = new Error(
-          `Insufficient AIIMS Credits balance. Submitting this challenge requires ${submissionCost} AC. Current balance: ${spendResult.balance ?? 0} AC.`
-        );
-        overdraftErr.code = 'INSUFFICIENT_CREDITS';
-        overdraftErr.status = 402;
-        overdraftErr.requiredCredits = submissionCost;
-        overdraftErr.currentBalance = spendResult.balance ?? 0;
-        throw overdraftErr;
-      }
-
-      creditTransactionId = spendResult.transaction?.id || finalIdempotencyKey;
     }
 
-    // 6. Genuine AI Rubric Evaluation with automatic refund safety & evidence-based fallback
+    // 5. Genuine AI Rubric Evaluation with evidence-based fallback (no pre-deduction prior to persistence)
     const cleanAnswer = answer.trim();
     let evaluation: any;
 
@@ -738,10 +731,17 @@ export class FocusTaskService {
     const finalTimeTaken =
       timeTakenSeconds && timeTakenSeconds > 0 ? timeTakenSeconds : calculatedElapsed;
 
-    // 7. Persist QuestionAttempt and lock assignment atomically in transaction
+    // 6. Atomically lock assignment, charge credits strictly after acceptance, & persist attempt
     const rewardXP = 50; // XP separated from AC
+    let submissionCost = prePricing.costAC;
+    let isFirstAttemptFree = prePricing.isFree;
+    let creditTransactionId: string | null = null;
 
     await prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$executeRaw === 'function' && isValidId(learnerId)) {
+        await tx.$executeRaw`SELECT id FROM "users" WHERE id = ${learnerId} FOR UPDATE`;
+      }
+
       const lockUpdate = await tx.questionAssignment.updateMany({
         where: {
           assignmentId,
@@ -760,6 +760,56 @@ export class FocusTaskService {
         lockErr.status = 409;
         throw lockErr;
       }
+
+      const authoritativePricing = await FreeQuestionsService.getSubmissionChargeForLearner(
+        learnerId,
+        'FOCUS',
+        assignment.level,
+        tx
+      );
+      submissionCost = authoritativePricing.costAC;
+      isFirstAttemptFree = authoritativePricing.isFree;
+
+      const spendResult = await creditsLedgerService.executeTransactionWithClient(tx, {
+        userId: learnerId,
+        type: 'SPEND',
+        category: 'TASK_USAGE',
+        amount: submissionCost,
+        allowZeroAmount: submissionCost === 0,
+        reason: isFirstAttemptFree ? 'First Focus Question — Free' : 'Focus Question Submission',
+        source: 'FOCUS',
+        sourceId: assignmentId,
+        idempotencyKey: finalIdempotencyKey,
+        relatedTaskId: assignmentId,
+        metadata: {
+          questionId: assignment.questionId,
+          level: authoritativePricing.level,
+          topic: assignment.topic,
+          title: question.title,
+          isFree: isFirstAttemptFree,
+        },
+      });
+
+      if (spendResult.conflict) {
+        const conflictErr: any = new Error('Idempotency key reuse conflict');
+        conflictErr.status = 409;
+        throw conflictErr;
+      }
+
+      if (!spendResult.success) {
+        const overdraftErr: any = new Error(
+          spendResult.error ||
+            `Insufficient AIIMS Credits balance. Submitting this challenge requires ${submissionCost} AC. Current balance: ${spendResult.balance ?? 0} AC.`
+        );
+        overdraftErr.code = spendResult.code || 'INSUFFICIENT_CREDITS';
+        overdraftErr.status = spendResult.code === 'DATABASE_UNAVAILABLE' ? 503 : 402;
+        overdraftErr.requiredCredits = submissionCost;
+        overdraftErr.currentBalance = spendResult.balance ?? 0;
+        throw overdraftErr;
+      }
+
+      creditTransactionId =
+        (spendResult.transaction?.id as string | undefined) || finalIdempotencyKey;
 
       await tx.questionAttempt.create({
         data: {
@@ -790,6 +840,7 @@ export class FocusTaskService {
           learnerId,
           taskId: assignment.questionId,
           taskTitle: question.title,
+          module: 'FOCUS',
           answerContent: cleanAnswer,
           status: 'submitted',
           rubricScores: toJsonInput({

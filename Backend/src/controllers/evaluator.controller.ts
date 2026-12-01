@@ -1,6 +1,6 @@
 import { Response } from 'express';
 import crypto from 'crypto';
-import { Submission as PrismaSubmission } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
 import { prisma, isDatabaseConnected } from '../config/prisma';
 import { RUBRIC_CRITERIA, validateRubricEvaluation } from '../config/rubric.config';
@@ -10,25 +10,64 @@ import { claudeService } from '../services/anthropic/claude.service';
 import { questionLookupService } from '../services/questionLookup.service';
 import { isValidId, toArray, toRecord, withLegacyId } from '../utils/id';
 import { toJsonInput } from '../utils/userMapper';
+import { CREDIT_ECONOMY_CONFIG } from '../config/creditEconomy.config';
 
 /** Lock duration: 30 minutes */
 const CLAIM_LOCK_DURATION_MS = 30 * 60 * 1000;
 
-function submissionToDTO(row: any) {
-  const qDetails = questionLookupService.resolveQuestion(row.taskId, row.module);
+const PENDING_STATUSES = ['submitted', 'resubmitted', 'in_review', 'claimed'];
+const REVIEWED_STATUSES = ['reviewed', 'finalized', 'accepted', 'evaluated'];
+
+function getEvaluatorId(req: AuthenticatedRequest): string {
+  return String(req.user?.id || req.user?._id || '').trim();
+}
+
+function getEvaluatorAccessWhere(req: AuthenticatedRequest): Prisma.SubmissionWhereInput {
+  const evaluatorId = getEvaluatorId(req);
+  if (!evaluatorId) return { evaluatorId: null };
+  return { OR: [{ evaluatorId: null }, { evaluatorId }] };
+}
+
+function resolveEffectiveModule(row: {
+  module?: string | null;
+  taskId?: string | null;
+  rubricScores?: unknown;
+}): 'CLARITY' | 'FOCUS' {
+  const meta = toRecord(row.rubricScores);
+  const metaMod = String(meta.module || '')
+    .trim()
+    .toUpperCase();
+  const taskId = String(row.taskId || '')
+    .trim()
+    .toLowerCase();
+  const colMod = String(row.module || '')
+    .trim()
+    .toUpperCase();
+  if (metaMod === 'FOCUS' || taskId.startsWith('focus-') || colMod === 'FOCUS') {
+    return 'FOCUS';
+  }
+  return 'CLARITY';
+}
+
+function submissionToDTO(row: any, dbLevel?: string | null) {
+  const effModule = resolveEffectiveModule(row);
+  const qDetails = questionLookupService.resolveQuestion(row.taskId, effModule);
+  const meta = toRecord(row.rubricScores);
 
   return withLegacyId({
     ...row,
+    module: effModule,
     learner: row.learnerId,
     evaluator: row.evaluatorId ?? null,
-    rubricScores: toRecord(row.rubricScores),
+    rubricScores: meta,
     statusHistory: toArray(row.statusHistory),
     executionHistory: toArray(row.executionHistory),
     evaluationVersions: toArray(row.evaluationVersions),
     // Enriched hierarchy and question requirements
     setNumber: row.setNumber || qDetails.setNumber,
     formattedSet: qDetails.formattedSet,
-    difficulty: row.difficulty || qDetails.difficulty,
+    difficulty: dbLevel || row.difficulty || qDetails.difficulty,
+    level: dbLevel || row.difficulty || qDetails.difficulty,
     sectionName: row.sectionName || qDetails.sectionName,
     questionNumber: row.questionNumber || qDetails.questionNumber,
     formattedQuestionNumber: qDetails.formattedQuestionNumber,
@@ -36,6 +75,7 @@ function submissionToDTO(row: any) {
     questionText: row.questionText || qDetails.questionText,
     instructions: row.instructions || qDetails.instructions,
     expectedDeliverables: row.expectedDeliverables || qDetails.expectedDeliverables,
+    generatedOutput: typeof meta.aiOutput === 'string' ? meta.aiOutput : '',
     inputRequirements: qDetails.inputRequirements,
     outputRequirements: qDetails.outputRequirements,
     scoringRubric: qDetails.scoringRubric,
@@ -92,35 +132,39 @@ export const getEvaluationQueue = async (req: AuthenticatedRequest, res: Respons
   const skip = (pageNum - 1) * limitNum;
 
   try {
-    // 1. Build Query Filter
-    const where: any = {};
+    // 1. Build Query Filter (enforces evaluator assignment scope)
+    const accessWhere = getEvaluatorAccessWhere(req);
+    const andClauses: Prisma.SubmissionWhereInput[] = [accessWhere];
 
     if (status && status !== 'all') {
       if (status === 'pending') {
-        where.status = { in: ['submitted', 'resubmitted'] };
+        andClauses.push({ status: { in: ['submitted', 'resubmitted'] } });
       } else if (status === 'in_review') {
-        where.status = { in: ['in_review', 'claimed'] };
+        andClauses.push({ status: { in: ['in_review', 'claimed'] } });
       } else if (status === 'finalized' || status === 'accepted') {
-        where.status = { in: ['finalized', 'accepted'] };
+        andClauses.push({ status: { in: ['finalized', 'accepted'] } });
       } else {
-        where.status = status;
+        andClauses.push({ status });
       }
     }
 
     if (moduleFilter && moduleFilter !== 'all') {
-      where.module = moduleFilter.toUpperCase();
+      andClauses.push({ module: moduleFilter.toUpperCase() });
     }
 
     if (search && search.trim()) {
       const q = search.trim();
-      where.OR = [
-        { taskId: { contains: q, mode: 'insensitive' } },
-        { taskTitle: { contains: q, mode: 'insensitive' } },
-        { learnerName: { contains: q, mode: 'insensitive' } },
-        { learnerEmail: { contains: q, mode: 'insensitive' } },
-        { id: { contains: q, mode: 'insensitive' } },
-      ];
+      andClauses.push({
+        OR: [
+          { taskId: { contains: q, mode: 'insensitive' } },
+          { taskTitle: { contains: q, mode: 'insensitive' } },
+          { learnerName: { contains: q, mode: 'insensitive' } },
+          { learnerEmail: { contains: q, mode: 'insensitive' } },
+          { id: { contains: q, mode: 'insensitive' } },
+        ],
+      });
     }
+    const where: Prisma.SubmissionWhereInput = { AND: andClauses };
 
     // 2. Build Sort Order
     let orderBy: any[] = [{ submittedAt: 'asc' }, { createdAt: 'asc' }];
@@ -141,8 +185,9 @@ export const getEvaluationQueue = async (req: AuthenticatedRequest, res: Respons
         skip,
         take: limitNum,
       }),
-      // Query summary for 8 executive metrics
+      // Query authorized summary for executive metrics
       prisma.submission.findMany({
+        where: accessWhere,
         select: {
           id: true,
           learnerId: true,
@@ -271,8 +316,9 @@ export const getEvaluationQueue = async (req: AuthenticatedRequest, res: Respons
 
 /**
  * GET /evaluator/learners
- * Scalable, Learner-Wise Evaluation Dashboard
- * Returns aggregated learner metrics with server-side search, filtering, sorting, and pagination.
+ * Scalable, Learner-Wise Bulk Submission Workspace Endpoint
+ * Uses PostgreSQL SQL GROUP BY aggregation, server-side search, filtering, sorting, and pagination.
+ * Strictly scopes to submissions authorized for the signed-in evaluator (unassigned or assigned to them).
  */
 export const getLearnersList = async (req: AuthenticatedRequest, res: Response) => {
   if (!isDatabaseConnected()) {
@@ -286,6 +332,7 @@ export const getLearnersList = async (req: AuthenticatedRequest, res: Response) 
     search = '',
     module: moduleFilter = 'all',
     status = 'all',
+    difficulty: difficultyFilter = 'all',
     sortBy = 'newest',
     page = '1',
     limit = '25',
@@ -295,239 +342,259 @@ export const getLearnersList = async (req: AuthenticatedRequest, res: Response) 
 
   const pageNum = Math.max(1, parseInt(page, 10) || 1);
   const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 25));
+  const skip = (pageNum - 1) * limitNum;
+  const currentEvaluatorId = getEvaluatorId(req);
 
   try {
-    // 1. Fetch all submissions to build authoritative learner-wise aggregations
-    const allSubmissions = await prisma.submission.findMany({
-      select: {
-        id: true,
-        learnerId: true,
-        learnerName: true,
-        learnerEmail: true,
-        module: true,
-        status: true,
-        score: true,
-        rewardAwarded: true,
-        submittedAt: true,
-        createdAt: true,
-      },
-      orderBy: [{ submittedAt: 'desc' }, { createdAt: 'desc' }],
-    });
+    const cleanMod = (moduleFilter || 'all').trim().toUpperCase();
+    const cleanStatus = (status || 'all').trim().toLowerCase();
+    const cleanDifficulty = (difficultyFilter || 'all').trim().toLowerCase();
+    const cleanSearch = (search || '').trim();
 
-    // 2. Fetch distinct users for these learners to ensure canonical names & emails
-    const uniqueLearnerIds = Array.from(new Set(allSubmissions.map((s) => s.learnerId))).filter(
-      Boolean
-    );
-    const users = await prisma.user.findMany({
-      where: { id: { in: uniqueLearnerIds } },
-      select: { id: true, name: true, email: true, college: true, track: true },
-    });
-    const userMap = new Map(users.map((u) => [u.id, u]));
+    const startParsed = startDate ? new Date(startDate) : null;
+    const endParsed = endDate ? new Date(endDate) : null;
+    const validStart = startParsed && !isNaN(startParsed.getTime()) ? startParsed : null;
+    const validEnd =
+      endParsed && !isNaN(endParsed.getTime()) ? new Date(endParsed.getTime() + 86400000) : null;
 
-    // 3. Aggregate metrics per learner
-    interface LearnerAggregate {
-      learnerId: string;
-      learnerName: string;
-      learnerEmail: string;
-      college?: string;
-      track?: string;
-      clarityCount: number;
-      focusCount: number;
-      totalSubmissions: number;
-      pendingCount: number;
-      inProgressCount: number;
-      reviewedCount: number;
-      evaluatedCount: number;
-      finalizedCount: number;
-      rewardsIssuedCount: number;
-      lastSubmissionAt: string | null;
-      lastSubmissionTimestamp: number;
+    const searchPattern = cleanSearch ? `%${cleanSearch}%` : null;
+
+    const searchSql = searchPattern
+      ? Prisma.sql`AND (
+          resolved_name ILIKE ${searchPattern}
+          OR resolved_email ILIKE ${searchPattern}
+          OR learner_id ILIKE ${searchPattern}
+        )`
+      : Prisma.empty;
+
+    const difficultySql =
+      cleanDifficulty && cleanDifficulty !== 'all'
+        ? Prisma.sql`AND eff_level = ${cleanDifficulty}`
+        : Prisma.empty;
+
+    const startDateSql = validStart
+      ? Prisma.sql`AND COALESCE(s.submitted_at, s.created_at) >= ${validStart}`
+      : Prisma.empty;
+
+    const endDateSql = validEnd
+      ? Prisma.sql`AND COALESCE(s.submitted_at, s.created_at) <= ${validEnd}`
+      : Prisma.empty;
+
+    // Combined module + status match expression so both filter accurately at SQL level
+    const moduleCondSql =
+      cleanMod === 'CLARITY' || cleanMod === 'FOCUS'
+        ? Prisma.sql`eff_module = ${cleanMod}`
+        : Prisma.sql`TRUE`;
+
+    let statusCondSql: Prisma.Sql = Prisma.sql`TRUE`;
+    if (cleanStatus === 'pending') {
+      statusCondSql = Prisma.sql`st IN ('submitted', 'resubmitted', 'in_review', 'claimed')`;
+    } else if (cleanStatus === 'reviewed') {
+      statusCondSql = Prisma.sql`st IN ('reviewed', 'finalized', 'accepted', 'evaluated')`;
+    } else if (cleanStatus === 'in_review' || cleanStatus === 'in_progress') {
+      statusCondSql = Prisma.sql`st IN ('in_review', 'claimed')`;
+    } else if (cleanStatus === 'evaluated') {
+      statusCondSql = Prisma.sql`st = 'evaluated'`;
+    } else if (cleanStatus === 'finalized' || cleanStatus === 'accepted') {
+      statusCondSql = Prisma.sql`st IN ('finalized', 'accepted')`;
     }
 
-    const learnerAggregates = new Map<string, LearnerAggregate>();
+    const sortSqlMap: Record<string, Prisma.Sql> = {
+      pending: Prisma.sql`ORDER BY "pendingCount" DESC, "lastSubmissionAt" DESC NULLS LAST`,
+      highest_pending: Prisma.sql`ORDER BY "pendingCount" DESC, "lastSubmissionAt" DESC NULLS LAST`,
+      most_submissions: Prisma.sql`ORDER BY "totalSubmissions" DESC, "lastSubmissionAt" DESC NULLS LAST`,
+      name: Prisma.sql`ORDER BY "learnerName" ASC`,
+      oldest: Prisma.sql`ORDER BY "lastSubmissionAt" ASC NULLS LAST`,
+      newest: Prisma.sql`ORDER BY "lastSubmissionAt" DESC NULLS LAST`,
+    };
+    const orderSql = sortSqlMap[sortBy] || sortSqlMap.newest;
 
-    for (const sub of allSubmissions) {
-      const lid = sub.learnerId;
-      if (!lid) continue;
+    const baseCteSql = Prisma.sql`
+      WITH normalized_subs AS (
+        SELECT
+          s.id,
+          s.learner_id,
+          COALESCE(
+            NULLIF(TRIM(u.name), ''),
+            NULLIF(TRIM(s.learner_name), ''),
+            CONCAT('Learner #', LEFT(s.learner_id, 6))
+          ) AS resolved_name,
+          COALESCE(NULLIF(TRIM(u.email), ''), NULLIF(TRIM(s.learner_email), ''), '') AS resolved_email,
+          u.college AS college,
+          u.track AS track,
+          CASE
+            WHEN LOWER(COALESCE(s.rubric_scores->>'module', '')) = 'focus'
+              OR LOWER(s.task_id) LIKE 'focus-%'
+              OR UPPER(s.module) = 'FOCUS'
+            THEN 'FOCUS'
+            ELSE 'CLARITY'
+          END AS eff_module,
+          CASE
+            WHEN qb.level IS NOT NULL AND TRIM(qb.level) <> '' THEN LOWER(TRIM(qb.level))
+            WHEN LOWER(s.task_id) LIKE '%-hard-%' THEN 'hard'
+            WHEN LOWER(s.task_id) LIKE '%-med%' THEN 'medium'
+            WHEN LOWER(s.task_id) LIKE '%-easy-%' THEN 'easy'
+            ELSE ''
+          END AS eff_level,
+          LOWER(s.status) AS st,
+          s.reward_awarded,
+          COALESCE(s.submitted_at, s.created_at) AS sub_ts
+        FROM submissions s
+        LEFT JOIN users u ON u.id = s.learner_id
+        LEFT JOIN question_bank qb ON qb.question_id = s.task_id
+        WHERE (s.evaluator_id IS NULL OR s.evaluator_id = ${currentEvaluatorId})
+          ${startDateSql}
+          ${endDateSql}
+      ),
+      filtered_scope AS (
+        SELECT *
+        FROM normalized_subs
+        WHERE learner_id IS NOT NULL
+          AND TRIM(learner_id) <> ''
+          ${searchSql}
+          ${difficultySql}
+      ),
+      grouped_learners AS (
+        SELECT
+          learner_id AS "learnerId",
+          MAX(resolved_name) AS "learnerName",
+          MAX(resolved_email) AS "learnerEmail",
+          MAX(college) AS college,
+          MAX(track) AS track,
+          COUNT(*)::int AS "totalSubmissions",
+          COUNT(*) FILTER (WHERE eff_module = 'CLARITY')::int AS "clarityCount",
+          COUNT(*) FILTER (WHERE eff_module = 'FOCUS')::int AS "focusCount",
+          COUNT(*) FILTER (WHERE st IN ('submitted', 'resubmitted', 'in_review', 'claimed'))::int AS "pendingCount",
+          COUNT(*) FILTER (WHERE st IN ('in_review', 'claimed'))::int AS "inProgressCount",
+          COUNT(*) FILTER (WHERE st IN ('reviewed', 'finalized', 'accepted', 'evaluated'))::int AS "reviewedCount",
+          COUNT(*) FILTER (WHERE st = 'evaluated')::int AS "evaluatedCount",
+          COUNT(*) FILTER (WHERE st IN ('finalized', 'accepted'))::int AS "finalizedCount",
+          COUNT(*) FILTER (WHERE reward_awarded = true)::int AS "rewardsIssuedCount",
+          COUNT(*) FILTER (WHERE ${moduleCondSql} AND ${statusCondSql})::int AS "matchedCount",
+          MAX(sub_ts) AS "lastSubmissionAt"
+        FROM filtered_scope
+        GROUP BY learner_id
+        HAVING COUNT(*) FILTER (WHERE ${moduleCondSql} AND ${statusCondSql}) > 0
+      )
+    `;
 
-      let learner = learnerAggregates.get(lid);
-      if (!learner) {
-        const u = userMap.get(lid);
-        learner = {
-          learnerId: lid,
-          learnerName: u?.name || sub.learnerName || `Learner #${lid.slice(0, 6)}`,
-          learnerEmail: u?.email || sub.learnerEmail || '',
-          college: u?.college,
-          track: u?.track,
-          clarityCount: 0,
-          focusCount: 0,
-          totalSubmissions: 0,
-          pendingCount: 0,
-          inProgressCount: 0,
-          reviewedCount: 0,
-          evaluatedCount: 0,
-          finalizedCount: 0,
-          rewardsIssuedCount: 0,
-          lastSubmissionAt: null,
-          lastSubmissionTimestamp: 0,
-        };
-        learnerAggregates.set(lid, learner);
-      }
+    const [learnersRows, countRows, globalStatsRows] = await Promise.all([
+      prisma.$queryRaw<
+        Array<{
+          learnerId: string;
+          learnerName: string;
+          learnerEmail: string;
+          college: string | null;
+          track: string | null;
+          totalSubmissions: number;
+          clarityCount: number;
+          focusCount: number;
+          pendingCount: number;
+          inProgressCount: number;
+          reviewedCount: number;
+          evaluatedCount: number;
+          finalizedCount: number;
+          rewardsIssuedCount: number;
+          matchedCount: number;
+          lastSubmissionAt: Date | null;
+        }>
+      >(Prisma.sql`
+        ${baseCteSql}
+        SELECT
+          "learnerId",
+          "learnerName",
+          "learnerEmail",
+          college,
+          track,
+          "totalSubmissions",
+          "clarityCount",
+          "focusCount",
+          "pendingCount",
+          "inProgressCount",
+          "reviewedCount",
+          "evaluatedCount",
+          "finalizedCount",
+          "rewardsIssuedCount",
+          "lastSubmissionAt"
+        FROM grouped_learners
+        ${orderSql}
+        LIMIT ${limitNum}
+        OFFSET ${skip}
+      `),
+      prisma.$queryRaw<Array<{ total: number }>>(Prisma.sql`
+        ${baseCteSql}
+        SELECT COUNT(*)::int AS total FROM grouped_learners
+      `),
+      prisma.$queryRaw<
+        Array<{
+          totalLearners: number;
+          totalSubmissions: number;
+          pendingReviews: number;
+          inProgress: number;
+          reviewedCount: number;
+          evaluated: number;
+          finalized: number;
+          rewardsIssued: number;
+        }>
+      >(Prisma.sql`
+        SELECT
+          COUNT(DISTINCT s.learner_id)::int AS "totalLearners",
+          COUNT(*)::int AS "totalSubmissions",
+          COUNT(*) FILTER (WHERE LOWER(s.status) IN ('submitted', 'resubmitted', 'in_review', 'claimed'))::int AS "pendingReviews",
+          COUNT(*) FILTER (WHERE LOWER(s.status) IN ('in_review', 'claimed'))::int AS "inProgress",
+          COUNT(*) FILTER (WHERE LOWER(s.status) IN ('reviewed', 'finalized', 'accepted', 'evaluated'))::int AS "reviewedCount",
+          COUNT(*) FILTER (WHERE LOWER(s.status) = 'evaluated')::int AS "evaluated",
+          COUNT(*) FILTER (WHERE LOWER(s.status) IN ('finalized', 'accepted'))::int AS "finalized",
+          COUNT(*) FILTER (WHERE s.reward_awarded = true)::int AS "rewardsIssued"
+        FROM submissions s
+        WHERE (s.evaluator_id IS NULL OR s.evaluator_id = ${currentEvaluatorId})
+      `),
+    ]);
 
-      learner.totalSubmissions += 1;
-
-      const mod = (sub.module || 'CLARITY').toUpperCase();
-      if (mod === 'CLARITY') {
-        learner.clarityCount += 1;
-      } else if (mod === 'FOCUS') {
-        learner.focusCount += 1;
-      }
-
-      const st = (sub.status || '').toLowerCase();
-      if (st === 'submitted' || st === 'resubmitted') {
-        learner.pendingCount += 1;
-      } else if (st === 'in_review' || st === 'claimed') {
-        learner.inProgressCount += 1;
-      } else if (st === 'evaluated') {
-        learner.evaluatedCount += 1;
-        learner.reviewedCount += 1;
-      } else if (st === 'finalized' || st === 'accepted') {
-        learner.finalizedCount += 1;
-        learner.reviewedCount += 1;
-      }
-
-      if (sub.rewardAwarded === true || (typeof sub.score === 'number' && sub.score > 95)) {
-        learner.rewardsIssuedCount += 1;
-      }
-
-      const subDate = sub.submittedAt || sub.createdAt;
-      if (subDate) {
-        const time = new Date(subDate).getTime();
-        if (time > learner.lastSubmissionTimestamp) {
-          learner.lastSubmissionTimestamp = time;
-          learner.lastSubmissionAt = new Date(subDate).toISOString();
-        }
-      }
-    }
-
-    // 4. Calculate 7 High-Level Dashboard Statistics
-    const totalLearners = learnerAggregates.size;
-    const totalSubmissions = allSubmissions.length;
-    const pendingReviews = allSubmissions.filter(
-      (s) => s.status === 'submitted' || s.status === 'resubmitted'
-    ).length;
-    const inProgress = allSubmissions.filter(
-      (s) => s.status === 'in_review' || s.status === 'claimed'
-    ).length;
-    const evaluated = allSubmissions.filter((s) => s.status === 'evaluated').length;
-    const finalized = allSubmissions.filter(
-      (s) => s.status === 'finalized' || s.status === 'accepted'
-    ).length;
-    const rewardsIssued = allSubmissions.filter(
-      (s) => s.rewardAwarded === true || (typeof s.score === 'number' && s.score > 95)
-    ).length;
-
-    // 5. Apply Search & Filters to Learners List
-    let learnersList = Array.from(learnerAggregates.values());
-
-    // Search filter (name, email, or id)
-    if (search && search.trim()) {
-      const q = search.trim().toLowerCase();
-      learnersList = learnersList.filter(
-        (l) =>
-          l.learnerName.toLowerCase().includes(q) ||
-          l.learnerEmail.toLowerCase().includes(q) ||
-          l.learnerId.toLowerCase().includes(q)
-      );
-    }
-
-    // Module filter
-    if (moduleFilter && moduleFilter !== 'all') {
-      const targetMod = moduleFilter.toUpperCase();
-      if (targetMod === 'CLARITY') {
-        learnersList = learnersList.filter((l) => l.clarityCount > 0);
-      } else if (targetMod === 'FOCUS') {
-        learnersList = learnersList.filter((l) => l.focusCount > 0);
-      }
-    }
-
-    // Status filter
-    if (status && status !== 'all') {
-      if (status === 'pending') {
-        learnersList = learnersList.filter((l) => l.pendingCount > 0);
-      } else if (status === 'in_review' || status === 'in_progress') {
-        learnersList = learnersList.filter((l) => l.inProgressCount > 0);
-      } else if (status === 'evaluated') {
-        learnersList = learnersList.filter((l) => l.evaluatedCount > 0);
-      } else if (status === 'finalized' || status === 'accepted') {
-        learnersList = learnersList.filter((l) => l.finalizedCount > 0);
-      }
-    }
-
-    // Date range filter
-    if (startDate) {
-      const startMs = new Date(startDate).getTime();
-      if (!isNaN(startMs)) {
-        learnersList = learnersList.filter((l) => l.lastSubmissionTimestamp >= startMs);
-      }
-    }
-    if (endDate) {
-      const endMs = new Date(endDate).getTime();
-      if (!isNaN(endMs)) {
-        learnersList = learnersList.filter((l) => l.lastSubmissionTimestamp <= endMs + 86400000);
-      }
-    }
-
-    // 6. Sorting
-    if (sortBy === 'pending' || sortBy === 'highest_pending') {
-      learnersList.sort(
-        (a, b) =>
-          b.pendingCount - a.pendingCount || b.lastSubmissionTimestamp - a.lastSubmissionTimestamp
-      );
-    } else if (sortBy === 'name') {
-      learnersList.sort((a, b) => a.learnerName.localeCompare(b.learnerName));
-    } else if (sortBy === 'oldest') {
-      learnersList.sort((a, b) => a.lastSubmissionTimestamp - b.lastSubmissionTimestamp);
-    } else {
-      // Default: newest submission first
-      learnersList.sort((a, b) => b.lastSubmissionTimestamp - a.lastSubmissionTimestamp);
-    }
-
-    // 7. Server-side Pagination
-    const totalFiltered = learnersList.length;
+    const totalFiltered = countRows[0]?.total ?? 0;
     const totalPages = Math.ceil(totalFiltered / limitNum) || 1;
-    const skip = (pageNum - 1) * limitNum;
-    const paginatedLearners = learnersList.slice(skip, skip + limitNum);
+    const globalStats = globalStatsRows[0] || {
+      totalLearners: 0,
+      totalSubmissions: 0,
+      pendingReviews: 0,
+      inProgress: 0,
+      reviewedCount: 0,
+      evaluated: 0,
+      finalized: 0,
+      rewardsIssued: 0,
+    };
+
+    const learners = learnersRows.map((l) => {
+      const reviewProgress =
+        l.totalSubmissions > 0 ? Math.round((l.reviewedCount / l.totalSubmissions) * 100) : 0;
+      return {
+        ...l,
+        reviewProgress,
+        lastSubmissionAt: l.lastSubmissionAt ? new Date(l.lastSubmissionAt).toISOString() : null,
+      };
+    });
 
     return res.json({
       success: true,
-      learners: paginatedLearners,
+      learners,
       pagination: {
         total: totalFiltered,
         page: pageNum,
         limit: limitNum,
         totalPages,
       },
-      stats: {
-        totalLearners,
-        totalSubmissions,
-        pendingReviews,
-        inProgress,
-        evaluated,
-        finalized,
-        rewardsIssued,
-      },
+      stats: globalStats,
     });
   } catch (err: any) {
-    console.error('[EvaluatorLearners] Aggregation failed:', err);
+    console.error('[EvaluatorLearners] SQL aggregation failed:', err);
     return res.status(500).json({ error: 'Failed to load learners list.', details: err.message });
   }
 };
 
 /**
  * GET /evaluator/learners/:learnerId/submissions
- * Detailed submissions breakdown for a single learner.
- * Returns learner profile and separated, structured CLARITY and FOCUS submissions.
+ * Detailed, paginated & filterable submissions breakdown for a single learner.
+ * Strictly enforces evaluator assignment authorization.
  */
 export const getLearnerSubmissions = async (req: AuthenticatedRequest, res: Response) => {
   if (!isDatabaseConnected()) {
@@ -542,81 +609,110 @@ export const getLearnerSubmissions = async (req: AuthenticatedRequest, res: Resp
     return res.status(404).json({ error: 'Learner ID is invalid or missing.' });
   }
 
+  const {
+    module: moduleFilter = 'all',
+    status: statusFilter = 'all',
+    difficulty: difficultyFilter = 'all',
+    page = '1',
+    limit = '50',
+  } = req.query as Record<string, string>;
+
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 50));
+  const accessWhere = getEvaluatorAccessWhere(req);
+
   try {
-    // 1. Fetch learner user details
-    const user = await prisma.user.findUnique({
-      where: { id: learnerId },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        college: true,
-        track: true,
-        stage: true,
-        xpPoints: true,
-        aiimsCredits: true,
-        createdAt: true,
-      },
-    });
+    // 1. Fetch learner profile + all authorized submissions for this single learner
+    const [user, submissions] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: learnerId },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          college: true,
+          track: true,
+          stage: true,
+          xpPoints: true,
+          aiimsCredits: true,
+          createdAt: true,
+        },
+      }),
+      prisma.submission.findMany({
+        where: {
+          AND: [{ learnerId }, accessWhere],
+        },
+        orderBy: [{ submittedAt: 'desc' }, { createdAt: 'desc' }],
+      }),
+    ]);
 
-    // 2. Fetch all submissions for this learner
-    const submissions = await prisma.submission.findMany({
-      where: { learnerId },
-      orderBy: [{ submittedAt: 'desc' }, { createdAt: 'desc' }],
-    });
+    // Batch-resolve QuestionBank difficulty levels for this learner's taskIds (1 indexed query)
+    const taskIds = Array.from(new Set(submissions.map((s) => s.taskId).filter(Boolean)));
+    const qbLevels = taskIds.length
+      ? await prisma.questionBank.findMany({
+          where: { questionId: { in: taskIds } },
+          select: { questionId: true, level: true },
+        })
+      : [];
+    const levelMap = new Map(qbLevels.map((q) => [q.questionId, q.level]));
 
-    // 3. Enrich submissions via questionLookupService
-    const enriched = submissions.map((sub) => submissionToDTO(sub));
-
-    // 4. Separate into Clarity and Focus collections
-    const claritySubmissions = enriched.filter(
-      (s) => (s.module || 'CLARITY').toUpperCase() === 'CLARITY'
+    // Enrich submissions cleanly
+    const enriched = submissions.map((sub) =>
+      submissionToDTO(sub, levelMap.get(sub.taskId) || null)
     );
-    const focusSubmissions = enriched.filter((s) => (s.module || '').toUpperCase() === 'FOCUS');
 
-    // Sort Clarity by Difficulty (Easy -> Medium -> Hard), then Set #, then Question #
-    const difficultyOrder: Record<string, number> = { easy: 1, medium: 2, hard: 3 };
-    claritySubmissions.sort((a, b) => {
-      const diffA = difficultyOrder[(a.difficulty || '').toLowerCase()] || 2;
-      const diffB = difficultyOrder[(b.difficulty || '').toLowerCase()] || 2;
-      if (diffA !== diffB) return diffA - diffB;
-      const setA = a.setNumber || 1;
-      const setB = b.setNumber || 1;
-      if (setA !== setB) return setA - setB;
-      return (a.questionNumber || 1) - (b.questionNumber || 1);
+    const totalSubmissions = enriched.length;
+    const pendingReviews = enriched.filter((s) =>
+      PENDING_STATUSES.includes((s.status || '').toLowerCase())
+    ).length;
+    const inProgressCount = enriched.filter((s) =>
+      ['in_review', 'claimed'].includes((s.status || '').toLowerCase())
+    ).length;
+    const completedReviews = enriched.filter((s) =>
+      REVIEWED_STATUSES.includes((s.status || '').toLowerCase())
+    ).length;
+
+    const claritySubmissions = enriched.filter((s) => s.module === 'CLARITY');
+    const focusSubmissions = enriched.filter((s) => s.module === 'FOCUS');
+
+    // Apply requested filters cleanly
+    const cleanMod = (moduleFilter || 'all').trim().toUpperCase();
+    const cleanSt = (statusFilter || 'all').trim().toLowerCase();
+    const cleanDiff = (difficultyFilter || 'all').trim().toLowerCase();
+
+    let filtered = enriched;
+    if (cleanMod === 'CLARITY' || cleanMod === 'FOCUS') {
+      filtered = filtered.filter((s) => s.module === cleanMod);
+    }
+    if (cleanSt === 'pending') {
+      filtered = filtered.filter((s) => PENDING_STATUSES.includes((s.status || '').toLowerCase()));
+    } else if (cleanSt === 'reviewed') {
+      filtered = filtered.filter((s) => REVIEWED_STATUSES.includes((s.status || '').toLowerCase()));
+    }
+    if (cleanDiff && cleanDiff !== 'all') {
+      filtered = filtered.filter((s) => (s.difficulty || '').toLowerCase() === cleanDiff);
+    }
+
+    // Sort pending first, then newest submitted date
+    filtered.sort((a, b) => {
+      const aPending = PENDING_STATUSES.includes((a.status || '').toLowerCase()) ? 0 : 1;
+      const bPending = PENDING_STATUSES.includes((b.status || '').toLowerCase()) ? 0 : 1;
+      if (aPending !== bPending) return aPending - bPending;
+      return new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime();
     });
 
-    // Sort Focus by Section Name, then Set #, then Question #
-    focusSubmissions.sort((a, b) => {
-      const secA = a.sectionName || '';
-      const secB = b.sectionName || '';
-      if (secA !== secB) return secA.localeCompare(secB);
-      const setA = a.setNumber || 1;
-      const setB = b.setNumber || 1;
-      if (setA !== setB) return setA - setB;
-      return (a.questionNumber || 1) - (b.questionNumber || 1);
-    });
+    const totalFiltered = filtered.length;
+    const totalPages = Math.ceil(totalFiltered / limitNum) || 1;
+    const skip = (pageNum - 1) * limitNum;
+    const paginatedSubmissions = filtered.slice(skip, skip + limitNum);
 
-    // 5. Compute Detailed Breakdown Stats
-    const totalSubmissions = submissions.length;
-    const pendingReviews = submissions.filter(
-      (s) => s.status === 'submitted' || s.status === 'resubmitted'
-    ).length;
-    const inProgressCount = submissions.filter(
-      (s) => s.status === 'in_review' || s.status === 'claimed'
-    ).length;
-    const completedReviews = submissions.filter(
-      (s) => s.status === 'finalized' || s.status === 'accepted' || s.status === 'evaluated'
-    ).length;
-
-    // Clarity Difficulty breakdown
     const clarityStats = {
       total: claritySubmissions.length,
-      pending: claritySubmissions.filter(
-        (s) => s.status === 'submitted' || s.status === 'resubmitted'
+      pending: claritySubmissions.filter((s) =>
+        PENDING_STATUSES.includes((s.status || '').toLowerCase())
       ).length,
-      completed: claritySubmissions.filter(
-        (s) => s.status === 'finalized' || s.status === 'accepted' || s.status === 'evaluated'
+      completed: claritySubmissions.filter((s) =>
+        REVIEWED_STATUSES.includes((s.status || '').toLowerCase())
       ).length,
       easy: {
         total: claritySubmissions.filter((s) => (s.difficulty || '').toLowerCase() === 'easy')
@@ -624,7 +720,7 @@ export const getLearnerSubmissions = async (req: AuthenticatedRequest, res: Resp
         pending: claritySubmissions.filter(
           (s) =>
             (s.difficulty || '').toLowerCase() === 'easy' &&
-            (s.status === 'submitted' || s.status === 'resubmitted')
+            PENDING_STATUSES.includes((s.status || '').toLowerCase())
         ).length,
       },
       medium: {
@@ -633,7 +729,7 @@ export const getLearnerSubmissions = async (req: AuthenticatedRequest, res: Resp
         pending: claritySubmissions.filter(
           (s) =>
             (s.difficulty || '').toLowerCase() === 'medium' &&
-            (s.status === 'submitted' || s.status === 'resubmitted')
+            PENDING_STATUSES.includes((s.status || '').toLowerCase())
         ).length,
       },
       hard: {
@@ -642,12 +738,11 @@ export const getLearnerSubmissions = async (req: AuthenticatedRequest, res: Resp
         pending: claritySubmissions.filter(
           (s) =>
             (s.difficulty || '').toLowerCase() === 'hard' &&
-            (s.status === 'submitted' || s.status === 'resubmitted')
+            PENDING_STATUSES.includes((s.status || '').toLowerCase())
         ).length,
       },
     };
 
-    // Focus breakdown
     const focusSectionsMap: Record<string, { total: number; pending: number; completed: number }> =
       {};
     for (const sub of focusSubmissions) {
@@ -656,24 +751,20 @@ export const getLearnerSubmissions = async (req: AuthenticatedRequest, res: Resp
         focusSectionsMap[sec] = { total: 0, pending: 0, completed: 0 };
       }
       focusSectionsMap[sec].total += 1;
-      if (sub.status === 'submitted' || sub.status === 'resubmitted') {
+      if (PENDING_STATUSES.includes((sub.status || '').toLowerCase())) {
         focusSectionsMap[sec].pending += 1;
-      } else if (
-        sub.status === 'finalized' ||
-        sub.status === 'accepted' ||
-        sub.status === 'evaluated'
-      ) {
+      } else if (REVIEWED_STATUSES.includes((sub.status || '').toLowerCase())) {
         focusSectionsMap[sec].completed += 1;
       }
     }
 
     const focusStats = {
       total: focusSubmissions.length,
-      pending: focusSubmissions.filter(
-        (s) => s.status === 'submitted' || s.status === 'resubmitted'
+      pending: focusSubmissions.filter((s) =>
+        PENDING_STATUSES.includes((s.status || '').toLowerCase())
       ).length,
-      completed: focusSubmissions.filter(
-        (s) => s.status === 'finalized' || s.status === 'accepted' || s.status === 'evaluated'
+      completed: focusSubmissions.filter((s) =>
+        REVIEWED_STATUSES.includes((s.status || '').toLowerCase())
       ).length,
       sections: focusSectionsMap,
     };
@@ -682,12 +773,12 @@ export const getLearnerSubmissions = async (req: AuthenticatedRequest, res: Resp
     const learnerProfile = {
       id: user?.id || learnerId,
       name: user?.name || firstSub?.learnerName || `Learner #${learnerId.slice(0, 6)}`,
-      email: user?.email || firstSub?.learnerEmail || 'learner@aiims.edu',
-      college: user?.college || 'Engineering & Technology College',
+      email: user?.email || firstSub?.learnerEmail || '',
+      college: user?.college || '',
       track: user?.track || 'Student',
       stage: user?.stage || 'Knowing',
-      xpPoints: user?.xpPoints || 100,
-      aiimsCredits: user?.aiimsCredits || 500,
+      xpPoints: user?.xpPoints || 0,
+      aiimsCredits: user?.aiimsCredits || 0,
     };
 
     return res.json({
@@ -695,11 +786,20 @@ export const getLearnerSubmissions = async (req: AuthenticatedRequest, res: Resp
       learner: learnerProfile,
       stats: {
         totalSubmissions,
+        clarityCount: claritySubmissions.length,
+        focusCount: focusSubmissions.length,
         pendingReviews,
         inProgressCount,
         completedReviews,
         clarityStats,
         focusStats,
+      },
+      submissions: paginatedSubmissions,
+      pagination: {
+        total: totalFiltered,
+        page: pageNum,
+        limit: limitNum,
+        totalPages,
       },
       clarity: claritySubmissions,
       focus: focusSubmissions,
@@ -725,9 +825,10 @@ export const getPendingSummary = async (req: AuthenticatedRequest, res: Response
   }
 
   try {
+    const accessWhere = getEvaluatorAccessWhere(req);
     const pendingSubmissions = await prisma.submission.findMany({
       where: {
-        status: { in: ['submitted', 'resubmitted'] },
+        AND: [accessWhere, { status: { in: PENDING_STATUSES } }],
       },
       select: {
         id: true,
@@ -737,6 +838,7 @@ export const getPendingSummary = async (req: AuthenticatedRequest, res: Response
         module: true,
         taskId: true,
         taskTitle: true,
+        rubricScores: true,
         submittedAt: true,
         createdAt: true,
       },
@@ -745,10 +847,10 @@ export const getPendingSummary = async (req: AuthenticatedRequest, res: Response
 
     const totalPending = pendingSubmissions.length;
     const clarityPending = pendingSubmissions.filter(
-      (s) => (s.module || 'CLARITY').toUpperCase() === 'CLARITY'
+      (s) => resolveEffectiveModule(s) === 'CLARITY'
     ).length;
     const focusPending = pendingSubmissions.filter(
-      (s) => (s.module || '').toUpperCase() === 'FOCUS'
+      (s) => resolveEffectiveModule(s) === 'FOCUS'
     ).length;
 
     // Group by learner
@@ -786,7 +888,7 @@ export const getPendingSummary = async (req: AuthenticatedRequest, res: Response
       }
 
       l.pendingCount += 1;
-      const mod = (s.module || 'CLARITY').toUpperCase();
+      const mod = resolveEffectiveModule(s);
       if (mod === 'CLARITY') l.clarityPending += 1;
       else if (mod === 'FOCUS') l.focusPending += 1;
 
@@ -845,9 +947,22 @@ export const getSubmissionById = async (req: AuthenticatedRequest, res: Response
       return res.status(404).json({ error: 'Submission not found.' });
     }
 
+    const currentEvaluatorId = getEvaluatorId(req);
+    if (submission.evaluatorId && String(submission.evaluatorId) !== currentEvaluatorId) {
+      return res.status(403).json({
+        error: 'Forbidden: this submission is assigned to a different evaluator.',
+        code: 'FORBIDDEN_ASSIGNMENT',
+      });
+    }
+
+    const qbRow = await prisma.questionBank.findUnique({
+      where: { questionId: submission.taskId },
+      select: { level: true },
+    });
+
     return res.json({
       success: true,
-      submission: submissionToDTO(submission),
+      submission: submissionToDTO(submission, qbRow?.level || null),
     });
   } catch (err: any) {
     return res
@@ -1014,11 +1129,7 @@ export const releaseSubmission = async (req: AuthenticatedRequest, res: Response
       return res.status(404).json({ error: 'Submission not found.' });
     }
 
-    if (
-      user.role !== 'admin' &&
-      user.role !== 'super_admin' &&
-      existingSub.evaluatorId !== evaluatorId
-    ) {
+    if (user.role !== 'admin' && existingSub.evaluatorId !== evaluatorId) {
       return res.status(403).json({
         error: 'Forbidden: you can only release submissions claimed by you.',
         code: 'NOT_ASSIGNED_EVALUATOR',
@@ -1098,6 +1209,13 @@ export const executePrompt = async (req: AuthenticatedRequest, res: Response) =>
     const submission = await prisma.submission.findUnique({ where: { id } });
     if (!submission) {
       return res.status(404).json({ error: 'Submission not found.' });
+    }
+
+    if (submission.evaluatorId && String(submission.evaluatorId) !== evaluatorId) {
+      return res.status(403).json({
+        error: 'Forbidden: this submission is assigned to a different evaluator.',
+        code: 'FORBIDDEN_ASSIGNMENT',
+      });
     }
 
     const promptToRun =
@@ -1195,8 +1313,8 @@ export const executePrompt = async (req: AuthenticatedRequest, res: Response) =>
  * - Percentage = (Total / 25) * 100
  * - Non-empty constructive written feedback required
  * - Authoritative Credit Reward Rule:
- *   +15 AC ONLY when decision in ['accepted', 'finalized'] AND finalScore >= 95
- *   Score < 95 -> 0 AC
+ *   +10 AC ONLY when decision in ['accepted', 'finalized'] AND finalScore > 95 (Clarity & Focus only)
+ *   Score <= 95 -> 0 AC
  * - Atomic, idempotent credit ledger attribution
  * - Freezes submission against re-evaluation
  */
@@ -1269,12 +1387,7 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
 
     // 3. ASSIGNED EVALUATOR CHECK
     const assignedEvaluatorStr = String(submission.evaluatorId || '');
-    if (
-      user.role !== 'admin' &&
-      user.role !== 'super_admin' &&
-      assignedEvaluatorStr &&
-      assignedEvaluatorStr !== evaluatorIdStr
-    ) {
+    if (user.role !== 'admin' && assignedEvaluatorStr && assignedEvaluatorStr !== evaluatorIdStr) {
       return res.status(403).json({
         error: 'Forbidden: this submission is claimed by a different evaluator.',
         code: 'NOT_ASSIGNED_EVALUATOR',
@@ -1349,40 +1462,39 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
     }
 
     // 7. AUTHORITATIVE CREDIT RULE:
-    // A learner receives +15 AC ONLY when:
-    // - The evaluator completes the evaluation.
-    // - The final evaluation score is strictly ABOVE 95% (finalScore > 95).
-    // - Score of 95 or below gives 0 AC.
-    // - The submission is valid.
-    // - The evaluation is successfully finalized.
-    // Idempotency key 'admin-reward-${submissionId}' guarantees exact-once reward.
-    const isApprovedFinal = finalDecision === 'finalized' || finalDecision === 'accepted';
-    const qualifiesForReward = isApprovedFinal && finalScore > 95;
-    let rewardResult: any = null;
-    const rewardIdempotencyKey = `admin-reward-${submission.id}`;
+    // A learner receives +10 AC ONLY when:
+    // - The evaluator completes & finalizes a Clarity or Focus evaluation.
+    // - The final evaluation score is strictly ABOVE 95 (finalScore > 95).
+    // - Score of 95 or below gives 0 AC; Baseline Assessment receives 0 AC.
+    // - Re-opening, editing, or duplicating finalization NEVER awards a duplicate bonus.
+    const existingMeta = toRecord(submission.rubricScores);
+    const rawModule = String(
+      existingMeta.module ||
+        (String(submission.taskId || '')
+          .toLowerCase()
+          .startsWith('focus')
+          ? 'FOCUS'
+          : submission.module || 'CLARITY')
+    ).trim();
+    const normalizedModLower = rawModule.toLowerCase();
+    const isAssessmentSubmission =
+      normalizedModLower.includes('assessment') ||
+      String(submission.taskId || '')
+        .toUpperCase()
+        .includes('ASSESSMENT');
+    const isEligibleModule =
+      !isAssessmentSubmission &&
+      (normalizedModLower.includes('focus') || normalizedModLower.includes('clarity'));
+    const moduleLabel = normalizedModLower.includes('focus') ? 'Focus' : 'Clarity';
 
-    if (qualifiesForReward) {
-      rewardResult = await creditsLedgerService.executeTransaction({
-        userId: submission.learnerId,
-        type: 'EARN',
-        category: 'REWARD',
-        amount: 15,
-        reason: `Admin Evaluation Reward: Task Score ${finalScore}% > 95% (+15 AC)`,
-        source: 'ADMIN_EVALUATION',
-        sourceId: submission.id,
-        idempotencyKey: rewardIdempotencyKey,
-        relatedTaskId: submission.taskId,
-        metadata: {
-          submissionId: submission.id,
-          score: finalScore,
-          rawScore: rawScoreSum,
-          module: submission.module || 'CLARITY',
-          evaluatorId: evaluatorIdStr,
-          evaluatorName: user.name,
-          evaluatorRole: user.role || 'evaluator',
-        },
-      });
-    }
+    const rewardAmountConfig = CREDIT_ECONOMY_CONFIG.HIGH_SCORE_DEFAULT_REWARD; // 10 AC
+    const isApprovedFinal = finalDecision === 'finalized' || finalDecision === 'accepted';
+    const qualifiesForReward =
+      isEligibleModule &&
+      isApprovedFinal &&
+      finalScore > CREDIT_ECONOMY_CONFIG.HIGH_SCORE_THRESHOLD;
+    const rewardPreviouslyAwarded = Boolean(submission.rewardAwarded || submission.rewardTxId);
+    const rewardIdempotencyKey = `admin-reward-${submission.id}`;
 
     // 8. ARCHIVE PREVIOUS VERSION IF AUTHORIZED CORRECTION
     let evaluationVersions = toArray(submission.evaluationVersions);
@@ -1402,49 +1514,93 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
       ];
     }
 
-    // 9. STATUS HISTORY TRANSITION
-    const historyEntries: any[] = [
-      {
-        changedBy: evaluatorIdStr,
-        changedByName: user.name,
-        changedAt: now,
-        fromStatus: submission.status,
-        toStatus: finalDecision,
-        note: `Evaluation finalized by ${user.name} · Score: ${finalScore}% (${rawScoreSum}/25)${
-          qualifiesForReward
-            ? ' · +15 AC reward granted (Score > 95%)'
-            : ' · 0 AC reward (Score <= 95%)'
-        }`,
-      },
-    ];
+    const { updated, rewardGrantedNow } = await prisma.$transaction(async (tx) => {
+      let txRewardResult: any = null;
+      if (qualifiesForReward && !rewardPreviouslyAwarded) {
+        txRewardResult = await creditsLedgerService.executeTransactionWithClient(tx, {
+          userId: submission.learnerId,
+          type: 'EARN',
+          category: 'REWARD',
+          amount: rewardAmountConfig,
+          reason: `${moduleLabel} Evaluation Bonus (Score: ${finalScore})`,
+          source: 'ADMIN_EVALUATION',
+          sourceId: submission.id,
+          idempotencyKey: rewardIdempotencyKey,
+          relatedTaskId: submission.taskId,
+          metadata: {
+            submissionId: submission.id,
+            score: finalScore,
+            rawScore: rawScoreSum,
+            module: moduleLabel.toUpperCase(),
+            evaluatorId: evaluatorIdStr,
+            evaluatorName: user.name,
+            evaluatorRole: user.role || 'evaluator',
+          },
+        });
+      }
 
-    const enrichedRubricScores = {
-      ...(rubricScores && typeof rubricScores === 'object' ? rubricScores : {}),
-      score: finalScore,
-      rawScore: rawScoreSum,
-      maxScore: 25,
-      percentage: finalScore,
-      rewardAwarded: qualifiesForReward && !rewardResult?.duplicate,
-      rewardAmount: qualifiesForReward ? 15 : 0,
-    };
+      const grantedNow = Boolean(
+        qualifiesForReward &&
+        !rewardPreviouslyAwarded &&
+        txRewardResult?.success &&
+        !txRewardResult?.duplicate
+      );
+      const effectiveRewarded = rewardPreviouslyAwarded || grantedNow;
+      const effectiveRewardAmount = effectiveRewarded ? rewardAmountConfig : 0;
 
-    const updated = await prisma.submission.update({
-      where: { id },
-      data: {
-        rubricScores: toJsonInput(enrichedRubricScores),
+      // 9. STATUS HISTORY TRANSITION
+      const historyEntries: any[] = [
+        {
+          changedBy: evaluatorIdStr,
+          changedByName: user.name,
+          changedAt: now,
+          fromStatus: submission.status,
+          toStatus: finalDecision,
+          note: `Evaluation finalized by ${user.name} · Score: ${finalScore}% (${rawScoreSum}/25)${
+            effectiveRewarded
+              ? ` · +${effectiveRewardAmount} AC reward granted (Score > 95%)`
+              : ' · 0 AC reward (Score <= 95%)'
+          }`,
+        },
+      ];
+
+      const enrichedRubricScores = {
+        ...(rubricScores && typeof rubricScores === 'object' ? rubricScores : {}),
         score: finalScore,
         rawScore: rawScoreSum,
-        writtenFeedback: writtenFeedback.trim(),
-        strengths: strengths.trim(),
-        improvements: improvements.trim(),
-        status: finalDecision,
-        reviewedAt: now,
-        rewardAwarded: qualifiesForReward && !rewardResult?.duplicate,
-        rewardTxId: rewardResult?.transaction?.id || submission.rewardTxId || null,
-        evaluationVersions: toJsonInput(evaluationVersions),
-        statusHistory: toJsonInput([...toArray(submission.statusHistory), ...historyEntries]),
-      },
+        maxScore: 25,
+        percentage: finalScore,
+        rewardAwarded: effectiveRewarded,
+        rewardAmount: effectiveRewardAmount,
+      };
+
+      const persistedSub = await tx.submission.update({
+        where: { id },
+        data: {
+          rubricScores: toJsonInput(enrichedRubricScores),
+          score: finalScore,
+          rawScore: rawScoreSum,
+          writtenFeedback: writtenFeedback.trim(),
+          strengths: strengths.trim(),
+          improvements: improvements.trim(),
+          status: finalDecision,
+          reviewedAt: now,
+          rewardAwarded: effectiveRewarded,
+          rewardTxId: txRewardResult?.transaction?.id || submission.rewardTxId || null,
+          evaluationVersions: toJsonInput(evaluationVersions),
+          statusHistory: toJsonInput([...toArray(submission.statusHistory), ...historyEntries]),
+        },
+      });
+
+      return {
+        updated: persistedSub,
+        rewardResult: txRewardResult,
+        rewardGrantedNow: grantedNow,
+      };
     });
+
+    const totalRewardAwardedFlag = rewardPreviouslyAwarded || rewardGrantedNow;
+    const totalRewardAmountValue = totalRewardAwardedFlag ? rewardAmountConfig : 0;
 
     await writeAuditLog({
       actor: evaluatorIdStr,
@@ -1458,8 +1614,8 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
         score: finalScore,
         rawScore: rawScoreSum,
         writtenFeedbackLength: writtenFeedback.trim().length,
-        rewardAwarded: qualifiesForReward && !rewardResult?.duplicate,
-        rewardAmount: qualifiesForReward ? 15 : 0,
+        rewardAwarded: rewardGrantedNow,
+        rewardAmount: totalRewardAmountValue,
         isCorrection,
       },
     });
@@ -1476,10 +1632,13 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
 
 /**
  * GET /evaluator/dashboard
- * Clean dashboard with 4 statistics + recently submitted, pending reviews, recently evaluated
- * Real PostgreSQL records only.
+ * Compact Evaluator Dashboard using PostgreSQL queries scoped to evaluator permissions:
+ * - Total Submitted Prompts
+ * - Pending Reviews
+ * - Reviewed Prompts
+ * - Compact recent activity list (top 6 newest authorized submissions)
  */
-export const getEvaluatorDashboardSummary = async (_req: AuthenticatedRequest, res: Response) => {
+export const getEvaluatorDashboardSummary = async (req: AuthenticatedRequest, res: Response) => {
   if (!isDatabaseConnected()) {
     return res.status(503).json({
       error: 'Database service unavailable. PostgreSQL connection is required.',
@@ -1487,102 +1646,82 @@ export const getEvaluatorDashboardSummary = async (_req: AuthenticatedRequest, r
     });
   }
 
-  try {
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
+  const accessWhere = getEvaluatorAccessWhere(req);
 
+  try {
     const [
-      totalSubmissions,
-      pendingReviews,
-      reviewedToday,
-      reviewedAllTime,
-      scoredAgg,
-      clarityCount,
-      focusCount,
-      recentPending,
+      totalSubmittedPrompts,
+      awaitingReviewCount,
+      inProgressEvaluations,
+      reviewedPromptsCount,
+      recentRows,
     ] = await Promise.all([
-      // 1. Total Submissions count in PostgreSQL
-      prisma.submission.count(),
-      // 2. Pending Reviews count
-      prisma.submission.count({
-        where: { status: { in: ['submitted', 'resubmitted', 'in_review', 'claimed'] } },
-      }),
-      // 3. Reviewed Today count (reviewedAt >= startOfToday)
+      prisma.submission.count({ where: accessWhere }),
       prisma.submission.count({
         where: {
-          status: { in: ['reviewed', 'finalized', 'accepted', 'evaluated'] },
-          reviewedAt: { gte: startOfToday },
+          AND: [accessWhere, { status: { in: ['submitted', 'resubmitted'] } }],
         },
       }),
-      // Completed reviews all time
       prisma.submission.count({
-        where: { status: { in: ['reviewed', 'finalized', 'accepted', 'evaluated'] } },
-      }),
-      // 4. Average Evaluation Score calculated directly in PostgreSQL engine
-      prisma.submission.aggregate({
-        _avg: { score: true },
         where: {
-          status: { in: ['reviewed', 'finalized', 'accepted', 'evaluated'] },
-          score: { gt: 0 },
+          AND: [accessWhere, { status: { in: ['claimed', 'in_review', 'revision_requested'] } }],
         },
       }),
-      // Submission distribution: Clarity
-      prisma.submission.count({ where: { module: 'CLARITY' } }),
-      // Submission distribution: Focus
-      prisma.submission.count({ where: { module: 'FOCUS' } }),
-      // Small list of recent pending submissions (FIFO: oldest first)
+      prisma.submission.count({
+        where: {
+          AND: [accessWhere, { status: { in: REVIEWED_STATUSES } }],
+        },
+      }),
       prisma.submission.findMany({
-        where: { status: { in: ['submitted', 'resubmitted', 'in_review', 'claimed'] } },
-        take: 5,
-        orderBy: { submittedAt: 'asc' },
+        where: accessWhere,
+        take: 8,
+        orderBy: [{ submittedAt: 'desc' }, { createdAt: 'desc' }],
         select: {
           id: true,
+          learnerId: true,
           learnerName: true,
           learnerEmail: true,
+          taskId: true,
           taskTitle: true,
           module: true,
-          questionText: true,
-          answerContent: true,
+          rubricScores: true,
           status: true,
+          score: true,
           submittedAt: true,
-          evaluatorId: true,
-          evaluatorName: true,
+          reviewedAt: true,
         },
       }),
     ]);
 
-    const averageEvaluationScore = scoredAgg._avg.score
-      ? Math.round(scoredAgg._avg.score * 10) / 10
-      : 0;
+    const pendingReviewsCount = awaitingReviewCount + inProgressEvaluations;
 
-    const summary = {
-      totalSubmissions,
-      totalSubmittedPrompts: totalSubmissions, // backwards-compatible alias
-      pendingReviews,
-      reviewedToday,
-      reviewedPrompts: reviewedAllTime, // backwards-compatible alias
-      completedReviews: reviewedAllTime,
-      averageScore: averageEvaluationScore,
-      averageEvaluationScore,
-      distribution: {
-        clarity: clarityCount,
-        focus: focusCount,
-        total: clarityCount + focusCount,
-      },
-    };
+    const recentActivity = recentRows.map((row) => ({
+      id: row.id,
+      learnerId: row.learnerId,
+      learnerName: row.learnerName || 'User',
+      learnerEmail: row.learnerEmail || '',
+      taskTitle: row.taskTitle || row.taskId,
+      module: resolveEffectiveModule(row),
+      status: row.status,
+      isPending: PENDING_STATUSES.includes((row.status || '').toLowerCase()),
+      score: row.score,
+      submittedAt: row.submittedAt,
+      reviewedAt: row.reviewedAt,
+    }));
 
     return res.json({
       success: true,
-      status: 'success',
-      data: {
-        summary,
-        stats: summary,
-        recentPending,
+      stats: {
+        totalAssignedSubmissions: totalSubmittedPrompts,
+        pendingEvaluations: awaitingReviewCount,
+        inProgressEvaluations,
+        completedEvaluations: reviewedPromptsCount,
+        totalSubmittedPrompts,
+        pendingReviews: pendingReviewsCount,
+        reviewedPrompts: reviewedPromptsCount,
       },
-      stats: summary,
-      summary,
-      recentPending,
-      recentSubmissions: recentPending, // backwards-compatible alias
+      recentSubmissions: recentActivity,
+      recentActivity,
     });
   } catch (err: any) {
     return res.status(500).json({
@@ -1593,9 +1732,8 @@ export const getEvaluatorDashboardSummary = async (_req: AuthenticatedRequest, r
 };
 
 /**
- * GET /evaluator/prompts or GET /evaluator/queue
- * Scalable Review Queue with database-level search, filter, sort, and pagination.
- * Supports limit: 25, 50, 100.
+ * GET /evaluator/prompts
+ * Filtered & paginated flat prompt list (scoped to evaluator assignment permissions).
  */
 export const getSubmittedPromptsList = async (req: AuthenticatedRequest, res: Response) => {
   if (!isDatabaseConnected()) {
@@ -1608,71 +1746,49 @@ export const getSubmittedPromptsList = async (req: AuthenticatedRequest, res: Re
   const {
     search = '',
     status = 'all',
-    module: moduleFilter = 'all',
-    dateRange = 'all',
     page = '1',
     limit = '25',
-    sort = 'oldest',
+    sort = 'newest',
   } = req.query as Record<string, string>;
 
   const pageNum = Math.max(1, parseInt(page, 10) || 1);
-  const parsedLimit = parseInt(limit, 10);
-  const limitNum = [25, 50, 100].includes(parsedLimit) ? parsedLimit : 25;
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 25));
   const skip = (pageNum - 1) * limitNum;
+  const accessWhere = getEvaluatorAccessWhere(req);
 
   try {
-    const where: any = {};
+    const andClauses: Prisma.SubmissionWhereInput[] = [accessWhere];
 
-    // 1. Status Filter
     if (status && status !== 'all') {
       if (status.toLowerCase() === 'pending') {
-        where.status = { in: ['submitted', 'resubmitted', 'in_review', 'claimed'] };
+        andClauses.push({ status: { in: PENDING_STATUSES } });
       } else if (status.toLowerCase() === 'reviewed') {
-        where.status = { in: ['reviewed', 'finalized', 'accepted', 'evaluated'] };
+        andClauses.push({ status: { in: REVIEWED_STATUSES } });
       } else {
-        where.status = status;
+        andClauses.push({ status });
       }
     }
 
-    // 2. Module Filter (Clarity vs Focus)
-    if (moduleFilter && moduleFilter !== 'all') {
-      where.module = moduleFilter.toUpperCase();
-    }
-
-    // 3. Date Range Filter
-    if (dateRange && dateRange !== 'all') {
-      const now = new Date();
-      if (dateRange === 'today') {
-        const startOfToday = new Date();
-        startOfToday.setHours(0, 0, 0, 0);
-        where.submittedAt = { gte: startOfToday };
-      } else if (dateRange === '7days') {
-        const past7Days = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-        where.submittedAt = { gte: past7Days };
-      } else if (dateRange === '30days') {
-        const past30Days = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-        where.submittedAt = { gte: past30Days };
-      }
-    }
-
-    // 4. Search Filter
     if (search && search.trim()) {
       const q = search.trim();
-      where.OR = [
-        { learnerName: { contains: q, mode: 'insensitive' } },
-        { learnerEmail: { contains: q, mode: 'insensitive' } },
-        { taskTitle: { contains: q, mode: 'insensitive' } },
-        { answerContent: { contains: q, mode: 'insensitive' } },
-      ];
+      andClauses.push({
+        OR: [
+          { learnerName: { contains: q, mode: 'insensitive' } },
+          { learnerEmail: { contains: q, mode: 'insensitive' } },
+          { learnerId: { contains: q, mode: 'insensitive' } },
+          { taskTitle: { contains: q, mode: 'insensitive' } },
+          { answerContent: { contains: q, mode: 'insensitive' } },
+        ],
+      });
     }
 
-    // 5. Database-level Sorting (Default: Oldest pending FIFO)
-    let orderBy: any[] = [{ submittedAt: 'asc' }];
-    if (sort === 'newest') {
-      orderBy = [{ submittedAt: 'desc' }];
+    const where: Prisma.SubmissionWhereInput = { AND: andClauses };
+
+    let orderBy: any[] = [{ submittedAt: 'desc' }];
+    if (sort === 'oldest') {
+      orderBy = [{ submittedAt: 'asc' }];
     }
 
-    // 6. Database Pagination & Total Count
     const [total, prompts] = await Promise.all([
       prisma.submission.count({ where }),
       prisma.submission.findMany({
@@ -1688,6 +1804,7 @@ export const getSubmittedPromptsList = async (req: AuthenticatedRequest, res: Re
           taskId: true,
           taskTitle: true,
           module: true,
+          rubricScores: true,
           questionText: true,
           instructions: true,
           expectedDeliverables: true,
@@ -1697,48 +1814,32 @@ export const getSubmittedPromptsList = async (req: AuthenticatedRequest, res: Re
           writtenFeedback: true,
           submittedAt: true,
           reviewedAt: true,
-          evaluatorId: true,
           evaluatorName: true,
-          claimedAt: true,
-          lockExpiresAt: true,
         },
       }),
     ]);
 
     const totalPages = Math.ceil(total / limitNum) || 1;
 
-    const mappedItems = prompts.map((p) => {
-      const isReviewed = ['reviewed', 'finalized', 'accepted', 'evaluated'].includes(p.status);
-      const isClaimed = p.status === 'claimed' || p.status === 'in_review';
-      return {
+    return res.json({
+      success: true,
+      prompts: prompts.map((p) => ({
         id: p.id,
+        learnerId: p.learnerId,
         learnerName: p.learnerName || 'Learner',
         learnerEmail: p.learnerEmail || '—',
         submittedPrompt: p.answerContent,
         taskTitle: p.taskTitle || p.taskId,
         questionText: p.questionText,
-        instructions: p.instructions,
-        expectedDeliverables: p.expectedDeliverables,
-        module: p.module,
-        submissionType: p.module,
+        module: resolveEffectiveModule(p),
         submissionDate: p.submittedAt,
-        submittedAt: p.submittedAt,
-        status: isReviewed ? ('Reviewed' as const) : ('Pending' as const),
+        status: REVIEWED_STATUSES.includes((p.status || '').toLowerCase()) ? 'Reviewed' : 'Pending',
         rawStatus: p.status,
         score: p.score,
         writtenFeedback: p.writtenFeedback,
         reviewedDate: p.reviewedAt,
-        reviewedAt: p.reviewedAt,
-        evaluatorId: p.evaluatorId,
         evaluatorName: p.evaluatorName,
-        isClaimed,
-      };
-    });
-
-    return res.json({
-      success: true,
-      queue: mappedItems,
-      prompts: mappedItems,
+      })),
       pagination: {
         page: pageNum,
         limit: limitNum,
@@ -1748,7 +1849,7 @@ export const getSubmittedPromptsList = async (req: AuthenticatedRequest, res: Re
     });
   } catch (err: any) {
     return res.status(500).json({
-      error: 'Failed to retrieve review queue.',
+      error: 'Failed to retrieve submitted prompts.',
       details: err?.message,
     });
   }
@@ -1756,7 +1857,7 @@ export const getSubmittedPromptsList = async (req: AuthenticatedRequest, res: Re
 
 /**
  * GET /evaluator/history
- * Review History: previously evaluated submissions
+ * Review History: finalized evaluation records from PostgreSQL with search and pagination.
  */
 export const getReviewHistoryList = async (req: AuthenticatedRequest, res: Response) => {
   if (!isDatabaseConnected()) {
@@ -1774,29 +1875,44 @@ export const getReviewHistoryList = async (req: AuthenticatedRequest, res: Respo
   } = req.query as Record<string, string>;
 
   const pageNum = Math.max(1, parseInt(page, 10) || 1);
-  const parsedLimit = parseInt(limit, 10);
-  const limitNum = [25, 50, 100].includes(parsedLimit) ? parsedLimit : 25;
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 25));
   const skip = (pageNum - 1) * limitNum;
+  const accessWhere = getEvaluatorAccessWhere(req);
 
   try {
-    const where: any = {
-      status: { in: ['reviewed', 'finalized', 'accepted', 'evaluated'] },
-    };
+    const andClauses: Prisma.SubmissionWhereInput[] = [
+      accessWhere,
+      { status: { in: ['finalized', 'accepted', 'reviewed', 'evaluated'] } },
+    ];
 
     if (moduleFilter && moduleFilter !== 'all') {
-      where.module = moduleFilter.toUpperCase();
+      const modUpper = moduleFilter.trim().toUpperCase();
+      if (modUpper === 'FOCUS') {
+        andClauses.push({
+          OR: [{ module: 'FOCUS' }, { taskId: { startsWith: 'focus-' } }],
+        });
+      } else if (modUpper === 'CLARITY') {
+        andClauses.push({
+          AND: [{ module: { not: 'FOCUS' } }, { taskId: { not: { startsWith: 'focus-' } } }],
+        });
+      }
     }
 
     if (search && search.trim()) {
       const q = search.trim();
-      where.OR = [
-        { learnerName: { contains: q, mode: 'insensitive' } },
-        { learnerEmail: { contains: q, mode: 'insensitive' } },
-        { taskTitle: { contains: q, mode: 'insensitive' } },
-        { answerContent: { contains: q, mode: 'insensitive' } },
-        { writtenFeedback: { contains: q, mode: 'insensitive' } },
-      ];
+      andClauses.push({
+        OR: [
+          { learnerName: { contains: q, mode: 'insensitive' } },
+          { learnerEmail: { contains: q, mode: 'insensitive' } },
+          { learnerId: { contains: q, mode: 'insensitive' } },
+          { taskTitle: { contains: q, mode: 'insensitive' } },
+          { answerContent: { contains: q, mode: 'insensitive' } },
+          { writtenFeedback: { contains: q, mode: 'insensitive' } },
+        ],
+      });
     }
+
+    const where: Prisma.SubmissionWhereInput = { AND: andClauses };
 
     const [total, history] = await Promise.all([
       prisma.submission.count({ where }),
@@ -1813,10 +1929,13 @@ export const getReviewHistoryList = async (req: AuthenticatedRequest, res: Respo
           taskId: true,
           taskTitle: true,
           module: true,
+          rubricScores: true,
           questionText: true,
           instructions: true,
           answerContent: true,
+          status: true,
           score: true,
+          rewardAwarded: true,
           writtenFeedback: true,
           submittedAt: true,
           reviewedAt: true,
@@ -1825,23 +1944,40 @@ export const getReviewHistoryList = async (req: AuthenticatedRequest, res: Respo
       }),
     ]);
 
+    const taskIds = Array.from(new Set(history.map((h) => h.taskId).filter(Boolean)));
+    const qbLevels = taskIds.length
+      ? await prisma.questionBank.findMany({
+          where: { questionId: { in: taskIds } },
+          select: { questionId: true, level: true },
+        })
+      : [];
+    const levelMap = new Map(qbLevels.map((q) => [q.questionId, q.level]));
+
     const totalPages = Math.ceil(total / limitNum) || 1;
 
     return res.json({
       success: true,
-      history: history.map((h) => ({
-        id: h.id,
-        learnerName: h.learnerName || 'Learner',
-        learnerEmail: h.learnerEmail || '—',
-        module: h.module || 'CLARITY',
-        submittedPrompt: h.answerContent,
-        taskTitle: h.taskTitle || h.taskId,
-        questionText: h.questionText,
-        evaluationScore: h.score || 0,
-        feedback: h.writtenFeedback || 'No written feedback provided.',
-        reviewedDate: h.reviewedAt || h.submittedAt,
-        evaluatorName: h.evaluatorName || 'Staff Evaluator',
-      })),
+      history: history.map((h) => {
+        const effMod = resolveEffectiveModule(h);
+        const qInfo = questionLookupService.resolveQuestion(h.taskId, effMod);
+        return {
+          id: h.id,
+          learnerId: h.learnerId,
+          learnerName: h.learnerName || 'Learner',
+          learnerEmail: h.learnerEmail || '—',
+          submittedPrompt: h.answerContent,
+          taskTitle: h.taskTitle || qInfo.title || h.taskId,
+          module: effMod,
+          difficulty: levelMap.get(h.taskId) || qInfo.difficulty,
+          status: h.status,
+          questionText: h.questionText || qInfo.questionText,
+          evaluationScore: h.score ?? 0,
+          rewardAwarded: Boolean(h.rewardAwarded),
+          feedback: h.writtenFeedback || 'No written feedback provided.',
+          reviewedDate: h.reviewedAt || h.submittedAt,
+          evaluatorName: h.evaluatorName || 'Staff Evaluator',
+        };
+      }),
       pagination: {
         page: pageNum,
         limit: limitNum,
@@ -1852,6 +1988,60 @@ export const getReviewHistoryList = async (req: AuthenticatedRequest, res: Respo
   } catch (err: any) {
     return res.status(500).json({
       error: 'Failed to retrieve review history.',
+      details: err?.message,
+    });
+  }
+};
+
+/**
+ * GET /evaluator/next-pending
+ * Finds the next pending submission authorized for the evaluator
+ * (prioritizing the same learner first, then oldest pending submission overall).
+ */
+export const getNextPendingSubmission = async (req: AuthenticatedRequest, res: Response) => {
+  if (!isDatabaseConnected()) {
+    return res.status(503).json({
+      error: 'Database service unavailable. PostgreSQL connection is required.',
+      code: 'DATABASE_UNAVAILABLE',
+    });
+  }
+
+  const { excludeId = '', learnerId = '' } = req.query as Record<string, string>;
+  const accessWhere = getEvaluatorAccessWhere(req);
+
+  try {
+    const excludeClause: Prisma.SubmissionWhereInput =
+      excludeId && isValidId(excludeId) ? { id: { not: excludeId } } : {};
+
+    let nextItem: { id: string; learnerId: string; taskTitle: string | null } | null = null;
+
+    if (learnerId && isValidId(learnerId)) {
+      nextItem = await prisma.submission.findFirst({
+        where: {
+          AND: [accessWhere, excludeClause, { learnerId }, { status: { in: PENDING_STATUSES } }],
+        },
+        orderBy: [{ submittedAt: 'asc' }, { createdAt: 'asc' }],
+        select: { id: true, learnerId: true, taskTitle: true },
+      });
+    }
+
+    if (!nextItem) {
+      nextItem = await prisma.submission.findFirst({
+        where: {
+          AND: [accessWhere, excludeClause, { status: { in: PENDING_STATUSES } }],
+        },
+        orderBy: [{ submittedAt: 'asc' }, { createdAt: 'asc' }],
+        select: { id: true, learnerId: true, taskTitle: true },
+      });
+    }
+
+    return res.json({
+      success: true,
+      nextSubmission: nextItem || null,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      error: 'Failed to find next pending submission.',
       details: err?.message,
     });
   }

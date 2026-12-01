@@ -159,8 +159,7 @@ export const authenticateStudent = async (
           }
         }
 
-        const isStaff =
-          dbUser.role === 'admin' || dbUser.role === 'super_admin' || dbUser.role === 'evaluator';
+        const isStaff = dbUser.role === 'admin' || dbUser.role === 'evaluator';
 
         // 6. Device Binding Validation against User Model (enforced for learners)
         if (
@@ -232,36 +231,18 @@ export const requireAuth = (req: AuthenticatedRequest, res: Response, next: Next
 };
 
 /**
- * Role hierarchy helper: determines whether a user's role satisfies any of the required roles.
- * super_admin satisfies super_admin, admin, evaluator, reviewer, mentor.
- * admin satisfies admin, evaluator, reviewer, mentor.
- * mentor / reviewer satisfies evaluator.
+ * Role authorization helper: strictly determines whether a user's role satisfies any of the required roles.
+ * System Roles: 'admin', 'evaluator', 'learner'.
+ * Strict isolation:
+ * - Admin cannot evaluate (never satisfies evaluator).
+ * - Evaluator cannot access admin routes (never satisfies admin).
+ * - Learners cannot access staff routes.
  */
 export const isRoleAuthorized = (userRole: UserRole, allowedRoles: UserRole[]): boolean => {
-  if (allowedRoles.includes(userRole)) return true;
-  if (userRole === 'super_admin') {
-    if (
-      allowedRoles.includes('admin') ||
-      allowedRoles.includes('evaluator') ||
-      allowedRoles.includes('reviewer') ||
-      allowedRoles.includes('mentor')
-    ) {
-      return true;
-    }
+  if (userRole !== 'admin' && userRole !== 'evaluator' && userRole !== 'learner') {
+    return false;
   }
-  if (userRole === 'admin') {
-    if (
-      allowedRoles.includes('evaluator') ||
-      allowedRoles.includes('reviewer') ||
-      allowedRoles.includes('mentor')
-    ) {
-      return true;
-    }
-  }
-  if ((userRole === 'mentor' || userRole === 'reviewer') && allowedRoles.includes('evaluator')) {
-    return true;
-  }
-  return false;
+  return allowedRoles.includes(userRole);
 };
 
 /**

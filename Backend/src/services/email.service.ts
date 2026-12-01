@@ -303,3 +303,68 @@ export async function sendOtpEmail(to: string, otp: string): Promise<void> {
     text: `Your AIIMS login verification code is: ${otp}. It expires in 5 minutes. Do not share this code with anyone.`,
   });
 }
+
+/**
+ * Sends a secure evaluator activation email with setup link.
+ */
+export async function sendEvaluatorInvitationEmail(
+  to: string,
+  name: string,
+  inviteUrl: string,
+  expiresIn: string = '48 hours'
+): Promise<void> {
+  const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Welcome to the AIIMS Evaluation Staff Team</title>
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; color: #1e293b;">
+  <div style="max-width: 560px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; padding: 36px 32px; box-shadow: 0 4px 12px rgba(0,0,0,0.05);">
+    <div style="text-align: center; margin-bottom: 28px;">
+      <h1 style="font-size: 26px; font-weight: 800; color: #5B4BFF; margin: 0; letter-spacing: -0.5px;">AIIMS</h1>
+      <p style="font-size: 13px; color: #64748b; margin: 4px 0 0 0; text-transform: uppercase; letter-spacing: 1px; font-weight: 600;">AI Intelligence & Mentoring System</p>
+    </div>
+
+    <div style="border-top: 1px solid #f1f5f9; padding-top: 24px; margin-bottom: 24px;">
+      <h2 style="font-size: 18px; font-weight: 700; color: #0f172a; margin: 0 0 10px 0;">Welcome, ${name}!</h2>
+      <p style="font-size: 14px; line-height: 1.6; color: #475569; margin: 0 0 20px 0;">
+        You have been appointed as an Evaluator on the AIIMS educational platform. In this role, you will evaluate learner submissions across Clarity Tasks and Focus Execution modules.
+      </p>
+
+      <p style="font-size: 14px; line-height: 1.6; color: #475569; margin: 0 0 24px 0;">
+        To activate your staff account and set your secure password, please click the button below:
+      </p>
+
+      <div style="text-align: center; margin: 32px 0;">
+        <a href="${inviteUrl}" style="background-color: #5B4BFF; color: #ffffff; font-weight: 600; font-size: 15px; padding: 14px 28px; border-radius: 8px; text-decoration: none; display: inline-block; box-shadow: 0 4px 8px rgba(91, 75, 255, 0.25);">
+          Set Up Password & Activate Account
+        </a>
+      </div>
+
+      <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; margin: 24px 0;">
+        <p style="font-size: 12.5px; line-height: 1.5; color: #64748b; margin: 0 0 8px 0;">
+          <strong>Security Notice:</strong> This activation link is valid for <strong>${expiresIn}</strong> and can only be used once. If you did not expect this invitation, please contact your administrator.
+        </p>
+        <p style="font-size: 12px; color: #94a3b8; margin: 0; word-break: break-all;">
+          If the button above does not work, copy and paste this URL into your browser: ${inviteUrl}
+        </p>
+      </div>
+    </div>
+
+    <div style="border-top: 1px solid #f1f5f9; padding-top: 20px; text-align: center;">
+      <p style="font-size: 12px; color: #94a3b8; margin: 0;">
+        © 2026 AIIMS Education. All rights reserved.
+      </p>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  await sendEmail({
+    to,
+    subject: `Welcome to AIIMS: Activate your Evaluator account`,
+    html,
+    text: `Welcome, ${name}! You have been appointed as an Evaluator on AIIMS. Please set your password and activate your account here: ${inviteUrl} (Expires in ${expiresIn}).`,
+  });
+}

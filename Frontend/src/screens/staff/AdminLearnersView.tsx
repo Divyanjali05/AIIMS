@@ -7,7 +7,6 @@ import {
   XCircle,
   Eye,
   RefreshCw,
-  Coins,
   Shield,
   Smartphone,
   AlertTriangle,
@@ -25,6 +24,7 @@ import {
   Calendar,
   Sparkles,
   ArrowUpRight,
+  Trash2,
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { Surface } from '../../components/common/Surface';
@@ -70,12 +70,6 @@ export const AdminLearnersView: React.FC = () => {
   const [selectedLearner, setSelectedLearner] = useState<any | null>(null);
   const [loadingDetails, setLoadingDetails] = useState<boolean>(false);
 
-  // Credit Adjustment Modal inside Learner View
-  const [showCreditModal, setShowCreditModal] = useState<boolean>(false);
-  const [adjustAmount, setAdjustAmount] = useState<number>(50);
-  const [adjustReason, setAdjustReason] = useState<string>('Administrative performance bonus');
-  const [submittingAdjust, setSubmittingAdjust] = useState<boolean>(false);
-
   // Status Toggle Modal
   const [statusActionTarget, setStatusActionTarget] = useState<LearnerSummary | null>(null);
   const [statusReason, setStatusReason] = useState<string>('');
@@ -87,6 +81,10 @@ export const AdminLearnersView: React.FC = () => {
     'User reported device lost/replaced'
   );
   const [submittingDeviceReset, setSubmittingDeviceReset] = useState<boolean>(false);
+
+  // Safe Delete Confirmation Modal
+  const [deleteTarget, setDeleteTarget] = useState<LearnerSummary | null>(null);
+  const [submittingDelete, setSubmittingDelete] = useState<boolean>(false);
 
   const fetchLearners = async () => {
     setLoading(true);
@@ -203,36 +201,22 @@ export const AdminLearnersView: React.FC = () => {
     }
   };
 
-  const handleExecuteCreditAdjustment = async () => {
-    if (!selectedLearner) return;
-    if (!adjustReason.trim()) {
-      setErrorBanner('Documented reason is required for administrative adjustments.');
-      return;
-    }
-    setSubmittingAdjust(true);
+  const handleDeleteUser = async () => {
+    if (!deleteTarget) return;
+    setSubmittingDelete(true);
     try {
-      const res = await apiClient.adminAdjustLearnerBalance({
-        userId: selectedLearner.learner.id,
-        amount: Number(adjustAmount),
-        reason: adjustReason.trim(),
-        category: 'ADMIN',
-      });
-
+      const res = await apiClient.adminDeleteUser(deleteTarget.id);
       if (res && res.success) {
-        setSuccessBanner(
-          `Credit adjustment executed successfully. New balance: ${res.newBalance} AC.`
-        );
-        setShowCreditModal(false);
-        // Refresh details modal
-        handleOpenDetails(selectedLearner.learner.id);
+        setSuccessBanner(res.message || `Account deactivated for ${deleteTarget.name}.`);
+        setDeleteTarget(null);
         fetchLearners();
       } else {
-        setErrorBanner(res?.error || 'Failed to execute credit adjustment.');
+        setErrorBanner(res?.error || 'Failed to delete user account.');
       }
     } catch (err: any) {
-      setErrorBanner(err?.message || 'Error during credit adjustment.');
+      setErrorBanner(err?.message || 'Error deleting user account.');
     } finally {
-      setSubmittingAdjust(false);
+      setSubmittingDelete(false);
     }
   };
 
@@ -257,11 +241,11 @@ export const AdminLearnersView: React.FC = () => {
               margin: 0,
             }}
           >
-            Learner Management
+            Users (Students &amp; Entrepreneurs)
           </h2>
           <p style={{ color: 'var(--text-secondary, #64748b)', fontSize: 13, margin: '4px 0 0' }}>
-            Comprehensive directory of registered learners, capability diagnostics, and account
-            management.
+            Directory of registered User accounts across Student and Entrepreneur types in
+            PostgreSQL.
           </p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -444,10 +428,9 @@ export const AdminLearnersView: React.FC = () => {
                   fontWeight: 600,
                 }}
               >
-                <th style={{ padding: '12px 16px' }}>Learner</th>
-                <th style={{ padding: '12px 16px' }}>Track & Institution</th>
+                <th style={{ padding: '12px 16px' }}>User</th>
+                <th style={{ padding: '12px 16px' }}>User Type &amp; Institution</th>
                 <th style={{ padding: '12px 16px' }}>Diagnostic Status</th>
-                <th style={{ padding: '12px 16px' }}>AI Wallet</th>
                 <th style={{ padding: '12px 16px' }}>Device Binding</th>
                 <th style={{ padding: '12px 16px' }}>Account Status</th>
                 <th style={{ padding: '12px 16px', textAlign: 'right' }}>Actions</th>
@@ -457,7 +440,7 @@ export const AdminLearnersView: React.FC = () => {
               {loading && learners.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={6}
                     style={{
                       padding: 40,
                       textAlign: 'center',
@@ -469,20 +452,20 @@ export const AdminLearnersView: React.FC = () => {
                       className="animate-spin"
                       style={{ margin: '0 auto 8px', color: 'var(--aiims-purple, #6366f1)' }}
                     />
-                    Loading learners database...
+                    Loading users database...
                   </td>
                 </tr>
               ) : learners.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={6}
                     style={{
                       padding: 40,
                       textAlign: 'center',
                       color: 'var(--text-secondary, #64748b)',
                     }}
                   >
-                    No learners match the specified search or filter criteria.
+                    No users match the specified search or filter criteria.
                   </td>
                 </tr>
               ) : (
@@ -563,22 +546,6 @@ export const AdminLearnersView: React.FC = () => {
                       </div>
                     </td>
 
-                    {/* AI Wallet Balance */}
-                    <td style={{ padding: '14px 16px' }}>
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 5,
-                          fontWeight: 700,
-                          color: '#047857',
-                        }}
-                      >
-                        <Coins size={14} />
-                        {learner.aiimsCredits} AC
-                      </div>
-                    </td>
-
                     {/* Device Binding */}
                     <td style={{ padding: '14px 16px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -617,11 +584,19 @@ export const AdminLearnersView: React.FC = () => {
                         </Button>
                         <Button
                           onClick={() => setStatusActionTarget(learner)}
-                          variant={learner.isActive ? 'danger' : 'secondary'}
+                          variant={learner.isActive ? 'secondary' : 'primary'}
                           size="sm"
                           title={learner.isActive ? 'Disable Account' : 'Activate Account'}
                         >
                           {learner.isActive ? <XCircle size={13} /> : <CheckCircle2 size={13} />}
+                        </Button>
+                        <Button
+                          onClick={() => setDeleteTarget(learner)}
+                          variant="danger"
+                          size="sm"
+                          title="Delete / Deactivate Account"
+                        >
+                          <Trash2 size={13} />
                         </Button>
                         {learner.bindingStatus === 'BOUND' && (
                           <Button
@@ -902,66 +877,19 @@ export const AdminLearnersView: React.FC = () => {
                 </div>
               </div>
 
-              {/* Right Column: AI Wallet & Activity History */}
+              {/* Right Column: Challenge Attempts & Submission Activity */}
               <div>
-                <div
+                <h4
                   style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
+                    fontSize: 14,
+                    fontWeight: 600,
+                    color: 'var(--text-secondary, #64748b)',
+                    textTransform: 'uppercase',
                     marginBottom: 12,
                   }}
                 >
-                  <h4
-                    style={{
-                      fontSize: 14,
-                      fontWeight: 600,
-                      color: 'var(--text-secondary, #64748b)',
-                      textTransform: 'uppercase',
-                      margin: 0,
-                    }}
-                  >
-                    AI Wallet & Ledger
-                  </h4>
-                  <Button
-                    onClick={() => setShowCreditModal(true)}
-                    variant="primary"
-                    size="sm"
-                    style={{ fontSize: 11, padding: '4px 8px' }}
-                  >
-                    <Coins size={12} style={{ marginRight: 4 }} />
-                    Adjust Balance
-                  </Button>
-                </div>
-
-                <div
-                  style={{
-                    padding: 14,
-                    background: 'rgba(99, 102, 241, 0.05)',
-                    borderRadius: 8,
-                    border: '1px solid rgba(99, 102, 241, 0.2)',
-                    marginBottom: 16,
-                  }}
-                >
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>
-                    Authoritative Credit Balance
-                  </div>
-                  <div style={{ fontSize: 28, fontWeight: 800, color: '#047857', marginTop: 2 }}>
-                    {selectedLearner.learner.aiimsCredits} AC
-                  </div>
-                </div>
-
-                {/* Recent Ledger Transactions */}
-                <h5
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 600,
-                    color: 'var(--text-secondary, #64748b)',
-                    marginBottom: 8,
-                  }}
-                >
-                  Recent Ledger Transactions
-                </h5>
+                  Recent Submissions ({selectedLearner.activity?.recentSubmissions?.length || 0})
+                </h4>
                 <div
                   style={{
                     display: 'flex',
@@ -971,46 +899,41 @@ export const AdminLearnersView: React.FC = () => {
                     overflowY: 'auto',
                   }}
                 >
-                  {selectedLearner.activity?.recentLedger?.length > 0 ? (
-                    selectedLearner.activity.recentLedger.map((tx: any) => (
+                  {selectedLearner.activity?.recentSubmissions?.length > 0 ? (
+                    selectedLearner.activity.recentSubmissions.map((sub: any) => (
                       <div
-                        key={tx.id}
+                        key={sub.id}
                         style={{
                           display: 'flex',
                           justifyContent: 'space-between',
                           alignItems: 'center',
-                          padding: '6px 10px',
+                          padding: '8px 10px',
                           background: 'rgba(0,0,0,0.02)',
                           borderRadius: 6,
                           fontSize: 12,
                         }}
                       >
                         <div>
-                          <div style={{ fontWeight: 500, color: 'var(--text-primary, #0f172a)' }}>
-                            {tx.reason}
+                          <div style={{ fontWeight: 600, color: 'var(--text-primary, #0f172a)' }}>
+                            {sub.taskTitle || sub.taskId}
                           </div>
                           <div style={{ fontSize: 11, color: 'var(--text-secondary, #64748b)' }}>
-                            {new Date(tx.createdAt).toLocaleDateString()} • {tx.type}
+                            {new Date(sub.submittedAt).toLocaleDateString()} • {sub.status}
                           </div>
                         </div>
-                        <span
-                          style={{
-                            fontWeight: 700,
-                            color: tx.type === 'EARN' ? '#10b981' : '#ef4444',
-                          }}
-                        >
-                          {tx.type === 'EARN' ? `+${tx.amount}` : `-${tx.amount}`} AC
-                        </span>
+                        {typeof sub.score === 'number' && sub.score > 0 && (
+                          <span style={{ fontWeight: 700, color: '#059669' }}>{sub.score}/100</span>
+                        )}
                       </div>
                     ))
                   ) : (
                     <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>
-                      No credit transactions found.
+                      No prompt submissions recorded yet.
                     </div>
                   )}
                 </div>
 
-                {/* Submissions & Execution Count */}
+                {/* Challenge Attempts */}
                 <h5
                   style={{
                     fontSize: 12,
@@ -1020,8 +943,7 @@ export const AdminLearnersView: React.FC = () => {
                     marginBottom: 8,
                   }}
                 >
-                  Challenge Attempts & Submissions (
-                  {selectedLearner.activity?.recentAttempts?.length || 0})
+                  Challenge Attempts ({selectedLearner.activity?.recentAttempts?.length || 0})
                 </h5>
                 <div
                   style={{
@@ -1089,8 +1011,8 @@ export const AdminLearnersView: React.FC = () => {
         </div>
       )}
 
-      {/* Credit Adjustment Sub-Modal */}
-      {showCreditModal && selectedLearner && (
+      {/* Delete Account Confirmation Modal */}
+      {deleteTarget && (
         <div
           style={{
             position: 'fixed',
@@ -1103,7 +1025,7 @@ export const AdminLearnersView: React.FC = () => {
             padding: 16,
           }}
         >
-          <Surface style={{ width: '100%', maxWidth: 460, borderRadius: 12, padding: 24 }}>
+          <Surface style={{ width: '100%', maxWidth: 440, borderRadius: 12, padding: 24 }}>
             <h3
               style={{
                 fontSize: 18,
@@ -1112,63 +1034,24 @@ export const AdminLearnersView: React.FC = () => {
                 color: 'var(--text-primary, #0f172a)',
               }}
             >
-              Administrative Credit Adjustment
+              Confirm Account Deletion
             </h3>
-            <p style={{ fontSize: 13, color: 'var(--text-secondary, #64748b)', marginBottom: 16 }}>
-              Adjust balance for <strong>{selectedLearner.learner.name}</strong>. Positive adds
-              credits, negative deducts credits.
+            <p style={{ fontSize: 13, color: 'var(--text-secondary, #64748b)', marginBottom: 18 }}>
+              Are you sure you want to deactivate <strong>{deleteTarget.name}</strong> (
+              {deleteTarget.email}) and revoke all active sessions? Existing prompt submissions and
+              assignments remain preserved in PostgreSQL.
             </p>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
-                  Adjustment Amount (AC):
-                </label>
-                <input
-                  type="number"
-                  value={adjustAmount}
-                  onChange={(e) => setAdjustAmount(Number(e.target.value))}
-                  style={{
-                    width: '100%',
-                    padding: '8px 12px',
-                    borderRadius: 6,
-                    border: '1px solid var(--border-color, #e2e8f0)',
-                    fontSize: 14,
-                  }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
-                  Documented Reason (Audit Requirement):
-                </label>
-                <textarea
-                  rows={3}
-                  value={adjustReason}
-                  onChange={(e) => setAdjustReason(e.target.value)}
-                  placeholder="Explain why this balance adjustment is being made..."
-                  style={{
-                    width: '100%',
-                    padding: '8px 12px',
-                    borderRadius: 6,
-                    border: '1px solid var(--border-color, #e2e8f0)',
-                    fontSize: 13,
-                  }}
-                />
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>
-              <Button onClick={() => setShowCreditModal(false)} variant="secondary" size="sm">
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <Button onClick={() => setDeleteTarget(null)} variant="secondary" size="sm">
                 Cancel
               </Button>
               <Button
-                onClick={handleExecuteCreditAdjustment}
-                disabled={submittingAdjust}
-                variant="primary"
+                onClick={handleDeleteUser}
+                disabled={submittingDelete}
+                variant="danger"
                 size="sm"
               >
-                {submittingAdjust ? 'Applying...' : 'Authorize Adjustment'}
+                {submittingDelete ? 'Deleting...' : 'Confirm Delete'}
               </Button>
             </div>
           </Surface>

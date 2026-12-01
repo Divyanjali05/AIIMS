@@ -68,19 +68,16 @@ async function runAdminPanelVerification() {
     // -------------------------------------------------------------
     console.log('── SUITE 1: Role-Based Access Control (RBAC) & Hierarchy ───────');
 
+    assert(isRoleAuthorized('admin', ['admin']), 'Admin satisfies admin role requirements');
     assert(
-      isRoleAuthorized('super_admin', ['admin']),
-      'Super Admin satisfies admin role requirements'
+      !isRoleAuthorized('admin', ['evaluator']),
+      'Admin does NOT satisfy evaluator role requirements (strict separation)'
     );
     assert(
-      isRoleAuthorized('super_admin', ['evaluator', 'reviewer', 'mentor']),
-      'Super Admin satisfies evaluator/reviewer/mentor role requirements'
+      isRoleAuthorized('evaluator', ['evaluator']),
+      'Evaluator satisfies evaluator role requirements'
     );
-    assert(isRoleAuthorized('admin', ['evaluator']), 'Admin satisfies evaluator role requirements');
-    assert(
-      isRoleAuthorized('mentor', ['evaluator']),
-      'Mentor satisfies evaluator role requirements'
-    );
+    assert(!isRoleAuthorized('evaluator', ['admin']), 'Evaluator is strictly denied admin access');
     assert(
       !isRoleAuthorized('learner', ['admin']),
       'Regular learner is strictly denied admin access'
@@ -88,10 +85,6 @@ async function runAdminPanelVerification() {
     assert(
       !isRoleAuthorized('learner', ['evaluator']),
       'Regular learner is strictly denied evaluator access'
-    );
-    assert(
-      !isRoleAuthorized('admin', ['super_admin']),
-      'Admin cannot access super_admin exclusive actions'
     );
 
     // -------------------------------------------------------------

@@ -2,61 +2,79 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   FileText,
   Clock,
-  CheckCircle2,
-  Award,
+  CheckCircle,
   Search,
   RefreshCw,
-  Copy,
-  Check,
-  ArrowLeft,
-  Send,
-  Eye,
-  AlertCircle,
-  X,
-  History as HistoryIcon,
-  LayoutDashboard,
   ChevronLeft,
   ChevronRight,
-  Filter,
-  Layers,
-  Calendar,
-  Lock,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  AlertCircle,
+  History as HistoryIcon,
+  LayoutDashboard,
+  Users,
+  X,
+  ArrowRight,
+  ExternalLink,
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
+import { Badge } from '../../components/common/Badge';
 
-export interface QueueItem {
-  id: string;
+export interface LearnerAggregateRow {
+  learnerId: string;
   learnerName: string;
   learnerEmail: string;
-  submittedPrompt: string;
+  college?: string | null;
+  track?: string | null;
+  totalSubmissions: number;
+  clarityCount: number;
+  focusCount: number;
+  pendingCount: number;
+  inProgressCount: number;
+  reviewedCount: number;
+  evaluatedCount: number;
+  finalizedCount: number;
+  rewardsIssuedCount: number;
+  reviewProgress: number;
+  lastSubmissionAt: string | null;
+}
+
+export interface LearnerSubmissionRow {
+  id: string;
+  taskId: string;
   taskTitle: string;
-  questionText?: string;
-  instructions?: string;
-  expectedDeliverables?: string;
-  module?: string;
-  submissionDate: string;
-  status: 'Pending' | 'Reviewed';
-  rawStatus?: string;
+  module: 'CLARITY' | 'FOCUS' | string;
+  difficulty?: string;
+  level?: string;
+  sectionName?: string;
+  submittedAt: string;
+  reviewedAt?: string | null;
+  status: string;
   score?: number | null;
+  rewardAwarded?: boolean;
+  answerContent?: string;
+  questionText?: string;
+  generatedOutput?: string;
   writtenFeedback?: string | null;
-  reviewedDate?: string | null;
-  evaluatorId?: string | null;
   evaluatorName?: string | null;
-  learnerAnswer?: string | null;
-  isClaimed?: boolean;
 }
 
 export interface HistoryItem {
   id: string;
+  learnerId?: string;
   learnerName: string;
   learnerEmail: string;
   submittedPrompt: string;
   taskTitle: string;
-  questionText?: string;
   module?: string;
+  difficulty?: string;
+  status?: string;
+  questionText?: string;
   evaluationScore: number;
+  rewardAwarded?: boolean;
   feedback: string;
   reviewedDate: string;
   evaluatorName: string;
@@ -68,758 +86,721 @@ interface EvaluatorQueueScreenProps {
   onSelectLearner?: (learnerId: string) => void;
 }
 
+type EvaluatorTab = 'dashboard' | 'prompts' | 'history';
+
+const PENDING_STATUSES = ['submitted', 'resubmitted', 'in_review', 'claimed'];
+
+function getTabFromLocation(): EvaluatorTab {
+  const path = window.location.pathname.toLowerCase();
+  const params = new URLSearchParams(window.location.search);
+  const tabParam = (params.get('tab') || '').toLowerCase();
+
+  if (tabParam === 'dashboard' || path.startsWith('/staff/dashboard')) return 'dashboard';
+  if (tabParam === 'history' || path.startsWith('/staff/history')) return 'history';
+  return 'prompts';
+}
+
+function formatDateTime(isoString?: string | null): string {
+  if (!isoString) return '—';
+  try {
+    return new Date(isoString).toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return String(isoString);
+  }
+}
+
+function getInitials(name: string): string {
+  const parts = (name || 'L').trim().split(/\s+/);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  return name.slice(0, 2).toUpperCase();
+}
+
+function formatStatusLabel(status: string): {
+  label: string;
+  variant: 'warning' | 'sky' | 'success' | 'neutral';
+} {
+  const st = (status || '').toLowerCase();
+  if (st === 'submitted' || st === 'resubmitted') {
+    return { label: st === 'resubmitted' ? 'Resubmitted' : 'Pending', variant: 'warning' };
+  }
+  if (st === 'in_review' || st === 'claimed') {
+    return { label: 'In Review', variant: 'sky' };
+  }
+  if (st === 'finalized' || st === 'accepted' || st === 'reviewed' || st === 'evaluated') {
+    return { label: 'Finalized', variant: 'success' };
+  }
+  if (st === 'revision_requested') {
+    return { label: 'Revision Requested', variant: 'neutral' };
+  }
+  return { label: status || 'Pending', variant: 'neutral' };
+}
+
 export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
   onSelectSubmission,
-  onNavigate,
+  onSelectLearner,
 }) => {
-  // Navigation tabs: 'dashboard' | 'queue' | 'history' | 'review'
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'queue' | 'history' | 'review'>(() => {
-    const params = new URLSearchParams(window.location.search);
-    const tabParam = params.get('tab');
-    if (tabParam === 'queue' || tabParam === 'prompts') return 'queue';
-    if (tabParam === 'history') return 'history';
-    return 'dashboard';
-  });
+  const [activeTab, setActiveTab] = useState<EvaluatorTab>(() => getTabFromLocation());
 
-  // Sync tab with URL search parameter
-  const switchTab = (tab: 'dashboard' | 'queue' | 'history' | 'review') => {
+  const switchTab = (tab: EvaluatorTab) => {
     setActiveTab(tab);
-    if (tab !== 'review') {
-      const url = new URL(window.location.href);
-      url.searchParams.set('tab', tab === 'queue' ? 'queue' : tab);
-      window.history.replaceState(null, '', url.toString());
-    }
+    const url = new URL(window.location.href);
+    url.searchParams.set('tab', tab);
+    window.history.replaceState(null, '', url.toString());
   };
 
-  // Listen for browser popstate or tab clicks from StaffHeader
   useEffect(() => {
-    const handleUrlChange = () => {
-      const params = new URLSearchParams(window.location.search);
-      const tabParam = params.get('tab');
-      if (tabParam === 'queue' || tabParam === 'prompts') setActiveTab('queue');
-      else if (tabParam === 'history') setActiveTab('history');
-      else if (tabParam === 'dashboard') setActiveTab('dashboard');
+    const syncFromUrl = () => {
+      setActiveTab(getTabFromLocation());
     };
-    window.addEventListener('popstate', handleUrlChange);
-    return () => window.removeEventListener('popstate', handleUrlChange);
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, []);
+
+  // Banners
+  const [banner, setBanner] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const showBanner = useCallback((type: 'success' | 'error', message: string) => {
+    setBanner({ type, message });
+    setTimeout(() => {
+      setBanner((prev) => (prev?.message === message ? null : prev));
+    }, 5000);
   }, []);
 
   // =========================================================================
-  // 1. Dashboard State (Scalable Aggregates Only)
+  // 1. Compact Dashboard State
   // =========================================================================
   const [dashboardStats, setDashboardStats] = useState({
+    totalAssignedSubmissions: 0,
+    pendingEvaluations: 0,
+    inProgressEvaluations: 0,
+    completedEvaluations: 0,
+  });
+  const [recentActivity, setRecentActivity] = useState<any[]>([]);
+  const [dashboardLoading, setDashboardLoading] = useState<boolean>(false);
+
+  // =========================================================================
+  // 2. Primary Workspace: Learner-Wise Submitted Prompts State
+  // =========================================================================
+  const [learners, setLearners] = useState<LearnerAggregateRow[]>([]);
+  const [learnersStats, setLearnersStats] = useState({
+    totalLearners: 0,
     totalSubmissions: 0,
     pendingReviews: 0,
-    reviewedToday: 0,
-    averageEvaluationScore: 0,
-    distribution: { clarity: 0, focus: 0, total: 0 },
+    reviewedCount: 0,
   });
-  const [recentPending, setRecentPending] = useState<any[]>([]);
-  const [dashboardLoading, setDashboardLoading] = useState<boolean>(true);
-
-  // =========================================================================
-  // 2. Review Queue State (Database-Paginated for 10,000+ Learners)
-  // =========================================================================
-  const [queue, setQueue] = useState<QueueItem[]>([]);
-  const [queueLoading, setQueueLoading] = useState<boolean>(false);
-  const [queueSearch, setQueueSearch] = useState<string>('');
-  const [queueStatusFilter, setQueueStatusFilter] = useState<'all' | 'pending' | 'reviewed'>('all');
-  const [queueModuleFilter, setQueueModuleFilter] = useState<'all' | 'CLARITY' | 'FOCUS'>('all');
-  const [queueDateFilter, setQueueDateFilter] = useState<'all' | 'today' | '7days' | '30days'>(
+  const [learnersLoading, setLearnersLoading] = useState<boolean>(false);
+  const [learnerSearchInput, setLearnerSearchInput] = useState<string>('');
+  const [learnerSearchQuery, setLearnerSearchQuery] = useState<string>('');
+  const [moduleFilter, setModuleFilter] = useState<'all' | 'CLARITY' | 'FOCUS'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'reviewed'>('all');
+  const [difficultyFilter, setDifficultyFilter] = useState<'all' | 'easy' | 'medium' | 'hard'>(
     'all'
   );
-  const [queueSort, setQueueSort] = useState<'oldest' | 'newest'>('oldest');
-  const [queuePage, setQueuePage] = useState<number>(1);
-  const [queueLimit, setQueueLimit] = useState<number>(25);
-  const [queueTotalPages, setQueueTotalPages] = useState<number>(1);
-  const [queueTotalCount, setQueueTotalCount] = useState<number>(0);
+  const [sortBy, setSortBy] = useState<'newest' | 'highest_pending' | 'most_submissions' | 'name'>(
+    'newest'
+  );
+  const [learnersPage, setLearnersPage] = useState<number>(1);
+  const [learnersLimit, setLearnersLimit] = useState<25 | 50 | 100>(25);
+  const [learnersTotal, setLearnersTotal] = useState<number>(0);
+  const [learnersTotalPages, setLearnersTotalPages] = useState<number>(1);
+
+  // Expanded Learner Submissions State (lazy-loaded per learner on click)
+  const [expandedLearnerId, setExpandedLearnerId] = useState<string | null>(null);
+  const [expandedSubmissions, setExpandedSubmissions] = useState<LearnerSubmissionRow[]>([]);
+  const [expandedLoading, setExpandedLoading] = useState<boolean>(false);
+  const [expandedError, setExpandedError] = useState<string | null>(null);
+  const [subStatusFilter, setSubStatusFilter] = useState<'all' | 'pending' | 'reviewed'>('all');
+  const [subModuleFilter, setSubModuleFilter] = useState<'all' | 'CLARITY' | 'FOCUS'>('all');
+  const [subDifficultyFilter, setSubDifficultyFilter] = useState<
+    'all' | 'easy' | 'medium' | 'hard'
+  >('all');
+  const [subPage, setSubPage] = useState<number>(1);
+  const [subTotal, setSubTotal] = useState<number>(0);
+  const [subTotalPages, setSubTotalPages] = useState<number>(1);
 
   // =========================================================================
-  // 3. Review History State (Database-Paginated)
+  // 3. Review History State
   // =========================================================================
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState<boolean>(false);
-  const [historySearch, setHistorySearch] = useState<string>('');
+  const [historySearchInput, setHistorySearchInput] = useState<string>('');
+  const [historySearchQuery, setHistorySearchQuery] = useState<string>('');
   const [historyModuleFilter, setHistoryModuleFilter] = useState<'all' | 'CLARITY' | 'FOCUS'>(
     'all'
   );
   const [historyPage, setHistoryPage] = useState<number>(1);
-  const [historyLimit, setHistoryLimit] = useState<number>(25);
+  const [historyLimit, setHistoryLimit] = useState<25 | 50 | 100>(25);
+  const [historyTotal, setHistoryTotal] = useState<number>(0);
   const [historyTotalPages, setHistoryTotalPages] = useState<number>(1);
-  const [historyTotalCount, setHistoryTotalCount] = useState<number>(0);
-
-  // Modal for Viewing Completed Evaluation in History
   const [viewingHistoryItem, setViewingHistoryItem] = useState<HistoryItem | null>(null);
 
-  // =========================================================================
-  // 4. Review Submission Workspace State
-  // =========================================================================
-  const [activeReviewItem, setActiveReviewItem] = useState<QueueItem | null>(null);
-  const [reviewScore, setReviewScore] = useState<number>(85);
-  const [reviewFeedback, setReviewFeedback] = useState<string>('');
-  const [submittingReview, setSubmittingReview] = useState<boolean>(false);
-  const [copiedPrompt, setCopiedPrompt] = useState<boolean>(false);
+  // Debounce search inputs
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setLearnerSearchQuery(learnerSearchInput.trim());
+      setLearnersPage(1);
+    }, 250);
+    return () => clearTimeout(t);
+  }, [learnerSearchInput]);
 
-  // Notification Banner
-  const [globalBanner, setGlobalBanner] = useState<{
-    type: 'success' | 'error';
-    message: string;
-  } | null>(null);
-
-  const showBanner = (type: 'success' | 'error', message: string) => {
-    setGlobalBanner({ type, message });
-    setTimeout(() => {
-      setGlobalBanner((current) => (current?.message === message ? null : current));
-    }, 5000);
-  };
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setHistorySearchQuery(historySearchInput.trim());
+      setHistoryPage(1);
+    }, 250);
+    return () => clearTimeout(t);
+  }, [historySearchInput]);
 
   // =========================================================================
-  // API Fetch Functions
+  // Data Loaders (PostgreSQL via Backend APIs)
   // =========================================================================
-
-  // Fetch Dashboard Stats & Recent Pending Submissions
   const fetchDashboard = useCallback(async () => {
     setDashboardLoading(true);
     try {
       const res = await apiClient.getEvaluatorDashboard();
       if (res && res.success) {
         setDashboardStats({
-          totalSubmissions: res.stats?.totalSubmissions ?? res.stats?.totalSubmittedPrompts ?? 0,
-          pendingReviews: res.stats?.pendingReviews ?? 0,
-          reviewedToday: res.stats?.reviewedToday ?? 0,
-          averageEvaluationScore: res.stats?.averageEvaluationScore ?? 0,
-          distribution: res.stats?.distribution ?? { clarity: 0, focus: 0, total: 0 },
+          totalAssignedSubmissions:
+            res.stats?.totalAssignedSubmissions ?? res.stats?.totalSubmittedPrompts ?? 0,
+          pendingEvaluations: res.stats?.pendingEvaluations ?? res.stats?.pendingReviews ?? 0,
+          inProgressEvaluations: res.stats?.inProgressEvaluations ?? 0,
+          completedEvaluations: res.stats?.completedEvaluations ?? res.stats?.reviewedPrompts ?? 0,
         });
-        setRecentPending(res.recentPending || res.recentSubmissions || []);
+        setRecentActivity(res.recentSubmissions || res.recentActivity || []);
+      } else {
+        showBanner('error', res?.error || 'Failed to load evaluator dashboard.');
       }
-    } catch (err: any) {
-      console.warn('Dashboard fetch error:', err);
-      showBanner('error', 'Unable to reach backend database. Please ensure PostgreSQL is running.');
+    } catch {
+      showBanner('error', 'Unable to connect to PostgreSQL evaluator dashboard API.');
     } finally {
       setDashboardLoading(false);
     }
-  }, []);
+  }, [showBanner]);
 
-  // Fetch Review Queue with Database-Level Pagination & Filters
-  const fetchQueue = useCallback(async () => {
-    setQueueLoading(true);
+  const fetchLearners = useCallback(async () => {
+    setLearnersLoading(true);
     try {
-      const res = await apiClient.getReviewQueue({
-        search: queueSearch.trim(),
-        status: queueStatusFilter,
-        module: queueModuleFilter === 'all' ? undefined : queueModuleFilter,
-        dateRange: queueDateFilter === 'all' ? undefined : queueDateFilter,
-        sort: queueSort,
-        page: queuePage,
-        limit: queueLimit,
+      const res = await apiClient.getEvaluatorLearners({
+        search: learnerSearchQuery,
+        module: moduleFilter,
+        status: statusFilter,
+        difficulty: difficultyFilter,
+        sortBy,
+        page: learnersPage,
+        limit: learnersLimit,
       });
       if (res && res.success) {
-        setQueue(res.queue || res.prompts || []);
-        setQueueTotalPages(res.pagination?.totalPages || 1);
-        setQueueTotalCount(res.pagination?.total || 0);
+        setLearners(res.learners || []);
+        setLearnersTotal(res.pagination?.total ?? 0);
+        setLearnersTotalPages(res.pagination?.totalPages ?? 1);
+        setLearnersStats({
+          totalLearners: res.stats?.totalLearners ?? 0,
+          totalSubmissions: res.stats?.totalSubmissions ?? 0,
+          pendingReviews: res.stats?.pendingReviews ?? 0,
+          reviewedCount: res.stats?.reviewedCount ?? 0,
+        });
       } else {
-        setQueue([]);
+        setLearners([]);
+        showBanner('error', res?.error || 'Failed to load learner submissions.');
       }
-    } catch (err: any) {
-      console.warn('Queue fetch error:', err);
-      showBanner('error', 'Failed to load review queue from PostgreSQL.');
+    } catch {
+      setLearners([]);
+      showBanner('error', 'Unable to reach PostgreSQL learner aggregation endpoint.');
     } finally {
-      setQueueLoading(false);
+      setLearnersLoading(false);
     }
   }, [
-    queueSearch,
-    queueStatusFilter,
-    queueModuleFilter,
-    queueDateFilter,
-    queueSort,
-    queuePage,
-    queueLimit,
+    learnerSearchQuery,
+    moduleFilter,
+    statusFilter,
+    difficultyFilter,
+    sortBy,
+    learnersPage,
+    learnersLimit,
+    showBanner,
   ]);
 
-  // Fetch Review History with Database-Level Pagination
+  const fetchExpandedLearnerSubmissions = useCallback(
+    async (
+      learnerId: string,
+      opts?: {
+        status?: string;
+        module?: string;
+        difficulty?: string;
+        page?: number;
+      }
+    ) => {
+      setExpandedLoading(true);
+      setExpandedError(null);
+      try {
+        const res = await apiClient.getLearnerSubmissions(learnerId, {
+          status: opts?.status ?? subStatusFilter,
+          module: opts?.module ?? subModuleFilter,
+          difficulty: opts?.difficulty ?? subDifficultyFilter,
+          page: opts?.page ?? subPage,
+          limit: 25,
+        });
+        if (res && res.success) {
+          setExpandedSubmissions(res.submissions || []);
+          setSubTotal(res.pagination?.total ?? (res.submissions?.length || 0));
+          setSubTotalPages(res.pagination?.totalPages ?? 1);
+        } else {
+          setExpandedSubmissions([]);
+          setExpandedError(res?.error || 'Failed to load learner submissions.');
+        }
+      } catch {
+        setExpandedSubmissions([]);
+        setExpandedError('Failed to retrieve learner submissions from PostgreSQL.');
+      } finally {
+        setExpandedLoading(false);
+      }
+    },
+    [subStatusFilter, subModuleFilter, subDifficultyFilter, subPage]
+  );
+
   const fetchHistory = useCallback(async () => {
     setHistoryLoading(true);
     try {
       const res = await apiClient.getReviewHistory({
-        search: historySearch.trim(),
-        module: historyModuleFilter === 'all' ? undefined : historyModuleFilter,
+        search: historySearchQuery,
+        module: historyModuleFilter,
         page: historyPage,
         limit: historyLimit,
       });
       if (res && res.success) {
         setHistoryItems(res.history || []);
-        setHistoryTotalPages(res.pagination?.totalPages || 1);
-        setHistoryTotalCount(res.pagination?.total || 0);
+        setHistoryTotal(res.pagination?.total ?? 0);
+        setHistoryTotalPages(res.pagination?.totalPages ?? 1);
       } else {
         setHistoryItems([]);
+        showBanner('error', res?.error || 'Failed to load review history.');
       }
-    } catch (err: any) {
-      console.warn('Review history fetch error:', err);
-      showBanner('error', 'Failed to load review history from PostgreSQL.');
+    } catch {
+      setHistoryItems([]);
+      showBanner('error', 'Unable to reach PostgreSQL review history API.');
     } finally {
       setHistoryLoading(false);
     }
-  }, [historySearch, historyModuleFilter, historyPage, historyLimit]);
+  }, [historySearchQuery, historyModuleFilter, historyPage, historyLimit, showBanner]);
 
-  // Initial Load & Tab Change triggers
   useEffect(() => {
     if (activeTab === 'dashboard') {
       fetchDashboard();
-    } else if (activeTab === 'queue') {
-      fetchQueue();
+    } else if (activeTab === 'prompts') {
+      fetchLearners();
     } else if (activeTab === 'history') {
       fetchHistory();
     }
-  }, [activeTab, fetchDashboard, fetchQueue, fetchHistory]);
+  }, [activeTab, fetchDashboard, fetchLearners, fetchHistory]);
 
-  // Open Review Workspace for a specific Submission
-  const handleOpenReview = (item: QueueItem) => {
-    setActiveReviewItem(item);
-    setReviewScore(typeof item.score === 'number' && item.score > 0 ? item.score : 85);
-    setReviewFeedback(item.writtenFeedback || '');
-    setActiveTab('review');
-  };
+  useEffect(() => {
+    if (activeTab === 'prompts' && expandedLearnerId) {
+      fetchExpandedLearnerSubmissions(expandedLearnerId);
+    }
+  }, [
+    activeTab,
+    expandedLearnerId,
+    subStatusFilter,
+    subModuleFilter,
+    subDifficultyFilter,
+    subPage,
+    fetchExpandedLearnerSubmissions,
+  ]);
 
-  // Submit Evaluation Form
-  const handleSubmitEvaluation = async () => {
-    if (!activeReviewItem) return;
-
-    if (!reviewFeedback || reviewFeedback.trim().length === 0) {
-      showBanner('error', 'Please write constructive feedback for the learner before submitting.');
+  const handleToggleLearner = (learnerId: string) => {
+    if (expandedLearnerId === learnerId) {
+      setExpandedLearnerId(null);
+      setExpandedSubmissions([]);
       return;
     }
-
-    if (reviewScore < 0 || reviewScore > 100) {
-      showBanner('error', 'Evaluation score must be between 0 and 100.');
-      return;
-    }
-
-    setSubmittingReview(true);
-    try {
-      const res = await apiClient.submitReview(activeReviewItem.id, {
-        score: reviewScore,
-        writtenFeedback: reviewFeedback.trim(),
-        feedback: reviewFeedback.trim(),
-        decision: 'finalized',
-      });
-
-      if (res && res.success) {
-        showBanner(
-          'success',
-          `Evaluation saved for ${activeReviewItem.learnerName}! Score: ${reviewScore}%`
-        );
-        // Refresh dashboard stats in background
-        fetchDashboard();
-        // Remove item from active review and redirect to Review History
-        setActiveReviewItem(null);
-        switchTab('history');
-      } else {
-        showBanner('error', res?.error || 'Failed to submit evaluation.');
-      }
-    } catch (err: any) {
-      showBanner('error', err?.message || 'Error occurred while saving evaluation.');
-    } finally {
-      setSubmittingReview(false);
-    }
+    setExpandedLearnerId(learnerId);
+    setSubPage(1);
+    setSubStatusFilter(statusFilter === 'all' ? 'all' : statusFilter);
+    setSubModuleFilter(moduleFilter === 'all' ? 'all' : moduleFilter);
+    setSubDifficultyFilter(difficultyFilter === 'all' ? 'all' : difficultyFilter);
   };
 
-  // Copy Prompt to Clipboard
-  const handleCopyPrompt = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedPrompt(true);
-    setTimeout(() => setCopiedPrompt(false), 2000);
-  };
-
-  // Format Dates
-  const formatDate = (isoString?: string | null) => {
-    if (!isoString) return '—';
-    try {
-      const d = new Date(isoString);
-      return d.toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-    } catch {
-      return isoString;
+  const handleOpenSubmissionReview = (submissionId: string) => {
+    if (onSelectSubmission) {
+      onSelectSubmission(submissionId);
+    } else {
+      window.location.href = `/staff/review/${submissionId}`;
     }
   };
 
   return (
     <div
       style={{
-        maxWidth: '1280px',
+        maxWidth: '1320px',
         margin: '0 auto',
-        padding: '28px 24px 60px 24px',
+        padding: '20px 20px 48px',
         boxSizing: 'border-box',
         fontFamily: "'Nunito', -apple-system, sans-serif",
       }}
     >
-      {/* Global Notification Banner */}
-      {globalBanner && (
+      {/* Notification Banner */}
+      {banner && (
         <div
           role="alert"
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: '12px 18px',
-            borderRadius: '10px',
-            marginBottom: '20px',
-            backgroundColor: globalBanner.type === 'success' ? '#ecfdf5' : '#fef2f2',
-            border: `1px solid ${globalBanner.type === 'success' ? '#a7f3d0' : '#fecaca'}`,
-            color: globalBanner.type === 'success' ? '#065f46' : '#991b1b',
-            fontSize: '13.5px',
+            padding: '10px 16px',
+            borderRadius: '8px',
+            marginBottom: '16px',
+            backgroundColor: banner.type === 'success' ? '#ecfdf5' : '#fef2f2',
+            border: `1px solid ${banner.type === 'success' ? '#a7f3d0' : '#fecaca'}`,
+            color: banner.type === 'success' ? '#065f46' : '#991b1b',
+            fontSize: '13px',
             fontWeight: 600,
-            boxShadow: '0 2px 6px rgba(0,0,0,0.04)',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            {globalBanner.type === 'success' ? (
-              <CheckCircle2 size={17} color="#059669" />
-            ) : (
-              <AlertCircle size={17} color="#dc2626" />
-            )}
-            <span>{globalBanner.message}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            {banner.type === 'success' ? <CheckCircle size={16} /> : <AlertCircle size={16} />}
+            <span>{banner.message}</span>
           </div>
           <button
-            onClick={() => setGlobalBanner(null)}
-            style={{
-              background: 'none',
-              border: 'none',
-              cursor: 'pointer',
-              color: 'inherit',
-              padding: '2px',
-            }}
+            type="button"
+            onClick={() => setBanner(null)}
+            style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}
           >
             <X size={15} />
           </button>
         </div>
       )}
 
-      {/* Secondary Navigation Bar (when in list views) */}
-      {activeTab !== 'review' && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '12px',
-            marginBottom: '28px',
-            borderBottom: '1px solid #e2e8f0',
-            paddingBottom: '14px',
-          }}
-        >
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button
-              onClick={() => switchTab('dashboard')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '8px 16px',
-                borderRadius: '8px',
-                border: 'none',
-                backgroundColor: activeTab === 'dashboard' ? '#4f46e5' : '#f1f5f9',
-                color: activeTab === 'dashboard' ? '#ffffff' : '#475569',
-                fontWeight: 700,
-                fontSize: '13.5px',
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              <LayoutDashboard size={16} />
-              Dashboard
-            </button>
-
-            <button
-              onClick={() => switchTab('queue')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '8px 16px',
-                borderRadius: '8px',
-                border: 'none',
-                backgroundColor: activeTab === 'queue' ? '#4f46e5' : '#f1f5f9',
-                color: activeTab === 'queue' ? '#ffffff' : '#475569',
-                fontWeight: 700,
-                fontSize: '13.5px',
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              <FileText size={16} />
-              Review Queue
-              {dashboardStats.pendingReviews > 0 && (
-                <span
-                  style={{
-                    backgroundColor: activeTab === 'queue' ? '#ffffff' : '#f59e0b',
-                    color: activeTab === 'queue' ? '#4f46e5' : '#ffffff',
-                    fontSize: '11px',
-                    fontWeight: 800,
-                    padding: '1px 6px',
-                    borderRadius: '10px',
-                  }}
-                >
-                  {dashboardStats.pendingReviews}
-                </span>
-              )}
-            </button>
-
-            <button
-              onClick={() => switchTab('history')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '8px 16px',
-                borderRadius: '8px',
-                border: 'none',
-                backgroundColor: activeTab === 'history' ? '#4f46e5' : '#f1f5f9',
-                color: activeTab === 'history' ? '#ffffff' : '#475569',
-                fontWeight: 700,
-                fontSize: '13.5px',
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              <HistoryIcon size={16} />
-              Review History
-            </button>
-          </div>
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              if (activeTab === 'dashboard') fetchDashboard();
-              else if (activeTab === 'queue') fetchQueue();
-              else if (activeTab === 'history') fetchHistory();
+      {/* Compact 3-Section Portal Navigation */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '10px',
+          marginBottom: '18px',
+          paddingBottom: '12px',
+          borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)',
+        }}
+      >
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => switchTab('dashboard')}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '7px',
+              padding: '7px 14px',
+              borderRadius: '8px',
+              border: '1px solid transparent',
+              backgroundColor:
+                activeTab === 'dashboard'
+                  ? 'var(--aiims-primary, #4f46e5)'
+                  : 'var(--aiims-bg-subtle, #f1f5f9)',
+              color: activeTab === 'dashboard' ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
+              fontWeight: 700,
+              fontSize: '13px',
+              cursor: 'pointer',
             }}
-            disabled={dashboardLoading || queueLoading || historyLoading}
-            icon={
-              <RefreshCw
-                size={14}
-                className={dashboardLoading || queueLoading || historyLoading ? 'aiims-spin' : ''}
-              />
-            }
           >
-            Refresh
-          </Button>
+            <LayoutDashboard size={15} />
+            Dashboard
+          </button>
+
+          <button
+            type="button"
+            onClick={() => switchTab('prompts')}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '7px',
+              padding: '7px 14px',
+              borderRadius: '8px',
+              border: '1px solid transparent',
+              backgroundColor:
+                activeTab === 'prompts'
+                  ? 'var(--aiims-primary, #4f46e5)'
+                  : 'var(--aiims-bg-subtle, #f1f5f9)',
+              color: activeTab === 'prompts' ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
+              fontWeight: 700,
+              fontSize: '13px',
+              cursor: 'pointer',
+            }}
+          >
+            <FileText size={15} />
+            Submitted Prompts
+            {learnersStats.pendingReviews > 0 && (
+              <span
+                style={{
+                  backgroundColor: activeTab === 'prompts' ? '#ffffff' : '#f59e0b',
+                  color: activeTab === 'prompts' ? '#4f46e5' : '#ffffff',
+                  fontSize: '11px',
+                  fontWeight: 800,
+                  padding: '1px 6px',
+                  borderRadius: '10px',
+                }}
+              >
+                {learnersStats.pendingReviews}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => switchTab('history')}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '7px',
+              padding: '7px 14px',
+              borderRadius: '8px',
+              border: '1px solid transparent',
+              backgroundColor:
+                activeTab === 'history'
+                  ? 'var(--aiims-primary, #4f46e5)'
+                  : 'var(--aiims-bg-subtle, #f1f5f9)',
+              color: activeTab === 'history' ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
+              fontWeight: 700,
+              fontSize: '13px',
+              cursor: 'pointer',
+            }}
+          >
+            <HistoryIcon size={15} />
+            Review History
+          </button>
         </div>
-      )}
+
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            if (activeTab === 'dashboard') fetchDashboard();
+            else if (activeTab === 'prompts') {
+              fetchLearners();
+              if (expandedLearnerId) fetchExpandedLearnerSubmissions(expandedLearnerId);
+            } else {
+              fetchHistory();
+            }
+          }}
+          disabled={dashboardLoading || learnersLoading || historyLoading}
+          icon={
+            <RefreshCw
+              size={14}
+              className={dashboardLoading || learnersLoading || historyLoading ? 'aiims-spin' : ''}
+            />
+          }
+        >
+          Refresh
+        </Button>
+      </div>
 
       {/* ==================================================================== */}
-      {/* VIEW 1: EVALUATOR DASHBOARD */}
+      {/* VIEW 1: COMPACT DASHBOARD                                            */}
       {/* ==================================================================== */}
       {activeTab === 'dashboard' && (
-        <div>
-          {/* Header */}
-          <div style={{ marginBottom: '24px' }}>
-            <h1
-              style={{
-                margin: '0 0 6px 0',
-                fontSize: '24px',
-                fontWeight: 800,
-                color: '#0f172a',
-                letterSpacing: '-0.4px',
-              }}
-            >
-              Evaluator Dashboard
-            </h1>
-            <p style={{ margin: 0, fontSize: '14px', color: '#64748b' }}>
-              Real-time platform statistics aggregated directly from PostgreSQL.
-            </p>
-          </div>
-
-          {/* 4 Important Statistics Cards */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
           <div
             style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-              gap: '16px',
-              marginBottom: '28px',
-            }}
-          >
-            {/* 1. Total Submissions */}
-            <Surface
-              style={{
-                padding: '18px 20px',
-                borderRadius: '12px',
-                border: '1px solid #e2e8f0',
-                backgroundColor: '#ffffff',
-                boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
-              }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginBottom: '10px',
-                }}
-              >
-                <span
-                  style={{
-                    fontSize: '12px',
-                    fontWeight: 700,
-                    color: '#64748b',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.6px',
-                  }}
-                >
-                  Total Submissions
-                </span>
-                <div
-                  style={{
-                    width: '32px',
-                    height: '32px',
-                    borderRadius: '8px',
-                    backgroundColor: '#eef2ff',
-                    color: '#4f46e5',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <FileText size={17} />
-                </div>
-              </div>
-              <div style={{ fontSize: '28px', fontWeight: 800, color: '#0f172a' }}>
-                {dashboardStats.totalSubmissions}
-              </div>
-              <div style={{ fontSize: '12px', color: '#64748b', marginTop: '4px' }}>
-                All submissions in database
-              </div>
-            </Surface>
-
-            {/* 2. Pending Reviews */}
-            <Surface
-              style={{
-                padding: '18px 20px',
-                borderRadius: '12px',
-                border: '1px solid #e2e8f0',
-                backgroundColor: '#ffffff',
-                boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
-              }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginBottom: '10px',
-                }}
-              >
-                <span
-                  style={{
-                    fontSize: '12px',
-                    fontWeight: 700,
-                    color: '#d97706',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.6px',
-                  }}
-                >
-                  Pending Reviews
-                </span>
-                <div
-                  style={{
-                    width: '32px',
-                    height: '32px',
-                    borderRadius: '8px',
-                    backgroundColor: '#fef3c7',
-                    color: '#d97706',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <Clock size={17} />
-                </div>
-              </div>
-              <div style={{ fontSize: '28px', fontWeight: 800, color: '#d97706' }}>
-                {dashboardStats.pendingReviews}
-              </div>
-              <div style={{ fontSize: '12px', color: '#64748b', marginTop: '4px' }}>
-                Awaiting evaluation
-              </div>
-            </Surface>
-
-            {/* 3. Reviewed Today */}
-            <Surface
-              style={{
-                padding: '18px 20px',
-                borderRadius: '12px',
-                border: '1px solid #e2e8f0',
-                backgroundColor: '#ffffff',
-                boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
-              }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginBottom: '10px',
-                }}
-              >
-                <span
-                  style={{
-                    fontSize: '12px',
-                    fontWeight: 700,
-                    color: '#059669',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.6px',
-                  }}
-                >
-                  Reviewed Today
-                </span>
-                <div
-                  style={{
-                    width: '32px',
-                    height: '32px',
-                    borderRadius: '8px',
-                    backgroundColor: '#d1fae5',
-                    color: '#059669',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <CheckCircle2 size={17} />
-                </div>
-              </div>
-              <div style={{ fontSize: '28px', fontWeight: 800, color: '#059669' }}>
-                {dashboardStats.reviewedToday}
-              </div>
-              <div style={{ fontSize: '12px', color: '#64748b', marginTop: '4px' }}>
-                Finalized today (UTC midnight)
-              </div>
-            </Surface>
-
-            {/* 4. Average Evaluation Score */}
-            <Surface
-              style={{
-                padding: '18px 20px',
-                borderRadius: '12px',
-                border: '1px solid #e2e8f0',
-                backgroundColor: '#ffffff',
-                boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
-              }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginBottom: '10px',
-                }}
-              >
-                <span
-                  style={{
-                    fontSize: '12px',
-                    fontWeight: 700,
-                    color: '#0284c7',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.6px',
-                  }}
-                >
-                  Average Score
-                </span>
-                <div
-                  style={{
-                    width: '32px',
-                    height: '32px',
-                    borderRadius: '8px',
-                    backgroundColor: '#e0f2fe',
-                    color: '#0284c7',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <Award size={17} />
-                </div>
-              </div>
-              <div style={{ fontSize: '28px', fontWeight: 800, color: '#0f172a' }}>
-                {dashboardStats.averageEvaluationScore > 0
-                  ? `${dashboardStats.averageEvaluationScore}%`
-                  : '—'}
-              </div>
-              <div style={{ fontSize: '12px', color: '#64748b', marginTop: '4px' }}>
-                Calculated in PostgreSQL
-              </div>
-            </Surface>
-          </div>
-
-          {/* Submission Distribution Banner & Open Queue Button */}
-          <Surface
-            style={{
-              padding: '18px 22px',
-              borderRadius: '12px',
-              border: '1px solid #e2e8f0',
-              backgroundColor: '#f8fafc',
-              marginBottom: '28px',
               display: 'flex',
-              flexWrap: 'wrap',
               alignItems: 'center',
               justifyContent: 'space-between',
-              gap: '16px',
+              flexWrap: 'wrap',
+              gap: '10px',
             }}
           >
             <div>
-              <div
+              <h1
                 style={{
-                  fontSize: '12px',
-                  fontWeight: 700,
-                  color: '#64748b',
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.5px',
+                  margin: 0,
+                  fontSize: '21px',
+                  fontWeight: 800,
+                  color: 'var(--aiims-text-heading, #0f172a)',
                 }}
               >
-                Submission Distribution
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginTop: '6px' }}>
-                <span style={{ fontSize: '14px', fontWeight: 700, color: '#3730a3' }}>
-                  Clarity:{' '}
-                  <strong style={{ color: '#4f46e5' }}>
-                    {dashboardStats.distribution.clarity}
-                  </strong>
-                </span>
-                <span style={{ color: '#cbd5e1' }}>•</span>
-                <span style={{ fontSize: '14px', fontWeight: 700, color: '#86198f' }}>
-                  Focus:{' '}
-                  <strong style={{ color: '#a21caf' }}>{dashboardStats.distribution.focus}</strong>
-                </span>
-                <span style={{ color: '#cbd5e1' }}>•</span>
-                <span style={{ fontSize: '13px', color: '#64748b' }}>
-                  Total: {dashboardStats.distribution.total}
-                </span>
-              </div>
+                Evaluator Dashboard
+              </h1>
+              <p
+                style={{
+                  margin: '2px 0 0',
+                  fontSize: '13px',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                }}
+              >
+                Compact summary from live PostgreSQL records.
+              </p>
             </div>
 
             <Button
               variant="primary"
-              size="md"
-              onClick={() => switchTab('queue')}
-              icon={<ChevronRight size={16} />}
+              size="sm"
+              onClick={() => switchTab('prompts')}
+              icon={<ArrowRight size={14} />}
             >
-              Open Review Queue
+              Open Submitted Prompts Workspace
             </Button>
-          </Surface>
+          </div>
 
-          {/* Small List of Recent Pending Submissions */}
+          {/* 4 Compact Statistics Cards Only */}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+              gap: '12px',
+            }}
+          >
+            <Surface
+              style={{
+                padding: '14px 16px',
+                borderRadius: '10px',
+                border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                borderLeft: '4px solid #6366f1',
+              }}
+            >
+              <div
+                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+              >
+                <span
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 700,
+                    color: '#6366f1',
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  Total Assigned Submissions
+                </span>
+                <FileText size={16} color="#6366f1" />
+              </div>
+              <div
+                style={{
+                  fontSize: '26px',
+                  fontWeight: 800,
+                  color: 'var(--aiims-text-heading, #0f172a)',
+                  marginTop: '6px',
+                }}
+              >
+                {dashboardLoading ? '…' : dashboardStats.totalAssignedSubmissions}
+              </div>
+            </Surface>
+
+            <Surface
+              style={{
+                padding: '14px 16px',
+                borderRadius: '10px',
+                border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                borderLeft: '4px solid #f59e0b',
+              }}
+            >
+              <div
+                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+              >
+                <span
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 700,
+                    color: '#d97706',
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  Pending Evaluations
+                </span>
+                <Clock size={16} color="#d97706" />
+              </div>
+              <div
+                style={{
+                  fontSize: '26px',
+                  fontWeight: 800,
+                  color: '#d97706',
+                  marginTop: '6px',
+                }}
+              >
+                {dashboardLoading ? '…' : dashboardStats.pendingEvaluations}
+              </div>
+            </Surface>
+
+            <Surface
+              style={{
+                padding: '14px 16px',
+                borderRadius: '10px',
+                border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                borderLeft: '4px solid #0284c7',
+              }}
+            >
+              <div
+                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+              >
+                <span
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 700,
+                    color: '#0284c7',
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  In-Progress Evaluations
+                </span>
+                <Clock size={16} color="#0284c7" />
+              </div>
+              <div
+                style={{
+                  fontSize: '26px',
+                  fontWeight: 800,
+                  color: '#0284c7',
+                  marginTop: '6px',
+                }}
+              >
+                {dashboardLoading ? '…' : dashboardStats.inProgressEvaluations}
+              </div>
+            </Surface>
+
+            <Surface
+              style={{
+                padding: '14px 16px',
+                borderRadius: '10px',
+                border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                borderLeft: '4px solid #10b981',
+              }}
+            >
+              <div
+                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+              >
+                <span
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 700,
+                    color: '#059669',
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  Completed Evaluations
+                </span>
+                <CheckCircle size={16} color="#059669" />
+              </div>
+              <div
+                style={{
+                  fontSize: '26px',
+                  fontWeight: 800,
+                  color: '#059669',
+                  marginTop: '6px',
+                }}
+              >
+                {dashboardLoading ? '…' : dashboardStats.completedEvaluations}
+              </div>
+            </Surface>
+          </div>
+
+          {/* Compact Recent Submissions */}
           <Surface
             style={{
-              padding: '20px',
-              borderRadius: '12px',
-              border: '1px solid #e2e8f0',
-              backgroundColor: '#ffffff',
-              boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
+              borderRadius: '10px',
+              border: '1px solid var(--aiims-border-card, #e2e8f0)',
+              overflow: 'hidden',
             }}
           >
             <div
@@ -827,157 +808,122 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                marginBottom: '16px',
+                padding: '12px 16px',
+                borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)',
+                backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
               }}
             >
-              <div>
-                <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
-                  Recent Pending Submissions
-                </h2>
-                <p style={{ margin: '2px 0 0', fontSize: '12.5px', color: '#64748b' }}>
-                  Oldest pending submissions awaiting evaluator grading (FIFO priority)
-                </p>
-              </div>
-              <Button variant="ghost" size="sm" onClick={() => switchTab('queue')}>
-                View Full Queue →
-              </Button>
-            </div>
-
-            {recentPending.length === 0 ? (
-              <div
+              <h2
                 style={{
-                  padding: '36px',
-                  textAlign: 'center',
-                  color: '#64748b',
-                  fontSize: '13.5px',
+                  margin: 0,
+                  fontSize: '14px',
+                  fontWeight: 800,
+                  color: 'var(--aiims-text-heading, #0f172a)',
                 }}
               >
-                <CheckCircle2 size={26} color="#10b981" style={{ margin: '0 auto 8px' }} />
-                <div>Zero pending submissions in the queue. All submissions evaluated!</div>
+                Recent Submissions
+              </h2>
+              <button
+                type="button"
+                onClick={() => switchTab('prompts')}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: 'var(--aiims-primary, #4f46e5)',
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                }}
+              >
+                Go to Submitted Prompts <ArrowRight size={13} />
+              </button>
+            </div>
+
+            {recentActivity.length === 0 ? (
+              <div
+                style={{
+                  padding: '24px 16px',
+                  textAlign: 'center',
+                  fontSize: '13px',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                }}
+              >
+                No prompt submissions recorded yet.
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+                <table
+                  style={{
+                    width: '100%',
+                    borderCollapse: 'collapse',
+                    textAlign: 'left',
+                    fontSize: '12.5px',
+                  }}
+                >
                   <thead>
-                    <tr style={{ borderBottom: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
-                      <th
-                        style={{
-                          padding: '10px 14px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: '#64748b',
-                        }}
-                      >
-                        LEARNER NAME
-                      </th>
-                      <th
-                        style={{
-                          padding: '10px 14px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: '#64748b',
-                        }}
-                      >
-                        SUBMISSION TYPE
-                      </th>
-                      <th
-                        style={{
-                          padding: '10px 14px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: '#64748b',
-                        }}
-                      >
-                        QUESTION / TASK
-                      </th>
-                      <th
-                        style={{
-                          padding: '10px 14px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: '#64748b',
-                        }}
-                      >
-                        SUBMITTED DATE
-                      </th>
-                      <th
-                        style={{
-                          padding: '10px 14px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: '#64748b',
-                          textAlign: 'right',
-                        }}
-                      >
-                        ACTION
+                    <tr
+                      style={{
+                        borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)',
+                        color: 'var(--aiims-text-secondary, #64748b)',
+                      }}
+                    >
+                      <th style={{ padding: '9px 14px', fontWeight: 700 }}>Learner</th>
+                      <th style={{ padding: '9px 14px', fontWeight: 700 }}>Question / Task</th>
+                      <th style={{ padding: '9px 14px', fontWeight: 700 }}>Module</th>
+                      <th style={{ padding: '9px 14px', fontWeight: 700 }}>Status</th>
+                      <th style={{ padding: '9px 14px', fontWeight: 700 }}>Submitted</th>
+                      <th style={{ padding: '9px 14px', fontWeight: 700, textAlign: 'right' }}>
+                        Action
                       </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {recentPending.map((sub: any) => (
-                      <tr
-                        key={sub.id}
-                        style={{ borderBottom: '1px solid #f1f5f9', fontSize: '13px' }}
-                      >
-                        <td style={{ padding: '12px 14px' }}>
-                          <div style={{ fontWeight: 700, color: '#0f172a' }}>
-                            {sub.learnerName || 'Learner'}
-                          </div>
-                          <div style={{ fontSize: '11.5px', color: '#64748b' }}>
-                            {sub.learnerEmail || '—'}
-                          </div>
-                        </td>
-                        <td style={{ padding: '12px 14px' }}>
-                          <span
+                    {recentActivity.map((item) => {
+                      const st = formatStatusLabel(item.status);
+                      return (
+                        <tr
+                          key={item.id}
+                          style={{
+                            borderBottom: '1px solid var(--aiims-border-subtle, #f1f5f9)',
+                          }}
+                        >
+                          <td style={{ padding: '9px 14px', fontWeight: 700 }}>
+                            {item.learnerName || 'Learner'}
+                          </td>
+                          <td style={{ padding: '9px 14px' }}>{item.taskTitle}</td>
+                          <td style={{ padding: '9px 14px' }}>
+                            <Badge variant={item.module === 'FOCUS' ? 'purple' : 'sky'} size="sm">
+                              {item.module === 'FOCUS' ? 'Focus' : 'Clarity'}
+                            </Badge>
+                          </td>
+                          <td style={{ padding: '9px 14px' }}>
+                            <Badge variant={st.variant} size="sm">
+                              {st.label}
+                            </Badge>
+                          </td>
+                          <td
                             style={{
-                              padding: '3px 8px',
-                              borderRadius: '6px',
-                              fontSize: '11px',
-                              fontWeight: 800,
-                              backgroundColor: sub.module === 'FOCUS' ? '#fae8ff' : '#e0e7ff',
-                              color: sub.module === 'FOCUS' ? '#86198f' : '#3730a3',
+                              padding: '9px 14px',
+                              color: 'var(--aiims-text-secondary, #64748b)',
                             }}
                           >
-                            {sub.module || 'CLARITY'}
-                          </span>
-                        </td>
-                        <td style={{ padding: '12px 14px', color: '#334155', maxWidth: '300px' }}>
-                          <div
-                            style={{
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            {sub.taskTitle || 'Task'}
-                          </div>
-                        </td>
-                        <td style={{ padding: '12px 14px', color: '#475569' }}>
-                          {formatDate(sub.submittedAt)}
-                        </td>
-                        <td style={{ padding: '12px 14px', textAlign: 'right' }}>
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            onClick={() => {
-                              handleOpenReview({
-                                id: sub.id,
-                                learnerName: sub.learnerName || 'Learner',
-                                learnerEmail: sub.learnerEmail || '—',
-                                submittedPrompt: sub.answerContent || '',
-                                taskTitle: sub.taskTitle || 'Task Submission',
-                                questionText: sub.questionText,
-                                module: sub.module,
-                                submissionDate: sub.submittedAt,
-                                status: 'Pending',
-                              });
-                            }}
-                          >
-                            Review
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
+                            {formatDateTime(item.submittedAt)}
+                          </td>
+                          <td style={{ padding: '9px 14px', textAlign: 'right' }}>
+                            <Button
+                              variant={item.isPending ? 'primary' : 'outline'}
+                              size="sm"
+                              onClick={() => handleOpenSubmissionReview(item.id)}
+                            >
+                              {item.isPending ? 'Review' : 'View'}
+                            </Button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -987,75 +933,156 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
       )}
 
       {/* ==================================================================== */}
-      {/* VIEW 2: REVIEW QUEUE (Scalable Database-Driven Table) */}
+      {/* VIEW 2: SUBMITTED PROMPTS — LEARNER-WISE BULK EVALUATION WORKSPACE   */}
       {/* ==================================================================== */}
-      {activeTab === 'queue' && (
-        <div>
-          {/* Header */}
-          <div style={{ marginBottom: '20px' }}>
-            <h1
-              style={{
-                margin: '0 0 4px 0',
-                fontSize: '24px',
-                fontWeight: 800,
-                color: '#0f172a',
-                letterSpacing: '-0.4px',
-              }}
-            >
-              Review Queue
-            </h1>
-            <p style={{ margin: 0, fontSize: '14px', color: '#64748b' }}>
-              Scalable queue supporting 10,000+ learners with database-level search, filters,
-              sorting, and pagination.
-            </p>
-          </div>
-
-          {/* Search, Filter & Limit Toolbar */}
-          <Surface
+      {activeTab === 'prompts' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          {/* Compact Workspace Header & Live Queue Counters */}
+          <div
             style={{
-              padding: '14px 18px',
-              borderRadius: '12px',
-              border: '1px solid #e2e8f0',
-              backgroundColor: '#ffffff',
-              marginBottom: '20px',
               display: 'flex',
-              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
               gap: '12px',
             }}
           >
-            {/* Top Row: Search input */}
+            <div>
+              <h1
+                style={{
+                  margin: 0,
+                  fontSize: '21px',
+                  fontWeight: 800,
+                  color: 'var(--aiims-text-heading, #0f172a)',
+                }}
+              >
+                Submitted Prompts — Learner Workspace
+              </h1>
+              <p
+                style={{
+                  margin: '2px 0 0',
+                  fontSize: '13px',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                }}
+              >
+                Submissions grouped by learner. Click any learner to expand and review individual
+                prompts.
+              </p>
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '5px 10px',
+                  borderRadius: '8px',
+                  backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+                  border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                }}
+              >
+                <Users size={13} color="#4f46e5" />
+                Learners: {learnersStats.totalLearners}
+              </span>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '5px 10px',
+                  borderRadius: '8px',
+                  backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+                  border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                }}
+              >
+                <FileText size={13} color="#0284c7" />
+                Total: {learnersStats.totalSubmissions}
+              </span>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '5px 10px',
+                  borderRadius: '8px',
+                  backgroundColor: '#fffbeb',
+                  border: '1px solid #fde68a',
+                  color: '#b45309',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                }}
+              >
+                Pending: {learnersStats.pendingReviews}
+              </span>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '5px 10px',
+                  borderRadius: '8px',
+                  backgroundColor: '#ecfdf5',
+                  border: '1px solid #a7f3d0',
+                  color: '#047857',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                }}
+              >
+                Reviewed: {learnersStats.reviewedCount}
+              </span>
+            </div>
+          </div>
+
+          {/* Server-Side Search & Filter Controls */}
+          <Surface
+            style={{
+              padding: '12px 14px',
+              borderRadius: '10px',
+              border: '1px solid var(--aiims-border-card, #e2e8f0)',
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: '10px',
+            }}
+          >
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 gap: '8px',
-                backgroundColor: '#f8fafc',
-                border: '1px solid #cbd5e1',
+                flex: '1 1 240px',
+                backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
+                border: '1px solid var(--aiims-border-card, #cbd5e1)',
                 borderRadius: '8px',
-                padding: '8px 12px',
+                padding: '6px 10px',
               }}
             >
-              <Search size={16} color="#64748b" />
+              <Search size={15} color="#64748b" />
               <input
                 type="text"
-                placeholder="Search by learner name, email, task title..."
-                value={queueSearch}
-                onChange={(e) => {
-                  setQueueSearch(e.target.value);
-                  setQueuePage(1);
-                }}
+                aria-label="Search learner by name, email, or learner ID"
+                placeholder="Search learner name, email, or learner ID..."
+                value={learnerSearchInput}
+                onChange={(e) => setLearnerSearchInput(e.target.value)}
                 style={{
                   border: 'none',
                   outline: 'none',
                   backgroundColor: 'transparent',
                   width: '100%',
-                  fontSize: '13.5px',
-                  color: '#0f172a',
+                  fontSize: '13px',
+                  color: 'var(--aiims-text-heading, #0f172a)',
                 }}
               />
-              {queueSearch && (
+              {learnerSearchInput && (
                 <button
-                  onClick={() => setQueueSearch('')}
+                  type="button"
+                  aria-label="Clear learner search"
+                  onClick={() => setLearnerSearchInput('')}
                   style={{
                     background: 'none',
                     border: 'none',
@@ -1068,807 +1095,879 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               )}
             </div>
 
-            {/* Bottom Row: Filters (Module, Status, Date, Sort, Limit) */}
-            <div
+            <select
+              aria-label="Filter by module"
+              value={moduleFilter}
+              onChange={(e) => {
+                setModuleFilter(e.target.value as any);
+                setLearnersPage(1);
+              }}
               style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '12px',
+                padding: '7px 10px',
+                borderRadius: '8px',
+                border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+                color: 'var(--aiims-text-heading, #0f172a)',
+                fontSize: '12.5px',
+                fontWeight: 600,
               }}
             >
-              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
-                {/* Module Filter */}
-                <select
-                  value={queueModuleFilter}
-                  onChange={(e) => {
-                    setQueueModuleFilter(e.target.value as any);
-                    setQueuePage(1);
-                  }}
-                  style={{
-                    padding: '6px 10px',
-                    borderRadius: '8px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '13px',
-                    backgroundColor: '#ffffff',
-                    color: '#0f172a',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <option value="all">All Modules</option>
-                  <option value="CLARITY">Clarity Only</option>
-                  <option value="FOCUS">Focus Only</option>
-                </select>
+              <option value="all">All Modules</option>
+              <option value="CLARITY">Clarity</option>
+              <option value="FOCUS">Focus</option>
+            </select>
 
-                {/* Status Filter */}
-                <select
-                  value={queueStatusFilter}
-                  onChange={(e) => {
-                    setQueueStatusFilter(e.target.value as any);
-                    setQueuePage(1);
-                  }}
-                  style={{
-                    padding: '6px 10px',
-                    borderRadius: '8px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '13px',
-                    backgroundColor: '#ffffff',
-                    color: '#0f172a',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <option value="all">All Statuses</option>
-                  <option value="pending">Pending Only</option>
-                  <option value="reviewed">Reviewed Only</option>
-                </select>
+            <select
+              aria-label="Filter by status"
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value as any);
+                setLearnersPage(1);
+              }}
+              style={{
+                padding: '7px 10px',
+                borderRadius: '8px',
+                border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+                color: 'var(--aiims-text-heading, #0f172a)',
+                fontSize: '12.5px',
+                fontWeight: 600,
+              }}
+            >
+              <option value="all">All Statuses</option>
+              <option value="pending">Pending Review</option>
+              <option value="reviewed">Reviewed</option>
+            </select>
 
-                {/* Date Filter */}
-                <select
-                  value={queueDateFilter}
-                  onChange={(e) => {
-                    setQueueDateFilter(e.target.value as any);
-                    setQueuePage(1);
-                  }}
-                  style={{
-                    padding: '6px 10px',
-                    borderRadius: '8px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '13px',
-                    backgroundColor: '#ffffff',
-                    color: '#0f172a',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <option value="all">All Time</option>
-                  <option value="today">Submitted Today</option>
-                  <option value="7days">Last 7 Days</option>
-                  <option value="30days">Last 30 Days</option>
-                </select>
+            <select
+              aria-label="Filter by difficulty"
+              value={difficultyFilter}
+              onChange={(e) => {
+                setDifficultyFilter(e.target.value as any);
+                setLearnersPage(1);
+              }}
+              style={{
+                padding: '7px 10px',
+                borderRadius: '8px',
+                border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+                color: 'var(--aiims-text-heading, #0f172a)',
+                fontSize: '12.5px',
+                fontWeight: 600,
+              }}
+            >
+              <option value="all">All Levels</option>
+              <option value="easy">Easy</option>
+              <option value="medium">Medium</option>
+              <option value="hard">Hard</option>
+            </select>
 
-                {/* Sort Order */}
-                <select
-                  value={queueSort}
-                  onChange={(e) => {
-                    setQueueSort(e.target.value as any);
-                    setQueuePage(1);
-                  }}
-                  style={{
-                    padding: '6px 10px',
-                    borderRadius: '8px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '13px',
-                    backgroundColor: '#ffffff',
-                    color: '#0f172a',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <option value="oldest">Sort: Oldest Pending (FIFO)</option>
-                  <option value="newest">Sort: Newest First</option>
-                </select>
-              </div>
+            <select
+              aria-label="Sort learners"
+              value={sortBy}
+              onChange={(e) => {
+                setSortBy(e.target.value as any);
+                setLearnersPage(1);
+              }}
+              style={{
+                padding: '7px 10px',
+                borderRadius: '8px',
+                border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+                color: 'var(--aiims-text-heading, #0f172a)',
+                fontSize: '12.5px',
+                fontWeight: 600,
+              }}
+            >
+              <option value="newest">Sort: Newest Submission</option>
+              <option value="highest_pending">Sort: Highest Pending</option>
+              <option value="most_submissions">Sort: Most Submissions</option>
+              <option value="name">Sort: Learner Name (A–Z)</option>
+            </select>
 
-              {/* Rows Per Page (Limit: 25, 50, 100) */}
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  fontSize: '13px',
-                  color: '#64748b',
-                }}
-              >
-                <span>Per Page:</span>
-                <select
-                  value={queueLimit}
-                  onChange={(e) => {
-                    setQueueLimit(parseInt(e.target.value, 10));
-                    setQueuePage(1);
-                  }}
-                  style={{
-                    padding: '4px 8px',
-                    borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '13px',
-                    backgroundColor: '#ffffff',
-                    color: '#0f172a',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <option value={25}>25</option>
-                  <option value={50}>50</option>
-                  <option value={100}>100</option>
-                </select>
-              </div>
-            </div>
+            <select
+              aria-label="Learners per page"
+              value={learnersLimit}
+              onChange={(e) => {
+                setLearnersLimit(Number(e.target.value) as 25 | 50 | 100);
+                setLearnersPage(1);
+              }}
+              style={{
+                padding: '7px 10px',
+                borderRadius: '8px',
+                border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+                color: 'var(--aiims-text-heading, #0f172a)',
+                fontSize: '12.5px',
+                fontWeight: 700,
+              }}
+            >
+              <option value={25}>25 / page</option>
+              <option value={50}>50 / page</option>
+              <option value={100}>100 / page</option>
+            </select>
           </Surface>
 
-          {/* Review Queue Table Container */}
+          {/* Learner-Wise Grouped Table */}
           <Surface
             style={{
-              borderRadius: '12px',
-              border: '1px solid #e2e8f0',
-              backgroundColor: '#ffffff',
-              boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
+              borderRadius: '10px',
+              border: '1px solid var(--aiims-border-card, #e2e8f0)',
               overflow: 'hidden',
             }}
           >
-            {queueLoading ? (
-              <div style={{ padding: '60px', textAlign: 'center', color: '#64748b' }}>
-                <RefreshCw size={24} className="aiims-spin" style={{ margin: '0 auto 10px' }} />
-                <div style={{ fontSize: '13.5px' }}>Loading queue records from PostgreSQL...</div>
+            {learnersLoading ? (
+              <div
+                style={{
+                  padding: '40px 20px',
+                  textAlign: 'center',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                  fontSize: '13.5px',
+                }}
+              >
+                <RefreshCw size={22} className="aiims-spin" style={{ margin: '0 auto 10px' }} />
+                <div>Loading learner submission groups from PostgreSQL...</div>
               </div>
-            ) : queue.length === 0 ? (
-              <div style={{ padding: '60px', textAlign: 'center', color: '#64748b' }}>
-                <FileText size={32} color="#cbd5e1" style={{ margin: '0 auto 12px' }} />
-                <div style={{ fontSize: '15px', fontWeight: 700, color: '#334155' }}>
-                  No matching submissions in queue
+            ) : learners.length === 0 ? (
+              <div
+                style={{
+                  padding: '40px 20px',
+                  textAlign: 'center',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                }}
+              >
+                <Users size={28} color="#94a3b8" style={{ margin: '0 auto 10px' }} />
+                <div
+                  style={{
+                    fontSize: '14.5px',
+                    fontWeight: 700,
+                    color: 'var(--aiims-text-heading, #1e293b)',
+                  }}
+                >
+                  No learner submissions match your filters
                 </div>
-                <div style={{ fontSize: '13px', marginTop: '4px' }}>
-                  {queueSearch
-                    ? 'No records matched your search query.'
-                    : 'The review queue is currently empty.'}
-                </div>
+                <p style={{ margin: '4px 0 0', fontSize: '12.5px' }}>
+                  {learnerSearchQuery ||
+                  moduleFilter !== 'all' ||
+                  statusFilter !== 'all' ||
+                  difficultyFilter !== 'all'
+                    ? 'Clear or adjust filters to inspect other learners.'
+                    : 'No submissions have been received in PostgreSQL yet.'}
+                </p>
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+                <table
+                  style={{
+                    width: '100%',
+                    borderCollapse: 'collapse',
+                    textAlign: 'left',
+                    fontSize: '13px',
+                  }}
+                >
                   <thead>
-                    <tr style={{ borderBottom: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
-                      <th
-                        style={{
-                          padding: '12px 16px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: '#64748b',
-                        }}
-                      >
-                        LEARNER NAME
+                    <tr
+                      style={{
+                        backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
+                        borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)',
+                        color: 'var(--aiims-text-secondary, #475569)',
+                      }}
+                    >
+                      <th style={{ padding: '10px 14px', fontWeight: 700 }}>Learner</th>
+                      <th style={{ padding: '10px 10px', fontWeight: 700, textAlign: 'right' }}>
+                        Total
                       </th>
-                      <th
-                        style={{
-                          padding: '12px 16px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: '#64748b',
-                        }}
-                      >
-                        SUBMISSION TYPE
+                      <th style={{ padding: '10px 10px', fontWeight: 700, textAlign: 'right' }}>
+                        Clarity
                       </th>
-                      <th
-                        style={{
-                          padding: '12px 16px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: '#64748b',
-                        }}
-                      >
-                        QUESTION / TASK
+                      <th style={{ padding: '10px 10px', fontWeight: 700, textAlign: 'right' }}>
+                        Focus
                       </th>
-                      <th
-                        style={{
-                          padding: '12px 16px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: '#64748b',
-                        }}
-                      >
-                        SUBMITTED DATE
+                      <th style={{ padding: '10px 10px', fontWeight: 700, textAlign: 'right' }}>
+                        Pending
                       </th>
-                      <th
-                        style={{
-                          padding: '12px 16px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: '#64748b',
-                        }}
-                      >
-                        STATUS
+                      <th style={{ padding: '10px 10px', fontWeight: 700, textAlign: 'right' }}>
+                        Reviewed
                       </th>
-                      <th
-                        style={{
-                          padding: '12px 16px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: '#64748b',
-                          textAlign: 'right',
-                        }}
-                      >
-                        REVIEW ACTION
+                      <th style={{ padding: '10px 14px', fontWeight: 700 }}>Progress</th>
+                      <th style={{ padding: '10px 14px', fontWeight: 700 }}>Latest Submission</th>
+                      <th style={{ padding: '10px 14px', fontWeight: 700, textAlign: 'right' }}>
+                        Submissions
                       </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {queue.map((item) => (
-                      <tr
-                        key={item.id}
-                        style={{
-                          borderBottom: '1px solid #f1f5f9',
-                          transition: 'background-color 0.15s ease',
-                        }}
-                      >
-                        {/* Learner Name & Email */}
-                        <td style={{ padding: '14px 16px' }}>
-                          <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '13.5px' }}>
-                            {item.learnerName}
-                          </div>
-                          <div style={{ fontSize: '12px', color: '#64748b', marginTop: '1px' }}>
-                            {item.learnerEmail}
-                          </div>
-                        </td>
-
-                        {/* Submission Type */}
-                        <td style={{ padding: '14px 16px' }}>
-                          <span
+                    {learners.map((learner) => {
+                      const isExpanded = expandedLearnerId === learner.learnerId;
+                      return (
+                        <React.Fragment key={learner.learnerId}>
+                          <tr
+                            onClick={() => handleToggleLearner(learner.learnerId)}
                             style={{
-                              padding: '3px 8px',
-                              borderRadius: '6px',
-                              fontSize: '11px',
-                              fontWeight: 800,
-                              backgroundColor: item.module === 'FOCUS' ? '#fae8ff' : '#e0e7ff',
-                              color: item.module === 'FOCUS' ? '#86198f' : '#3730a3',
+                              borderBottom: '1px solid var(--aiims-border-subtle, #f1f5f9)',
+                              backgroundColor: isExpanded
+                                ? 'var(--aiims-primary-light, #eef2ff)'
+                                : 'transparent',
+                              cursor: 'pointer',
+                              transition: 'background-color 0.12s ease',
                             }}
                           >
-                            {item.module || 'CLARITY'}
-                          </span>
-                        </td>
+                            <td style={{ padding: '10px 14px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                <div
+                                  style={{
+                                    width: '32px',
+                                    height: '32px',
+                                    borderRadius: '8px',
+                                    backgroundColor: '#e0e7ff',
+                                    color: '#4338ca',
+                                    fontWeight: 800,
+                                    fontSize: '12px',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {getInitials(learner.learnerName)}
+                                </div>
+                                <div style={{ minWidth: 0 }}>
+                                  <div
+                                    style={{
+                                      fontWeight: 800,
+                                      color: 'var(--aiims-text-heading, #0f172a)',
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    {learner.learnerName}
+                                  </div>
+                                  <div
+                                    style={{
+                                      fontSize: '11.5px',
+                                      color: 'var(--aiims-text-secondary, #64748b)',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: '6px',
+                                      flexWrap: 'wrap',
+                                    }}
+                                  >
+                                    <span>{learner.learnerEmail || '—'}</span>
+                                    <span
+                                      style={{
+                                        fontFamily: 'monospace',
+                                        fontSize: '10.5px',
+                                        padding: '1px 5px',
+                                        borderRadius: '4px',
+                                        backgroundColor: 'var(--aiims-bg-subtle, #f1f5f9)',
+                                        border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                                      }}
+                                      title={learner.learnerId}
+                                    >
+                                      ID: {learner.learnerId.slice(0, 8)}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
 
-                        {/* Question / Task */}
-                        <td style={{ padding: '14px 16px', maxWidth: '280px' }}>
-                          <div
-                            style={{
-                              fontSize: '13.5px',
-                              fontWeight: 600,
-                              color: '#1e293b',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            {item.taskTitle}
-                          </div>
-                          {item.questionText && (
-                            <div
+                            <td
                               style={{
-                                fontSize: '12px',
-                                color: '#64748b',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
-                                marginTop: '2px',
+                                padding: '10px 10px',
+                                textAlign: 'right',
+                                fontWeight: 800,
+                                color: 'var(--aiims-text-heading, #0f172a)',
                               }}
                             >
-                              {item.questionText}
-                            </div>
-                          )}
-                        </td>
-
-                        {/* Submitted Date */}
-                        <td style={{ padding: '14px 16px', fontSize: '13px', color: '#475569' }}>
-                          {formatDate(item.submissionDate)}
-                        </td>
-
-                        {/* Status */}
-                        <td style={{ padding: '14px 16px' }}>
-                          <span
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '5px',
-                              padding: '4px 10px',
-                              borderRadius: '12px',
-                              fontSize: '12px',
-                              fontWeight: 700,
-                              backgroundColor: item.status === 'Pending' ? '#fef3c7' : '#d1fae5',
-                              color: item.status === 'Pending' ? '#92400e' : '#065f46',
-                            }}
-                          >
-                            <span
+                              {learner.totalSubmissions}
+                            </td>
+                            <td
+                              style={{ padding: '10px 10px', textAlign: 'right', fontWeight: 700 }}
+                            >
+                              {learner.clarityCount}
+                            </td>
+                            <td
+                              style={{ padding: '10px 10px', textAlign: 'right', fontWeight: 700 }}
+                            >
+                              {learner.focusCount}
+                            </td>
+                            <td style={{ padding: '10px 10px', textAlign: 'right' }}>
+                              <span
+                                style={{
+                                  display: 'inline-block',
+                                  minWidth: '28px',
+                                  padding: '2px 7px',
+                                  borderRadius: '999px',
+                                  fontWeight: 800,
+                                  fontSize: '12px',
+                                  backgroundColor: learner.pendingCount > 0 ? '#fef3c7' : '#f1f5f9',
+                                  color: learner.pendingCount > 0 ? '#b45309' : '#64748b',
+                                }}
+                              >
+                                {learner.pendingCount}
+                              </span>
+                            </td>
+                            <td style={{ padding: '10px 10px', textAlign: 'right' }}>
+                              <span
+                                style={{
+                                  display: 'inline-block',
+                                  minWidth: '28px',
+                                  padding: '2px 7px',
+                                  borderRadius: '999px',
+                                  fontWeight: 800,
+                                  fontSize: '12px',
+                                  backgroundColor:
+                                    learner.reviewedCount > 0 ? '#d1fae5' : '#f1f5f9',
+                                  color: learner.reviewedCount > 0 ? '#047857' : '#64748b',
+                                }}
+                              >
+                                {learner.reviewedCount}
+                              </span>
+                            </td>
+                            <td style={{ padding: '10px 14px', minWidth: '120px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <div
+                                  style={{
+                                    flex: 1,
+                                    height: '7px',
+                                    borderRadius: '999px',
+                                    backgroundColor: '#e2e8f0',
+                                    overflow: 'hidden',
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      width: `${learner.reviewProgress}%`,
+                                      height: '100%',
+                                      backgroundColor:
+                                        learner.reviewProgress === 100 ? '#10b981' : '#4f46e5',
+                                    }}
+                                  />
+                                </div>
+                                <span
+                                  style={{
+                                    fontSize: '11.5px',
+                                    fontWeight: 800,
+                                    color: 'var(--aiims-text-secondary, #475569)',
+                                    width: '34px',
+                                    textAlign: 'right',
+                                  }}
+                                >
+                                  {learner.reviewProgress}%
+                                </span>
+                              </div>
+                            </td>
+                            <td
                               style={{
-                                width: '6px',
-                                height: '6px',
-                                borderRadius: '50%',
-                                backgroundColor: item.status === 'Pending' ? '#f59e0b' : '#10b981',
+                                padding: '10px 14px',
+                                fontSize: '12px',
+                                color: 'var(--aiims-text-secondary, #64748b)',
+                                whiteSpace: 'nowrap',
                               }}
-                            />
-                            {item.status}
-                          </span>
-                        </td>
+                            >
+                              {formatDateTime(learner.lastSubmissionAt)}
+                            </td>
+                            <td
+                              style={{ padding: '10px 14px', textAlign: 'right' }}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <Button
+                                variant={isExpanded ? 'primary' : 'outline'}
+                                size="sm"
+                                onClick={() => handleToggleLearner(learner.learnerId)}
+                                icon={
+                                  isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />
+                                }
+                              >
+                                {isExpanded ? 'Hide' : 'View'}
+                              </Button>
+                            </td>
+                          </tr>
 
-                        {/* Review Action */}
-                        <td style={{ padding: '14px 16px', textAlign: 'right' }}>
-                          <Button
-                            variant={item.status === 'Pending' ? 'primary' : 'outline'}
-                            size="sm"
-                            onClick={() => handleOpenReview(item)}
-                          >
-                            Review
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
+                          {/* EXPANDED INDIVIDUAL SUBMISSION WORKSPACE FOR THIS LEARNER */}
+                          {isExpanded && (
+                            <tr>
+                              <td
+                                colSpan={9}
+                                style={{
+                                  padding: '14px 18px 18px',
+                                  backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
+                                  borderBottom: '2px solid var(--aiims-primary, #c7d2fe)',
+                                }}
+                              >
+                                {/* Sub-workspace header & individual filters */}
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    flexWrap: 'wrap',
+                                    gap: '10px',
+                                    marginBottom: '10px',
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: '8px',
+                                      flexWrap: 'wrap',
+                                    }}
+                                  >
+                                    <span
+                                      style={{
+                                        fontSize: '13px',
+                                        fontWeight: 800,
+                                        color: 'var(--aiims-text-heading, #0f172a)',
+                                      }}
+                                    >
+                                      {learner.learnerName}&apos;s Submissions ({subTotal})
+                                    </span>
+
+                                    {onSelectLearner && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onSelectLearner(learner.learnerId)}
+                                        style={{
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: '4px',
+                                          background: 'none',
+                                          border: 'none',
+                                          color: '#4f46e5',
+                                          fontSize: '12px',
+                                          fontWeight: 700,
+                                          cursor: 'pointer',
+                                        }}
+                                      >
+                                        Full Page <ExternalLink size={12} />
+                                      </button>
+                                    )}
+                                  </div>
+
+                                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                    {(['all', 'pending', 'reviewed'] as const).map((stOpt) => (
+                                      <button
+                                        key={stOpt}
+                                        type="button"
+                                        onClick={() => {
+                                          setSubStatusFilter(stOpt);
+                                          setSubPage(1);
+                                        }}
+                                        style={{
+                                          padding: '4px 10px',
+                                          borderRadius: '6px',
+                                          border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                                          backgroundColor:
+                                            subStatusFilter === stOpt ? '#4f46e5' : '#ffffff',
+                                          color: subStatusFilter === stOpt ? '#ffffff' : '#475569',
+                                          fontSize: '11.5px',
+                                          fontWeight: 700,
+                                          cursor: 'pointer',
+                                        }}
+                                      >
+                                        {stOpt === 'all'
+                                          ? 'All Status'
+                                          : stOpt === 'pending'
+                                            ? 'Pending'
+                                            : 'Reviewed'}
+                                      </button>
+                                    ))}
+
+                                    {(['all', 'CLARITY', 'FOCUS'] as const).map((modOpt) => (
+                                      <button
+                                        key={modOpt}
+                                        type="button"
+                                        onClick={() => {
+                                          setSubModuleFilter(modOpt);
+                                          setSubPage(1);
+                                        }}
+                                        style={{
+                                          padding: '4px 10px',
+                                          borderRadius: '6px',
+                                          border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                                          backgroundColor:
+                                            subModuleFilter === modOpt ? '#0284c7' : '#ffffff',
+                                          color: subModuleFilter === modOpt ? '#ffffff' : '#475569',
+                                          fontSize: '11.5px',
+                                          fontWeight: 700,
+                                          cursor: 'pointer',
+                                        }}
+                                      >
+                                        {modOpt === 'all'
+                                          ? 'Clarity & Focus'
+                                          : modOpt === 'CLARITY'
+                                            ? 'Clarity'
+                                            : 'Focus'}
+                                      </button>
+                                    ))}
+
+                                    <select
+                                      aria-label="Filter learner submissions by difficulty"
+                                      value={subDifficultyFilter}
+                                      onChange={(e) => {
+                                        setSubDifficultyFilter(e.target.value as any);
+                                        setSubPage(1);
+                                      }}
+                                      style={{
+                                        padding: '4px 8px',
+                                        borderRadius: '6px',
+                                        border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                                        backgroundColor: '#ffffff',
+                                        fontSize: '11.5px',
+                                        fontWeight: 700,
+                                        color: '#334155',
+                                      }}
+                                    >
+                                      <option value="all">All Levels</option>
+                                      <option value="easy">Easy</option>
+                                      <option value="medium">Medium</option>
+                                      <option value="hard">Hard</option>
+                                    </select>
+                                  </div>
+                                </div>
+
+                                {/* Individual Submissions List */}
+                                {expandedLoading ? (
+                                  <div
+                                    style={{
+                                      padding: '20px',
+                                      textAlign: 'center',
+                                      fontSize: '12.5px',
+                                      color: '#64748b',
+                                    }}
+                                  >
+                                    Loading {learner.learnerName}&apos;s submissions...
+                                  </div>
+                                ) : expandedError ? (
+                                  <div
+                                    style={{
+                                      padding: '14px',
+                                      borderRadius: '8px',
+                                      backgroundColor: '#fef2f2',
+                                      color: '#991b1b',
+                                      fontSize: '12.5px',
+                                    }}
+                                  >
+                                    {expandedError}
+                                  </div>
+                                ) : expandedSubmissions.length === 0 ? (
+                                  <div
+                                    style={{
+                                      padding: '20px',
+                                      textAlign: 'center',
+                                      fontSize: '12.5px',
+                                      color: '#64748b',
+                                      backgroundColor: '#ffffff',
+                                      borderRadius: '8px',
+                                      border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                                    }}
+                                  >
+                                    No submissions match the selected filters for this learner.
+                                  </div>
+                                ) : (
+                                  <div
+                                    style={{
+                                      backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+                                      borderRadius: '8px',
+                                      border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                                      overflowX: 'auto',
+                                    }}
+                                  >
+                                    <table
+                                      style={{
+                                        width: '100%',
+                                        borderCollapse: 'collapse',
+                                        fontSize: '12.5px',
+                                        textAlign: 'left',
+                                      }}
+                                    >
+                                      <thead>
+                                        <tr
+                                          style={{
+                                            borderBottom:
+                                              '1px solid var(--aiims-border-card, #e2e8f0)',
+                                            backgroundColor: '#f8fafc',
+                                            color: '#475569',
+                                          }}
+                                        >
+                                          <th style={{ padding: '8px 12px', fontWeight: 700 }}>
+                                            Question / Task
+                                          </th>
+                                          <th style={{ padding: '8px 12px', fontWeight: 700 }}>
+                                            Module
+                                          </th>
+                                          <th style={{ padding: '8px 12px', fontWeight: 700 }}>
+                                            Level
+                                          </th>
+                                          <th style={{ padding: '8px 12px', fontWeight: 700 }}>
+                                            Submitted
+                                          </th>
+                                          <th style={{ padding: '8px 12px', fontWeight: 700 }}>
+                                            Status / Score
+                                          </th>
+                                          <th
+                                            style={{
+                                              padding: '8px 12px',
+                                              fontWeight: 700,
+                                              textAlign: 'right',
+                                            }}
+                                          >
+                                            Action
+                                          </th>
+                                        </tr>
+                                      </thead>
+                                      <tbody>
+                                        {expandedSubmissions.map((sub) => {
+                                          const isPending = PENDING_STATUSES.includes(
+                                            (sub.status || '').toLowerCase()
+                                          );
+                                          const st = formatStatusLabel(sub.status);
+                                          const modUpper = (sub.module || 'CLARITY').toUpperCase();
+                                          const lvl = sub.difficulty || sub.level || '—';
+
+                                          return (
+                                            <tr
+                                              key={sub.id}
+                                              style={{ borderBottom: '1px solid #f1f5f9' }}
+                                            >
+                                              <td
+                                                style={{ padding: '9px 12px', maxWidth: '340px' }}
+                                              >
+                                                <div
+                                                  style={{
+                                                    fontWeight: 700,
+                                                    color: 'var(--aiims-text-heading, #0f172a)',
+                                                  }}
+                                                >
+                                                  {sub.taskTitle || sub.taskId}
+                                                </div>
+                                                {sub.answerContent && (
+                                                  <div
+                                                    style={{
+                                                      fontSize: '11.5px',
+                                                      color: '#64748b',
+                                                      whiteSpace: 'nowrap',
+                                                      overflow: 'hidden',
+                                                      textOverflow: 'ellipsis',
+                                                      fontFamily: 'monospace',
+                                                      marginTop: '2px',
+                                                    }}
+                                                  >
+                                                    {sub.answerContent}
+                                                  </div>
+                                                )}
+                                              </td>
+                                              <td style={{ padding: '9px 12px' }}>
+                                                <Badge
+                                                  variant={modUpper === 'FOCUS' ? 'purple' : 'sky'}
+                                                  size="sm"
+                                                >
+                                                  {modUpper === 'FOCUS' ? 'Focus' : 'Clarity'}
+                                                </Badge>
+                                              </td>
+                                              <td style={{ padding: '9px 12px' }}>
+                                                <span
+                                                  style={{
+                                                    fontSize: '11.5px',
+                                                    fontWeight: 700,
+                                                    padding: '2px 7px',
+                                                    borderRadius: '6px',
+                                                    backgroundColor: '#f1f5f9',
+                                                    color: '#334155',
+                                                  }}
+                                                >
+                                                  {lvl}
+                                                </span>
+                                              </td>
+                                              <td
+                                                style={{
+                                                  padding: '9px 12px',
+                                                  color: '#64748b',
+                                                  whiteSpace: 'nowrap',
+                                                }}
+                                              >
+                                                {formatDateTime(sub.submittedAt)}
+                                              </td>
+                                              <td style={{ padding: '9px 12px' }}>
+                                                <div
+                                                  style={{
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    gap: '6px',
+                                                  }}
+                                                >
+                                                  <Badge variant={st.variant} size="sm">
+                                                    {st.label}
+                                                  </Badge>
+                                                  {!isPending &&
+                                                    typeof sub.score === 'number' &&
+                                                    sub.score > 0 && (
+                                                      <span
+                                                        style={{
+                                                          fontSize: '11.5px',
+                                                          fontWeight: 800,
+                                                          color:
+                                                            sub.score > 95 ? '#059669' : '#0284c7',
+                                                        }}
+                                                      >
+                                                        {sub.score}%
+                                                      </span>
+                                                    )}
+                                                </div>
+                                              </td>
+                                              <td
+                                                style={{ padding: '9px 12px', textAlign: 'right' }}
+                                              >
+                                                <Button
+                                                  variant={isPending ? 'primary' : 'outline'}
+                                                  size="sm"
+                                                  onClick={() => handleOpenSubmissionReview(sub.id)}
+                                                >
+                                                  {isPending ? 'Review' : 'View Evaluation'}
+                                                </Button>
+                                              </td>
+                                            </tr>
+                                          );
+                                        })}
+                                      </tbody>
+                                    </table>
+
+                                    {subTotalPages > 1 && (
+                                      <div
+                                        style={{
+                                          display: 'flex',
+                                          justifyContent: 'space-between',
+                                          alignItems: 'center',
+                                          padding: '8px 12px',
+                                          borderTop: '1px solid #e2e8f0',
+                                          backgroundColor: '#f8fafc',
+                                          fontSize: '12px',
+                                          color: '#64748b',
+                                        }}
+                                      >
+                                        <span>
+                                          Page {subPage} of {subTotalPages} ({subTotal} submissions)
+                                        </span>
+                                        <div style={{ display: 'flex', gap: '6px' }}>
+                                          <Button
+                                            variant="outline"
+                                            size="sm"
+                                            disabled={subPage <= 1}
+                                            onClick={() => setSubPage((p) => Math.max(1, p - 1))}
+                                          >
+                                            Prev
+                                          </Button>
+                                          <Button
+                                            variant="outline"
+                                            size="sm"
+                                            disabled={subPage >= subTotalPages}
+                                            onClick={() => setSubPage((p) => p + 1)}
+                                          >
+                                            Next
+                                          </Button>
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             )}
 
-            {/* Pagination Toolbar */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '12px 18px',
-                borderTop: '1px solid #e2e8f0',
-                backgroundColor: '#f8fafc',
-              }}
-            >
-              <div style={{ fontSize: '12.5px', color: '#64748b' }}>
-                Showing {queue.length > 0 ? (queuePage - 1) * queueLimit + 1 : 0}–
-                {Math.min(queuePage * queueLimit, queueTotalCount)} of {queueTotalCount} submissions
-                (Page {queuePage} of {queueTotalPages})
+            {/* Server-Side Pagination Footer */}
+            {learnersTotal > 0 && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '10px',
+                  padding: '10px 16px',
+                  backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
+                  borderTop: '1px solid var(--aiims-border-card, #e2e8f0)',
+                  fontSize: '12.5px',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                }}
+              >
+                <div>
+                  Showing {(learnersPage - 1) * learnersLimit + 1}–
+                  {Math.min(learnersPage * learnersLimit, learnersTotal)} of {learnersTotal}{' '}
+                  learners
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={learnersPage <= 1}
+                    onClick={() => setLearnersPage((p) => Math.max(1, p - 1))}
+                    icon={<ChevronLeft size={14} />}
+                  >
+                    Previous
+                  </Button>
+                  <span style={{ fontWeight: 700, color: 'var(--aiims-text-heading, #0f172a)' }}>
+                    Page {learnersPage} of {learnersTotalPages}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={learnersPage >= learnersTotalPages}
+                    onClick={() => setLearnersPage((p) => p + 1)}
+                    icon={<ChevronRight size={14} />}
+                  >
+                    Next
+                  </Button>
+                </div>
               </div>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={queuePage <= 1 || queueLoading}
-                  onClick={() => setQueuePage((p) => Math.max(1, p - 1))}
-                  icon={<ChevronLeft size={14} />}
-                >
-                  Previous
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={queuePage >= queueTotalPages || queueLoading}
-                  onClick={() => setQueuePage((p) => p + 1)}
-                  icon={<ChevronRight size={14} />}
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
+            )}
           </Surface>
         </div>
       )}
 
       {/* ==================================================================== */}
-      {/* VIEW 3: REVIEW SUBMISSION WORKSPACE */}
-      {/* ==================================================================== */}
-      {activeTab === 'review' && activeReviewItem && (
-        <div>
-          {/* Header & Back Navigation */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: '20px',
-              borderBottom: '1px solid #e2e8f0',
-              paddingBottom: '14px',
-            }}
-          >
-            <button
-              onClick={() => switchTab('queue')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                background: 'none',
-                border: 'none',
-                cursor: 'pointer',
-                color: '#4f46e5',
-                fontWeight: 700,
-                fontSize: '14px',
-                padding: '4px 0',
-              }}
-            >
-              <ArrowLeft size={16} />
-              Back to Review Queue
-            </button>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span
-                style={{
-                  padding: '3px 8px',
-                  borderRadius: '6px',
-                  fontSize: '11px',
-                  fontWeight: 800,
-                  backgroundColor: activeReviewItem.module === 'FOCUS' ? '#fae8ff' : '#e0e7ff',
-                  color: activeReviewItem.module === 'FOCUS' ? '#86198f' : '#3730a3',
-                }}
-              >
-                {activeReviewItem.module || 'CLARITY'}
-              </span>
-              <span style={{ fontSize: '12.5px', color: '#64748b' }}>
-                Submitted: {formatDate(activeReviewItem.submissionDate)}
-              </span>
-            </div>
-          </div>
-
-          {/* Two-Column Review Layout */}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'minmax(0, 1.4fr) minmax(320px, 1fr)',
-              gap: '24px',
-              alignItems: 'start',
-            }}
-          >
-            {/* Left Column: Question, Prompt & Answer */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-              {/* 1. Original Question & Task Instructions */}
-              <Surface
-                style={{
-                  padding: '22px',
-                  borderRadius: '12px',
-                  border: '1px solid #e2e8f0',
-                  backgroundColor: '#ffffff',
-                }}
-              >
-                <div
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: 800,
-                    color: '#6366f1',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.6px',
-                    marginBottom: '6px',
-                  }}
-                >
-                  Original Question / Task
-                </div>
-                <h2
-                  style={{
-                    margin: '0 0 10px 0',
-                    fontSize: '18px',
-                    fontWeight: 800,
-                    color: '#0f172a',
-                  }}
-                >
-                  {activeReviewItem.taskTitle}
-                </h2>
-                {activeReviewItem.questionText && (
-                  <p
-                    style={{
-                      margin: '0 0 14px 0',
-                      fontSize: '14px',
-                      color: '#334155',
-                      lineHeight: '1.6',
-                    }}
-                  >
-                    {activeReviewItem.questionText}
-                  </p>
-                )}
-
-                {/* Task Instructions / Deliverables */}
-                {(activeReviewItem.instructions || activeReviewItem.expectedDeliverables) && (
-                  <div
-                    style={{
-                      marginTop: '14px',
-                      padding: '12px 16px',
-                      borderRadius: '8px',
-                      backgroundColor: '#f8fafc',
-                      border: '1px solid #e2e8f0',
-                      fontSize: '13px',
-                      color: '#475569',
-                      lineHeight: '1.5',
-                    }}
-                  >
-                    {activeReviewItem.instructions && (
-                      <div
-                        style={{
-                          marginBottom: activeReviewItem.expectedDeliverables ? '8px' : '0',
-                        }}
-                      >
-                        <strong style={{ color: '#0f172a' }}>Instructions:</strong>{' '}
-                        {activeReviewItem.instructions}
-                      </div>
-                    )}
-                    {activeReviewItem.expectedDeliverables && (
-                      <div>
-                        <strong style={{ color: '#0f172a' }}>Expected Deliverables:</strong>{' '}
-                        {activeReviewItem.expectedDeliverables}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </Surface>
-
-              {/* 2. Learner's Submitted Prompt */}
-              <Surface
-                style={{
-                  padding: '22px',
-                  borderRadius: '12px',
-                  border: '1px solid #e2e8f0',
-                  backgroundColor: '#ffffff',
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    marginBottom: '10px',
-                  }}
-                >
-                  <div
-                    style={{
-                      fontSize: '11px',
-                      fontWeight: 800,
-                      color: '#059669',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.6px',
-                    }}
-                  >
-                    Learner's Submitted Prompt
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => handleCopyPrompt(activeReviewItem.submittedPrompt)}
-                    icon={copiedPrompt ? <Check size={13} color="#10b981" /> : <Copy size={13} />}
-                  >
-                    {copiedPrompt ? 'Copied' : 'Copy Prompt'}
-                  </Button>
-                </div>
-
-                <div
-                  style={{
-                    backgroundColor: '#0f172a',
-                    color: '#f8fafc',
-                    padding: '16px 18px',
-                    borderRadius: '8px',
-                    fontFamily: 'Consolas, Monaco, "Courier New", monospace',
-                    fontSize: '13px',
-                    lineHeight: '1.6',
-                    whiteSpace: 'pre-wrap',
-                    wordBreak: 'break-word',
-                    maxHeight: '340px',
-                    overflowY: 'auto',
-                    border: '1px solid #1e293b',
-                  }}
-                >
-                  {activeReviewItem.submittedPrompt || '(Empty prompt submitted)'}
-                </div>
-              </Surface>
-
-              {/* 3. Learner's Answer (if available) */}
-              {activeReviewItem.learnerAnswer && (
-                <Surface
-                  style={{
-                    padding: '22px',
-                    borderRadius: '12px',
-                    border: '1px solid #e2e8f0',
-                    backgroundColor: '#ffffff',
-                  }}
-                >
-                  <div
-                    style={{
-                      fontSize: '11px',
-                      fontWeight: 800,
-                      color: '#0284c7',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.6px',
-                      marginBottom: '10px',
-                    }}
-                  >
-                    Learner's Answer
-                  </div>
-                  <div
-                    style={{
-                      padding: '14px 16px',
-                      borderRadius: '8px',
-                      backgroundColor: '#f8fafc',
-                      border: '1px solid #e2e8f0',
-                      fontSize: '13.5px',
-                      color: '#1e293b',
-                      lineHeight: '1.6',
-                      whiteSpace: 'pre-wrap',
-                    }}
-                  >
-                    {activeReviewItem.learnerAnswer}
-                  </div>
-                </Surface>
-              )}
-            </div>
-
-            {/* Right Column: Evaluation Controls (Score & Feedback) */}
-            <div>
-              <Surface
-                style={{
-                  padding: '24px',
-                  borderRadius: '12px',
-                  border: '1px solid #e2e8f0',
-                  backgroundColor: '#ffffff',
-                  boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
-                }}
-              >
-                <h3
-                  style={{
-                    margin: '0 0 4px 0',
-                    fontSize: '17px',
-                    fontWeight: 800,
-                    color: '#0f172a',
-                  }}
-                >
-                  Evaluate Submission
-                </h3>
-                <p style={{ margin: '0 0 20px 0', fontSize: '13px', color: '#64748b' }}>
-                  Assign a score (0–100) and provide feedback for {activeReviewItem.learnerName}.
-                </p>
-
-                {/* Score Field */}
-                <div style={{ marginBottom: '22px' }}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      marginBottom: '8px',
-                    }}
-                  >
-                    <label style={{ fontSize: '13px', fontWeight: 700, color: '#334155' }}>
-                      Score (0–100)
-                    </label>
-                    <div
-                      style={{
-                        fontSize: '20px',
-                        fontWeight: 800,
-                        color:
-                          reviewScore >= 90 ? '#059669' : reviewScore >= 70 ? '#0284c7' : '#d97706',
-                      }}
-                    >
-                      {reviewScore}%
-                    </div>
-                  </div>
-
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    value={reviewScore}
-                    onChange={(e) => setReviewScore(parseInt(e.target.value, 10) || 0)}
-                    style={{
-                      width: '100%',
-                      cursor: 'pointer',
-                      accentColor: '#4f46e5',
-                      height: '6px',
-                    }}
-                  />
-
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      fontSize: '11px',
-                      color: '#94a3b8',
-                      marginTop: '4px',
-                    }}
-                  >
-                    <span>0%</span>
-                    <span>50%</span>
-                    <span>100%</span>
-                  </div>
-                </div>
-
-                {/* Feedback Field */}
-                <div style={{ marginBottom: '24px' }}>
-                  <label
-                    style={{
-                      display: 'block',
-                      fontSize: '13px',
-                      fontWeight: 700,
-                      color: '#334155',
-                      marginBottom: '8px',
-                    }}
-                  >
-                    Feedback
-                  </label>
-                  <textarea
-                    rows={6}
-                    placeholder="Write constructive feedback for the learner explaining the score and suggestions..."
-                    value={reviewFeedback}
-                    onChange={(e) => setReviewFeedback(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: '12px 14px',
-                      borderRadius: '8px',
-                      border: '1px solid #cbd5e1',
-                      fontSize: '13.5px',
-                      fontFamily: 'inherit',
-                      color: '#0f172a',
-                      resize: 'vertical',
-                      boxSizing: 'border-box',
-                      outline: 'none',
-                      lineHeight: '1.5',
-                    }}
-                  />
-                  <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '4px' }}>
-                    Feedback is saved in PostgreSQL and displayed to the learner.
-                  </div>
-                </div>
-
-                {/* Submit Review Button */}
-                <Button
-                  variant="primary"
-                  size="md"
-                  fullWidth
-                  disabled={submittingReview}
-                  onClick={handleSubmitEvaluation}
-                  icon={
-                    submittingReview ? (
-                      <RefreshCw size={15} className="aiims-spin" />
-                    ) : (
-                      <Send size={15} />
-                    )
-                  }
-                >
-                  {submittingReview ? 'Submitting Evaluation...' : 'Submit Review'}
-                </Button>
-              </Surface>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================================================================== */}
-      {/* VIEW 4: REVIEW HISTORY */}
+      {/* VIEW 3: REVIEW HISTORY                                               */}
       {/* ==================================================================== */}
       {activeTab === 'history' && (
-        <div>
-          {/* Header */}
-          <div style={{ marginBottom: '20px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div>
             <h1
               style={{
-                margin: '0 0 4px 0',
-                fontSize: '24px',
+                margin: 0,
+                fontSize: '21px',
                 fontWeight: 800,
-                color: '#0f172a',
-                letterSpacing: '-0.4px',
+                color: 'var(--aiims-text-heading, #0f172a)',
               }}
             >
               Review History
             </h1>
-            <p style={{ margin: 0, fontSize: '14px', color: '#64748b' }}>
-              Previously evaluated learner submissions and feedback records from PostgreSQL.
+            <p
+              style={{
+                margin: '2px 0 0',
+                fontSize: '13px',
+                color: 'var(--aiims-text-secondary, #64748b)',
+              }}
+            >
+              Finalized evaluation records from PostgreSQL.
             </p>
           </div>
 
-          {/* Search & Limit Toolbar */}
           <Surface
             style={{
-              padding: '14px 18px',
-              borderRadius: '12px',
-              border: '1px solid #e2e8f0',
-              backgroundColor: '#ffffff',
-              marginBottom: '20px',
+              padding: '12px 14px',
+              borderRadius: '10px',
+              border: '1px solid var(--aiims-border-card, #e2e8f0)',
               display: 'flex',
               flexWrap: 'wrap',
               alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '12px',
+              gap: '10px',
             }}
           >
             <div
@@ -1876,35 +1975,33 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 display: 'flex',
                 alignItems: 'center',
                 gap: '8px',
-                flex: '1',
-                minWidth: '260px',
-                backgroundColor: '#f8fafc',
-                border: '1px solid #cbd5e1',
+                flex: '1 1 260px',
+                backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
+                border: '1px solid var(--aiims-border-card, #cbd5e1)',
                 borderRadius: '8px',
-                padding: '8px 12px',
+                padding: '6px 10px',
               }}
             >
-              <Search size={16} color="#64748b" />
+              <Search size={15} color="#64748b" />
               <input
                 type="text"
-                placeholder="Search history by learner name, email, task, feedback..."
-                value={historySearch}
-                onChange={(e) => {
-                  setHistorySearch(e.target.value);
-                  setHistoryPage(1);
-                }}
+                aria-label="Search review history"
+                placeholder="Search by learner, task, prompt, or feedback..."
+                value={historySearchInput}
+                onChange={(e) => setHistorySearchInput(e.target.value)}
                 style={{
                   border: 'none',
                   outline: 'none',
                   backgroundColor: 'transparent',
                   width: '100%',
-                  fontSize: '13.5px',
-                  color: '#0f172a',
+                  fontSize: '13px',
+                  color: 'var(--aiims-text-heading, #0f172a)',
                 }}
               />
-              {historySearch && (
+              {historySearchInput && (
                 <button
-                  onClick={() => setHistorySearch('')}
+                  type="button"
+                  onClick={() => setHistorySearchInput('')}
                   style={{
                     background: 'none',
                     border: 'none',
@@ -1917,300 +2014,255 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               )}
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <select
-                value={historyModuleFilter}
-                onChange={(e) => {
-                  setHistoryModuleFilter(e.target.value as any);
-                  setHistoryPage(1);
-                }}
-                style={{
-                  padding: '6px 10px',
-                  borderRadius: '8px',
-                  border: '1px solid #cbd5e1',
-                  fontSize: '13px',
-                  backgroundColor: '#ffffff',
-                  color: '#0f172a',
-                  cursor: 'pointer',
-                }}
-              >
-                <option value="all">All Modules</option>
-                <option value="CLARITY">Clarity Only</option>
-                <option value="FOCUS">Focus Only</option>
-              </select>
+            <select
+              aria-label="Filter history by module"
+              value={historyModuleFilter}
+              onChange={(e) => {
+                setHistoryModuleFilter(e.target.value as any);
+                setHistoryPage(1);
+              }}
+              style={{
+                padding: '7px 10px',
+                borderRadius: '8px',
+                border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+                color: 'var(--aiims-text-heading, #0f172a)',
+                fontSize: '12.5px',
+                fontWeight: 600,
+              }}
+            >
+              <option value="all">All Modules</option>
+              <option value="CLARITY">Clarity</option>
+              <option value="FOCUS">Focus</option>
+            </select>
 
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  fontSize: '13px',
-                  color: '#64748b',
-                }}
-              >
-                <span>Per Page:</span>
-                <select
-                  value={historyLimit}
-                  onChange={(e) => {
-                    setHistoryLimit(parseInt(e.target.value, 10));
-                    setHistoryPage(1);
-                  }}
-                  style={{
-                    padding: '4px 8px',
-                    borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '13px',
-                    backgroundColor: '#ffffff',
-                    color: '#0f172a',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <option value={25}>25</option>
-                  <option value={50}>50</option>
-                  <option value={100}>100</option>
-                </select>
-              </div>
-            </div>
+            <select
+              aria-label="History rows per page"
+              value={historyLimit}
+              onChange={(e) => {
+                setHistoryLimit(Number(e.target.value) as 25 | 50 | 100);
+                setHistoryPage(1);
+              }}
+              style={{
+                padding: '7px 10px',
+                borderRadius: '8px',
+                border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+                color: 'var(--aiims-text-heading, #0f172a)',
+                fontSize: '12.5px',
+                fontWeight: 700,
+              }}
+            >
+              <option value={25}>25 / page</option>
+              <option value={50}>50 / page</option>
+              <option value={100}>100 / page</option>
+            </select>
           </Surface>
 
-          {/* History Table Container */}
           <Surface
             style={{
-              borderRadius: '12px',
-              border: '1px solid #e2e8f0',
-              backgroundColor: '#ffffff',
-              boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
+              borderRadius: '10px',
+              border: '1px solid var(--aiims-border-card, #e2e8f0)',
               overflow: 'hidden',
             }}
           >
             {historyLoading ? (
-              <div style={{ padding: '60px', textAlign: 'center', color: '#64748b' }}>
-                <RefreshCw size={24} className="aiims-spin" style={{ margin: '0 auto 10px' }} />
-                <div style={{ fontSize: '13.5px' }}>Loading review history from PostgreSQL...</div>
+              <div
+                style={{
+                  padding: '40px 20px',
+                  textAlign: 'center',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                  fontSize: '13.5px',
+                }}
+              >
+                <RefreshCw size={22} className="aiims-spin" style={{ margin: '0 auto 10px' }} />
+                <div>Loading evaluation history from PostgreSQL...</div>
               </div>
             ) : historyItems.length === 0 ? (
-              <div style={{ padding: '60px', textAlign: 'center', color: '#64748b' }}>
-                <CheckCircle2 size={32} color="#cbd5e1" style={{ margin: '0 auto 12px' }} />
-                <div style={{ fontSize: '15px', fontWeight: 700, color: '#334155' }}>
-                  No completed evaluations found
+              <div
+                style={{
+                  padding: '40px 20px',
+                  textAlign: 'center',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                }}
+              >
+                <HistoryIcon size={28} color="#94a3b8" style={{ margin: '0 auto 10px' }} />
+                <div
+                  style={{
+                    fontSize: '14.5px',
+                    fontWeight: 700,
+                    color: 'var(--aiims-text-heading, #1e293b)',
+                  }}
+                >
+                  No finalized evaluations found
                 </div>
-                <div style={{ fontSize: '13px', marginTop: '4px' }}>
-                  {historySearch
-                    ? 'No history records matched your search.'
-                    : 'Evaluations you submit will automatically appear here.'}
-                </div>
+                <p style={{ margin: '4px 0 0', fontSize: '12.5px' }}>
+                  Completed evaluations appear here automatically once finalized.
+                </p>
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+                <table
+                  style={{
+                    width: '100%',
+                    borderCollapse: 'collapse',
+                    textAlign: 'left',
+                    fontSize: '12.5px',
+                  }}
+                >
                   <thead>
-                    <tr style={{ borderBottom: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
-                      <th
-                        style={{
-                          padding: '12px 16px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: '#64748b',
-                        }}
-                      >
-                        LEARNER NAME
-                      </th>
-                      <th
-                        style={{
-                          padding: '12px 16px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: '#64748b',
-                        }}
-                      >
-                        SUBMISSION TYPE
-                      </th>
-                      <th
-                        style={{
-                          padding: '12px 16px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: '#64748b',
-                        }}
-                      >
-                        SCORE
-                      </th>
-                      <th
-                        style={{
-                          padding: '12px 16px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: '#64748b',
-                        }}
-                      >
-                        FEEDBACK
-                      </th>
-                      <th
-                        style={{
-                          padding: '12px 16px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: '#64748b',
-                        }}
-                      >
-                        REVIEWED DATE
-                      </th>
-                      <th
-                        style={{
-                          padding: '12px 16px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: '#64748b',
-                          textAlign: 'right',
-                        }}
-                      >
-                        ACTION
+                    <tr
+                      style={{
+                        backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
+                        borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)',
+                        color: 'var(--aiims-text-secondary, #475569)',
+                      }}
+                    >
+                      <th style={{ padding: '10px 14px', fontWeight: 700 }}>Learner</th>
+                      <th style={{ padding: '10px 14px', fontWeight: 700 }}>Question / Task</th>
+                      <th style={{ padding: '10px 12px', fontWeight: 700 }}>Module</th>
+                      <th style={{ padding: '10px 12px', fontWeight: 700 }}>Final Score</th>
+                      <th style={{ padding: '10px 14px', fontWeight: 700 }}>Evaluation Date</th>
+                      <th style={{ padding: '10px 14px', fontWeight: 700 }}>Feedback / Status</th>
+                      <th style={{ padding: '10px 14px', fontWeight: 700, textAlign: 'right' }}>
+                        Action
                       </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {historyItems.map((item) => (
-                      <tr
-                        key={item.id}
-                        style={{
-                          borderBottom: '1px solid #f1f5f9',
-                          transition: 'background-color 0.15s ease',
-                        }}
-                      >
-                        {/* Learner Name & Email */}
-                        <td style={{ padding: '14px 16px' }}>
-                          <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '13.5px' }}>
-                            {item.learnerName}
-                          </div>
-                          <div style={{ fontSize: '12px', color: '#64748b', marginTop: '1px' }}>
-                            {item.learnerEmail}
-                          </div>
-                        </td>
-
-                        {/* Submission Type */}
-                        <td style={{ padding: '14px 16px' }}>
-                          <span
-                            style={{
-                              padding: '3px 8px',
-                              borderRadius: '6px',
-                              fontSize: '11px',
-                              fontWeight: 800,
-                              backgroundColor: item.module === 'FOCUS' ? '#fae8ff' : '#e0e7ff',
-                              color: item.module === 'FOCUS' ? '#86198f' : '#3730a3',
-                            }}
+                    {historyItems.map((item) => {
+                      const st = formatStatusLabel(item.status || 'finalized');
+                      const isFocus = (item.module || '').toUpperCase() === 'FOCUS';
+                      return (
+                        <tr
+                          key={item.id}
+                          style={{ borderBottom: '1px solid var(--aiims-border-subtle, #f1f5f9)' }}
+                        >
+                          <td style={{ padding: '10px 14px' }}>
+                            <div
+                              style={{
+                                fontWeight: 700,
+                                color: 'var(--aiims-text-heading, #0f172a)',
+                              }}
+                            >
+                              {item.learnerName}
+                            </div>
+                            <div style={{ fontSize: '11px', color: '#64748b' }}>
+                              {item.learnerEmail || '—'}
+                            </div>
+                          </td>
+                          <td style={{ padding: '10px 14px', fontWeight: 600 }}>
+                            {item.taskTitle}
+                          </td>
+                          <td style={{ padding: '10px 12px' }}>
+                            <Badge variant={isFocus ? 'purple' : 'sky'} size="sm">
+                              {isFocus ? 'Focus' : 'Clarity'}
+                            </Badge>
+                          </td>
+                          <td style={{ padding: '10px 12px' }}>
+                            <span
+                              style={{
+                                display: 'inline-block',
+                                padding: '2px 8px',
+                                borderRadius: '6px',
+                                fontWeight: 800,
+                                backgroundColor: item.evaluationScore > 95 ? '#ecfdf5' : '#eff6ff',
+                                color: item.evaluationScore > 95 ? '#059669' : '#0284c7',
+                              }}
+                            >
+                              {item.evaluationScore}%
+                            </span>
+                          </td>
+                          <td
+                            style={{ padding: '10px 14px', color: '#64748b', whiteSpace: 'nowrap' }}
                           >
-                            {item.module || 'CLARITY'}
-                          </span>
-                        </td>
-
-                        {/* Score */}
-                        <td style={{ padding: '14px 16px' }}>
-                          <span
-                            style={{
-                              padding: '4px 10px',
-                              borderRadius: '8px',
-                              fontSize: '12.5px',
-                              fontWeight: 800,
-                              backgroundColor:
-                                item.evaluationScore >= 90
-                                  ? '#d1fae5'
-                                  : item.evaluationScore >= 70
-                                    ? '#e0f2fe'
-                                    : '#fef3c7',
-                              color:
-                                item.evaluationScore >= 90
-                                  ? '#065f46'
-                                  : item.evaluationScore >= 70
-                                    ? '#0369a1'
-                                    : '#92400e',
-                            }}
-                          >
-                            {item.evaluationScore}%
-                          </span>
-                        </td>
-
-                        {/* Feedback preview */}
-                        <td style={{ padding: '14px 16px', maxWidth: '320px' }}>
-                          <div
-                            style={{
-                              fontSize: '13px',
-                              color: '#334155',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                            }}
-                            title={item.feedback}
-                          >
-                            {item.feedback}
-                          </div>
-                        </td>
-
-                        {/* Reviewed Date */}
-                        <td style={{ padding: '14px 16px', fontSize: '13px', color: '#64748b' }}>
-                          {formatDate(item.reviewedDate)}
-                        </td>
-
-                        {/* Action */}
-                        <td style={{ padding: '14px 16px', textAlign: 'right' }}>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setViewingHistoryItem(item)}
-                            icon={<Eye size={13} />}
-                          >
-                            View
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
+                            {formatDateTime(item.reviewedDate)}
+                          </td>
+                          <td style={{ padding: '10px 14px', maxWidth: '280px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              <Badge variant={st.variant} size="sm">
+                                {st.label}
+                              </Badge>
+                              <span
+                                style={{
+                                  whiteSpace: 'nowrap',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  color: 'var(--aiims-text-secondary, #475569)',
+                                }}
+                              >
+                                {item.feedback}
+                              </span>
+                            </div>
+                          </td>
+                          <td style={{ padding: '10px 14px', textAlign: 'right' }}>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              icon={<Eye size={13} />}
+                              onClick={() => setViewingHistoryItem(item)}
+                            >
+                              View
+                            </Button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             )}
 
-            {/* Pagination Toolbar */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '12px 18px',
-                borderTop: '1px solid #e2e8f0',
-                backgroundColor: '#f8fafc',
-              }}
-            >
-              <div style={{ fontSize: '12.5px', color: '#64748b' }}>
-                Showing {historyItems.length > 0 ? (historyPage - 1) * historyLimit + 1 : 0}–
-                {Math.min(historyPage * historyLimit, historyTotalCount)} of {historyTotalCount}{' '}
-                evaluations (Page {historyPage} of {historyTotalPages})
+            {historyTotal > 0 && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '10px',
+                  padding: '10px 16px',
+                  backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
+                  borderTop: '1px solid var(--aiims-border-card, #e2e8f0)',
+                  fontSize: '12.5px',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                }}
+              >
+                <div>
+                  Showing {(historyPage - 1) * historyLimit + 1}–
+                  {Math.min(historyPage * historyLimit, historyTotal)} of {historyTotal} records
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={historyPage <= 1}
+                    onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
+                    icon={<ChevronLeft size={14} />}
+                  >
+                    Previous
+                  </Button>
+                  <span style={{ fontWeight: 700, color: 'var(--aiims-text-heading, #0f172a)' }}>
+                    Page {historyPage} of {historyTotalPages}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={historyPage >= historyTotalPages}
+                    onClick={() => setHistoryPage((p) => p + 1)}
+                    icon={<ChevronRight size={14} />}
+                  >
+                    Next
+                  </Button>
+                </div>
               </div>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={historyPage <= 1 || historyLoading}
-                  onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
-                  icon={<ChevronLeft size={14} />}
-                >
-                  Previous
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={historyPage >= historyTotalPages || historyLoading}
-                  onClick={() => setHistoryPage((p) => p + 1)}
-                  icon={<ChevronRight size={14} />}
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
+            )}
           </Surface>
         </div>
       )}
 
       {/* ==================================================================== */}
-      {/* MODAL: VIEW COMPLETED EVALUATION RECORD */}
+      {/* MODAL: VIEW FINALIZED EVALUATION DETAILS                             */}
       {/* ==================================================================== */}
       {viewingHistoryItem && (
         <div
@@ -2218,91 +2270,85 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
           aria-modal="true"
           style={{
             position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
+            inset: 0,
+            zIndex: 1000,
             backgroundColor: 'rgba(15, 23, 42, 0.65)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            zIndex: 1000,
             padding: '20px',
+            backdropFilter: 'blur(3px)',
           }}
         >
           <div
             style={{
-              backgroundColor: '#ffffff',
+              backgroundColor: 'var(--aiims-modal-bg, #ffffff)',
               borderRadius: '14px',
-              maxWidth: '640px',
+              maxWidth: '680px',
               width: '100%',
-              padding: '24px',
-              boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2)',
+              border: '1px solid var(--aiims-border-card, #e2e8f0)',
+              padding: '22px',
               boxSizing: 'border-box',
             }}
           >
-            {/* Modal Header */}
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                borderBottom: '1px solid #e2e8f0',
-                paddingBottom: '14px',
-                marginBottom: '18px',
+                borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)',
+                paddingBottom: '12px',
+                marginBottom: '16px',
               }}
             >
               <div>
-                <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
-                  Evaluation Record
+                <h3
+                  style={{
+                    margin: 0,
+                    fontSize: '17px',
+                    fontWeight: 800,
+                    color: 'var(--aiims-text-heading, #0f172a)',
+                  }}
+                >
+                  {viewingHistoryItem.taskTitle}
                 </h3>
-                <div style={{ fontSize: '12.5px', color: '#64748b', marginTop: '2px' }}>
+                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
                   Learner: {viewingHistoryItem.learnerName} ({viewingHistoryItem.learnerEmail})
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setViewingHistoryItem(null)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  cursor: 'pointer',
-                  color: '#64748b',
-                  padding: '4px',
-                }}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
               >
                 <X size={18} />
               </button>
             </div>
 
-            {/* Score & Meta */}
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                padding: '12px 16px',
+                padding: '10px 14px',
                 borderRadius: '8px',
-                backgroundColor: '#f8fafc',
-                border: '1px solid #e2e8f0',
-                marginBottom: '16px',
+                backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
+                border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                marginBottom: '14px',
               }}
             >
               <div>
-                <div
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: 800,
-                    color: '#64748b',
-                    textTransform: 'uppercase',
-                  }}
-                >
-                  AWARDED SCORE
+                <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b' }}>
+                  FINAL SCORE
                 </div>
                 <div
                   style={{
-                    fontSize: '24px',
+                    fontSize: '22px',
                     fontWeight: 800,
-                    color: viewingHistoryItem.evaluationScore >= 90 ? '#059669' : '#0284c7',
+                    color: viewingHistoryItem.evaluationScore > 95 ? '#059669' : '#0284c7',
                   }}
                 >
                   {viewingHistoryItem.evaluationScore}%
@@ -2310,7 +2356,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               </div>
               <div style={{ textAlign: 'right', fontSize: '12px', color: '#64748b' }}>
                 <div>
-                  <strong>Reviewed:</strong> {formatDate(viewingHistoryItem.reviewedDate)}
+                  <strong>Reviewed:</strong> {formatDateTime(viewingHistoryItem.reviewedDate)}
                 </div>
                 <div>
                   <strong>Evaluator:</strong> {viewingHistoryItem.evaluatorName}
@@ -2318,55 +2364,39 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               </div>
             </div>
 
-            {/* Prompt */}
-            <div style={{ marginBottom: '16px' }}>
-              <div
-                style={{
-                  fontSize: '12.5px',
-                  fontWeight: 700,
-                  color: '#334155',
-                  marginBottom: '6px',
-                }}
-              >
-                Submitted Prompt:
+            <div style={{ marginBottom: '14px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, marginBottom: '6px' }}>
+                Original Learner Prompt:
               </div>
               <div
                 style={{
                   backgroundColor: '#0f172a',
                   color: '#f8fafc',
-                  padding: '12px 16px',
+                  padding: '12px 14px',
                   borderRadius: '8px',
                   fontFamily: 'monospace',
-                  fontSize: '12.5px',
+                  fontSize: '12px',
                   lineHeight: '1.5',
                   maxHeight: '180px',
                   overflowY: 'auto',
+                  whiteSpace: 'pre-wrap',
                 }}
               >
                 {viewingHistoryItem.submittedPrompt}
               </div>
             </div>
 
-            {/* Feedback */}
-            <div style={{ marginBottom: '20px' }}>
-              <div
-                style={{
-                  fontSize: '12.5px',
-                  fontWeight: 700,
-                  color: '#334155',
-                  marginBottom: '6px',
-                }}
-              >
+            <div style={{ marginBottom: '18px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, marginBottom: '6px' }}>
                 Written Feedback:
               </div>
               <div
                 style={{
-                  padding: '12px 16px',
+                  padding: '10px 14px',
                   borderRadius: '8px',
-                  backgroundColor: '#f1f5f9',
-                  border: '1px solid #cbd5e1',
+                  backgroundColor: 'var(--aiims-bg-subtle, #f1f5f9)',
+                  border: '1px solid var(--aiims-border-card, #cbd5e1)',
                   fontSize: '13px',
-                  color: '#1e293b',
                   lineHeight: '1.5',
                 }}
               >
@@ -2374,8 +2404,18 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               </div>
             </div>
 
-            {/* Close Button */}
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const id = viewingHistoryItem.id;
+                  setViewingHistoryItem(null);
+                  handleOpenSubmissionReview(id);
+                }}
+              >
+                Open Full Review Workspace
+              </Button>
               <Button variant="primary" size="sm" onClick={() => setViewingHistoryItem(null)}>
                 Close
               </Button>

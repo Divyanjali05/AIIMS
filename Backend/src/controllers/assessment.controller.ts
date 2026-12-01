@@ -102,47 +102,40 @@ export const submitAssessment = async (req: AuthenticatedRequest, res: Response)
     ...toRecord(existingRow.assessmentData),
   };
 
-  const currentAttemptId = attemptId || (existingAssessment as any).attemptId || 'attempt-1';
-  const chargeIdempotencyKey =
-    idempotencyKey || `assessment::${userId}::attempt::${currentAttemptId}`;
+  const isAlreadyCompleted =
+    existingRow.assessmentStatus === 'completed' || existingAssessment.status === 'completed';
 
-  // 2. Pre-charge Balance Check: Prevent negative wallet balances
+  const existingAttemptId = (existingAssessment as any).attemptId;
+  const currentAttemptId =
+    isAlreadyCompleted && existingAttemptId
+      ? String(existingAttemptId)
+      : attemptId || existingAttemptId || 'attempt-1';
+  const chargeIdempotencyKey =
+    isAlreadyCompleted && existingAttemptId
+      ? `assessment::${userId}::attempt::${currentAttemptId}`
+      : idempotencyKey || `assessment::${userId}::attempt::${currentAttemptId}`;
+
+  // 2. Non-mutating Pre-Check (skip if idempotent retry of an already-charged or completed attempt)
+  const existingCharge = await prisma.creditLedger.findUnique({
+    where: {
+      userId_idempotencyKey: {
+        userId,
+        idempotencyKey: chargeIdempotencyKey,
+      },
+    },
+  });
+
   const availableCredits = existingRow.aiimsCredits ?? 0;
-  if (availableCredits < ASSESSMENT_RULES.SUBMISSION_CHARGE) {
+  if (
+    !existingCharge &&
+    !isAlreadyCompleted &&
+    availableCredits < ASSESSMENT_RULES.SUBMISSION_CHARGE
+  ) {
     return res.status(402).json({
       error: `Insufficient AIIMS Credits to submit assessment. Requires ${ASSESSMENT_RULES.SUBMISSION_CHARGE} AC. Current balance: ${availableCredits} AC.`,
       code: 'INSUFFICIENT_CREDITS',
       requiredCredits: ASSESSMENT_RULES.SUBMISSION_CHARGE,
       currentBalance: availableCredits,
-    });
-  }
-
-  // 3. Authoritative Assessment Submission Fee (-100 AC)
-  // Deduct exactly 100 AC once per completed attempt with atomic idempotency protection
-  const chargeResult = await creditsLedgerService.chargeAssessmentSubmission(
-    userId,
-    chargeIdempotencyKey,
-    currentAttemptId
-  );
-
-  if (!chargeResult.success) {
-    if (chargeResult.code === 'INSUFFICIENT_CREDITS') {
-      return res.status(402).json({
-        error: `Insufficient AIIMS Credits to submit assessment. Requires ${ASSESSMENT_RULES.SUBMISSION_CHARGE} AC. Current balance: ${chargeResult.balance ?? availableCredits} AC.`,
-        code: 'INSUFFICIENT_CREDITS',
-        requiredCredits: ASSESSMENT_RULES.SUBMISSION_CHARGE,
-        currentBalance: chargeResult.balance ?? availableCredits,
-      });
-    }
-    if (chargeResult.code === 'DATABASE_UNAVAILABLE') {
-      return res.status(503).json({
-        error: 'Database service unavailable. PostgreSQL connection is required.',
-        code: 'DATABASE_UNAVAILABLE',
-      });
-    }
-    return res.status(500).json({
-      error: chargeResult.error || 'Failed to process assessment submission fee.',
-      code: 'TRANSACTION_FAILED',
     });
   }
 
@@ -199,7 +192,7 @@ export const submitAssessment = async (req: AuthenticatedRequest, res: Response)
   const overallScore = evaluationResult.overallScore;
 
   // 4. Bonus Economy Logic: Automated diagnostic assessment bonuses are disabled under strict credit policy.
-  // The ONLY permitted positive credit reward is Admin Evaluation of Clarity/Focus tasks with score > 95 (+15 AC).
+  // The ONLY permitted positive credit reward is Evaluator finalization of Clarity/Focus tasks with score > 95 (+10 AC).
   const bonusAwarded = false;
   const bonusResult: any = null;
 
@@ -207,9 +200,6 @@ export const submitAssessment = async (req: AuthenticatedRequest, res: Response)
     ...defaultAnalysis(),
     ...toRecord(existingRow.analysisData),
   };
-
-  const isAlreadyCompleted =
-    existingRow.assessmentStatus === 'completed' || existingAssessment.status === 'completed';
 
   const qualifiesForBonus = overallScore > 95;
   const isRewardClaimed =
@@ -244,33 +234,75 @@ export const submitAssessment = async (req: AuthenticatedRequest, res: Response)
   const xpReward = ASSESSMENT_RULES.XP_REWARD;
   const isFirstCompletion = !isAlreadyCompleted;
 
-  let updatedRow;
+  // 5. Atomic PostgreSQL transaction: charge -100 AC strictly once + persist completed assessment together
+  let txResult: {
+    updatedRow: typeof existingRow;
+    chargeResult: Awaited<ReturnType<typeof creditsLedgerService.chargeAssessmentSubmission>>;
+  };
+
   try {
-    updatedRow = await prisma.user.update({
-      where: { id: userId },
-      data: {
-        stage: 'Understanding',
-        assessmentStatus: 'completed',
-        assessmentData: toJsonInput(nextAssessmentData),
-        analysisData: toJsonInput(nextAnalysisData),
-        ...(isFirstCompletion ? { xpPoints: { increment: xpReward } } : {}),
-      },
+    txResult = await prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$executeRaw === 'function') {
+        await tx.$executeRaw`SELECT id FROM "users" WHERE id = ${userId} FOR UPDATE`;
+      }
+
+      const freshRow = await tx.user.findUnique({ where: { id: userId } });
+      const freshAssessment = {
+        ...defaultAssessment(),
+        ...toRecord(freshRow?.assessmentData),
+      };
+      const alreadyCompletedInTx =
+        freshRow?.assessmentStatus === 'completed' || freshAssessment.status === 'completed';
+
+      const chargeRes = alreadyCompletedInTx
+        ? {
+            success: true,
+            duplicate: true,
+            balance: freshRow?.aiimsCredits ?? 0,
+            newBalance: freshRow?.aiimsCredits ?? 0,
+          }
+        : await creditsLedgerService.chargeAssessmentSubmission(
+            userId,
+            chargeIdempotencyKey,
+            currentAttemptId,
+            tx
+          );
+
+      if (!chargeRes.success) {
+        const err: any = new Error(
+          chargeRes.error || 'Failed to process assessment submission fee.'
+        );
+        err.code = chargeRes.code || 'TRANSACTION_FAILED';
+        err.balance = chargeRes.balance ?? availableCredits;
+        throw err;
+      }
+
+      const persistedUser = await tx.user.update({
+        where: { id: userId },
+        data: {
+          stage: 'Understanding',
+          assessmentStatus: 'completed',
+          assessmentData: toJsonInput(nextAssessmentData),
+          analysisData: toJsonInput(nextAnalysisData),
+          ...(isFirstCompletion ? { xpPoints: { increment: xpReward } } : {}),
+        },
+      });
+
+      return { updatedRow: persistedUser, chargeResult: chargeRes };
     });
-  } catch (persistErr) {
-    // If persistence fails after a non-duplicate deduction, compensate by refunding
-    if (!chargeResult.duplicate) {
-      await creditsLedgerService
-        .refundCredits(
-          userId,
-          100,
-          'REFUND',
-          'Automatic Refund: Assessment Persistence Failure',
-          `refund::assessment::${userId}::failure`
-        )
-        .catch(() => {});
+  } catch (txErr: any) {
+    if (txErr.code === 'INSUFFICIENT_CREDITS') {
+      return res.status(402).json({
+        error: `Insufficient AIIMS Credits to submit assessment. Requires ${ASSESSMENT_RULES.SUBMISSION_CHARGE} AC. Current balance: ${txErr.balance ?? availableCredits} AC.`,
+        code: 'INSUFFICIENT_CREDITS',
+        requiredCredits: ASSESSMENT_RULES.SUBMISSION_CHARGE,
+        currentBalance: txErr.balance ?? availableCredits,
+      });
     }
-    throw persistErr;
+    throw txErr;
   }
+
+  const { updatedRow, chargeResult } = txResult;
 
   req.user = userRecordToIUser(updatedRow);
   const currentBalance = await creditsLedgerService.getBalance(userId);

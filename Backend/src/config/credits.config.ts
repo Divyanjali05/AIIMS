@@ -6,7 +6,7 @@ export const STARTING_CREDITS = 0;
  * Phase 1 Assessment Economy Rules
  * - Assessment submission charge: 100 AC
  * - Positive rewards disabled: The ONLY permitted positive credit reward across AIIMS is
- *   Admin Evaluation of a student's Clarity/Focus task with score strictly > 95 (+15 AC).
+ *   Evaluator finalization of a learner's Clarity/Focus task with score strictly > 95 (+10 AC).
  */
 export const ASSESSMENT_RULES = {
   SUBMISSION_CHARGE: 100,
@@ -27,7 +27,7 @@ export const WALLET_RULES = {
 /**
  * CREDIT_RULES — single source of truth for all reward/cost values.
  * Authoritative Rule: The ONLY permitted positive credit reward across the entire platform is:
- * Admin evaluation of student Clarity or Focus task with final score STRICTLY GREATER THAN 95 (+15 AC).
+ * Evaluator finalization of a Clarity or Focus task with final score STRICTLY GREATER THAN 95 (+10 AC).
  * All automated positive credit generation mechanisms are strictly disabled.
  */
 export const CREDIT_RULES = {

@@ -62,10 +62,11 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
   };
 
   useEffect(() => {
+    if (isAdmin) return;
     fetchPending();
-    const interval = setInterval(fetchPending, 30000); // 30s auto-refresh
+    const interval = setInterval(fetchPending, 30000); // 30s auto-refresh for evaluators only
     return () => clearInterval(interval);
-  }, []);
+  }, [isAdmin]);
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -167,7 +168,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
           </div>
         </div>
 
-        {/* Portal Navigation Links - Dashboard, Review Queue, Review History */}
+        {/* Portal Navigation Links - Strictly Separated for Admin vs Evaluator */}
         <nav
           style={{
             display: 'flex',
@@ -176,94 +177,125 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
             marginLeft: '16px',
           }}
         >
-          <button
-            onClick={() => onNavigate('/staff/queue?tab=dashboard')}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '6px 12px',
-              borderRadius: '8px',
-              border: 'none',
-              background:
-                currentPath === '/staff/queue' ||
-                currentPath.includes('tab=dashboard') ||
-                currentPath === '/staff/dashboard'
-                  ? 'var(--aiims-sky-subtle, #e0f2fe)'
-                  : 'transparent',
-              color:
-                currentPath === '/staff/queue' ||
-                currentPath.includes('tab=dashboard') ||
-                currentPath === '/staff/dashboard'
-                  ? 'var(--aiims-sky-text, #0369a1)'
-                  : 'var(--aiims-text-secondary, #64748b)',
-              fontWeight: 700,
-              fontSize: '13px',
-              cursor: 'pointer',
-              transition: 'all 0.15s ease',
-            }}
-          >
-            <LayoutDashboard size={15} />
-            Dashboard
-          </button>
+          {!isAdmin && (
+            <>
+              <button
+                onClick={() => onNavigate('/staff/queue?tab=dashboard')}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '6px 12px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background:
+                    currentPath.includes('tab=dashboard') || currentPath === '/staff/dashboard'
+                      ? 'var(--aiims-sky-subtle, #e0f2fe)'
+                      : 'transparent',
+                  color:
+                    currentPath.includes('tab=dashboard') || currentPath === '/staff/dashboard'
+                      ? 'var(--aiims-sky-text, #0369a1)'
+                      : 'var(--aiims-text-secondary, #64748b)',
+                  fontWeight: 700,
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                <LayoutDashboard size={15} />
+                Dashboard
+              </button>
 
-          <button
-            onClick={() => onNavigate('/staff/queue?tab=queue')}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '6px 12px',
-              borderRadius: '8px',
-              border: 'none',
-              background:
-                currentPath.includes('tab=queue') ||
-                currentPath.includes('tab=prompts') ||
-                currentPath === '/staff/prompts'
-                  ? 'var(--aiims-sky-subtle, #e0f2fe)'
-                  : 'transparent',
-              color:
-                currentPath.includes('tab=queue') ||
-                currentPath.includes('tab=prompts') ||
-                currentPath === '/staff/prompts'
-                  ? 'var(--aiims-sky-text, #0369a1)'
-                  : 'var(--aiims-text-secondary, #64748b)',
-              fontWeight: 700,
-              fontSize: '13px',
-              cursor: 'pointer',
-              transition: 'all 0.15s ease',
-            }}
-          >
-            <FileText size={15} />
-            Review Queue
-          </button>
+              <button
+                onClick={() => onNavigate('/staff/queue?tab=prompts')}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '6px 12px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background:
+                    currentPath.includes('tab=prompts') ||
+                    currentPath === '/staff/prompts' ||
+                    (currentPath === '/staff/queue' &&
+                      !window.location.search.includes('tab=dashboard') &&
+                      !window.location.search.includes('tab=history'))
+                      ? 'var(--aiims-sky-subtle, #e0f2fe)'
+                      : 'transparent',
+                  color:
+                    currentPath.includes('tab=prompts') ||
+                    currentPath === '/staff/prompts' ||
+                    (currentPath === '/staff/queue' &&
+                      !window.location.search.includes('tab=dashboard') &&
+                      !window.location.search.includes('tab=history'))
+                      ? 'var(--aiims-sky-text, #0369a1)'
+                      : 'var(--aiims-text-secondary, #64748b)',
+                  fontWeight: 700,
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                <FileText size={15} />
+                Submitted Prompts
+              </button>
 
-          <button
-            onClick={() => onNavigate('/staff/queue?tab=history')}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '6px 12px',
-              borderRadius: '8px',
-              border: 'none',
-              background:
-                currentPath.includes('tab=history') || currentPath === '/staff/history'
-                  ? 'var(--aiims-sky-subtle, #e0f2fe)'
+              <button
+                onClick={() => onNavigate('/staff/queue?tab=history')}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '6px 12px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background:
+                    currentPath.includes('tab=history') || currentPath === '/staff/history'
+                      ? 'var(--aiims-sky-subtle, #e0f2fe)'
+                      : 'transparent',
+                  color:
+                    currentPath.includes('tab=history') || currentPath === '/staff/history'
+                      ? 'var(--aiims-sky-text, #0369a1)'
+                      : 'var(--aiims-text-secondary, #64748b)',
+                  fontWeight: 700,
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                <History size={15} />
+                Review History
+              </button>
+            </>
+          )}
+
+          {isAdmin && (
+            <button
+              onClick={() => onNavigate('/staff/admin')}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '6px 12px',
+                borderRadius: '8px',
+                border: 'none',
+                background: currentPath.startsWith('/staff/admin')
+                  ? 'var(--aiims-mint-subtle, #d1fae5)'
                   : 'transparent',
-              color:
-                currentPath.includes('tab=history') || currentPath === '/staff/history'
-                  ? 'var(--aiims-sky-text, #0369a1)'
+                color: currentPath.startsWith('/staff/admin')
+                  ? 'var(--aiims-mint-text, #065f46)'
                   : 'var(--aiims-text-secondary, #64748b)',
-              fontWeight: 700,
-              fontSize: '13px',
-              cursor: 'pointer',
-              transition: 'all 0.15s ease',
-            }}
-          >
-            <History size={15} />
-            Review History
-          </button>
+                fontWeight: 700,
+                fontSize: '13px',
+                cursor: 'pointer',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <ShieldCheck size={15} />
+              Admin Console
+            </button>
+          )}
         </nav>
       </div>
 
@@ -283,270 +315,272 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
           {user?.name || 'Staff User'}
         </span>
 
-        {/* Pending Reviews Notification Bell with Badge & Dropdown */}
-        <div style={{ position: 'relative' }} ref={dropdownRef}>
-          <button
-            onClick={() => {
-              setShowPendingDropdown((prev) => !prev);
-              if (!showPendingDropdown) {
-                fetchPending();
-              }
-            }}
-            title="Pending Reviews"
-            style={{
-              position: 'relative',
-              width: '36px',
-              height: '36px',
-              borderRadius: '8px',
-              border: '1px solid var(--aiims-border-subtle, #e2e8f0)',
-              backgroundColor: showPendingDropdown
-                ? 'var(--aiims-sky-subtle, #e0f2fe)'
-                : 'var(--aiims-bg-subtle, #f8fafc)',
-              color: showPendingDropdown
-                ? 'var(--aiims-sky-text, #0369a1)'
-                : 'var(--aiims-text-secondary, #64748b)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-              transition: 'all 0.15s ease',
-            }}
-          >
-            <Bell size={17} />
-            {pendingSummary.totalPending > 0 && (
-              <span
-                style={{
-                  position: 'absolute',
-                  top: '-5px',
-                  right: '-5px',
-                  backgroundColor: '#f59e0b',
-                  color: '#ffffff',
-                  fontSize: '10px',
-                  fontWeight: 800,
-                  borderRadius: '10px',
-                  minWidth: '18px',
-                  height: '18px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: '0 4px',
-                  boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
-                }}
-              >
-                {pendingSummary.totalPending}
-              </span>
-            )}
-          </button>
-
-          {/* Compact Dropdown Popup */}
-          {showPendingDropdown && (
-            <div
+        {/* Pending Reviews Notification Bell with Badge & Dropdown (Evaluators Only) */}
+        {!isAdmin && (
+          <div style={{ position: 'relative' }} ref={dropdownRef}>
+            <button
+              onClick={() => {
+                setShowPendingDropdown((prev) => !prev);
+                if (!showPendingDropdown) {
+                  fetchPending();
+                }
+              }}
+              title="Pending Reviews"
               style={{
-                position: 'absolute',
-                top: '44px',
-                right: 0,
-                width: '320px',
-                backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+                position: 'relative',
+                width: '36px',
+                height: '36px',
+                borderRadius: '8px',
                 border: '1px solid var(--aiims-border-subtle, #e2e8f0)',
-                borderRadius: '12px',
-                boxShadow:
-                  '0 10px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
-                zIndex: 1000,
-                overflow: 'hidden',
+                backgroundColor: showPendingDropdown
+                  ? 'var(--aiims-sky-subtle, #e0f2fe)'
+                  : 'var(--aiims-bg-subtle, #f8fafc)',
+                color: showPendingDropdown
+                  ? 'var(--aiims-sky-text, #0369a1)'
+                  : 'var(--aiims-text-secondary, #64748b)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                transition: 'all 0.15s ease',
               }}
             >
-              {/* Dropdown Header */}
-              <div
-                style={{
-                  padding: '12px 16px',
-                  borderBottom: '1px solid var(--aiims-border-subtle, #e2e8f0)',
-                  backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                }}
-              >
-                <div>
-                  <div
-                    style={{
-                      fontSize: '13px',
-                      fontWeight: 800,
-                      color: 'var(--text-heading, #0f172a)',
-                    }}
-                  >
-                    Pending Reviews
-                  </div>
-                  <div
-                    style={{
-                      fontSize: '11px',
-                      color: 'var(--text-secondary, #64748b)',
-                      marginTop: '2px',
-                    }}
-                  >
-                    {pendingSummary.totalPending} question(s) awaiting evaluation
-                  </div>
-                </div>
-
-                <button
-                  onClick={fetchPending}
-                  disabled={pendingLoading}
-                  title="Refresh"
+              <Bell size={17} />
+              {pendingSummary.totalPending > 0 && (
+                <span
                   style={{
-                    background: 'none',
-                    border: 'none',
-                    cursor: 'pointer',
-                    color: 'var(--text-secondary, #64748b)',
-                    padding: '4px',
+                    position: 'absolute',
+                    top: '-5px',
+                    right: '-5px',
+                    backgroundColor: '#f59e0b',
+                    color: '#ffffff',
+                    fontSize: '10px',
+                    fontWeight: 800,
+                    borderRadius: '10px',
+                    minWidth: '18px',
+                    height: '18px',
                     display: 'flex',
                     alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: '0 4px',
+                    boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
                   }}
                 >
-                  <RefreshCw size={13} className={pendingLoading ? 'aiims-spin' : ''} />
-                </button>
-              </div>
+                  {pendingSummary.totalPending}
+                </span>
+              )}
+            </button>
 
-              {/* Module Summary Chips */}
+            {/* Compact Dropdown Popup */}
+            {showPendingDropdown && (
               <div
                 style={{
-                  display: 'flex',
-                  gap: '8px',
-                  padding: '10px 16px',
-                  borderBottom: '1px solid var(--aiims-border-subtle, #f1f5f9)',
+                  position: 'absolute',
+                  top: '44px',
+                  right: 0,
+                  width: '320px',
                   backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+                  border: '1px solid var(--aiims-border-subtle, #e2e8f0)',
+                  borderRadius: '12px',
+                  boxShadow:
+                    '0 10px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
+                  zIndex: 1000,
+                  overflow: 'hidden',
                 }}
               >
-                <span
+                {/* Dropdown Header */}
+                <div
                   style={{
-                    padding: '2px 8px',
-                    borderRadius: '10px',
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    backgroundColor: '#eff6ff',
-                    color: '#1d4ed8',
+                    padding: '12px 16px',
+                    borderBottom: '1px solid var(--aiims-border-subtle, #e2e8f0)',
+                    backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
                   }}
                 >
-                  Clarity: {pendingSummary.clarityPending}
-                </span>
-                <span
-                  style={{
-                    padding: '2px 8px',
-                    borderRadius: '10px',
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    backgroundColor: '#f5f3ff',
-                    color: '#6d28d9',
-                  }}
-                >
-                  Focus: {pendingSummary.focusPending}
-                </span>
-              </div>
-
-              {/* Learners List */}
-              <div style={{ maxHeight: '240px', overflowY: 'auto' }}>
-                {pendingSummary.learnersWithPending.length === 0 ? (
-                  <div
-                    style={{
-                      padding: '24px 16px',
-                      textAlign: 'center',
-                      color: '#64748b',
-                      fontSize: '13px',
-                    }}
-                  >
-                    <CheckCircle size={24} style={{ color: '#10b981', margin: '0 auto 6px' }} />
-                    <div>All submissions evaluated!</div>
-                    <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>
-                      No pending reviews right now.
-                    </div>
-                  </div>
-                ) : (
-                  pendingSummary.learnersWithPending.map((item) => (
+                  <div>
                     <div
-                      key={item.learnerId}
                       style={{
-                        padding: '10px 16px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        borderBottom: '1px solid var(--aiims-border-subtle, #f8fafc)',
-                        transition: 'background-color 0.15s ease',
+                        fontSize: '13px',
+                        fontWeight: 800,
+                        color: 'var(--text-heading, #0f172a)',
                       }}
                     >
-                      <div style={{ minWidth: 0, flex: 1, marginRight: '10px' }}>
-                        <div
-                          style={{
-                            fontSize: '13px',
-                            fontWeight: 700,
-                            color: 'var(--text-heading, #0f172a)',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                          }}
-                        >
-                          {item.learnerName}
-                        </div>
-                        <div style={{ fontSize: '11px', color: '#b45309', fontWeight: 600 }}>
-                          {item.pendingCount} Pending ({item.clarityPending} Clarity,{' '}
-                          {item.focusPending} Focus)
-                        </div>
-                      </div>
-
-                      <button
-                        onClick={() => {
-                          setShowPendingDropdown(false);
-                          onNavigate(`/staff/learner/${item.learnerId}`);
-                        }}
-                        style={{
-                          padding: '4px 10px',
-                          borderRadius: '6px',
-                          border: '1px solid var(--aiims-primary, #6366f1)',
-                          backgroundColor: 'var(--aiims-primary, #6366f1)',
-                          color: '#ffffff',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '4px',
-                          flexShrink: 0,
-                        }}
-                      >
-                        View
-                        <ArrowRight size={11} />
-                      </button>
+                      Pending Reviews
                     </div>
-                  ))
-                )}
-              </div>
+                    <div
+                      style={{
+                        fontSize: '11px',
+                        color: 'var(--text-secondary, #64748b)',
+                        marginTop: '2px',
+                      }}
+                    >
+                      {pendingSummary.totalPending} question(s) awaiting evaluation
+                    </div>
+                  </div>
 
-              {/* Dropdown Footer */}
-              <div
-                style={{
-                  padding: '8px 16px',
-                  backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
-                  borderTop: '1px solid var(--aiims-border-subtle, #e2e8f0)',
-                  textAlign: 'center',
-                }}
-              >
-                <button
-                  onClick={() => {
-                    setShowPendingDropdown(false);
-                    onNavigate('/staff/queue');
-                  }}
+                  <button
+                    onClick={fetchPending}
+                    disabled={pendingLoading}
+                    title="Refresh"
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      cursor: 'pointer',
+                      color: 'var(--text-secondary, #64748b)',
+                      padding: '4px',
+                      display: 'flex',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <RefreshCw size={13} className={pendingLoading ? 'aiims-spin' : ''} />
+                  </button>
+                </div>
+
+                {/* Module Summary Chips */}
+                <div
                   style={{
-                    background: 'none',
-                    border: 'none',
-                    fontSize: '12px',
-                    fontWeight: 700,
-                    color: 'var(--aiims-primary, #6366f1)',
-                    cursor: 'pointer',
+                    display: 'flex',
+                    gap: '8px',
+                    padding: '10px 16px',
+                    borderBottom: '1px solid var(--aiims-border-subtle, #f1f5f9)',
+                    backgroundColor: 'var(--aiims-bg-card, #ffffff)',
                   }}
                 >
-                  View All in Evaluator Queue →
-                </button>
+                  <span
+                    style={{
+                      padding: '2px 8px',
+                      borderRadius: '10px',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      backgroundColor: '#eff6ff',
+                      color: '#1d4ed8',
+                    }}
+                  >
+                    Clarity: {pendingSummary.clarityPending}
+                  </span>
+                  <span
+                    style={{
+                      padding: '2px 8px',
+                      borderRadius: '10px',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      backgroundColor: '#f5f3ff',
+                      color: '#6d28d9',
+                    }}
+                  >
+                    Focus: {pendingSummary.focusPending}
+                  </span>
+                </div>
+
+                {/* Learners List */}
+                <div style={{ maxHeight: '240px', overflowY: 'auto' }}>
+                  {pendingSummary.learnersWithPending.length === 0 ? (
+                    <div
+                      style={{
+                        padding: '24px 16px',
+                        textAlign: 'center',
+                        color: '#64748b',
+                        fontSize: '13px',
+                      }}
+                    >
+                      <CheckCircle size={24} style={{ color: '#10b981', margin: '0 auto 6px' }} />
+                      <div>All submissions evaluated!</div>
+                      <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>
+                        No pending reviews right now.
+                      </div>
+                    </div>
+                  ) : (
+                    pendingSummary.learnersWithPending.map((item) => (
+                      <div
+                        key={item.learnerId}
+                        style={{
+                          padding: '10px 16px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          borderBottom: '1px solid var(--aiims-border-subtle, #f8fafc)',
+                          transition: 'background-color 0.15s ease',
+                        }}
+                      >
+                        <div style={{ minWidth: 0, flex: 1, marginRight: '10px' }}>
+                          <div
+                            style={{
+                              fontSize: '13px',
+                              fontWeight: 700,
+                              color: 'var(--text-heading, #0f172a)',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            {item.learnerName}
+                          </div>
+                          <div style={{ fontSize: '11px', color: '#b45309', fontWeight: 600 }}>
+                            {item.pendingCount} Pending ({item.clarityPending} Clarity,{' '}
+                            {item.focusPending} Focus)
+                          </div>
+                        </div>
+
+                        <button
+                          onClick={() => {
+                            setShowPendingDropdown(false);
+                            onNavigate(`/staff/learner/${item.learnerId}`);
+                          }}
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: '6px',
+                            border: '1px solid var(--aiims-primary, #6366f1)',
+                            backgroundColor: 'var(--aiims-primary, #6366f1)',
+                            color: '#ffffff',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            flexShrink: 0,
+                          }}
+                        >
+                          View
+                          <ArrowRight size={11} />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {/* Dropdown Footer */}
+                <div
+                  style={{
+                    padding: '8px 16px',
+                    backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
+                    borderTop: '1px solid var(--aiims-border-subtle, #e2e8f0)',
+                    textAlign: 'center',
+                  }}
+                >
+                  <button
+                    onClick={() => {
+                      setShowPendingDropdown(false);
+                      onNavigate('/staff/queue');
+                    }}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      color: 'var(--aiims-primary, #6366f1)',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    View All in Evaluator Queue →
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        )}
 
         {/* Theme Toggle */}
         <button

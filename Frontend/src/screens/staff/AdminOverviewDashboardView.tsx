@@ -3,66 +3,76 @@ import {
   Users,
   CheckCircle2,
   Clock,
-  Coins,
-  TrendingUp,
-  BarChart3,
-  Award,
-  Sparkles,
   RefreshCw,
-  ArrowUpRight,
-  ShieldAlert,
-  ArrowRight,
-  Activity,
+  UserCheck,
+  FileText,
   Layers,
   Wrench,
   AlertCircle,
+  ArrowRight,
+  GraduationCap,
+  Briefcase,
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 
-interface DashboardAnalyticsData {
+interface OverviewData {
   overview: {
+    totalUsers: number;
     totalLearners: number;
     activeLearners: number;
-    newToday: number;
-    newWeek: number;
-    newMonth: number;
-    completedAssessments: number;
+    totalStudents: number;
+    totalEntrepreneurs: number;
+    totalEvaluators: number;
+    activeEvaluators: number;
+    totalAssignments: number;
+    pendingAssignments: number;
+    submittedAssignments: number;
+    expiredAssignments: number;
+    totalSubmissions: number;
+    pendingSubmissions: number;
+    completedSubmissions: number;
+    revisionRequestedSubmissions: number;
     claritySubmissions: number;
     focusSubmissions: number;
-    pendingReviews: number;
-    acceptedSubmissions: number;
-    rejectedSubmissions: number;
+    totalAiTools: number;
+    activeAiTools: number;
   };
-  wallet: {
-    totalCreditsIssued: number;
-    totalCreditsConsumed: number;
-    totalRefunded: number;
-    activeWalletUsers: number;
-    totalTransactions: number;
-  };
-  analytics: {
-    dailyTrends: Array<{
-      date: string;
-      registrations: number;
-      submissions: number;
-    }>;
-    moduleCompletionStats: Array<{
-      id: string;
-      name: string;
-      completed: number;
-      total: number;
-    }>;
-    topTools: Array<{
-      id: string;
-      name: string;
-      category: string;
-      provider: string;
-      verificationStatus: string;
-    }>;
-  };
+  recentSubmissions: Array<{
+    id: string;
+    taskId: string;
+    taskTitle?: string | null;
+    module: string;
+    learnerName?: string | null;
+    learnerEmail?: string | null;
+    status: string;
+    score?: number | null;
+    evaluatorName?: string | null;
+    submittedAt: string;
+    reviewedAt?: string | null;
+  }>;
+  recentAssignments: Array<{
+    id: string;
+    assignmentId: string;
+    learnerName: string;
+    learnerEmail: string;
+    learnerTrack: string;
+    questionTitle: string;
+    topic: string;
+    level: string;
+    status: string;
+    assignedAt: string;
+  }>;
+  evaluatorActivity?: Array<{
+    id: string;
+    name: string;
+    email: string;
+    isActive: boolean;
+    completedCount: number;
+    inProgressCount: number;
+  }>;
 }
 
 interface AdminOverviewDashboardViewProps {
@@ -72,11 +82,11 @@ interface AdminOverviewDashboardViewProps {
 export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProps> = ({
   onNavigateTab,
 }) => {
-  const [data, setData] = useState<DashboardAnalyticsData | null>(null);
+  const [data, setData] = useState<OverviewData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchAnalytics = async () => {
+  const fetchOverview = async () => {
     setLoading(true);
     setError(null);
     try {
@@ -84,17 +94,17 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
       if (res && res.success) {
         setData(res);
       } else {
-        setError(res?.error || 'Failed to fetch executive dashboard analytics.');
+        setError(res?.error || 'Failed to fetch platform overview.');
       }
     } catch (err: any) {
-      setError(err?.message || 'Error connecting to analytics server.');
+      setError(err?.message || 'Error connecting to server.');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchAnalytics();
+    fetchOverview();
   }, []);
 
   if (loading && !data) {
@@ -109,12 +119,12 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
         }}
       >
         <RefreshCw
-          size={36}
+          size={32}
           className="animate-spin"
-          style={{ color: 'var(--aiims-purple, #6366f1)', marginBottom: 16 }}
+          style={{ color: 'var(--aiims-purple, #6366f1)', marginBottom: 14 }}
         />
-        <p style={{ color: 'var(--text-secondary, #64748b)', fontSize: 15, fontWeight: 500 }}>
-          Aggregating authoritative platform analytics...
+        <p style={{ color: 'var(--text-secondary, #64748b)', fontSize: 14, fontWeight: 500 }}>
+          Loading live PostgreSQL platform data...
         </p>
       </div>
     );
@@ -123,59 +133,60 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
   if (error && !data) {
     return (
       <Surface style={{ padding: 32, textAlign: 'center', margin: '20px 0' }}>
-        <AlertCircle size={40} style={{ color: '#ef4444', margin: '0 auto 16px' }} />
-        <h3
-          style={{
-            fontSize: 18,
-            fontWeight: 600,
-            color: 'var(--text-primary, #0f172a)',
-            marginBottom: 8,
-          }}
-        >
-          Dashboard Telemetry Unavailable
+        <AlertCircle size={36} style={{ color: '#ef4444', margin: '0 auto 12px' }} />
+        <h3 style={{ fontSize: 18, fontWeight: 600, marginBottom: 8 }}>
+          Platform Overview Unavailable
         </h3>
-        <p style={{ color: 'var(--text-secondary, #64748b)', fontSize: 14, marginBottom: 20 }}>
+        <p style={{ color: 'var(--text-secondary, #64748b)', fontSize: 14, marginBottom: 18 }}>
           {error}
         </p>
-        <Button onClick={fetchAnalytics} variant="primary">
-          <RefreshCw size={15} style={{ marginRight: 8 }} />
-          Retry Aggregation
+        <Button onClick={fetchOverview} variant="primary" size="sm">
+          <RefreshCw size={14} style={{ marginRight: 6 }} />
+          Retry
         </Button>
       </Surface>
     );
   }
 
-  const overview = data?.overview || {
+  const ov = data?.overview || {
+    totalUsers: 0,
     totalLearners: 0,
     activeLearners: 0,
-    newToday: 0,
-    newWeek: 0,
-    newMonth: 0,
-    completedAssessments: 0,
+    totalStudents: 0,
+    totalEntrepreneurs: 0,
+    totalEvaluators: 0,
+    activeEvaluators: 0,
+    totalAssignments: 0,
+    pendingAssignments: 0,
+    submittedAssignments: 0,
+    expiredAssignments: 0,
+    totalSubmissions: 0,
+    pendingSubmissions: 0,
+    completedSubmissions: 0,
+    revisionRequestedSubmissions: 0,
     claritySubmissions: 0,
     focusSubmissions: 0,
-    pendingReviews: 0,
-    acceptedSubmissions: 0,
-    rejectedSubmissions: 0,
+    totalAiTools: 0,
+    activeAiTools: 0,
   };
 
-  const wallet = data?.wallet || {
-    totalCreditsIssued: 0,
-    totalCreditsConsumed: 0,
-    totalRefunded: 0,
-    activeWalletUsers: 0,
-    totalTransactions: 0,
-  };
+  const recentSubmissions = data?.recentSubmissions || [];
+  const evaluatorActivity = data?.evaluatorActivity || [];
 
-  const analytics = data?.analytics || {
-    dailyTrends: [],
-    moduleCompletionStats: [],
-    topTools: [],
+  const getSubmissionStatusBadge = (status: string) => {
+    const s = (status || '').toLowerCase();
+    if (s === 'finalized' || s === 'evaluated' || s === 'accepted') {
+      return <Badge variant="success">{status.toUpperCase()}</Badge>;
+    }
+    if (s === 'revision_requested') {
+      return <Badge variant="coral">REVISION REQUESTED</Badge>;
+    }
+    return <Badge variant="primary">{status.toUpperCase()}</Badge>;
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-      {/* Top Welcome / Header Bar */}
+      {/* Header Bar */}
       <div
         style={{
           display: 'flex',
@@ -188,708 +199,474 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
         <div>
           <h2
             style={{
-              fontSize: 24,
+              fontSize: 22,
               fontWeight: 700,
               color: 'var(--text-primary, #0f172a)',
               margin: 0,
             }}
           >
-            Executive Operations Dashboard
+            Super Admin Platform Overview
           </h2>
-          <p style={{ color: 'var(--text-secondary, #64748b)', fontSize: 14, margin: '4px 0 0' }}>
-            Authoritative, real-time telemetry from AIIMS learning engine, submission pipelines, and
-            credit economy.
+          <p style={{ color: 'var(--text-secondary, #64748b)', fontSize: 13, margin: '4px 0 0' }}>
+            Live PostgreSQL records across Users, Evaluators, Assignments, Prompt Submissions, and
+            AI Tools.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 10 }}>
-          <Button onClick={fetchAnalytics} variant="secondary" size="sm">
-            <RefreshCw
-              size={14}
-              style={{ marginRight: 6 }}
-              className={loading ? 'animate-spin' : ''}
-            />
-            Refresh Data
-          </Button>
-          {overview.pendingReviews > 0 && onNavigateTab && (
-            <Button
-              onClick={() => onNavigateTab('submissions')}
-              variant="primary"
-              size="sm"
-              style={{ background: '#f59e0b', borderColor: '#d97706', color: '#fff' }}
-            >
-              <Clock size={14} style={{ marginRight: 6 }} />
-              {overview.pendingReviews} Pending Review{overview.pendingReviews > 1 ? 's' : ''}
-            </Button>
-          )}
-        </div>
+        <Button onClick={fetchOverview} variant="secondary" size="sm">
+          <RefreshCw
+            size={14}
+            style={{ marginRight: 6 }}
+            className={loading ? 'animate-spin' : ''}
+          />
+          Refresh Data
+        </Button>
       </div>
 
-      {/* 1. Platform Overview KPI Grid */}
-      <div>
-        <h3
-          style={{
-            fontSize: 14,
-            fontWeight: 600,
-            color: 'var(--text-secondary, #64748b)',
-            textTransform: 'uppercase',
-            letterSpacing: 0.5,
-            marginBottom: 12,
-          }}
-        >
-          Platform Overview
-        </h3>
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-            gap: 16,
-          }}
-        >
-          {/* Total Registered Learners */}
-          <Surface style={{ padding: 20, position: 'relative', overflow: 'hidden' }}>
-            <div
-              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
-            >
-              <div>
-                <span
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 600,
-                    color: 'var(--text-secondary, #64748b)',
-                    textTransform: 'uppercase',
-                  }}
-                >
-                  Total Learners
-                </span>
-                <div
-                  style={{
-                    fontSize: 28,
-                    fontWeight: 700,
-                    color: 'var(--text-primary, #0f172a)',
-                    marginTop: 4,
-                  }}
-                >
-                  {overview.totalLearners.toLocaleString()}
-                </div>
-              </div>
-              <div
+      {/* Real Database Summary Cards (Compact 8-Card Operational Overview) */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+          gap: 14,
+        }}
+      >
+        {/* 1. Total Users */}
+        <Surface style={{ padding: 16 }}>
+          <div
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
+          >
+            <div>
+              <span
                 style={{
-                  width: 42,
-                  height: 42,
-                  borderRadius: 10,
-                  backgroundColor: 'rgba(99, 102, 241, 0.1)',
-                  color: 'var(--aiims-purple, #6366f1)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: 'var(--text-secondary, #64748b)',
+                  textTransform: 'uppercase',
                 }}
               >
-                <Users size={22} />
+                Total Users
+              </span>
+              <div
+                style={{
+                  fontSize: 26,
+                  fontWeight: 700,
+                  color: 'var(--text-primary, #0f172a)',
+                  marginTop: 4,
+                }}
+              >
+                {ov.totalLearners}
               </div>
             </div>
             <div
               style={{
+                width: 36,
+                height: 36,
+                borderRadius: 10,
+                backgroundColor: 'rgba(99, 102, 241, 0.1)',
+                color: 'var(--aiims-purple, #6366f1)',
                 display: 'flex',
                 alignItems: 'center',
-                gap: 6,
-                marginTop: 12,
-                fontSize: 12,
-                color: '#10b981',
-                fontWeight: 500,
+                justifyContent: 'center',
               }}
             >
-              <TrendingUp size={14} />
-              <span>
-                +{overview.newWeek} this week ({overview.newToday} today)
+              <Users size={18} />
+            </div>
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
+            {ov.activeLearners} active accounts
+          </div>
+        </Surface>
+
+        {/* 2. Total Students */}
+        <Surface style={{ padding: 16 }}>
+          <div
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
+          >
+            <div>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: 'var(--text-secondary, #64748b)',
+                  textTransform: 'uppercase',
+                }}
+              >
+                Total Students
               </span>
-            </div>
-          </Surface>
-
-          {/* Active Learners */}
-          <Surface style={{ padding: 20 }}>
-            <div
-              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
-            >
-              <div>
-                <span
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 600,
-                    color: 'var(--text-secondary, #64748b)',
-                    textTransform: 'uppercase',
-                  }}
-                >
-                  Active Accounts
-                </span>
-                <div
-                  style={{
-                    fontSize: 28,
-                    fontWeight: 700,
-                    color: 'var(--text-primary, #0f172a)',
-                    marginTop: 4,
-                  }}
-                >
-                  {overview.activeLearners.toLocaleString()}
-                </div>
-              </div>
               <div
                 style={{
-                  width: 42,
-                  height: 42,
-                  borderRadius: 10,
-                  backgroundColor: 'rgba(16, 185, 129, 0.1)',
-                  color: '#10b981',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
+                  fontSize: 26,
+                  fontWeight: 700,
+                  color: 'var(--text-primary, #0f172a)',
+                  marginTop: 4,
                 }}
               >
-                <Activity size={22} />
+                {ov.totalStudents}
               </div>
             </div>
-            <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 12 }}>
-              {overview.totalLearners > 0
-                ? `${Math.round((overview.activeLearners / overview.totalLearners) * 100)}% platform activation rate`
-                : '100% active'}
-            </div>
-          </Surface>
-
-          {/* Completed Assessments */}
-          <Surface style={{ padding: 20 }}>
             <div
-              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 10,
+                backgroundColor: 'rgba(14, 165, 233, 0.1)',
+                color: '#0284c7',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
             >
-              <div>
-                <span
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 600,
-                    color: 'var(--text-secondary, #64748b)',
-                    textTransform: 'uppercase',
-                  }}
-                >
-                  Completed Assessments
-                </span>
-                <div
-                  style={{
-                    fontSize: 28,
-                    fontWeight: 700,
-                    color: 'var(--text-primary, #0f172a)',
-                    marginTop: 4,
-                  }}
-                >
-                  {overview.completedAssessments.toLocaleString()}
-                </div>
-              </div>
+              <GraduationCap size={18} />
+            </div>
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
+            User type: Student
+          </div>
+        </Surface>
+
+        {/* 3. Total Entrepreneurs */}
+        <Surface style={{ padding: 16 }}>
+          <div
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
+          >
+            <div>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: 'var(--text-secondary, #64748b)',
+                  textTransform: 'uppercase',
+                }}
+              >
+                Total Entrepreneurs
+              </span>
               <div
                 style={{
-                  width: 42,
-                  height: 42,
-                  borderRadius: 10,
-                  backgroundColor: 'rgba(14, 165, 233, 0.1)',
-                  color: '#0284c7',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
+                  fontSize: 26,
+                  fontWeight: 700,
+                  color: 'var(--text-primary, #0f172a)',
+                  marginTop: 4,
                 }}
               >
-                <CheckCircle2 size={22} />
+                {ov.totalEntrepreneurs}
               </div>
             </div>
-            <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 12 }}>
-              {overview.totalLearners > 0
-                ? `${Math.round((overview.completedAssessments / overview.totalLearners) * 100)}% diagnostic coverage`
-                : 'Diagnostics pending'}
-            </div>
-          </Surface>
-
-          {/* Clarity & Focus Activity */}
-          <Surface style={{ padding: 20 }}>
             <div
-              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 10,
+                backgroundColor: 'rgba(168, 85, 247, 0.1)',
+                color: '#9333ea',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
             >
-              <div>
-                <span
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 600,
-                    color: 'var(--text-secondary, #64748b)',
-                    textTransform: 'uppercase',
-                  }}
-                >
-                  Execution Submissions
-                </span>
-                <div
-                  style={{
-                    fontSize: 28,
-                    fontWeight: 700,
-                    color: 'var(--text-primary, #0f172a)',
-                    marginTop: 4,
-                  }}
-                >
-                  {(overview.claritySubmissions + overview.focusSubmissions).toLocaleString()}
-                </div>
-              </div>
+              <Briefcase size={18} />
+            </div>
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
+            User type: Entrepreneur
+          </div>
+        </Surface>
+
+        {/* 4. Total Evaluators */}
+        <Surface style={{ padding: 16 }}>
+          <div
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
+          >
+            <div>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: 'var(--text-secondary, #64748b)',
+                  textTransform: 'uppercase',
+                }}
+              >
+                Total Evaluators
+              </span>
               <div
                 style={{
-                  width: 42,
-                  height: 42,
-                  borderRadius: 10,
-                  backgroundColor: 'rgba(168, 85, 247, 0.1)',
-                  color: '#9333ea',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
+                  fontSize: 26,
+                  fontWeight: 700,
+                  color: 'var(--text-primary, #0f172a)',
+                  marginTop: 4,
                 }}
               >
-                <Layers size={22} />
+                {ov.totalEvaluators}
               </div>
             </div>
-            <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 12 }}>
-              {overview.claritySubmissions} Clarity + {overview.focusSubmissions} Focus challenges
+            <div
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 10,
+                backgroundColor: 'rgba(14, 165, 233, 0.1)',
+                color: '#0284c7',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <UserCheck size={18} />
             </div>
-          </Surface>
-        </div>
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
+            {ov.activeEvaluators} Active staff evaluator{ov.activeEvaluators === 1 ? '' : 's'}
+          </div>
+        </Surface>
+
+        {/* 5. Total Prompts Submitted */}
+        <Surface style={{ padding: 16 }}>
+          <div
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
+          >
+            <div>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: 'var(--text-secondary, #64748b)',
+                  textTransform: 'uppercase',
+                }}
+              >
+                Total Prompts Submitted
+              </span>
+              <div
+                style={{
+                  fontSize: 26,
+                  fontWeight: 700,
+                  color: 'var(--text-primary, #0f172a)',
+                  marginTop: 4,
+                }}
+              >
+                {ov.totalSubmissions}
+              </div>
+            </div>
+            <div
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 10,
+                backgroundColor: 'rgba(245, 158, 11, 0.1)',
+                color: '#d97706',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <FileText size={18} />
+            </div>
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
+            {ov.claritySubmissions} Clarity • {ov.focusSubmissions} Focus
+          </div>
+        </Surface>
+
+        {/* 6. Pending Evaluations */}
+        <Surface style={{ padding: 16 }}>
+          <div
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
+          >
+            <div>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: 'var(--text-secondary, #64748b)',
+                  textTransform: 'uppercase',
+                }}
+              >
+                Pending Evaluations
+              </span>
+              <div
+                style={{
+                  fontSize: 26,
+                  fontWeight: 700,
+                  color: '#d97706',
+                  marginTop: 4,
+                }}
+              >
+                {ov.pendingSubmissions}
+              </div>
+            </div>
+            <div
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 10,
+                backgroundColor: 'rgba(245, 158, 11, 0.12)',
+                color: '#d97706',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Clock size={18} />
+            </div>
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
+            Waiting for evaluator scoring
+          </div>
+        </Surface>
+
+        {/* 7. Completed Evaluations */}
+        <Surface style={{ padding: 16 }}>
+          <div
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
+          >
+            <div>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: 'var(--text-secondary, #64748b)',
+                  textTransform: 'uppercase',
+                }}
+              >
+                Completed Evaluations
+              </span>
+              <div
+                style={{
+                  fontSize: 26,
+                  fontWeight: 700,
+                  color: '#059669',
+                  marginTop: 4,
+                }}
+              >
+                {ov.completedSubmissions}
+              </div>
+            </div>
+            <div
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 10,
+                backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                color: '#059669',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <CheckCircle2 size={18} />
+            </div>
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
+            Evaluated by staff evaluators
+          </div>
+        </Surface>
+
+        {/* 8. Total AI Tools Available */}
+        <Surface style={{ padding: 16 }}>
+          <div
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
+          >
+            <div>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: 'var(--text-secondary, #64748b)',
+                  textTransform: 'uppercase',
+                }}
+              >
+                Total AI Tools Available
+              </span>
+              <div
+                style={{
+                  fontSize: 26,
+                  fontWeight: 700,
+                  color: 'var(--text-primary, #0f172a)',
+                  marginTop: 4,
+                }}
+              >
+                {ov.totalAiTools}
+              </div>
+            </div>
+            <div
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 10,
+                backgroundColor: 'rgba(99, 102, 241, 0.1)',
+                color: 'var(--aiims-purple, #6366f1)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Wrench size={18} />
+            </div>
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
+            {ov.activeAiTools} Active in database
+          </div>
+        </Surface>
       </div>
 
-      {/* 2. AI Wallet & Credits Economy Grid */}
-      <div>
+      {/* Compact Submission & Assignment Overview Row */}
+      <Surface style={{ padding: 14 }}>
         <div
           style={{
             display: 'flex',
+            flexWrap: 'wrap',
             justifyContent: 'space-between',
             alignItems: 'center',
-            marginBottom: 12,
+            gap: 12,
+            fontSize: 13,
           }}
         >
-          <h3
-            style={{
-              fontSize: 14,
-              fontWeight: 600,
-              color: 'var(--text-secondary, #64748b)',
-              textTransform: 'uppercase',
-              letterSpacing: 0.5,
-              margin: 0,
-            }}
-          >
-            AI Wallet & Authoritative Credits Economy
-          </h3>
-          {onNavigateTab && (
-            <button
-              onClick={() => onNavigateTab('creditConfig')}
-              style={{
-                background: 'none',
-                border: 'none',
-                color: 'var(--aiims-purple, #6366f1)',
-                fontSize: 13,
-                fontWeight: 600,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 4,
-              }}
-            >
-              Open Wallet Ledger <ArrowRight size={14} />
-            </button>
-          )}
-        </div>
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-            gap: 16,
-          }}
-        >
-          {/* Total Issued Credits */}
-          <Surface style={{ padding: 18, borderLeft: '4px solid #10b981' }}>
-            <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', fontWeight: 600 }}>
-              Total Issued
-            </div>
-            <div style={{ fontSize: 24, fontWeight: 700, color: '#10b981', marginTop: 4 }}>
-              +{wallet.totalCreditsIssued.toLocaleString()} AC
-            </div>
-            <div style={{ fontSize: 11, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
-              Rewards, diagnostic grants & allocations
-            </div>
-          </Surface>
-
-          {/* Total Consumed Credits */}
-          <Surface style={{ padding: 18, borderLeft: '4px solid #ef4444' }}>
-            <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', fontWeight: 600 }}>
-              Total Consumed
-            </div>
-            <div style={{ fontSize: 24, fontWeight: 700, color: '#ef4444', marginTop: 4 }}>
-              -{wallet.totalCreditsConsumed.toLocaleString()} AC
-            </div>
-            <div style={{ fontSize: 11, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
-              Task executions & prompt paste charges
-            </div>
-          </Surface>
-
-          {/* Active Wallet Users */}
-          <Surface style={{ padding: 18, borderLeft: '4px solid var(--aiims-purple, #6366f1)' }}>
-            <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', fontWeight: 600 }}>
-              Active Wallet Holders
-            </div>
-            <div
-              style={{
-                fontSize: 24,
-                fontWeight: 700,
-                color: 'var(--aiims-purple, #6366f1)',
-                marginTop: 4,
-              }}
-            >
-              {wallet.activeWalletUsers.toLocaleString()}
-            </div>
-            <div style={{ fontSize: 11, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
-              Learners holding positive credit balance
-            </div>
-          </Surface>
-
-          {/* Total Transactions */}
-          <Surface style={{ padding: 18, borderLeft: '4px solid #f59e0b' }}>
-            <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', fontWeight: 600 }}>
-              Ledger Transactions
-            </div>
-            <div
-              style={{
-                fontSize: 24,
-                fontWeight: 700,
-                color: 'var(--text-primary, #0f172a)',
-                marginTop: 4,
-              }}
-            >
-              {wallet.totalTransactions.toLocaleString()}
-            </div>
-            <div style={{ fontSize: 11, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
-              {wallet.totalRefunded > 0
-                ? `${wallet.totalRefunded} AC refunded`
-                : 'Zero transaction disputes'}
-            </div>
-          </Surface>
-        </div>
-      </div>
-
-      {/* 3. Analytics: Daily Trends & 10-Module Completion Rates */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
-          gap: 20,
-        }}
-      >
-        {/* Daily Trends (7 Days) */}
-        <Surface style={{ padding: 24 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
+            <Layers size={16} color="var(--aiims-purple, #6366f1)" />
+            <span>Platform Submission &amp; Assignment Overview:</span>
+          </div>
           <div
             style={{
               display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginBottom: 16,
+              flexWrap: 'wrap',
+              gap: 16,
+              color: 'var(--text-secondary, #64748b)',
             }}
           >
-            <h4
-              style={{
-                fontSize: 16,
-                fontWeight: 600,
-                color: 'var(--text-primary, #0f172a)',
-                margin: 0,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-              }}
-            >
-              <BarChart3 size={18} style={{ color: 'var(--aiims-purple, #6366f1)' }} />
-              7-Day Activity Trends
-            </h4>
-            <span style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>
-              Past 7 days
+            <span>
+              <strong>{ov.totalSubmissions}</strong> Total Submitted
+            </span>
+            <span>
+              <strong>{ov.pendingSubmissions}</strong> Waiting Evaluation
+            </span>
+            <span>
+              <strong>{ov.completedSubmissions}</strong> Evaluated
+            </span>
+            <span>
+              <strong>{ov.totalAssignments}</strong> Assignments ({ov.submittedAssignments}{' '}
+              Submitted • {ov.pendingAssignments} Assigned)
             </span>
           </div>
+        </div>
+      </Surface>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {analytics.dailyTrends.map((trend, idx) => (
-              <div
-                key={idx}
-                style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 13 }}
-              >
-                <span
-                  style={{ width: 50, color: 'var(--text-secondary, #64748b)', fontWeight: 500 }}
-                >
-                  {trend.date}
-                </span>
-                <div
-                  style={{
-                    flex: 1,
-                    display: 'flex',
-                    gap: 4,
-                    height: 16,
-                    background: 'rgba(0,0,0,0.04)',
-                    borderRadius: 4,
-                    overflow: 'hidden',
-                  }}
-                >
-                  <div
-                    style={{
-                      width: `${Math.min(100, (trend.registrations / (overview.totalLearners || 1)) * 500)}%`,
-                      background: 'var(--aiims-purple, #6366f1)',
-                      borderRadius: 2,
-                    }}
-                    title={`${trend.registrations} registrations`}
-                  />
-                  <div
-                    style={{
-                      width: `${Math.min(100, (trend.submissions / 10) * 100)}%`,
-                      background: '#10b981',
-                      borderRadius: 2,
-                    }}
-                    title={`${trend.submissions} submissions`}
-                  />
-                </div>
-                <div
-                  style={{
-                    display: 'flex',
-                    gap: 8,
-                    fontSize: 12,
-                    minWidth: 100,
-                    justifyContent: 'flex-end',
-                  }}
-                >
-                  <span style={{ color: 'var(--aiims-purple, #6366f1)', fontWeight: 600 }}>
-                    +{trend.registrations} user
-                  </span>
-                  <span style={{ color: '#10b981', fontWeight: 600 }}>{trend.submissions} sub</span>
-                </div>
-              </div>
-            ))}
-          </div>
-          <div
-            style={{
-              display: 'flex',
-              gap: 16,
-              marginTop: 16,
-              paddingTop: 12,
-              borderTop: '1px solid var(--border-color, #e2e8f0)',
-              fontSize: 12,
-              color: 'var(--text-secondary, #64748b)',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <div
-                style={{
-                  width: 10,
-                  height: 10,
-                  borderRadius: 2,
-                  background: 'var(--aiims-purple, #6366f1)',
-                }}
-              />
-              <span>Learner Registrations</span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <div style={{ width: 10, height: 10, borderRadius: 2, background: '#10b981' }} />
-              <span>Challenge Submissions</span>
-            </div>
-          </div>
-        </Surface>
-
-        {/* 10-Module Completion Progress */}
-        <Surface style={{ padding: 24 }}>
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginBottom: 16,
-            }}
-          >
-            <h4
-              style={{
-                fontSize: 16,
-                fontWeight: 600,
-                color: 'var(--text-primary, #0f172a)',
-                margin: 0,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-              }}
-            >
-              <Sparkles size={18} style={{ color: '#9333ea' }} />
-              Module Progression & Engagement
-            </h4>
-            {onNavigateTab && (
-              <button
-                onClick={() => onNavigateTab('modules')}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: 'var(--aiims-purple, #6366f1)',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                View All 10 Modules ↗
-              </button>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {analytics.moduleCompletionStats.map((mod) => {
-              const rate =
-                mod.total > 0 ? Math.min(100, Math.round((mod.completed / mod.total) * 100)) : 0;
-              return (
-                <div key={mod.id}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      fontSize: 13,
-                      marginBottom: 4,
-                    }}
-                  >
-                    <span style={{ fontWeight: 500, color: 'var(--text-primary, #0f172a)' }}>
-                      {mod.name}
-                    </span>
-                    <span style={{ color: 'var(--text-secondary, #64748b)', fontWeight: 600 }}>
-                      {mod.completed} learners ({rate}%)
-                    </span>
-                  </div>
-                  <div
-                    style={{
-                      width: '100%',
-                      height: 7,
-                      borderRadius: 4,
-                      background: 'rgba(0,0,0,0.06)',
-                      overflow: 'hidden',
-                    }}
-                  >
-                    <div
-                      style={{
-                        width: `${rate}%`,
-                        height: '100%',
-                        borderRadius: 4,
-                        background:
-                          rate >= 70
-                            ? '#10b981'
-                            : rate >= 40
-                              ? 'var(--aiims-purple, #6366f1)'
-                              : '#f59e0b',
-                        transition: 'width 0.4s ease',
-                      }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </Surface>
-      </div>
-
-      {/* 4. Top Verified Tools & Quick Review Summary */}
+      {/* Recent PostgreSQL Records: Prompt Submissions & Assignments */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))',
           gap: 20,
         }}
       >
-        {/* Top Verified Tools */}
-        <Surface style={{ padding: 24 }}>
+        {/* Recent Prompt Submissions (Read-Only) */}
+        <Surface style={{ padding: 20 }}>
           <div
             style={{
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
-              marginBottom: 16,
+              marginBottom: 14,
             }}
           >
-            <h4
-              style={{
-                fontSize: 16,
-                fontWeight: 600,
-                color: 'var(--text-primary, #0f172a)',
-                margin: 0,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-              }}
-            >
-              <Wrench size={18} style={{ color: '#0ea5e9' }} />
-              Verified Ecosystem Tools
-            </h4>
-            {onNavigateTab && (
-              <button
-                onClick={() => onNavigateTab('tools')}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: 'var(--aiims-purple, #6366f1)',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                Manage 33 Domains ↗
-              </button>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {analytics.topTools.map((tool) => (
-              <div
-                key={tool.id}
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  padding: '10px 12px',
-                  borderRadius: 8,
-                  backgroundColor: 'rgba(0,0,0,0.02)',
-                  border: '1px solid var(--border-color, #e2e8f0)',
-                }}
-              >
-                <div>
-                  <div
-                    style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary, #0f172a)' }}
-                  >
-                    {tool.name}
-                  </div>
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>
-                    {tool.provider} • {tool.category}
-                  </div>
-                </div>
-                <Badge variant={tool.verificationStatus === 'VERIFIED' ? 'success' : 'neutral'}>
-                  {tool.verificationStatus}
-                </Badge>
-              </div>
-            ))}
-          </div>
-        </Surface>
-
-        {/* Submission Review Pipeline Summary */}
-        <Surface style={{ padding: 24 }}>
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginBottom: 16,
-            }}
-          >
-            <h4
-              style={{
-                fontSize: 16,
-                fontWeight: 600,
-                color: 'var(--text-primary, #0f172a)',
-                margin: 0,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-              }}
-            >
-              <ShieldAlert size={18} style={{ color: '#f59e0b' }} />
-              Submissions Review Status
-            </h4>
+            <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0 }}>Recent Prompt Submissions</h3>
             {onNavigateTab && (
               <button
                 onClick={() => onNavigateTab('submissions')}
@@ -900,66 +677,146 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
                   fontSize: 12,
                   fontWeight: 600,
                   cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
                 }}
               >
-                Open Review Queue ↗
+                View All <ArrowRight size={13} />
               </button>
             )}
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                padding: '12px 14px',
-                borderRadius: 8,
-                background: '#fffbeb',
-                border: '1px solid #fef3c7',
-              }}
-            >
-              <span style={{ fontSize: 13, fontWeight: 600, color: '#92400e' }}>
-                Awaiting Review
-              </span>
-              <span style={{ fontSize: 15, fontWeight: 700, color: '#b45309' }}>
-                {overview.pendingReviews}
-              </span>
+          {recentSubmissions.length === 0 ? (
+            <p style={{ fontSize: 13, color: 'var(--text-secondary, #64748b)', margin: 0 }}>
+              No prompt submissions recorded in PostgreSQL.
+            </p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {recentSubmissions.map((sub) => (
+                <div
+                  key={sub.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border-color, #e2e8f0)',
+                    gap: 12,
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontSize: 13,
+                        fontWeight: 600,
+                        color: 'var(--text-primary, #0f172a)',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {sub.taskTitle || sub.taskId}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>
+                      {sub.learnerName || sub.learnerEmail || 'User'} • {sub.module} •{' '}
+                      {new Date(sub.submittedAt).toLocaleDateString()}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                    {typeof sub.score === 'number' && sub.score > 0 && (
+                      <span style={{ fontSize: 12, fontWeight: 700, color: '#059669' }}>
+                        {sub.score}/100
+                      </span>
+                    )}
+                    {getSubmissionStatusBadge(sub.status)}
+                  </div>
+                </div>
+              ))}
             </div>
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                padding: '12px 14px',
-                borderRadius: 8,
-                background: '#ecfdf5',
-                border: '1px solid #d1fae5',
-              }}
-            >
-              <span style={{ fontSize: 13, fontWeight: 600, color: '#065f46' }}>
-                Accepted / Approved
-              </span>
-              <span style={{ fontSize: 15, fontWeight: 700, color: '#047857' }}>
-                {overview.acceptedSubmissions}
-              </span>
-            </div>
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                padding: '12px 14px',
-                borderRadius: 8,
-                background: '#fef2f2',
-                border: '1px solid #fee2e2',
-              }}
-            >
-              <span style={{ fontSize: 13, fontWeight: 600, color: '#991b1b' }}>
-                Revision / Rejected
-              </span>
-              <span style={{ fontSize: 15, fontWeight: 700, color: '#b91c1c' }}>
-                {overview.rejectedSubmissions}
-              </span>
-            </div>
+          )}
+        </Surface>
+
+        {/* Evaluator Activity */}
+        <Surface style={{ padding: 20 }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: 14,
+            }}
+          >
+            <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0 }}>Evaluator Activity</h3>
+            {onNavigateTab && (
+              <button
+                onClick={() => onNavigateTab('evaluators')}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: 'var(--aiims-purple, #6366f1)',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                }}
+              >
+                Manage Evaluators <ArrowRight size={13} />
+              </button>
+            )}
           </div>
+
+          {evaluatorActivity.length === 0 ? (
+            <p style={{ fontSize: 13, color: 'var(--text-secondary, #64748b)', margin: 0 }}>
+              No evaluator accounts registered in PostgreSQL.
+            </p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {evaluatorActivity.map((ev) => (
+                <div
+                  key={ev.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border-color, #e2e8f0)',
+                    gap: 12,
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontSize: 13,
+                        fontWeight: 600,
+                        color: 'var(--text-primary, #0f172a)',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {ev.name}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>
+                      {ev.email}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: '#059669' }}>
+                      {ev.completedCount} Evaluated
+                    </span>
+                    <Badge variant={ev.isActive ? 'success' : 'coral'}>
+                      {ev.isActive ? 'Active' : 'Disabled'}
+                    </Badge>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </Surface>
       </div>
     </div>

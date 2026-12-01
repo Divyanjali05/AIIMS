@@ -761,7 +761,7 @@ export const submitFocusTaskAttemptHandler = async (req: AuthenticatedRequest, r
       return res.status(402).json({
         error: err.message,
         code: 'INSUFFICIENT_CREDITS',
-        requiredCredits: err.requiredCredits || 20,
+        requiredCredits: err.requiredCredits || 15,
         currentBalance: err.currentBalance || 0,
       });
     }

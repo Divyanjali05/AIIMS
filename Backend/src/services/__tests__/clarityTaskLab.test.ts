@@ -610,10 +610,10 @@ describe('AIIMS Phase 4: Clarity AI Task Lab Test Suite', () => {
   });
 
   // =========================================================================
-  // 5. AUTOMATIC REFUND ON AI PROVIDER FAILURE
+  // 5. ZERO DEDUCTION ON AI EVALUATION FAILURE
   // =========================================================================
-  describe('5. Automatic Refund on AI Evaluation Failure', () => {
-    it('automatically refunds 15 AC when AI rubric evaluation throws an error after charge', async () => {
+  describe('5. Zero Deduction on AI Evaluation Failure', () => {
+    it('does not deduct any credits when AI rubric evaluation throws an error', async () => {
       const learner = await prisma.user.create({
         data: {
           id: 'learner-refund-01',
@@ -658,24 +658,21 @@ describe('AIIMS Phase 4: Clarity AI Task Lab Test Suite', () => {
       );
 
       expect(submitRes.statusCode).toBe(502);
-      expect(submitRes.body.refunded).toBe(true);
-      expect(submitRes.body.refundAmount).toBe(15);
+      expect(submitRes.body.refunded).toBe(false);
+      expect(submitRes.body.refundAmount).toBe(0);
 
-      // Balance must be restored to original 500 AC
+      // Balance must remain untouched at 500 AC
       const finalBalance = await creditsLedgerService.getBalance(learner.id);
       expect(finalBalance).toBe(500);
 
-      // Check refund transaction exists in credit_ledger
-      const refundLedger = await prisma.creditLedger.findFirst({
+      // Check NO spend transaction was written to credit_ledger
+      const spendLedger = await prisma.creditLedger.findFirst({
         where: {
           userId: learner.id,
-          type: 'REFUND',
-          category: 'REFUND',
-          amount: 15,
+          type: 'SPEND',
         },
       });
-      expect(refundLedger).toBeTruthy();
-      expect(refundLedger?.reason).toContain('Automatic Refund');
+      expect(spendLedger).toBeNull();
 
       // Task remains unlocked so learner can retry
       const assignment = await prisma.questionAssignment.findUnique({

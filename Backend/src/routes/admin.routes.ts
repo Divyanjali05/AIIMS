@@ -4,6 +4,7 @@ import { requireAuth, requireRole } from '../middleware/auth.middleware';
 import { adminRateLimiter } from '../middleware/rateLimit.middleware';
 import {
   createEvaluator,
+  resendEvaluatorInvite,
   updateEvaluatorStatus,
   listEvaluators,
   listTasks,
@@ -20,22 +21,17 @@ import {
   adminListSubmissions,
   adminGetSubmissionById,
   adminReviewSubmission,
-  adminGetCreditConfig,
-  adminUpdateCreditConfig,
-  adminGetEligibleRewards,
-  adminApproveReward,
-  adminRejectReward,
-  adminGetLedgerTransactions,
   adminGetDashboardAnalytics,
   adminListLearners,
   adminGetLearnerById,
   adminUpdateLearnerStatus,
   adminAdjustLearnerBalance,
   adminListTools,
+  adminGetToolsDiscoveryStatus,
+  adminDiscoverTools,
   adminCreateTool,
   adminUpdateTool,
   adminToggleToolStatus,
-  adminGetModulesOverview,
   adminListNotifications,
   adminBroadcastNotification,
   adminListStaff,
@@ -43,12 +39,10 @@ import {
   adminUpdateStaffRole,
   adminUpdateStaffStatus,
   adminRevokeStaffSessions,
+  adminDeleteUser,
   adminListAssignments,
   adminGetAssignmentById,
   adminReassignQuestion,
-  adminGetFocusTimerConfig,
-  adminUpdateFocusTimerConfig,
-  adminGetEvaluatorMonitoring,
   adminListInferredTools,
   adminReviewInferredTool,
   adminGetDomainRules,
@@ -71,6 +65,12 @@ router.use('/admin', adminRateLimiter);
 
 // Admin Evaluator Management
 router.post('/admin/evaluators', requireAuth, requireRole('admin'), createEvaluator);
+router.post(
+  '/admin/evaluators/:id/resend-invite',
+  requireAuth,
+  requireRole('admin'),
+  resendEvaluatorInvite
+);
 router.patch(
   '/admin/evaluators/:id/status',
   requireAuth,
@@ -155,33 +155,6 @@ router.post(
   adminReviewSubmission
 );
 
-// Admin Credit Economy & Configuration
-router.get('/admin/credit-config', requireAuth, requireRole('admin'), adminGetCreditConfig);
-router.put('/admin/credit-config', requireAuth, requireRole('admin'), adminUpdateCreditConfig);
-
-// Admin High-Performance Rewards
-router.get('/admin/rewards/eligible', requireAuth, requireRole('admin'), adminGetEligibleRewards);
-router.post(
-  '/admin/rewards/:attemptId/approve',
-  requireAuth,
-  requireRole('admin'),
-  adminApproveReward
-);
-router.post(
-  '/admin/rewards/:attemptId/reject',
-  requireAuth,
-  requireRole('admin'),
-  adminRejectReward
-);
-
-// Admin Credit Ledger Audit & Inspection
-router.get(
-  '/admin/ledger/transactions',
-  requireAuth,
-  requireRole('admin'),
-  adminGetLedgerTransactions
-);
-
 // Admin Executive Dashboard Analytics
 router.get(
   '/admin/dashboard/analytics',
@@ -208,19 +181,18 @@ router.patch(
 // Admin Wallet Credit Adjustment
 router.post('/admin/wallet/adjust', requireAuth, requireRole('admin'), adminAdjustLearnerBalance);
 
-// Admin AI Tool Management
+// Admin AI Tool Management & Auto-Discovery
 router.get('/admin/tools', requireAuth, requireRole('admin'), adminListTools);
+router.get(
+  '/admin/tools/discovery-status',
+  requireAuth,
+  requireRole('admin'),
+  adminGetToolsDiscoveryStatus
+);
+router.post('/admin/tools/discover', requireAuth, requireRole('admin'), adminDiscoverTools);
 router.post('/admin/tools', requireAuth, requireRole('admin'), adminCreateTool);
 router.put('/admin/tools/:id', requireAuth, requireRole('admin'), adminUpdateTool);
 router.patch('/admin/tools/:id/status', requireAuth, requireRole('admin'), adminToggleToolStatus);
-
-// Admin 10 Learning Modules Management & Analytics
-router.get(
-  '/admin/modules/overview',
-  requireAuth,
-  requireRole('admin', 'evaluator'),
-  adminGetModulesOverview
-);
 
 // Admin Announcements & Notifications
 router.get('/admin/notifications', requireAuth, requireRole('admin'), adminListNotifications);
@@ -234,24 +206,21 @@ router.post(
 // Admin Staff & RBAC Management
 router.get('/admin/staff', requireAuth, requireRole('admin'), adminListStaff);
 router.post('/admin/staff', requireAuth, requireRole('admin'), adminCreateStaff);
-router.patch(
-  '/admin/staff/:id/role',
+router.post(
+  '/admin/staff/:id/resend-invite',
   requireAuth,
-  requireRole('admin', 'super_admin'),
-  adminUpdateStaffRole
+  requireRole('admin'),
+  resendEvaluatorInvite
 );
-router.patch(
-  '/admin/staff/:id/status',
-  requireAuth,
-  requireRole('admin', 'super_admin'),
-  adminUpdateStaffStatus
-);
+router.patch('/admin/staff/:id/role', requireAuth, requireRole('admin'), adminUpdateStaffRole);
+router.patch('/admin/staff/:id/status', requireAuth, requireRole('admin'), adminUpdateStaffStatus);
 router.post(
   '/admin/staff/:id/revoke-sessions',
   requireAuth,
-  requireRole('admin', 'super_admin'),
+  requireRole('admin'),
   adminRevokeStaffSessions
 );
+router.delete('/admin/users/:id', requireAuth, requireRole('admin'), adminDeleteUser);
 
 // Admin Question Assignments (Phase 2)
 router.get(
@@ -271,18 +240,6 @@ router.post(
   requireAuth,
   requireRole('admin'),
   adminReassignQuestion
-);
-
-// Admin Focus Execution Timer Configuration (Phase 5)
-router.get('/admin/focus/config', requireAuth, requireRole('admin'), adminGetFocusTimerConfig);
-router.put('/admin/focus/config', requireAuth, requireRole('admin'), adminUpdateFocusTimerConfig);
-
-// Admin AI Evaluator Monitoring & Diagnostics (Phase 6)
-router.get(
-  '/admin/evaluator-monitor',
-  requireAuth,
-  requireRole('admin'),
-  adminGetEvaluatorMonitoring
 );
 
 // Admin AI Tool Inferred Tools & Domain Rules (Phase 7)

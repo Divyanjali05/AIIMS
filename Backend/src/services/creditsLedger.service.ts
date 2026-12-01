@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { Prisma } from '@prisma/client';
 import { prisma, isDatabaseConnected, isPrismaErrorCode, withRetry } from '../config/prisma';
 import {
   ICreditTransaction,
@@ -8,14 +9,13 @@ import {
 } from '../types/models';
 import { isSafeKey, isValidId, toArray } from '../utils/id';
 import { toJsonInput } from '../utils/userMapper';
-import { FreeQuestionsService } from './freeQuestions.service';
-import { CREDIT_ECONOMY_CONFIG } from '../config/creditEconomy.config';
 
 export interface ExecuteTransactionParams {
   userId: string;
   type: CreditTransactionType;
   category?: CreditTransactionCategory | string;
   amount: number;
+  allowZeroAmount?: boolean;
   reason: string;
   source: string;
   sourceId?: string;
@@ -96,15 +96,18 @@ export class CreditsLedgerService {
   }
 
   /**
-   * Executes a credit transaction inside an atomic PostgreSQL transaction with
-   * conditional balance checks, row locking, dual-ledger synchronization, and idempotency guards.
+   * Executes a credit transaction inside an existing Prisma transaction client (`tx`).
    */
-  public async executeTransaction(params: ExecuteTransactionParams): Promise<TransactionResult> {
+  public async executeTransactionWithClient(
+    tx: Prisma.TransactionClient,
+    params: ExecuteTransactionParams
+  ): Promise<TransactionResult> {
     const {
       userId,
       type,
       category = type === 'EARN' ? 'REWARD' : type === 'SPEND' ? 'TASK_USAGE' : 'REFUND',
       amount,
+      allowZeroAmount = false,
       reason,
       source,
       sourceId,
@@ -113,16 +116,215 @@ export class CreditsLedgerService {
       metadata,
     } = params;
 
+    if (!userId || typeof userId !== 'string' || userId.trim().length === 0 || !isSafeKey(userId)) {
+      return { success: false, error: 'Valid userId is required' };
+    }
+    const rawAmount = Number(amount);
+    if (!Number.isFinite(rawAmount) || (allowZeroAmount ? rawAmount < 0 : rawAmount <= 0)) {
+      return { success: false, error: 'Transaction amount must be a positive number' };
+    }
+    const numAmount = Math.round(rawAmount);
+    if (allowZeroAmount ? numAmount < 0 : numAmount <= 0) {
+      return { success: false, error: 'Transaction amount must be a positive number' };
+    }
+    if (!['EARN', 'SPEND', 'REFUND', 'ADJUSTMENT'].includes(type)) {
+      return { success: false, error: `Invalid transaction type: ${type}` };
+    }
+
+    const user = await this.resolveUser(tx, userId);
+    if (!user) {
+      return {
+        success: false,
+        code: 'USER_NOT_FOUND',
+        error: 'User account not found',
+      };
+    }
+
+    const resolvedUserId = user.id;
+    const balanceBefore = user.aiimsCredits ?? 0;
+
+    if (idempotencyKey) {
+      const existingTx = await tx.creditLedger.findUnique({
+        where: {
+          userId_idempotencyKey: {
+            userId: resolvedUserId,
+            idempotencyKey,
+          },
+        },
+      });
+
+      if (existingTx) {
+        const matches =
+          existingTx.type === type &&
+          existingTx.amount === numAmount &&
+          existingTx.source === source;
+
+        if (matches) {
+          return {
+            success: true,
+            duplicate: true,
+            balance: existingTx.balanceAfter,
+            previousBalance: existingTx.balanceBefore,
+            newBalance: existingTx.balanceAfter,
+            transaction: existingTx as unknown as Record<string, unknown>,
+          };
+        }
+        return {
+          success: false,
+          conflict: true,
+          code: 'IDEMPOTENCY_KEY_CONFLICT',
+          error: 'Idempotency key reuse with conflicting operation parameters',
+        };
+      }
+    }
+
+    const legacyTxs = toArray<ICreditTransaction>(user.transactionsData);
+    if (type === 'EARN' && sourceId) {
+      const existingEarnLedger = await tx.creditLedger.findFirst({
+        where: {
+          userId: resolvedUserId,
+          type: 'EARN',
+          sourceId,
+        },
+      });
+      const existingEarnMirror = legacyTxs.some(
+        (t) => t.sourceId === sourceId && (t.type === 'EARN' || !t.type)
+      );
+
+      if (existingEarnLedger || existingEarnMirror) {
+        return {
+          success: true,
+          duplicate: true,
+          balance: balanceBefore,
+          previousBalance: balanceBefore,
+          newBalance: balanceBefore,
+          transaction: existingEarnLedger
+            ? (existingEarnLedger as unknown as Record<string, unknown>)
+            : undefined,
+        };
+      }
+    }
+
+    const txId = `tx-ledger-${Date.now()}-${randomUUID().substring(0, 8)}`;
+    const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    let actualBalanceBefore = balanceBefore;
+    let actualBalanceAfter = balanceBefore;
+
+    if (numAmount === 0) {
+      actualBalanceBefore = balanceBefore;
+      actualBalanceAfter = balanceBefore;
+    } else if (type === 'SPEND') {
+      if (balanceBefore < numAmount) {
+        return {
+          success: false,
+          code: 'INSUFFICIENT_CREDITS',
+          error: `Insufficient balance: ${balanceBefore} AC available, ${numAmount} AC requested`,
+          balance: balanceBefore,
+        };
+      }
+
+      const updated = await tx.user.updateMany({
+        where: {
+          id: resolvedUserId,
+          aiimsCredits: { gte: numAmount },
+        },
+        data: {
+          aiimsCredits: { decrement: numAmount },
+        },
+      });
+
+      if (updated.count === 0) {
+        const freshUser = await tx.user.findUnique({ where: { id: resolvedUserId } });
+        const freshBal = freshUser?.aiimsCredits ?? 0;
+        return {
+          success: false,
+          code: 'INSUFFICIENT_CREDITS',
+          error: `Insufficient balance during atomic update (current: ${freshBal} AC)`,
+          balance: freshBal,
+        };
+      }
+
+      const freshUser = await tx.user.findUnique({ where: { id: resolvedUserId } });
+      actualBalanceAfter = freshUser?.aiimsCredits ?? Math.max(0, balanceBefore - numAmount);
+      actualBalanceBefore = actualBalanceAfter + numAmount;
+    } else {
+      await tx.user.updateMany({
+        where: { id: resolvedUserId },
+        data: {
+          aiimsCredits: { increment: numAmount },
+        },
+      });
+
+      const freshUser = await tx.user.findUnique({ where: { id: resolvedUserId } });
+      actualBalanceAfter = freshUser?.aiimsCredits ?? balanceBefore + numAmount;
+      actualBalanceBefore = actualBalanceAfter - numAmount;
+    }
+
+    const legacyTx: ICreditTransaction = {
+      id: txId,
+      transactionType: String(category),
+      type: type === 'SPEND' ? 'SPEND' : 'EARN',
+      source,
+      sourceId,
+      amount: numAmount,
+      description: reason,
+      timestamp: nowStr,
+      previousBalance: actualBalanceBefore,
+      newBalance: actualBalanceAfter,
+    };
+
+    await tx.user.update({
+      where: { id: resolvedUserId },
+      data: {
+        transactionsData: toJsonInput([legacyTx, ...legacyTxs].slice(0, 200)),
+      },
+    });
+
+    const ledgerEntry = await tx.creditLedger.create({
+      data: {
+        id: txId,
+        userId: resolvedUserId,
+        type,
+        category: String(category),
+        amount: numAmount,
+        balanceBefore: actualBalanceBefore,
+        balanceAfter: actualBalanceAfter,
+        reason,
+        source,
+        sourceId: sourceId ?? null,
+        idempotencyKey: idempotencyKey ?? null,
+        status: 'COMPLETED',
+        relatedTaskId: relatedTaskId ?? null,
+        metadata: toJsonInput(this.sanitizeMetadata(metadata)),
+      },
+    });
+
+    return {
+      success: true,
+      balance: actualBalanceAfter,
+      previousBalance: actualBalanceBefore,
+      newBalance: actualBalanceAfter,
+      transaction: ledgerEntry as unknown as Record<string, unknown>,
+    };
+  }
+
+  /**
+   * Executes a credit transaction inside an atomic PostgreSQL transaction with
+   * conditional balance checks, row locking, dual-ledger synchronization, and idempotency guards.
+   */
+  public async executeTransaction(params: ExecuteTransactionParams): Promise<TransactionResult> {
+    const { userId, type, amount, allowZeroAmount = false, source, idempotencyKey } = params;
+
     // 1. Strict input validation
     if (!userId || typeof userId !== 'string' || userId.trim().length === 0 || !isSafeKey(userId)) {
       return { success: false, error: 'Valid userId is required' };
     }
     const rawAmount = Number(amount);
-    if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
+    if (!Number.isFinite(rawAmount) || (allowZeroAmount ? rawAmount < 0 : rawAmount <= 0)) {
       return { success: false, error: 'Transaction amount must be a positive number' };
     }
     const numAmount = Math.round(rawAmount);
-    if (numAmount <= 0) {
+    if (allowZeroAmount ? numAmount < 0 : numAmount <= 0) {
       return { success: false, error: 'Transaction amount must be a positive number' };
     }
     if (!['EARN', 'SPEND', 'REFUND', 'ADJUSTMENT'].includes(type)) {
@@ -141,185 +343,7 @@ export class CreditsLedgerService {
     try {
       return await withRetry(async () => {
         return await prisma.$transaction(async (tx) => {
-          // 2. Resolve user record (UUID id or email)
-          const user = await this.resolveUser(tx, userId);
-          if (!user) {
-            return {
-              success: false,
-              code: 'USER_NOT_FOUND',
-              error: 'User account not found',
-            };
-          }
-
-          const resolvedUserId = user.id;
-          const balanceBefore = user.aiimsCredits ?? 0;
-
-          // 3. Check idempotency key inside transaction
-          if (idempotencyKey) {
-            const existingTx = await tx.creditLedger.findUnique({
-              where: {
-                userId_idempotencyKey: {
-                  userId: resolvedUserId,
-                  idempotencyKey,
-                },
-              },
-            });
-
-            if (existingTx) {
-              const matches =
-                existingTx.type === type &&
-                existingTx.amount === numAmount &&
-                existingTx.source === source;
-
-              if (matches) {
-                return {
-                  success: true,
-                  duplicate: true,
-                  balance: existingTx.balanceAfter,
-                  previousBalance: existingTx.balanceBefore,
-                  newBalance: existingTx.balanceAfter,
-                  transaction: existingTx as unknown as Record<string, unknown>,
-                };
-              }
-              return {
-                success: false,
-                conflict: true,
-                code: 'IDEMPOTENCY_KEY_CONFLICT',
-                error: 'Idempotency key reuse with conflicting operation parameters',
-              };
-            }
-          }
-
-          // 4. For EARN rewards with sourceId, guarantee duplicate-reward prevention
-          // (SPEND and automatic REFUND share operationId as sourceId so only EARN is deduped by sourceId)
-          const legacyTxs = toArray<ICreditTransaction>(user.transactionsData);
-          if (type === 'EARN' && sourceId) {
-            const existingEarnLedger = await tx.creditLedger.findFirst({
-              where: {
-                userId: resolvedUserId,
-                type: 'EARN',
-                sourceId,
-              },
-            });
-            const existingEarnMirror = legacyTxs.some(
-              (t) => t.sourceId === sourceId && (t.type === 'EARN' || !t.type)
-            );
-
-            if (existingEarnLedger || existingEarnMirror) {
-              return {
-                success: true,
-                duplicate: true,
-                balance: balanceBefore,
-                previousBalance: balanceBefore,
-                newBalance: balanceBefore,
-                transaction: existingEarnLedger
-                  ? (existingEarnLedger as unknown as Record<string, unknown>)
-                  : undefined,
-              };
-            }
-          }
-
-          const txId = `tx-ledger-${Date.now()}-${randomUUID().substring(0, 8)}`;
-          const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
-          let actualBalanceBefore = balanceBefore;
-          let actualBalanceAfter = balanceBefore;
-
-          // 5. Execute atomic conditional balance mutation + dual-ledger transactionsData update
-          if (type === 'SPEND') {
-            if (balanceBefore < numAmount) {
-              return {
-                success: false,
-                code: 'INSUFFICIENT_CREDITS',
-                error: `Insufficient balance: ${balanceBefore} AC available, ${numAmount} AC requested`,
-                balance: balanceBefore,
-              };
-            }
-
-            const updated = await tx.user.updateMany({
-              where: {
-                id: resolvedUserId,
-                aiimsCredits: { gte: numAmount },
-              },
-              data: {
-                aiimsCredits: { decrement: numAmount },
-              },
-            });
-
-            if (updated.count === 0) {
-              const freshUser = await tx.user.findUnique({ where: { id: resolvedUserId } });
-              const freshBal = freshUser?.aiimsCredits ?? 0;
-              return {
-                success: false,
-                code: 'INSUFFICIENT_CREDITS',
-                error: `Insufficient balance during atomic update (current: ${freshBal} AC)`,
-                balance: freshBal,
-              };
-            }
-
-            const freshUser = await tx.user.findUnique({ where: { id: resolvedUserId } });
-            actualBalanceAfter = freshUser?.aiimsCredits ?? Math.max(0, balanceBefore - numAmount);
-            actualBalanceBefore = actualBalanceAfter + numAmount;
-          } else {
-            // EARN, REFUND, or ADJUSTMENT
-            await tx.user.updateMany({
-              where: { id: resolvedUserId },
-              data: {
-                aiimsCredits: { increment: numAmount },
-              },
-            });
-
-            const freshUser = await tx.user.findUnique({ where: { id: resolvedUserId } });
-            actualBalanceAfter = freshUser?.aiimsCredits ?? balanceBefore + numAmount;
-            actualBalanceBefore = actualBalanceAfter - numAmount;
-          }
-
-          const legacyTx: ICreditTransaction = {
-            id: txId,
-            transactionType: String(category),
-            type: type === 'SPEND' ? 'SPEND' : 'EARN',
-            source,
-            sourceId,
-            amount: numAmount,
-            description: reason,
-            timestamp: nowStr,
-            previousBalance: actualBalanceBefore,
-            newBalance: actualBalanceAfter,
-          };
-
-          await tx.user.update({
-            where: { id: resolvedUserId },
-            data: {
-              transactionsData: toJsonInput([legacyTx, ...legacyTxs].slice(0, 200)),
-            },
-          });
-
-          // 6. Insert authoritative CreditLedger record inside same ACID transaction
-          const ledgerEntry = await tx.creditLedger.create({
-            data: {
-              id: txId,
-              userId: resolvedUserId,
-              type,
-              category: String(category),
-              amount: numAmount,
-              balanceBefore: actualBalanceBefore,
-              balanceAfter: actualBalanceAfter,
-              reason,
-              source,
-              sourceId: sourceId ?? null,
-              idempotencyKey: idempotencyKey ?? null,
-              status: 'COMPLETED',
-              relatedTaskId: relatedTaskId ?? null,
-              metadata: toJsonInput(this.sanitizeMetadata(metadata)),
-            },
-          });
-
-          return {
-            success: true,
-            balance: actualBalanceAfter,
-            previousBalance: actualBalanceBefore,
-            newBalance: actualBalanceAfter,
-            transaction: ledgerEntry as unknown as Record<string, unknown>,
-          };
+          return this.executeTransactionWithClient(tx, params);
         });
       });
     } catch (err: unknown) {
@@ -771,19 +795,20 @@ export class CreditsLedgerService {
   public async chargeAssessmentSubmission(
     userId: string,
     idempotencyKey?: string,
-    attemptId?: string
+    attemptId?: string,
+    tx?: Prisma.TransactionClient
   ): Promise<TransactionResult> {
     const key =
       idempotencyKey ||
       (attemptId
         ? `assessment::${userId}::attempt::${attemptId}`
         : `assessment::${userId}::charge`);
-    return this.executeTransaction({
+    const params: ExecuteTransactionParams = {
       userId,
       type: 'SPEND',
       category: 'TASK_USAGE',
       amount: 100,
-      reason: 'Diagnostic Assessment Submission Fee (-100 AC)',
+      reason: 'Baseline Assessment Completion',
       source: 'ASSESSMENT',
       sourceId: attemptId || 'DIAGNOSTIC_ASSESSMENT_CHARGE',
       idempotencyKey: key,
@@ -791,14 +816,18 @@ export class CreditsLedgerService {
         attemptId: attemptId || 'default',
         module: 'ASSESSMENT',
       },
-    });
+    };
+    if (tx) {
+      return this.executeTransactionWithClient(tx, params);
+    }
+    return this.executeTransaction(params);
   }
 
   /**
    * Diagnostic Assessment High-Score Bonus:
    * DISABLED under strict credit policy.
    * The ONLY permitted positive credit reward across AIIMS is:
-   * Admin Evaluation of student Clarity or Focus task with score strictly > 95 (+15 AC).
+   * Evaluator finalization of a Clarity or Focus task with score strictly > 95 (+10 AC).
    */
   public async awardAssessmentBonus(
     _userId: string,
@@ -837,9 +866,8 @@ export class CreditsLedgerService {
   }
 
   /**
-   * Processes a prompt paste event inside a Clarity or Focus question.
-   * Free questions (6 canonical) incur 0 AC charge.
-   * Paid questions incur 5 AC charge with unique pasteEventId and idempotency protection.
+   * Prompt pasting is always free (0 AC).
+   * Never deducts credits for pasting, editing, opening, or processing prompts.
    */
   public async processPasteEvent(params: {
     userId: string;
@@ -858,7 +886,7 @@ export class CreditsLedgerService {
     error?: string;
     pasteEventId: string;
   }> {
-    const { userId, pasteEventId, module: mod, level, questionId, textLength } = params;
+    const { userId, pasteEventId } = params;
 
     if (!userId || !pasteEventId) {
       return {
@@ -869,67 +897,12 @@ export class CreditsLedgerService {
       };
     }
 
-    // Check if question is one of the 6 free questions
-    const isFree = FreeQuestionsService.isFreeQuestion(mod, level, questionId);
-    if (isFree) {
-      const user = await this.resolveUser(prisma, userId);
-      return {
-        success: true,
-        isFree: true,
-        creditsDeducted: 0,
-        balance: user?.aiimsCredits ?? 500,
-        pasteEventId,
-      };
-    }
-
-    // Paid question -> deduct 5 AC
-    const result = await this.executeTransaction({
-      userId,
-      type: 'SPEND',
-      category: 'TASK_USAGE',
-      amount: CREDIT_ECONOMY_CONFIG.PROMPT_PASTE_CHARGE,
-      reason: `Prompt Paste Charge in ${mod} (${level} / ${questionId}): -${CREDIT_ECONOMY_CONFIG.PROMPT_PASTE_CHARGE} AC`,
-      source: mod.toUpperCase(),
-      sourceId: pasteEventId,
-      idempotencyKey: `paste-${userId}-${pasteEventId}`,
-      relatedTaskId: questionId,
-      metadata: {
-        pasteEventId,
-        module: mod,
-        level,
-        questionId,
-        textLength: textLength || 0,
-      },
-    });
-
-    if (!result.success) {
-      return {
-        success: false,
-        isFree: false,
-        creditsDeducted: 0,
-        balance: result.balance,
-        code: result.code || 'INSUFFICIENT_CREDITS',
-        error: result.error || 'Failed to process prompt paste charge.',
-        pasteEventId,
-      };
-    }
-
-    if (result.duplicate) {
-      return {
-        success: true,
-        duplicate: true,
-        isFree: false,
-        creditsDeducted: 0,
-        balance: result.newBalance ?? result.balance,
-        pasteEventId,
-      };
-    }
-
+    const user = isDatabaseConnected() ? await this.resolveUser(prisma, userId) : null;
     return {
       success: true,
-      isFree: false,
-      creditsDeducted: CREDIT_ECONOMY_CONFIG.PROMPT_PASTE_CHARGE,
-      balance: result.newBalance ?? result.balance,
+      isFree: true,
+      creditsDeducted: 0,
+      balance: user?.aiimsCredits ?? 0,
       pasteEventId,
     };
   }

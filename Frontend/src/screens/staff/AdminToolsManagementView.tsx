@@ -45,14 +45,31 @@ export const AdminToolsManagementView: React.FC = () => {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
 
-  // Pagination & Filtering
+  // Pagination, Filtering & Sorting (Zero 20-tool limit)
   const [page, setPage] = useState<number>(1);
-  const [limit, setLimit] = useState<number>(15);
+  const [limit, setLimit] = useState<number | string>(25);
   const [totalPages, setTotalPages] = useState<number>(1);
   const [totalCount, setTotalCount] = useState<number>(0);
+  const [catalogCounts, setCatalogCounts] = useState<{
+    total: number;
+    active: number;
+    inactive: number;
+  }>({ total: 0, active: 0, inactive: 0 });
+  const [availableCategories, setAvailableCategories] = useState<string[]>([]);
+  const [availableProviders, setAvailableProviders] = useState<string[]>([]);
   const [search, setSearch] = useState<string>('');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
+  const [providerFilter, setProviderFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [sortBy, setSortBy] = useState<string>('name');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
+
+  // Auto-Discovery & Integration Diagnostics
+  const [syncingDiscovery, setSyncingDiscovery] = useState<boolean>(false);
+  const [integrations, setIntegrations] = useState<
+    Array<{ id: string; name: string; type: string; status: string; reason: string }>
+  >([]);
+  const [latestDiscoveryRun, setLatestDiscoveryRun] = useState<any | null>(null);
 
   // Sub-tabs: 'catalog' | 'inferred' | 'domains' (Phase 7)
   const [subTab, setSubTab] = useState<'catalog' | 'inferred' | 'domains'>('catalog');
@@ -91,6 +108,25 @@ export const AdminToolsManagementView: React.FC = () => {
   const [formDomains, setFormDomains] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
 
+  const fetchDiscoveryStatus = async () => {
+    try {
+      const res = await apiClient.adminGetToolsDiscoveryStatus();
+      if (res && res.success) {
+        if (Array.isArray(res.integrations)) setIntegrations(res.integrations);
+        setLatestDiscoveryRun(res.latestRun || null);
+        if (res.counts) {
+          setCatalogCounts({
+            total: res.counts.total ?? 0,
+            active: res.counts.active ?? 0,
+            inactive: res.counts.inactive ?? 0,
+          });
+        }
+      }
+    } catch {
+      // Integration diagnostics errors surfaced cleanly via catalog errorBanner if needed
+    }
+  };
+
   const fetchTools = async () => {
     setLoading(true);
     setErrorBanner(null);
@@ -100,16 +136,22 @@ export const AdminToolsManagementView: React.FC = () => {
         limit,
         search,
         category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
+        provider: providerFilter !== 'ALL' ? providerFilter : undefined,
         status:
           statusFilter === 'active'
             ? 'active'
             : statusFilter === 'inactive'
               ? 'inactive'
               : undefined,
+        sortBy,
+        sortOrder,
       });
 
       if (res && res.success) {
         setTools(res.tools || []);
+        if (res.counts) setCatalogCounts(res.counts);
+        if (res.facets?.categories) setAvailableCategories(res.facets.categories);
+        if (res.facets?.providers) setAvailableProviders(res.facets.providers);
         if (res.pagination) {
           setTotalPages(res.pagination.totalPages);
           setTotalCount(res.pagination.total);
@@ -124,9 +166,37 @@ export const AdminToolsManagementView: React.FC = () => {
     }
   };
 
+  const handleDiscoverTools = async () => {
+    setSyncingDiscovery(true);
+    setErrorBanner(null);
+    setSuccessBanner(null);
+    try {
+      const res = await apiClient.adminDiscoverTools();
+      if (res && res.success) {
+        setSuccessBanner(
+          res.message || `Tool discovery completed. ${res.counts?.total || 0} tools in catalog.`
+        );
+        if (Array.isArray(res.integrations)) setIntegrations(res.integrations);
+        if (res.counts) setCatalogCounts(res.counts);
+        setPage(1);
+        await Promise.all([fetchTools(), fetchDiscoveryStatus()]);
+      } else {
+        setErrorBanner(res?.error || 'Automatic tool discovery failed.');
+      }
+    } catch (err: any) {
+      setErrorBanner(err?.message || 'Automatic tool discovery failed.');
+    } finally {
+      setSyncingDiscovery(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchDiscoveryStatus();
+  }, []);
+
   useEffect(() => {
     fetchTools();
-  }, [page, categoryFilter, statusFilter]);
+  }, [page, limit, categoryFilter, providerFilter, statusFilter, sortBy, sortOrder]);
 
   const fetchInferredTools = async () => {
     setInferredLoading(true);
@@ -330,11 +400,20 @@ export const AdminToolsManagementView: React.FC = () => {
             AI Tools Catalog Administration
           </h2>
           <p style={{ color: 'var(--text-secondary, #64748b)', fontSize: 13, margin: '4px 0 0' }}>
-            Manage verified AI tools, capability mappings across all 33 ecosystem domains, pricing
-            tiers, and availability.
+            Automatic catalog discovery &amp; management across {catalogCounts.total || totalCount}{' '}
+            PostgreSQL tools ({catalogCounts.active} active • {catalogCounts.inactive} disabled).
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <Button
+            onClick={handleDiscoverTools}
+            disabled={syncingDiscovery}
+            variant="secondary"
+            size="sm"
+          >
+            <Sparkles size={14} style={{ marginRight: 6 }} />
+            {syncingDiscovery ? 'Discovering...' : 'Auto-Discover & Sync Tools'}
+          </Button>
           <Button onClick={fetchTools} variant="secondary" size="sm">
             <RefreshCw
               size={14}
@@ -345,10 +424,64 @@ export const AdminToolsManagementView: React.FC = () => {
           </Button>
           <Button onClick={handleOpenAddModal} variant="primary" size="sm">
             <Plus size={14} style={{ marginRight: 6 }} />
-            Add New AI Tool
+            Add Tool
           </Button>
         </div>
       </div>
+
+      {/* Real Integration & Provider Discovery Status Strip */}
+      {integrations.length > 0 && (
+        <Surface style={{ padding: 14 }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 8,
+              marginBottom: 8,
+            }}
+          >
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary, #0f172a)' }}>
+              Connected Tool Sources &amp; AI Integrations
+            </div>
+            {latestDiscoveryRun && (
+              <div style={{ fontSize: 11, color: 'var(--text-secondary, #64748b)' }}>
+                Last Sync: {new Date(latestDiscoveryRun.startedAt).toLocaleString()} (
+                {latestDiscoveryRun.status})
+              </div>
+            )}
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {integrations.map((integ) => (
+              <div
+                key={integ.id}
+                title={integ.reason}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '5px 10px',
+                  borderRadius: 6,
+                  fontSize: 11,
+                  fontWeight: 600,
+                  border:
+                    integ.status === 'CONFIGURED'
+                      ? '1px solid #bbf7d0'
+                      : '1px solid var(--border-color, #e2e8f0)',
+                  background:
+                    integ.status === 'CONFIGURED' ? '#f0fdf4' : 'var(--bg-secondary, #f8fafc)',
+                  color:
+                    integ.status === 'CONFIGURED' ? '#166534' : 'var(--text-secondary, #64748b)',
+                }}
+              >
+                <span>{integ.name}:</span>
+                <span>{integ.status === 'CONFIGURED' ? 'Configured' : 'Unavailable'}</span>
+              </div>
+            ))}
+          </div>
+        </Surface>
+      )}
 
       {/* Feedback Banners */}
       {errorBanner && (
@@ -519,15 +652,104 @@ export const AdminToolsManagementView: React.FC = () => {
                     fontSize: 13,
                   }}
                 >
-                  <option value="ALL">All Categories</option>
-                  <option value="Reasoning & Writing">Reasoning & Writing</option>
-                  <option value="Coding & Development">Coding & Development</option>
-                  <option value="Image Generation">Image Generation</option>
-                  <option value="Video Generation">Video Generation</option>
-                  <option value="Audio & Voice">Audio & Voice</option>
-                  <option value="Research & Search">Research & Search</option>
-                  <option value="Productivity & Automation">Productivity & Automation</option>
-                  <option value="Data & Analytics">Data & Analytics</option>
+                  <option value="ALL">All Categories ({availableCategories.length})</option>
+                  {availableCategories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span
+                  style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-secondary, #64748b)' }}
+                >
+                  Provider:
+                </span>
+                <select
+                  value={providerFilter}
+                  onChange={(e) => {
+                    setProviderFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border-color, #e2e8f0)',
+                    background: 'var(--surface-primary, #ffffff)',
+                    color: 'var(--text-primary, #0f172a)',
+                    fontSize: 13,
+                    maxWidth: 180,
+                  }}
+                >
+                  <option value="ALL">All Providers ({availableProviders.length})</option>
+                  {availableProviders.map((prov) => (
+                    <option key={prov} value={prov}>
+                      {prov}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span
+                  style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-secondary, #64748b)' }}
+                >
+                  Sort:
+                </span>
+                <select
+                  value={`${sortBy}:${sortOrder}`}
+                  onChange={(e) => {
+                    const [col, ord] = e.target.value.split(':');
+                    setSortBy(col);
+                    setSortOrder(ord === 'desc' ? 'desc' : 'asc');
+                    setPage(1);
+                  }}
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border-color, #e2e8f0)',
+                    background: 'var(--surface-primary, #ffffff)',
+                    color: 'var(--text-primary, #0f172a)',
+                    fontSize: 13,
+                  }}
+                >
+                  <option value="name:asc">Name (A-Z)</option>
+                  <option value="name:desc">Name (Z-A)</option>
+                  <option value="provider:asc">Provider (A-Z)</option>
+                  <option value="category:asc">Category (A-Z)</option>
+                  <option value="activeStatus:desc">Active First</option>
+                  <option value="lastUpdatedAt:desc">Recently Updated</option>
+                </select>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span
+                  style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-secondary, #64748b)' }}
+                >
+                  Show:
+                </span>
+                <select
+                  value={String(limit)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setLimit(val === 'all' ? 'all' : Number(val));
+                    setPage(1);
+                  }}
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border-color, #e2e8f0)',
+                    background: 'var(--surface-primary, #ffffff)',
+                    color: 'var(--text-primary, #0f172a)',
+                    fontSize: 13,
+                  }}
+                >
+                  <option value="25">25 per page</option>
+                  <option value="50">50 per page</option>
+                  <option value="100">100 per page</option>
+                  <option value="all">All ({totalCount || catalogCounts.total || 'All'})</option>
                 </select>
               </div>
 
@@ -622,7 +844,18 @@ export const AdminToolsManagementView: React.FC = () => {
                           color: 'var(--text-secondary, #64748b)',
                         }}
                       >
-                        No AI tools matched your search or filters.
+                        <div style={{ fontWeight: 600, marginBottom: 8 }}>
+                          No AI tools matched your search or filters.
+                        </div>
+                        <Button
+                          onClick={handleDiscoverTools}
+                          disabled={syncingDiscovery}
+                          variant="secondary"
+                          size="sm"
+                        >
+                          <Sparkles size={13} style={{ marginRight: 5 }} />
+                          Run Auto-Discovery Sync
+                        </Button>
                       </td>
                     </tr>
                   ) : (
@@ -888,7 +1121,7 @@ export const AdminToolsManagementView: React.FC = () => {
                   <option value="ALL">All Statuses</option>
                   <option value="INFERRED_UNCONFIRMED">Inferred / Unconfirmed</option>
                   <option value="CONFIRMED">Approved / Confirmed</option>
-                  <option value="DISMISSED">Dismissed / Rejected</option>
+                  <option value="DISMISSED">Dismissed</option>
                 </select>
               </div>
               <Button onClick={fetchInferredTools} variant="secondary" size="sm">
@@ -1381,8 +1614,8 @@ export const AdminToolsManagementView: React.FC = () => {
                     fontSize: 13,
                   }}
                 >
-                  <option value="APPROVE">Approve & Confirm in Learner Toolkit</option>
-                  <option value="REJECT">Dismiss / Reject Inference</option>
+                  <option value="APPROVE">Approve &amp; Confirm in Learner Toolkit</option>
+                  <option value="REJECT">Dismiss Inference</option>
                 </select>
               </div>
 

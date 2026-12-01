@@ -103,10 +103,6 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
   const [copiedInput, setCopiedInput] = useState<boolean>(false);
   const [copiedPrompt, setCopiedPrompt] = useState<boolean>(false);
   const [copiedOutput, setCopiedOutput] = useState<boolean>(false);
-  const [pasteNotice, setPasteNotice] = useState<{
-    message: string;
-    type: 'info' | 'warning';
-  } | null>(null);
 
   const promptTextareaRef = useRef<HTMLTextAreaElement>(null);
   const storageDraftKey = `aiims_prompt_draft_${questionId}`;
@@ -213,49 +209,6 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
       try {
         localStorage.setItem(storageDraftKey, text);
       } catch {}
-    }
-  };
-
-  const handlePromptPaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    if (isSubmissionFrozen) return;
-    const text = e.clipboardData.getData('text');
-    if (!text || text.trim().length === 0) return;
-
-    const pasteEventId = `paste_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const mod = module.toUpperCase() as 'CLARITY' | 'FOCUS';
-    const lvl = typeof difficulty === 'string' ? difficulty.toUpperCase() : 'INTERMEDIATE';
-
-    try {
-      const res = await apiClient.recordPasteEvent({
-        pasteEventId,
-        module: mod,
-        level: lvl,
-        questionId,
-        textLength: text.length,
-      });
-
-      if (res.isFree) {
-        setPasteNotice({
-          message: 'Free Question: Prompt paste incurs 0 AC charge.',
-          type: 'info',
-        });
-      } else if (res.success) {
-        if (typeof setAuthoritativeBalance === 'function' && typeof res.balance === 'number') {
-          setAuthoritativeBalance(res.balance);
-        }
-        setPasteNotice({
-          message: `Prompt Paste Charged: -5 AC (New Balance: ${res.balance} AC)`,
-          type: 'info',
-        });
-      } else if (res.code === 'INSUFFICIENT_CREDITS' || res.status === 402) {
-        setPasteNotice({
-          message:
-            'Insufficient Credits (5 AC required to paste). Please recharge in your AI Wallet.',
-          type: 'warning',
-        });
-      }
-    } catch (err: any) {
-      console.warn('[QuestionWorkbench] Paste charge check failed', err);
     }
   };
 
@@ -850,7 +803,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
                 <span style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>
                   Score: {(submission as any).score}%
                 </span>
-                {(submission as any).score >= 95 ? (
+                {(submission as any).score > 95 ? (
                   <span
                     style={{
                       fontSize: '11px',
@@ -862,7 +815,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
                       border: '1px solid #a7f3d0',
                     }}
                   >
-                    ✨ +15 AC Reward Earned (Score &gt;= 95%)
+                    ✨ +10 AC Reward Earned (Score &gt; 95%)
                   </span>
                 ) : (
                   <span
@@ -1215,7 +1168,6 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
             ref={promptTextareaRef}
             value={userPrompt}
             onChange={handlePromptChange}
-            onPaste={handlePromptPaste}
             placeholder={
               isSubmissionFrozen
                 ? 'Submission is confirmed and locked for Admin review.'
@@ -1247,42 +1199,6 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
               transition: 'border-color 0.15s ease',
             }}
           />
-
-          {pasteNotice && (
-            <div
-              style={{
-                marginTop: '8px',
-                padding: '8px 12px',
-                borderRadius: '8px',
-                backgroundColor: pasteNotice.type === 'warning' ? '#fef3c7' : '#ecfdf5',
-                color: pasteNotice.type === 'warning' ? '#92400e' : '#065f46',
-                border: `1px solid ${pasteNotice.type === 'warning' ? '#fde68a' : '#a7f3d0'}`,
-                fontSize: '12px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <AlertCircle size={14} />
-                <span>{pasteNotice.message}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPasteNotice(null)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: 'inherit',
-                  cursor: 'pointer',
-                  fontSize: '11px',
-                  fontWeight: 600,
-                }}
-              >
-                Dismiss
-              </button>
-            </div>
-          )}
 
           {runError && (
             <div

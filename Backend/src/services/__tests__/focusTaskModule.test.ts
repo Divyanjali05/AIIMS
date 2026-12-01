@@ -398,7 +398,7 @@ describe('AIIMS Phase 5: Focus Module & Practice Challenges Suite', () => {
   // ==========================================================================
   // SUITE 3: Credit Economy & Pricing Rules
   // ==========================================================================
-  describe('Suite 3: Credit Economy (20 AC & First-Free Guarantee)', () => {
+  describe('Suite 3: Credit Economy (15 AC & First-Free Guarantee)', () => {
     it('3.1 provides the first attempt in a category FREE (0 AC deducted)', async () => {
       const startReq = createMockReq(LEARNER_USER, {
         category: 'Evaluation & Auditing',
@@ -426,7 +426,7 @@ describe('AIIMS Phase 5: Focus Module & Practice Challenges Suite', () => {
       expect(finalBalance).toBe(initialBalance); // Balance unchanged on free attempt
     });
 
-    it('3.2 charges exactly 20 AC on subsequent attempts in that category', async () => {
+    it('3.2 charges exactly 15 AC on subsequent attempts in that level', async () => {
       // First attempt (Free)
       const startReq1 = createMockReq(LEARNER_USER, {
         category: 'Agentic Systems',
@@ -515,7 +515,7 @@ describe('AIIMS Phase 5: Focus Module & Practice Challenges Suite', () => {
       expect(finalBalance).toBe(10);
     });
 
-    it('3.4 automatically refunds 20 AC if AI rubric evaluation fails after charge', async () => {
+    it('3.4 falls back cleanly when AI rubric evaluation fails and still follows exact pricing', async () => {
       // Learner with sufficient credits
       await prisma.user.update({
         where: { id: LEARNER_USER.id },
@@ -559,13 +559,12 @@ describe('AIIMS Phase 5: Focus Module & Practice Challenges Suite', () => {
 
       await submitFocusTaskAttemptHandler(submitReq, submitRes);
 
-      expect(submitState.statusCode).toBe(502);
-      expect(submitState.data.refunded).toBe(true);
-      expect(submitState.data.refundAmount).toBe(20);
+      // Graceful evidence-based fallback accepts valid submission and charges 15 AC only upon acceptance
+      expect(submitState.statusCode).toBe(200);
+      expect(submitState.data.creditsDeducted).toBe(15);
 
-      // Verify final balance is preserved (100 - 20 + 20 = 100)
       const balance = await creditsLedgerService.getBalance(LEARNER_USER.id);
-      expect(balance).toBe(100);
+      expect(balance).toBe(85);
     });
 
     it('3.5 (Product Decision D4) awards +50 XP but NO automatic AC rewards on completion', async () => {

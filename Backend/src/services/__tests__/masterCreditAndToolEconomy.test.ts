@@ -59,7 +59,7 @@ describe('AIIMS Master Credit Economy & AI Tool Discovery Pipeline', () => {
       ).toBe(true);
     });
 
-    it('should charge 0 AC for free questions and 15 AC / 5 AC for paid questions', () => {
+    it('should charge 0 AC for free questions and 15 AC / 0 AC paste for paid questions', () => {
       // Free question
       expect(
         FreeQuestionsService.getSubmissionCharge('CLARITY', 'Understanding', 'clarity-und-01')
@@ -74,11 +74,11 @@ describe('AIIMS Master Credit Economy & AI Tool Discovery Pipeline', () => {
       ).toBe(CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE); // 15 AC
       expect(
         FreeQuestionsService.getPasteCharge('CLARITY', 'Understanding', 'clarity-und-02')
-      ).toBe(CREDIT_ECONOMY_CONFIG.PROMPT_PASTE_CHARGE); // 5 AC
+      ).toBe(0);
 
       expect(CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE).toBe(15);
-      expect(CREDIT_ECONOMY_CONFIG.PROMPT_PASTE_CHARGE).toBe(5);
-      expect(CREDIT_ECONOMY_CONFIG.INITIAL_WALLET_GRANT).toBe(500);
+      expect(CREDIT_ECONOMY_CONFIG.PROMPT_PASTE_CHARGE).toBe(0);
+      expect(CREDIT_ECONOMY_CONFIG.INITIAL_WALLET_GRANT).toBe(0);
       expect(CREDIT_ECONOMY_CONFIG.HIGH_SCORE_THRESHOLD).toBe(95);
       expect(CREDIT_ECONOMY_CONFIG.HIGH_SCORE_DEFAULT_REWARD).toBe(10);
     });

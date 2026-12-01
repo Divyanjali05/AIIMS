@@ -14,6 +14,7 @@ import {
   getEvaluatorDashboardSummary,
   getSubmittedPromptsList,
   getReviewHistoryList,
+  getNextPendingSubmission,
 } from '../controllers/evaluator.controller';
 
 const router = Router();
@@ -21,84 +22,55 @@ const router = Router();
 // Rate limit all evaluator endpoints
 router.use('/evaluator', evaluatorRateLimiter);
 
-// Evaluator endpoints (guarded by requireRole('evaluator', 'admin', 'super_admin'))
+// Evaluator endpoints (guarded strictly by requireRole('evaluator'))
 router.get(
   '/evaluator/dashboard',
   requireAuth,
-  requireRole('evaluator', 'admin', 'super_admin'),
+  requireRole('evaluator'),
   getEvaluatorDashboardSummary
 );
+router.get('/evaluator/prompts', requireAuth, requireRole('evaluator'), getSubmittedPromptsList);
+router.get('/evaluator/history', requireAuth, requireRole('evaluator'), getReviewHistoryList);
 router.get(
-  '/evaluator/prompts',
+  '/evaluator/next-pending',
   requireAuth,
-  requireRole('evaluator', 'admin', 'super_admin'),
-  getSubmittedPromptsList
+  requireRole('evaluator'),
+  getNextPendingSubmission
 );
-router.get(
-  '/evaluator/history',
-  requireAuth,
-  requireRole('evaluator', 'admin', 'super_admin'),
-  getReviewHistoryList
-);
-router.get(
-  '/evaluator/learners',
-  requireAuth,
-  requireRole('evaluator', 'admin', 'super_admin'),
-  getLearnersList
-);
+router.get('/evaluator/learners', requireAuth, requireRole('evaluator'), getLearnersList);
 router.get(
   '/evaluator/learners/:learnerId/submissions',
   requireAuth,
-  requireRole('evaluator', 'admin', 'super_admin'),
+  requireRole('evaluator'),
   getLearnerSubmissions
 );
-router.get(
-  '/evaluator/pending-summary',
-  requireAuth,
-  requireRole('evaluator', 'admin', 'super_admin'),
-  getPendingSummary
-);
-router.get(
-  '/evaluator/queue',
-  requireAuth,
-  requireRole('evaluator', 'admin', 'super_admin'),
-  getSubmittedPromptsList
-);
-router.get(
-  '/evaluator/submissions/:id',
-  requireAuth,
-  requireRole('evaluator', 'admin', 'super_admin'),
-  getSubmissionById
-);
+router.get('/evaluator/pending-summary', requireAuth, requireRole('evaluator'), getPendingSummary);
+router.get('/evaluator/queue', requireAuth, requireRole('evaluator'), getEvaluationQueue);
+router.get('/evaluator/submissions/:id', requireAuth, requireRole('evaluator'), getSubmissionById);
 router.post(
   '/evaluator/submissions/:id/claim',
   requireAuth,
-  requireRole('evaluator', 'admin', 'super_admin'),
+  requireRole('evaluator'),
   claimSubmission
 );
 router.post(
   '/evaluator/submissions/:id/release',
   requireAuth,
-  requireRole('evaluator', 'admin', 'super_admin'),
+  requireRole('evaluator'),
   releaseSubmission
 );
 router.post(
   '/evaluator/submissions/:id/execute',
   requireAuth,
-  requireRole('evaluator', 'admin', 'super_admin'),
+  requireRole('evaluator'),
   executePrompt
 );
 router.post(
   '/evaluator/submissions/:id/review',
   requireAuth,
-  requireRole('evaluator', 'admin', 'super_admin'),
+  requireRole('evaluator'),
   submitReview
 );
-router.post(
-  '/evaluator/review/:id',
-  requireAuth,
-  requireRole('evaluator', 'admin', 'super_admin'),
-  submitReview
-);
+router.post('/evaluator/review/:id', requireAuth, requireRole('evaluator'), submitReview);
 
 export default router;

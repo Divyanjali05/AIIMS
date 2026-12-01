@@ -486,58 +486,39 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
       return res.status(404).json({ error: 'Assigned question not found in Question Bank' });
     }
 
-    // 4. Calculate Authoritative Credit Pricing:
-    // Exactly 3 Clarity questions (Level 1 Q1, Level 2 Q1, Level 3 Q1) are FREE (0 AC).
-    // All other Clarity question submissions cost 15 AC.
-    const isFree = FreeQuestionsService.isFreeQuestion(
+    // 4. Non-mutating Pre-Check of Authoritative Per-Level Pricing:
+    // Clarity Easy / Medium / Hard: 1st accepted submission in each level is FREE (0 AC); subsequent cost 15 AC.
+    const prePricing = await FreeQuestionsService.getSubmissionChargeForLearner(
+      learnerId,
       'CLARITY',
-      question.level,
-      question.questionId
+      question.level
     );
-    const submissionCost = isFree ? 0 : CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE;
-    const isFirstAttemptFree = isFree;
     const idempotencyKey = parseResult.data.idempotencyKey || `clarity-sub-${assignmentId}`;
-    let creditTransactionId: string | null = null;
 
-    // 5. Server-Side Atomic Credit Pre-Deduction (if not free question)
-    if (submissionCost > 0) {
-      const spendResult = await creditsLedgerService.executeTransaction({
-        userId: learnerId,
-        type: 'SPEND',
-        category: 'TASK_USAGE',
-        amount: submissionCost,
-        reason: `Clarity AI Task Submission: ${question.title} (-${submissionCost} AC)`,
-        source: 'CLARITY',
-        sourceId: assignmentId,
-        idempotencyKey,
-        relatedTaskId: assignmentId,
+    if (prePricing.costAC > 0) {
+      const existingCharge = await prisma.creditLedger.findUnique({
+        where: {
+          userId_idempotencyKey: {
+            userId: learnerId,
+            idempotencyKey,
+          },
+        },
       });
-
-      if (spendResult.code === 'DATABASE_UNAVAILABLE') {
-        return res.status(503).json({
-          error: 'Database service unavailable. PostgreSQL connection is required.',
-          code: 'DATABASE_UNAVAILABLE',
-        });
+      if (!existingCharge) {
+        const preBalance = await creditsLedgerService.getBalance(learnerId);
+        if (preBalance < prePricing.costAC) {
+          return res.status(402).json({
+            error: `Insufficient AIIMS Credits balance. Submitting this task requires ${prePricing.costAC} AC. Current balance: ${preBalance} AC.`,
+            code: 'INSUFFICIENT_CREDITS',
+            requiredCredits: prePricing.costAC,
+            currentBalance: preBalance,
+            walletUrl: '/wallet',
+          });
+        }
       }
-
-      if (spendResult.conflict) {
-        return res.status(409).json({ error: 'Idempotency key reuse conflict' });
-      }
-
-      if (!spendResult.success) {
-        return res.status(402).json({
-          error: `Insufficient AIIMS Credits balance. Submitting this task requires ${submissionCost} AC. Current balance: ${spendResult.balance ?? 0} AC.`,
-          code: 'INSUFFICIENT_CREDITS',
-          requiredCredits: submissionCost,
-          currentBalance: spendResult.balance ?? 0,
-          walletUrl: '/wallet',
-        });
-      }
-
-      creditTransactionId = spendResult.transaction?.id || idempotencyKey;
     }
 
-    // 6. Server-authoritative Genuine AI Rubric Evaluation with automatic refund safety
+    // 5. Server-authoritative Genuine AI Rubric Evaluation (NO credits deducted prior to evaluation)
     const cleanAnswer = answer.trim();
     let evaluation;
     try {
@@ -584,46 +565,14 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
           evalErr.message
         );
 
-        // Automatic refund if credits were charged before the evaluation failed
-        if (submissionCost > 0) {
-          try {
-            const refundRes = await creditsLedgerService.executeTransaction({
-              userId: learnerId,
-              type: 'REFUND',
-              category: 'REFUND',
-              amount: submissionCost,
-              reason: `Automatic Refund: Clarity AI Evaluation Failure (${question.title})`,
-              source: 'CLARITY',
-              sourceId: assignmentId,
-              idempotencyKey: `refund::${idempotencyKey}`,
-              relatedTaskId: assignmentId,
-              metadata: { originalError: evalErr.message },
-            });
-            if (refundRes && typeof refundRes.newBalance === 'number' && req.user) {
-              req.user.aiimsCredits = refundRes.newBalance;
-            } else if (refundRes && typeof refundRes.balance === 'number' && req.user) {
-              req.user.aiimsCredits = refundRes.balance;
-            }
-          } catch (refundErr: any) {
-            console.error(
-              `[ClarityController] Failed to execute automatic refund for ${assignmentId}:`,
-              refundErr.message
-            );
-          }
-        }
-
         return res.status(502).json({
-          error: `AI rubric evaluation failed. Your ${
-            submissionCost > 0
-              ? submissionCost + ' AC have been safely refunded.'
-              : 'submission was not counted.'
-          }`,
+          error: 'AI rubric evaluation failed. No credits were deducted.',
           code: evalErr.code || 'RUBRIC_EVALUATION_FAILED',
           details: evalErr.message,
           canRetry: true,
           savedAnswer: cleanAnswer,
-          refunded: submissionCost > 0,
-          refundAmount: submissionCost,
+          refunded: false,
+          refundAmount: 0,
         });
       }
     }
@@ -640,8 +589,16 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
     const attemptId = `att-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
     const submittedAt = new Date();
 
-    // 7. Atomically lock assignment & persist immutable attempt record in PostgreSQL
+    // 6. Atomically lock assignment, charge credits strictly after acceptance, & persist attempt record
+    let submissionCost = prePricing.costAC;
+    let isFirstAttemptFree = prePricing.isFree;
+    let creditTransactionId: string | null = null;
+
     await prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$executeRaw === 'function' && isValidId(learnerId)) {
+        await tx.$executeRaw`SELECT id FROM "users" WHERE id = ${learnerId} FOR UPDATE`;
+      }
+
       const lockUpdate = await tx.questionAssignment.updateMany({
         where: {
           assignmentId,
@@ -660,6 +617,58 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
         lockErr.status = 409;
         throw lockErr;
       }
+
+      const authoritativePricing = await FreeQuestionsService.getSubmissionChargeForLearner(
+        learnerId,
+        'CLARITY',
+        question.level,
+        tx
+      );
+      submissionCost = authoritativePricing.costAC;
+      isFirstAttemptFree = authoritativePricing.isFree;
+
+      const spendResult = await creditsLedgerService.executeTransactionWithClient(tx, {
+        userId: learnerId,
+        type: 'SPEND',
+        category: 'TASK_USAGE',
+        amount: submissionCost,
+        allowZeroAmount: submissionCost === 0,
+        reason: isFirstAttemptFree
+          ? 'First Clarity Question — Free'
+          : 'Clarity Question Submission',
+        source: 'CLARITY',
+        sourceId: assignmentId,
+        idempotencyKey,
+        relatedTaskId: assignmentId,
+        metadata: {
+          questionId: question.questionId,
+          level: authoritativePricing.level,
+          topic: question.topic,
+          title: question.title,
+          isFree: isFirstAttemptFree,
+        },
+      });
+
+      if (spendResult.conflict) {
+        const conflictErr: any = new Error('Idempotency key reuse conflict');
+        conflictErr.code = 'IDEMPOTENCY_KEY_CONFLICT';
+        conflictErr.status = 409;
+        throw conflictErr;
+      }
+
+      if (!spendResult.success) {
+        const overdraftErr: any = new Error(
+          spendResult.error ||
+            `Insufficient AIIMS Credits balance. Submitting this task requires ${submissionCost} AC. Current balance: ${spendResult.balance ?? 0} AC.`
+        );
+        overdraftErr.code = spendResult.code || 'INSUFFICIENT_CREDITS';
+        overdraftErr.status = spendResult.code === 'DATABASE_UNAVAILABLE' ? 503 : 402;
+        overdraftErr.requiredCredits = submissionCost;
+        overdraftErr.currentBalance = spendResult.balance ?? 0;
+        throw overdraftErr;
+      }
+
+      creditTransactionId = (spendResult.transaction?.id as string | undefined) || idempotencyKey;
 
       await tx.questionAttempt.create({
         data: {
@@ -816,6 +825,15 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
     });
   } catch (err: any) {
     console.error('[ClarityController] submitClarityTask error:', err);
+    if (err.code === 'INSUFFICIENT_CREDITS' || err.status === 402) {
+      return res.status(402).json({
+        error: err.message,
+        code: 'INSUFFICIENT_CREDITS',
+        requiredCredits: err.requiredCredits || CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE,
+        currentBalance: err.currentBalance ?? 0,
+        walletUrl: '/wallet',
+      });
+    }
     if (err.code === 'TASK_LOCKED' || err.status === 409) {
       return res.status(409).json({
         error: err.message || 'This task has already been submitted and is locked.',
@@ -1486,7 +1504,7 @@ export const getLevelQuestions = async (req: AuthenticatedRequest, res: Response
       topic,
       totalQuestions: sanitizedQuestions.length,
       isFirstAttemptFree,
-      costPerSubmission: isFirstAttemptFree ? 0 : 10,
+      costPerSubmission: isFirstAttemptFree ? 0 : CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE,
       questions: sanitizedQuestions,
     });
   } catch (err: any) {
@@ -1603,13 +1621,13 @@ export const startClarityAttempt = async (req: AuthenticatedRequest, res: Respon
         ));
 
     const isLocked = Boolean(isSubmitted);
-    const isFree = FreeQuestionsService.isFreeQuestion(
+    const pricing = await FreeQuestionsService.getSubmissionChargeForLearner(
+      learnerId,
       'CLARITY',
-      question.level,
-      question.questionId
+      question.level
     );
-    const cost = isFree ? 0 : CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE;
-    const isFirstAttemptFree = isFree;
+    const cost = pricing.costAC;
+    const isFirstAttemptFree = pricing.isFree;
     const meta = toRecord(question.aiMetadata);
 
     return res.status(200).json({
