@@ -96,6 +96,53 @@ export class CreditsLedgerService {
   }
 
   /**
+   * Grants the initial welcome AI Credits (+500 AC) to a newly registered student account
+   * inside an active Prisma transaction, with idempotency (`welcome::<userId>` + `WELCOME_BONUS`)
+   * and strict exclusion of staff ('admin', 'evaluator') accounts.
+   */
+  public async grantInitialStudentCreditsWithClient(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    amount = 500
+  ): Promise<TransactionResult> {
+    if (!userId || typeof userId !== 'string' || !isSafeKey(userId)) {
+      return { success: false, error: 'Valid userId is required' };
+    }
+    const user = await this.resolveUser(tx, userId);
+    if (!user) {
+      return { success: false, code: 'USER_NOT_FOUND', error: 'User account not found' };
+    }
+    if (user.role !== 'learner') {
+      return {
+        success: false,
+        code: 'STAFF_WELCOME_GRANT_FORBIDDEN',
+        error: 'Initial student credits are restricted exclusively to student/learner accounts.',
+      };
+    }
+
+    const grantAmount = Math.round(Number(amount));
+    if (!Number.isFinite(grantAmount) || grantAmount <= 0) {
+      return { success: false, error: 'Initial student credit grant amount must be positive.' };
+    }
+
+    return this.executeTransactionWithClient(tx, {
+      userId: user.id,
+      type: 'EARN',
+      category: 'REWARD',
+      amount: grantAmount,
+      reason: `Welcome Learning Grant (+${grantAmount} AC)`,
+      source: 'SYSTEM',
+      sourceId: 'WELCOME_BONUS',
+      idempotencyKey: `welcome::${user.id}`,
+      metadata: {
+        grantType: 'NEW_STUDENT_INITIAL_GRANT',
+        role: user.role,
+        track: user.track,
+      },
+    });
+  }
+
+  /**
    * Executes a credit transaction inside an existing Prisma transaction client (`tx`).
    */
   public async executeTransactionWithClient(

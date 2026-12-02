@@ -894,7 +894,7 @@ export const register = async (req: Request, res: Response) => {
               : 'Explore AI Architectures & Intelligence'),
           stage: 'Knowing',
           xpPoints: 100,
-          aiimsCredits: STARTING_CREDITS,
+          aiimsCredits: 0,
           assessmentStatus: 'not_started',
           assessmentData: toJsonInput(defaultAssessment()),
           analysisData: toJsonInput(defaultAnalysis()),
@@ -915,23 +915,18 @@ export const register = async (req: Request, res: Response) => {
         },
       });
 
-      // 4. Initial credit ledger: automated welcome grants disabled under strict admin credit policy
-      if (STARTING_CREDITS > 0) {
-        await tx.creditLedger.create({
-          data: {
-            userId: createdUser.id,
-            type: 'EARN',
-            category: 'REWARD',
-            amount: STARTING_CREDITS,
-            balanceBefore: 0,
-            balanceAfter: STARTING_CREDITS,
-            reason: `Welcome Learning Grant (+${STARTING_CREDITS} AC)`,
-            source: 'SYSTEM',
-            sourceId: 'WELCOME_BONUS',
-            idempotencyKey: `welcome::${createdUser.id}`,
-            status: 'COMPLETED',
-          },
-        });
+      // 4. Initial credit ledger: atomically grant 500 AC strictly once to newly registered student/learner accounts
+      if (createdUser.role === 'learner' && STARTING_CREDITS > 0) {
+        const welcomeGrant = await creditsLedgerService.grantInitialStudentCreditsWithClient(
+          tx,
+          createdUser.id,
+          STARTING_CREDITS
+        );
+        if (!welcomeGrant.success) {
+          throw new Error(
+            welcomeGrant.error || 'Failed to record initial student credit allocation.'
+          );
+        }
       }
 
       let studentProfileDoc: any = null;
@@ -1032,8 +1027,11 @@ export const register = async (req: Request, res: Response) => {
         });
       }
 
+      const refreshedUser =
+        (await tx.user.findUnique({ where: { id: createdUser.id } })) || createdUser;
+
       return {
-        createdUser,
+        createdUser: refreshedUser,
         studentProfile: studentProfileDoc,
         cohortDoc,
         entrepreneurProfile: entrepreneurProfileDoc,
@@ -1041,9 +1039,8 @@ export const register = async (req: Request, res: Response) => {
     });
 
     const finalDbUser = userRecordToIUser(txResult.createdUser);
-    finalDbUser.aiimsCredits = STARTING_CREDITS;
 
-    const token = generateAuthToken(String(finalDbUser.id), finalDbUser.email);
+    const token = generateAuthToken(String(finalDbUser.id), finalDbUser.email, finalDbUser.role);
     setAuthCookie(res, token, req);
     const userState = formatUserState(finalDbUser);
 

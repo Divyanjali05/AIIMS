@@ -441,7 +441,7 @@ export const resolveJourneyState = (state: LearnerState): ResolvedJourney => {
   let nextActionReason =
     'AIIMS needs to understand your usage habits, evaluation skills, and workflow patterns through a 25-question diagnostic.';
   let targetTab = 'assessment';
-  let actionButtonLabel = 'Start Baseline Assessment (+50 Credits)';
+  let actionButtonLabel = 'Start Baseline Assessment';
 
   if (!isAssessmentCompleted) {
     currentStageKey = 'understand';
@@ -449,7 +449,7 @@ export const resolveJourneyState = (state: LearnerState): ResolvedJourney => {
     nextActionReason =
       'AIIMS needs to understand your usage habits, evaluation skills, and workflow patterns through a 25-question diagnostic.';
     targetTab = 'assessment';
-    actionButtonLabel = 'Start Baseline Assessment (+50 Credits)';
+    actionButtonLabel = 'Start Baseline Assessment';
   } else if (!isAnalysisViewed) {
     currentStageKey = 'learn';
     nextActionTitle = 'Review your AI profile analysis.';

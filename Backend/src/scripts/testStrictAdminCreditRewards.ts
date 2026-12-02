@@ -182,12 +182,14 @@ export async function runStrictAdminCreditTests() {
   console.log(`- Starting Learner Balance: ${learnerUser.aiimsCredits} AC\n`);
 
   // Section 1: Verify Configuration Invariants
-  console.log('--- Section 1: Configuration Invariants (Zero Automated Positive Grants) ---');
-  assert('STARTING_CREDITS is 0', STARTING_CREDITS === 0, '0', String(STARTING_CREDITS));
+  console.log(
+    '--- Section 1: Configuration Invariants (500 AC Student Start / Zero Task Auto-Rewards) ---'
+  );
+  assert('STARTING_CREDITS is 500', STARTING_CREDITS === 500, '500', String(STARTING_CREDITS));
   assert(
-    'CREDIT_ECONOMY_CONFIG.INITIAL_WALLET_GRANT is 0',
-    CREDIT_ECONOMY_CONFIG.INITIAL_WALLET_GRANT === 0,
-    '0',
+    'CREDIT_ECONOMY_CONFIG.INITIAL_WALLET_GRANT is 500',
+    CREDIT_ECONOMY_CONFIG.INITIAL_WALLET_GRANT === 500,
+    '500',
     String(CREDIT_ECONOMY_CONFIG.INITIAL_WALLET_GRANT)
   );
   assert(

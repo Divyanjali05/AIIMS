@@ -149,8 +149,7 @@ export const Level2AITaskLab: React.FC<Level2AITaskLabProps> = ({ topicName, onT
             Medium: 'medium',
             Hard: 'advanced',
           };
-          const mappedDiff =
-            diffMap[res.question?.level || res.currentLevel || 'Easy'] || 'easy';
+          const mappedDiff = diffMap[res.question?.level || res.currentLevel || 'Easy'] || 'easy';
           const attemptScore = res.attempt.score || 80;
 
           if (completeClarityTopic) {
@@ -1005,7 +1004,7 @@ export const Level2AITaskLab: React.FC<Level2AITaskLabProps> = ({ topicName, onT
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            {/* Submit Button (Server rubric scoring, locks task, awards +50 AC, level progression) */}
+            {/* Submit Button (Server rubric scoring, locks task, evaluator >95 bonus eligible) */}
             <Button
               variant="green"
               size="md"
@@ -1017,7 +1016,7 @@ export const Level2AITaskLab: React.FC<Level2AITaskLabProps> = ({ topicName, onT
                 ? 'Submitting & Evaluating...'
                 : isLocked
                   ? 'Task Submitted'
-                  : 'Submit Task (+50 AC)'}
+                  : 'Submit Task'}
             </Button>
           </div>
         </div>
@@ -1084,8 +1083,8 @@ export const Level2AITaskLab: React.FC<Level2AITaskLabProps> = ({ topicName, onT
               fontStyle: 'italic',
             }}
           >
-            💡 Review the output above to refine your prompt. When satisfied, click "Submit Task
-            (+50 AC)" to lock and finalize your attempt.
+            💡 Review the output above to refine your prompt. When satisfied, click &quot;Submit
+            Task&quot; to lock and finalize your attempt.
           </p>
         </Surface>
       )}

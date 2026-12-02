@@ -1,12 +1,12 @@
 import type { IUser } from '../types/models';
 
-export const STARTING_CREDITS = 0;
+export const STARTING_CREDITS = 500;
 
 /**
  * Phase 1 Assessment Economy Rules
+ * - Initial student grant on registration: 500 AC (recorded once in CreditLedger)
  * - Assessment submission charge: 100 AC
- * - Positive rewards disabled: The ONLY permitted positive credit reward across AIIMS is
- *   Evaluator finalization of a learner's Clarity/Focus task with score strictly > 95 (+10 AC).
+ * - Positive task evaluation reward: Evaluator finalization of a learner's Clarity/Focus task with score strictly > 95 (+10 AC).
  */
 export const ASSESSMENT_RULES = {
   SUBMISSION_CHARGE: 100,
@@ -40,7 +40,7 @@ export const CREDIT_RULES = {
   CLARITY_TASK_EASY: { credits: 0, xp: 50 },
   CLARITY_TASK_MEDIUM: { credits: 0, xp: 50 },
   CLARITY_TASK_ADVANCED: { credits: 0, xp: 50 },
-  WELCOME_BONUS: { credits: 0, xp: 0 },
+  WELCOME_BONUS: { credits: 500, xp: 0 },
 } as const;
 
 /**

@@ -415,18 +415,18 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
               Low AI Credits Balance ({balance} AC Available)
             </div>
             <div style={{ fontSize: '13px', lineHeight: '1.5', opacity: 0.9 }}>
-              Executing an AI task prompt in the <strong>Clarity Task Lab</strong> requires{' '}
-              <strong>10 AC</strong>. You currently do not have enough credits for full task runs.
-              Earn credits immediately by completing:
+              Subsequent submissions after your first free question per Clarity/Focus level require{' '}
+              <strong>15 AC</strong>. Current platform credit rules:
               <ul style={{ margin: '6px 0 2px 20px', padding: 0 }}>
                 <li>
-                  Diagnostic Assessment (<strong>+50 AC</strong>)
+                  First Question in Clarity &amp; Focus (Levels 1–3): <strong>Free (0 AC)</strong>
                 </li>
                 <li>
-                  Radar Signal Investigations (<strong>+30 AC</strong> each)
+                  Evaluator Finalized Clarity/Focus Score &gt; 95: <strong>+10 AC</strong> (score
+                  &le; 95 gives 0 AC)
                 </li>
                 <li>
-                  Learning Universe Quest Levels (<strong>+10 AC</strong> each)
+                  Diagnostic Baseline Assessment Submission: <strong>-100 AC</strong> (+100 XP)
                 </li>
               </ul>
             </div>
@@ -634,6 +634,40 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                   Diagnostic Assessment
                 </td>
                 <td style={{ padding: '10px 12px' }}>
+                  <Badge variant="warning" size="sm">
+                    Fee
+                  </Badge>
+                </td>
+                <td
+                  style={{
+                    padding: '10px 12px',
+                    fontWeight: 800,
+                    color: 'var(--aiims-text-heading)',
+                  }}
+                >
+                  -100 AC (+100 XP)
+                </td>
+                <td
+                  style={{
+                    padding: '10px 12px',
+                    color: 'var(--aiims-text-secondary)',
+                    fontSize: '12px',
+                  }}
+                >
+                  One-time fee upon submitting the comprehensive AI capability diagnostic.
+                </td>
+              </tr>
+              <tr style={{ borderBottom: '1px solid var(--aiims-border-card)' }}>
+                <td
+                  style={{
+                    padding: '10px 12px',
+                    fontWeight: 700,
+                    color: 'var(--aiims-text-heading)',
+                  }}
+                >
+                  Evaluator Review Bonus (Clarity &amp; Focus)
+                </td>
+                <td style={{ padding: '10px 12px' }}>
                   <Badge variant="success" size="sm">
                     Reward
                   </Badge>
@@ -645,7 +679,7 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                     color: 'var(--aiims-tint-emerald-text)',
                   }}
                 >
-                  +50 AC (+100 XP)
+                  +10 AC
                 </td>
                 <td
                   style={{
@@ -654,7 +688,8 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                     fontSize: '12px',
                   }}
                 >
-                  One-time reward upon completing the comprehensive AI capability diagnostic.
+                  Awarded once per verified submission when finalized evaluator score is strictly
+                  above 95 (&le; 95 gives 0 AC).
                 </td>
               </tr>
               <tr style={{ borderBottom: '1px solid var(--aiims-border-card)' }}>
@@ -668,18 +703,18 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                   Market Signal Investigation
                 </td>
                 <td style={{ padding: '10px 12px' }}>
-                  <Badge variant="success" size="sm">
-                    Reward
+                  <Badge variant="neutral" size="sm">
+                    XP Milestone
                   </Badge>
                 </td>
                 <td
                   style={{
                     padding: '10px 12px',
                     fontWeight: 800,
-                    color: 'var(--aiims-tint-emerald-text)',
+                    color: 'var(--aiims-text-heading)',
                   }}
                 >
-                  +30 AC (+50 XP)
+                  0 AC (+100 XP)
                 </td>
                 <td
                   style={{
@@ -688,7 +723,7 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                     fontSize: '12px',
                   }}
                 >
-                  Awarded for analyzing AI trends and submitting personal interpretations.
+                  Unlocks personalized AI Relevance synthesis after analyzing market signals.
                 </td>
               </tr>
               <tr>
@@ -699,11 +734,11 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                     color: 'var(--aiims-text-heading)',
                   }}
                 >
-                  Learning Universe Quests
+                  New Student Registration Grant
                 </td>
                 <td style={{ padding: '10px 12px' }}>
                   <Badge variant="success" size="sm">
-                    Reward
+                    Welcome
                   </Badge>
                 </td>
                 <td
@@ -713,7 +748,7 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                     color: 'var(--aiims-tint-emerald-text)',
                   }}
                 >
-                  +10 AC (+25 XP)
+                  +500 AC
                 </td>
                 <td
                   style={{
@@ -722,7 +757,7 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                     fontSize: '12px',
                   }}
                 >
-                  Awarded idempotently upon completing each quest tier in the Learning Universe.
+                  Granted automatically once upon new student account creation.
                 </td>
               </tr>
             </tbody>
