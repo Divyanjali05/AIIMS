@@ -12,6 +12,9 @@ import {
   Layers,
   Sliders,
   History,
+  AlertCircle,
+  RefreshCw,
+  Loader2,
 } from 'lucide-react';
 import { ClarityLearningLevel, ClarityProgressSummary } from '../../types';
 
@@ -23,6 +26,9 @@ interface ClarityDashboardViewProps {
   onOpenAdmin?: () => void;
   isAdmin?: boolean;
   userCredits?: number;
+  isLoading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 export const ClarityDashboardView: React.FC<ClarityDashboardViewProps> = ({
@@ -33,6 +39,9 @@ export const ClarityDashboardView: React.FC<ClarityDashboardViewProps> = ({
   onOpenAdmin,
   isAdmin = false,
   userCredits = 500,
+  isLoading = false,
+  error = null,
+  onRetry,
 }) => {
   // 30 Total questions curriculum calculation
   const totalQuestions = 30;
@@ -410,6 +419,115 @@ export const ClarityDashboardView: React.FC<ClarityDashboardViewProps> = ({
           </p>
         </div>
 
+        {isLoading && levels.length === 0 ? (
+          <div
+            style={{
+              backgroundColor: '#ffffff',
+              borderRadius: '14px',
+              border: '1px solid #e2e8f0',
+              padding: '40px 24px',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '12px',
+              textAlign: 'center',
+            }}
+          >
+            <Loader2 size={24} className="animate-spin" style={{ color: '#4f46e5' }} />
+            <div style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
+              Loading Clarity difficulty tracks & questions...
+            </div>
+            <div style={{ fontSize: '12.5px', color: '#64748b' }}>
+              Fetching your real-time progress and curriculum tiers from AIIMS.
+            </div>
+          </div>
+        ) : error && levels.length === 0 ? (
+          <div
+            style={{
+              backgroundColor: '#fef2f2',
+              borderRadius: '14px',
+              border: '1px solid #fecaca',
+              padding: '24px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '16px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', color: '#991b1b' }}>
+              <AlertCircle size={20} style={{ flexShrink: 0 }} />
+              <div>
+                <div style={{ fontSize: '14px', fontWeight: 800 }}>
+                  Unable to load Clarity difficulty tracks
+                </div>
+                <div style={{ fontSize: '13px', marginTop: '2px' }}>{error}</div>
+              </div>
+            </div>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '8px 16px',
+                  borderRadius: '8px',
+                  border: '1px solid #fca5a5',
+                  backgroundColor: '#ffffff',
+                  color: '#991b1b',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                <RefreshCw size={14} />
+                Retry
+              </button>
+            )}
+          </div>
+        ) : levels.length === 0 ? (
+          <div
+            style={{
+              backgroundColor: '#ffffff',
+              borderRadius: '14px',
+              border: '1px solid #e2e8f0',
+              padding: '36px 24px',
+              textAlign: 'center',
+            }}
+          >
+            <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a', marginBottom: '6px' }}>
+              No Clarity learning tracks loaded yet
+            </div>
+            <p style={{ margin: '0 0 16px', fontSize: '13px', color: '#64748b' }}>
+              Click reload to fetch your Clarity difficulty tiers and 30 questions.
+            </p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '8px 16px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1',
+                  backgroundColor: '#f8fafc',
+                  color: '#0f172a',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                <RefreshCw size={14} />
+                Reload Tracks
+              </button>
+            )}
+          </div>
+        ) : (
         <div
           style={{
             display: 'grid',
@@ -608,6 +726,7 @@ export const ClarityDashboardView: React.FC<ClarityDashboardViewProps> = ({
             );
           })}
         </div>
+        )}
       </div>
     </div>
   );

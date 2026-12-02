@@ -35,7 +35,7 @@ export const FocusChallenges: React.FC<FocusChallengesProps> = ({
   topicName: _topicName,
   onChallengeCompleted,
 }) => {
-  const { state } = useLearner();
+  const { state, isAuthenticated } = useLearner();
   const isAdminOrEvaluator =
     state.profile?.role === 'admin' ||
     state.profile?.role === 'evaluator' ||
@@ -52,6 +52,8 @@ export const FocusChallenges: React.FC<FocusChallengesProps> = ({
   // Data states
   const [categories, setCategories] = useState<FocusCategorySummary[]>([]);
   const [tierQuestions, setTierQuestions] = useState<FocusTaskQuestion[]>([]);
+  const [loadingTierQuestions, setLoadingTierQuestions] = useState<boolean>(false);
+  const [tierQuestionsError, setTierQuestionsError] = useState<string | null>(null);
   const [progressSummary, setProgressSummary] = useState<{
     totalCompleted: number;
     averageScore: number;
@@ -98,10 +100,12 @@ export const FocusChallenges: React.FC<FocusChallengesProps> = ({
 
   useEffect(() => {
     loadProgressAndCategories();
-  }, [loadProgressAndCategories]);
+  }, [loadProgressAndCategories, isAuthenticated, state.profile?.id]);
 
   // 2. Fetch the 10 questions for the selected tier across the 3 canonical categories
   const loadTierQuestions = useCallback(async (tier: FocusChallengeTier) => {
+    setLoadingTierQuestions(true);
+    setTierQuestionsError(null);
     try {
       const catList = ['Prompt Engineering', 'Evaluation & Auditing', 'Agentic Systems'];
       const responses = await Promise.all(
@@ -109,9 +113,12 @@ export const FocusChallenges: React.FC<FocusChallengesProps> = ({
       );
 
       const merged: FocusTaskQuestion[] = [];
+      let firstError: string | null = null;
       for (const res of responses) {
-        if (res.success && Array.isArray(res.questions)) {
+        if (res?.success && Array.isArray(res.questions)) {
           merged.push(...res.questions);
+        } else if (!firstError && res?.error) {
+          firstError = res.error;
         }
       }
 
@@ -122,8 +129,14 @@ export const FocusChallenges: React.FC<FocusChallengesProps> = ({
       const final10 = [...curated, ...remaining].slice(0, 10);
 
       setTierQuestions(final10);
+      if (final10.length === 0 && firstError) {
+        setTierQuestionsError(firstError);
+      }
     } catch (err: any) {
       console.error('[FocusChallenges] Failed to load tier questions:', err);
+      setTierQuestionsError(err?.message || `Failed to load ${tier} challenges.`);
+    } finally {
+      setLoadingTierQuestions(false);
     }
   }, []);
 
@@ -186,6 +199,7 @@ export const FocusChallenges: React.FC<FocusChallengesProps> = ({
   // 3. Navigation handlers
   const handleSelectTier = (tier: FocusChallengeTier) => {
     setSelectedTier(tier);
+    setTierQuestions([]);
     loadTierQuestions(tier);
     setViewMode('questions');
     try {
@@ -286,6 +300,9 @@ export const FocusChallenges: React.FC<FocusChallengesProps> = ({
         onBackToDashboard={handleBackToDashboard}
         userId={state.profile?.id || 'learner'}
         isFirstAttemptFree={isFirstAttemptFree}
+        isLoading={loadingTierQuestions}
+        error={tierQuestionsError}
+        onRetry={() => loadTierQuestions(selectedTier)}
       />
     );
   }

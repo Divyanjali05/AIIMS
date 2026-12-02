@@ -21,11 +21,8 @@ import {
   ArrowRight,
   Search,
   TrendingUp,
-<<<<<<< Updated upstream
-=======
   Award,
   FileText,
->>>>>>> Stashed changes
 } from 'lucide-react';
 import { useLearner } from '../../context/LearnerContext';
 import { getFeatureAccess } from '../../services/featureAccessService';

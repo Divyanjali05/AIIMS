@@ -20,6 +20,7 @@ import {
   Target,
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
+import { useLearner } from '../../context/LearnerContext';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
@@ -203,6 +204,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
   onSelectSubmission,
   onSelectLearner,
 }) => {
+  const { logout } = useLearner();
   const initialLoc = React.useMemo(() => parseLocationState(), []);
   const [activeTab, setActiveTab] = useState<EvaluatorTab>(initialLoc.tab);
 
@@ -210,6 +212,15 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const showBanner = useCallback((type: 'success' | 'error', message: string) => {
     setBanner({ type, message });
+    if (
+      type === 'error' &&
+      (message.includes("Role 'admin'") ||
+        message.includes("Role 'learner'") ||
+        message.toLowerCase().includes('session has been revoked') ||
+        message.toLowerCase().includes('session has expired'))
+    ) {
+      window.dispatchEvent(new Event('aiims:session-sync-required'));
+    }
     setTimeout(() => {
       setBanner((prev) => (prev?.message === message ? null : prev));
     }, 5000);
@@ -758,7 +769,8 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
+                    await logout();
                     window.location.href = '/staff/login';
                   }}
                   style={{

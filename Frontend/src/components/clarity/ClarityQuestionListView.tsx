@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { ArrowLeft, ArrowRight, Eye, Briefcase } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Eye, Briefcase, AlertCircle, RefreshCw, Loader2 } from 'lucide-react';
 import { ClarityQuestionSummary } from '../../types';
 import { getClarityQuestionMetadata } from '../../data/clarityCurriculumData';
 
@@ -9,6 +9,9 @@ interface ClarityQuestionListViewProps {
   onSelectQuestion: (question: ClarityQuestionSummary) => void;
   onBackToDashboard: () => void;
   userId?: string;
+  isLoading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 export const ClarityQuestionListView: React.FC<ClarityQuestionListViewProps> = ({
@@ -17,6 +20,9 @@ export const ClarityQuestionListView: React.FC<ClarityQuestionListViewProps> = (
   onSelectQuestion,
   onBackToDashboard,
   userId = 'default-learner',
+  isLoading = false,
+  error = null,
+  onRetry,
 }) => {
   // Difficulty presentation details
   const levelInfo = useMemo(() => {
@@ -181,8 +187,112 @@ export const ClarityQuestionListView: React.FC<ClarityQuestionListViewProps> = (
       </div>
 
       {/* 2. 10 QUESTIONS LIST */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        {stableQuestions.map((q, index) => {
+      {isLoading && stableQuestions.length === 0 ? (
+        <div
+          style={{
+            backgroundColor: '#ffffff',
+            borderRadius: '12px',
+            border: '1px solid #e2e8f0',
+            padding: '40px 24px',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: '12px',
+            textAlign: 'center',
+            color: '#64748b',
+          }}
+        >
+          <Loader2 size={24} className="animate-spin" style={{ color: '#4f46e5' }} />
+          <div style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
+            Loading questions for {levelTopic}...
+          </div>
+        </div>
+      ) : error && stableQuestions.length === 0 ? (
+        <div
+          style={{
+            backgroundColor: '#fef2f2',
+            borderRadius: '12px',
+            border: '1px solid #fecaca',
+            padding: '24px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '16px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', color: '#991b1b' }}>
+            <AlertCircle size={20} style={{ flexShrink: 0 }} />
+            <div>
+              <div style={{ fontSize: '14px', fontWeight: 800 }}>Failed to load questions</div>
+              <div style={{ fontSize: '13px', marginTop: '2px' }}>{error}</div>
+            </div>
+          </div>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 14px',
+                borderRadius: '8px',
+                border: '1px solid #fca5a5',
+                backgroundColor: '#ffffff',
+                color: '#991b1b',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              <RefreshCw size={14} />
+              Retry
+            </button>
+          )}
+        </div>
+      ) : stableQuestions.length === 0 ? (
+        <div
+          style={{
+            backgroundColor: '#ffffff',
+            borderRadius: '12px',
+            border: '1px solid #e2e8f0',
+            padding: '36px 24px',
+            textAlign: 'center',
+          }}
+        >
+          <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a', marginBottom: '6px' }}>
+            No questions available yet for {levelTopic}
+          </div>
+          <p style={{ margin: '0 0 16px', fontSize: '13px', color: '#64748b' }}>
+            Questions may still be loading or awaiting approval in the question bank.
+          </p>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 16px',
+                borderRadius: '8px',
+                border: '1px solid #cbd5e1',
+                backgroundColor: '#f8fafc',
+                color: '#0f172a',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              <RefreshCw size={14} />
+              Reload Questions
+            </button>
+          )}
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          {stableQuestions.map((q, index) => {
           const richMeta = getClarityQuestionMetadata(q.questionId, q.title);
           const hasDraft =
             typeof window !== 'undefined' &&
@@ -355,7 +465,8 @@ export const ClarityQuestionListView: React.FC<ClarityQuestionListViewProps> = (
             </div>
           );
         })}
-      </div>
+        </div>
+      )}
     </div>
   );
 };

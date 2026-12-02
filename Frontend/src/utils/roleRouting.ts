@@ -11,7 +11,7 @@ export function normalizeSystemRole(rawRole?: unknown): UserRole {
     return 'learner';
   }
   const normalized = rawRole.trim().toLowerCase();
-  if (normalized === 'admin') return 'admin';
+  if (normalized === 'super_admin' || normalized === 'admin') return 'admin';
   if (normalized === 'evaluator') return 'evaluator';
   return 'learner';
 }

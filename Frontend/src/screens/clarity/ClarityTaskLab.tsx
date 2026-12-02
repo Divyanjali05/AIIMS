@@ -17,7 +17,7 @@ interface ClarityTaskLabProps {
 }
 
 export const ClarityTaskLab: React.FC<ClarityTaskLabProps> = () => {
-  const { state } = useLearner();
+  const { state, isAuthenticated } = useLearner();
   const isAdmin = state.profile?.role === 'admin';
 
   // Navigation view state
@@ -31,6 +31,10 @@ export const ClarityTaskLab: React.FC<ClarityTaskLabProps> = () => {
   const [levels, setLevels] = useState<ClarityLearningLevel[]>([]);
   const [questions, setQuestions] = useState<ClarityQuestionSummary[]>([]);
   const [progressSummary, setProgressSummary] = useState<ClarityProgressSummary | null>(null);
+  const [loadingLevels, setLoadingLevels] = useState<boolean>(true);
+  const [levelsError, setLevelsError] = useState<string | null>(null);
+  const [loadingQuestions, setLoadingQuestions] = useState<boolean>(false);
+  const [questionsError, setQuestionsError] = useState<string | null>(null);
 
   // Admin states
   const [adminStats, setAdminStats] = useState<any | null>(null);
@@ -56,42 +60,70 @@ export const ClarityTaskLab: React.FC<ClarityTaskLabProps> = () => {
 
   // 1. Fetch initial Levels and Progress summary
   const loadLevelsAndProgress = useCallback(async () => {
+    setLoadingLevels(true);
+    setLevelsError(null);
     try {
-      const [levelsRes, progressRes] = await Promise.all([
+      const [levelsResult, progressResult] = await Promise.allSettled([
         apiClient.getClarityLevels(),
         apiClient.getClarityProgress(),
       ]);
 
-      if (levelsRes.success && levelsRes.levels) {
-        setLevels(levelsRes.levels);
+      if (levelsResult.status === 'fulfilled') {
+        const levelsRes = levelsResult.value;
+        if (levelsRes?.success && Array.isArray(levelsRes.levels)) {
+          setLevels(levelsRes.levels);
+        } else {
+          setLevelsError(
+            levelsRes?.error || 'Unable to load Clarity difficulty tracks. Please try again.'
+          );
+        }
+      } else {
+        setLevelsError(
+          levelsResult.reason?.message ||
+            'Network error while loading Clarity difficulty tracks. Please try again.'
+        );
       }
-      if (progressRes.success) {
-        setProgressSummary(progressRes);
+
+      if (progressResult.status === 'fulfilled' && progressResult.value?.success) {
+        setProgressSummary(progressResult.value);
       }
     } catch (err: any) {
       console.error('[ClarityTaskLab] Failed to load levels:', err);
+      setLevelsError(err?.message || 'Failed to load Clarity difficulty tracks.');
+    } finally {
+      setLoadingLevels(false);
     }
   }, []);
 
   useEffect(() => {
     loadLevelsAndProgress();
-  }, [loadLevelsAndProgress]);
+  }, [loadLevelsAndProgress, isAuthenticated, state.profile?.id]);
 
   // 2. Fetch Questions when Level is selected
   const loadLevelQuestions = async (levelTopic: string) => {
+    setLoadingQuestions(true);
+    setQuestionsError(null);
     try {
       const res = await apiClient.getClarityLevelQuestions(levelTopic);
-      if (res.success && res.questions) {
+      if (res?.success && Array.isArray(res.questions)) {
         setQuestions(res.questions);
+      } else {
+        setQuestionsError(
+          res?.error || `Failed to load questions for ${levelTopic}. Please try again.`
+        );
       }
     } catch (err: any) {
       console.error('[ClarityTaskLab] Failed to load level questions:', err);
+      setQuestionsError(err?.message || `Failed to load questions for ${levelTopic}.`);
+    } finally {
+      setLoadingQuestions(false);
     }
   };
 
   // 3. Navigation handlers
   const handleSelectLevel = (levelTopic: string) => {
     setSelectedLevel(levelTopic);
+    setQuestions([]);
     loadLevelQuestions(levelTopic);
     setViewMode('questions');
     try {
@@ -227,6 +259,9 @@ export const ClarityTaskLab: React.FC<ClarityTaskLabProps> = () => {
         onOpenAdmin={isAdmin ? handleOpenAdmin : undefined}
         isAdmin={isAdmin}
         userCredits={state.profile?.aiimsCredits ?? 500}
+        isLoading={loadingLevels}
+        error={levelsError}
+        onRetry={loadLevelsAndProgress}
       />
     );
   }
@@ -235,13 +270,17 @@ export const ClarityTaskLab: React.FC<ClarityTaskLabProps> = () => {
   // VIEW: 2. LEVEL QUESTIONS EXPLORER (QUESTION LIST)
   // =========================================================================
   if (viewMode === 'questions') {
+    const activeLevelTopic = selectedLevel || 'Understanding';
     return (
       <ClarityQuestionListView
-        levelTopic={selectedLevel || 'Understanding'}
+        levelTopic={activeLevelTopic}
         questions={questions}
         onSelectQuestion={handleSelectQuestion}
         onBackToDashboard={handleBackToDashboard}
         userId={state.profile?.id || 'learner'}
+        isLoading={loadingQuestions}
+        error={questionsError}
+        onRetry={() => loadLevelQuestions(activeLevelTopic)}
       />
     );
   }

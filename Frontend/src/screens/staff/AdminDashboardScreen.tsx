@@ -775,9 +775,6 @@ export const AdminDashboardScreen: React.FC = () => {
             >
               {isDarkMode ? <Sun size={18} /> : <Moon size={18} />}
             </button>
-<<<<<<< Updated upstream
-=======
-
             <button
               type="button"
               onClick={handleAdminLogout}
@@ -798,7 +795,6 @@ export const AdminDashboardScreen: React.FC = () => {
               <LogOut size={14} />
               Sign Out
             </button>
->>>>>>> Stashed changes
           </div>
         </header>
 

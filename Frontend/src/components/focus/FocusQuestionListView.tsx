@@ -14,6 +14,8 @@ import {
   Activity,
   Zap,
   Code2,
+  RefreshCw,
+  Loader2,
 } from 'lucide-react';
 import { FocusTaskQuestion, FocusChallengeTier } from '../../types';
 import { getFocusTaskMetadata } from '../../data/focusCurriculumData';
@@ -32,6 +34,9 @@ interface FocusQuestionListViewProps {
   onBackToDashboard: () => void;
   userId?: string;
   isFirstAttemptFree?: boolean;
+  isLoading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 export const FocusQuestionListView: React.FC<FocusQuestionListViewProps> = ({
@@ -41,6 +46,9 @@ export const FocusQuestionListView: React.FC<FocusQuestionListViewProps> = ({
   onBackToDashboard,
   userId = 'learner-default',
   isFirstAttemptFree = true,
+  isLoading = false,
+  error = null,
+  onRetry,
 }) => {
   const tierConfig = useMemo(() => {
     switch (tier) {
@@ -251,8 +259,112 @@ export const FocusQuestionListView: React.FC<FocusQuestionListViewProps> = ({
       </div>
 
       {/* 2. QUESTION LIST CARDS */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-        {stableQuestions.map((q, idx) => {
+      {isLoading && stableQuestions.length === 0 ? (
+        <div
+          style={{
+            backgroundColor: '#ffffff',
+            borderRadius: '14px',
+            border: '1px solid #e2e8f0',
+            padding: '40px 24px',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: '12px',
+            textAlign: 'center',
+            color: '#64748b',
+          }}
+        >
+          <Loader2 size={24} className="animate-spin" style={{ color: tierConfig.accentColor }} />
+          <div style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>
+            Loading {tier} challenges...
+          </div>
+        </div>
+      ) : error && stableQuestions.length === 0 ? (
+        <div
+          style={{
+            backgroundColor: '#fef2f2',
+            borderRadius: '14px',
+            border: '1px solid #fecaca',
+            padding: '24px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '16px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', color: '#991b1b' }}>
+            <AlertCircle size={20} style={{ flexShrink: 0 }} />
+            <div>
+              <div style={{ fontSize: '14px', fontWeight: 800 }}>Failed to load challenges</div>
+              <div style={{ fontSize: '13px', marginTop: '2px' }}>{error}</div>
+            </div>
+          </div>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 14px',
+                borderRadius: '8px',
+                border: '1px solid #fca5a5',
+                backgroundColor: '#ffffff',
+                color: '#991b1b',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              <RefreshCw size={14} />
+              Retry
+            </button>
+          )}
+        </div>
+      ) : stableQuestions.length === 0 ? (
+        <div
+          style={{
+            backgroundColor: '#ffffff',
+            borderRadius: '14px',
+            border: '1px solid #e2e8f0',
+            padding: '36px 24px',
+            textAlign: 'center',
+          }}
+        >
+          <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a', marginBottom: '6px' }}>
+            No {tier} challenges loaded yet
+          </div>
+          <p style={{ margin: '0 0 16px', fontSize: '13px', color: '#64748b' }}>
+            Click reload to fetch Focus challenges from the question bank.
+          </p>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 16px',
+                borderRadius: '8px',
+                border: '1px solid #cbd5e1',
+                backgroundColor: '#f8fafc',
+                color: '#0f172a',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              <RefreshCw size={14} />
+              Reload Challenges
+            </button>
+          )}
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          {stableQuestions.map((q, idx) => {
           const meta = getFocusTaskMetadata(q.questionId, q.title, tier);
           const hasDraft =
             typeof window !== 'undefined' &&
@@ -462,7 +574,8 @@ export const FocusQuestionListView: React.FC<FocusQuestionListViewProps> = ({
             </div>
           );
         })}
-      </div>
+        </div>
+      )}
     </div>
   );
 };
