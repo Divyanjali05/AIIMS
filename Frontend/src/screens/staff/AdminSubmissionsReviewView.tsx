@@ -29,7 +29,13 @@ interface SubmissionStats {
   revisionRequested: number;
 }
 
-export const AdminSubmissionsReviewView: React.FC = () => {
+interface AdminSubmissionsReviewViewProps {
+  initialStatusFilter?: string;
+}
+
+export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProps> = ({
+  initialStatusFilter = 'all',
+}) => {
   const [stats, setStats] = useState<SubmissionStats>({
     total: 0,
     pending: 0,
@@ -40,10 +46,22 @@ export const AdminSubmissionsReviewView: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
-  // Filters
+  // Filters & Pagination
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>(initialStatusFilter || 'all');
   const [moduleFilter, setModuleFilter] = useState<string>('all');
+  const [fromDate, setFromDate] = useState<string>('');
+  const [toDate, setToDate] = useState<string>('');
+  const [page, setPage] = useState<number>(1);
+  const [totalCount, setTotalCount] = useState<number>(0);
+  const [totalPages, setTotalPages] = useState<number>(1);
+
+  useEffect(() => {
+    if (initialStatusFilter) {
+      setStatusFilter(initialStatusFilter);
+      setPage(1);
+    }
+  }, [initialStatusFilter]);
 
   // Read-only Detail Modal State
   const [selectedSubmission, setSelectedSubmission] = useState<SubmissionItem | null>(null);
@@ -51,7 +69,7 @@ export const AdminSubmissionsReviewView: React.FC = () => {
   const [copiedPrompt, setCopiedPrompt] = useState<boolean>(false);
   const [copiedOutput, setCopiedOutput] = useState<boolean>(false);
 
-  const fetchData = async () => {
+  const fetchData = async (targetPage = page) => {
     setLoading(true);
     setErrorBanner(null);
     try {
@@ -61,6 +79,10 @@ export const AdminSubmissionsReviewView: React.FC = () => {
           status: statusFilter,
           module: moduleFilter,
           search: searchQuery,
+          fromDate: fromDate || undefined,
+          toDate: toDate || undefined,
+          page: targetPage,
+          limit: 20,
         }),
       ]);
 
@@ -75,8 +97,12 @@ export const AdminSubmissionsReviewView: React.FC = () => {
 
       if (listRes && listRes.success && Array.isArray(listRes.submissions)) {
         setSubmissions(listRes.submissions);
+        setTotalCount(listRes.total ?? listRes.count ?? listRes.submissions.length);
+        setTotalPages(listRes.totalPages ?? 1);
       } else {
         setSubmissions([]);
+        setTotalCount(0);
+        setTotalPages(1);
       }
     } catch (err: any) {
       setErrorBanner(err.message || 'Failed to load prompt submissions.');
@@ -86,12 +112,13 @@ export const AdminSubmissionsReviewView: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchData();
-  }, [statusFilter, moduleFilter]);
+    fetchData(page);
+  }, [statusFilter, moduleFilter, fromDate, toDate, page]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    fetchData();
+    setPage(1);
+    fetchData(1);
   };
 
   const handleOpenDetail = (sub: SubmissionItem) => {
@@ -381,7 +408,10 @@ export const AdminSubmissionsReviewView: React.FC = () => {
               <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>Status:</span>
               <select
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value);
+                  setPage(1);
+                }}
                 style={{
                   padding: '7px 10px',
                   borderRadius: '8px',
@@ -403,7 +433,10 @@ export const AdminSubmissionsReviewView: React.FC = () => {
               <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>Module:</span>
               <select
                 value={moduleFilter}
-                onChange={(e) => setModuleFilter(e.target.value)}
+                onChange={(e) => {
+                  setModuleFilter(e.target.value);
+                  setPage(1);
+                }}
                 style={{
                   padding: '7px 10px',
                   borderRadius: '8px',
@@ -421,11 +454,53 @@ export const AdminSubmissionsReviewView: React.FC = () => {
               </select>
             </div>
 
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>From:</span>
+              <input
+                type="date"
+                value={fromDate}
+                onChange={(e) => {
+                  setFromDate(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Filter from date"
+                style={{
+                  padding: '6px 8px',
+                  borderRadius: '8px',
+                  border: '1px solid var(--border-color, #cbd5e1)',
+                  backgroundColor: 'var(--surface-primary, #ffffff)',
+                  fontSize: '12px',
+                  color: 'var(--text-primary, #0f172a)',
+                }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>To:</span>
+              <input
+                type="date"
+                value={toDate}
+                onChange={(e) => {
+                  setToDate(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Filter to date"
+                style={{
+                  padding: '6px 8px',
+                  borderRadius: '8px',
+                  border: '1px solid var(--border-color, #cbd5e1)',
+                  backgroundColor: 'var(--surface-primary, #ffffff)',
+                  fontSize: '12px',
+                  color: 'var(--text-primary, #0f172a)',
+                }}
+              />
+            </div>
+
             <Button
               variant="ghost"
               size="sm"
               icon={<RefreshCw size={14} className={loading ? 'aiims-spin' : ''} />}
-              onClick={fetchData}
+              onClick={() => fetchData(page)}
             >
               Refresh
             </Button>
@@ -585,6 +660,41 @@ export const AdminSubmissionsReviewView: React.FC = () => {
             </tbody>
           </table>
         </div>
+        {totalCount > 0 && (
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              padding: '12px 18px',
+              borderTop: '1px solid var(--border-color, #e2e8f0)',
+              fontSize: '12px',
+              color: '#64748b',
+            }}
+          >
+            <span>
+              Page {page} of {totalPages} • {totalCount} submissions
+            </span>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                Previous
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
       </Surface>
 
       {/* 4. READ-ONLY SUBMISSION DETAIL MODAL */}

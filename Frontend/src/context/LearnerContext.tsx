@@ -438,6 +438,7 @@ const LearnerContext = createContext<LearnerContextType | undefined>(undefined);
 
 const LOCAL_STORAGE_KEY = 'aiims_learner_state_v3';
 
+<<<<<<< Updated upstream
 const clearCachedSessionStorage = (options?: {
   activeEmail?: string;
   clearActiveTab?: boolean;
@@ -456,6 +457,58 @@ const clearCachedSessionStorage = (options?: {
     });
   } catch (e) {
     console.warn('Failed to clean cached session storage', e);
+=======
+export const normalizeUserRole = (rawRole?: string | null): 'admin' | 'evaluator' | 'learner' => {
+  if (rawRole === 'super_admin' || rawRole === 'admin') {
+    return 'admin';
+  }
+  if (rawRole === 'evaluator') {
+    return 'evaluator';
+  }
+  return 'learner';
+};
+
+const normalizeUserState = (rawState: LearnerState, fallbackRole?: string): LearnerState => {
+  const resolvedRole = normalizeUserRole(rawState?.profile?.role || fallbackRole);
+  const resolvedMode = resolveAudienceMode(
+    rawState?.aiWallet?.audienceMode,
+    rawState?.academicProfile?.primaryGoal || rawState?.profile?.targetGoal
+  );
+  return {
+    ...initialLearnerState,
+    ...rawState,
+    profile: {
+      ...initialLearnerState.profile,
+      ...(rawState?.profile || {}),
+      role: resolvedRole,
+    },
+    focus: {
+      ...initialLearnerState.focus,
+      ...(rawState?.focus || {}),
+    },
+    aiWallet: {
+      ...initialLearnerState.aiWallet,
+      ...(rawState?.aiWallet || {}),
+      audienceMode: resolvedMode,
+    },
+  };
+};
+
+const clearClientSessionStorage = () => {
+  try {
+    localStorage.removeItem(LOCAL_STORAGE_KEY);
+    localStorage.removeItem('aiims_active_tab');
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('aiims_learner_state_')) {
+        keysToRemove.push(key);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch (e) {
+    console.warn('Failed to clear local session storage:', e);
+>>>>>>> Stashed changes
   }
 };
 
@@ -465,10 +518,15 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const isHydratingRef = useRef<boolean>(true);
   const lastSyncedPayloadRef = useRef<string | null>(null);
 
+<<<<<<< Updated upstream
   const [state, setState] = useState<LearnerState>(() => {
     // Never trust unauthenticated localStorage role across sessions; wait for /auth/me verification.
     return initialLearnerState;
   });
+=======
+  // Start clean from initialLearnerState until /api/auth/me verifies the active session
+  const [state, setState] = useState<LearnerState>(initialLearnerState);
+>>>>>>> Stashed changes
 
   // Restore session on mount via /auth/me endpoint using httpOnly cookie or mobile bearer token
   useEffect(() => {
@@ -479,6 +537,7 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       .then(async (res) => {
         if (!isMounted) return;
         if (res?.user || res?.id || res?.email) {
+<<<<<<< Updated upstream
           const verifiedRole = normalizeSystemRole(
             res.user?.role || res.role || res.state?.profile?.role
           );
@@ -496,12 +555,71 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
               const stateRes = await apiClient.getLearnerState();
               if (isMounted && stateRes?.success && stateRes?.state) {
                 resolvedState = stateRes.state;
+=======
+          const authRole = normalizeUserRole(
+            res?.user?.role || res?.role || res?.state?.profile?.role
+          );
+          setIsAuthenticated(true);
+
+          if (authRole === 'admin' || authRole === 'evaluator') {
+            const staffState = res.state
+              ? normalizeUserState(res.state, authRole)
+              : normalizeUserState(
+                  {
+                    ...initialLearnerState,
+                    profile: {
+                      ...initialLearnerState.profile,
+                      ...(res.user || {}),
+                      id: res.id || res.user?.id || '',
+                      name: res.name || res.user?.name || '',
+                      email: res.email || res.user?.email || '',
+                      role: authRole,
+                    },
+                  },
+                  authRole
+                );
+            lastSyncedPayloadRef.current = JSON.stringify(
+              buildWritableLearnerStatePayload(staffState)
+            );
+            setState(staffState);
+            return;
+          }
+
+          try {
+            const stateRes = await apiClient.getLearnerState();
+            if (isMounted && stateRes?.success && stateRes?.state) {
+              const loaded = normalizeUserState(stateRes.state, authRole);
+              if (loaded.profile && loaded.credits) {
+                loaded.credits.balance = loaded.profile.aiimsCredits;
+>>>>>>> Stashed changes
               }
             } catch (stateErr) {
               console.warn(
                 'Network issue fetching live state, preserving restored session:',
                 stateErr
               );
+<<<<<<< Updated upstream
+=======
+              setState(loaded);
+            } else if (isMounted && res.state) {
+              const restored = normalizeUserState(res.state, authRole);
+              lastSyncedPayloadRef.current = JSON.stringify(
+                buildWritableLearnerStatePayload(restored)
+              );
+              setState(restored);
+            }
+          } catch (stateErr) {
+            console.warn(
+              'Network issue fetching live state, preserving restored session:',
+              stateErr
+            );
+            if (isMounted && res.state) {
+              const restored = normalizeUserState(res.state, authRole);
+              lastSyncedPayloadRef.current = JSON.stringify(
+                buildWritableLearnerStatePayload(restored)
+              );
+              setState(restored);
+>>>>>>> Stashed changes
             }
           }
 
@@ -542,6 +660,8 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         } else {
           clearCachedSessionStorage({ clearActiveTab: false });
           setIsAuthenticated(false);
+          setState(initialLearnerState);
+          clearClientSessionStorage();
         }
       })
       .catch((err) => {
@@ -549,6 +669,8 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (isMounted) {
           clearCachedSessionStorage({ clearActiveTab: false });
           setIsAuthenticated(false);
+          setState(initialLearnerState);
+          clearClientSessionStorage();
         }
       })
       .finally(() => {
@@ -563,6 +685,7 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, []);
 
+<<<<<<< Updated upstream
   // Sync state to scoped localStorage and PostgreSQL on updates (Learners only; Staff/Admin never sync learner state)
   useEffect(() => {
     if (!isAuthenticated || !state.profile?.email) return;
@@ -571,6 +694,12 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (currentRole !== 'learner') {
       return;
     }
+=======
+  // Sync state to scoped localStorage and PostgreSQL on updates (learners only)
+  useEffect(() => {
+    if (isAuthLoading || !isAuthenticated || !state.profile?.email) return;
+    if (normalizeUserRole(state.profile?.role) !== 'learner') return;
+>>>>>>> Stashed changes
 
     try {
       // Scope localStorage key to user email (prevents cross-user state bleed)
@@ -604,7 +733,7 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       return () => clearTimeout(timer);
     }
-  }, [state, isAuthenticated]);
+  }, [state, isAuthenticated, isAuthLoading]);
 
   // Reliable Timer Heartbeat & Background-Sleep Synchronizer (Phase 6C)
   // Uses persisted target epoch ms timestamps rather than simple setInterval decrements.
@@ -1904,7 +2033,12 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       // Staff accounts with 2FA enabled — return challenge without setting session
       if (data.totpRequired) {
-        return { success: true, totpRequired: true, userId: data.userId, role: data.role };
+        return {
+          success: true,
+          totpRequired: true,
+          userId: data.userId,
+          role: normalizeUserRole(data.role),
+        };
       }
       // Email OTP required — return challenge metadata without setting session
       if (data.otpRequired) {
@@ -1917,10 +2051,12 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           resendCooldownSeconds: data.resendCooldownSeconds,
         };
       }
+      clearClientSessionStorage();
       if (data.token) {
         setAuthToken(data.token);
       }
       isHydratingRef.current = false;
+<<<<<<< Updated upstream
       const userObj = data.user || data.state?.profile;
       const verifiedRole = normalizeSystemRole(userObj?.role || data.role);
       clearCachedSessionStorage({
@@ -1936,6 +2072,24 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
             ...(data.state.profile || {}),
             ...(data.user || {}),
             role: verifiedRole,
+=======
+      const rawUserObj = data.user || data.state?.profile;
+      const resolvedRole = normalizeUserRole(rawUserObj?.role || data.role);
+      const userObj = rawUserObj ? { ...rawUserObj, role: resolvedRole } : { role: resolvedRole };
+      if (data.state) {
+        const nextState = normalizeUserState(data.state, resolvedRole);
+        lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(nextState));
+        setIsAuthenticated(true);
+        setState(nextState);
+      } else if (data.user) {
+        setIsAuthenticated(true);
+        setState((prev) => ({
+          ...prev,
+          profile: {
+            ...prev.profile,
+            ...data.user,
+            role: resolvedRole,
+>>>>>>> Stashed changes
           },
         };
         lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(nextState));
@@ -1954,11 +2108,15 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       } else {
         setIsAuthenticated(true);
       }
+<<<<<<< Updated upstream
       return {
         success: true,
         user: userObj ? { ...userObj, role: verifiedRole } : { role: verifiedRole },
         role: verifiedRole,
       };
+=======
+      return { success: true, user: userObj, role: resolvedRole };
+>>>>>>> Stashed changes
     } catch (err: any) {
       console.warn('Login network or runtime error:', err);
       const errMsg = String(err?.message || '');
@@ -1994,12 +2152,10 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   ): Promise<{ success: boolean; user?: any; role?: string; error?: string; warning?: string }> => {
     try {
       const data = await apiClient.totpVerifyLogin(userId, code, isBackupCode);
-      if (data.token) {
-        setAuthToken(data.token);
-      }
       if (data.error) {
         return { success: false, error: data.error };
       }
+<<<<<<< Updated upstream
       isHydratingRef.current = false;
       const userObj = data.user || data.state?.profile;
       const verifiedRole = normalizeSystemRole(userObj?.role || data.role);
@@ -2016,6 +2172,29 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
             ...(data.state.profile || {}),
             ...(data.user || {}),
             role: verifiedRole,
+=======
+      clearClientSessionStorage();
+      if (data.token) {
+        setAuthToken(data.token);
+      }
+      isHydratingRef.current = false;
+      const rawUserObj = data.user || data.state?.profile;
+      const resolvedRole = normalizeUserRole(rawUserObj?.role || data.role);
+      const userObj = rawUserObj ? { ...rawUserObj, role: resolvedRole } : { role: resolvedRole };
+      if (data.state) {
+        const nextState = normalizeUserState(data.state, resolvedRole);
+        lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(nextState));
+        setIsAuthenticated(true);
+        setState(nextState);
+      } else if (data.user) {
+        setIsAuthenticated(true);
+        setState((prev) => ({
+          ...prev,
+          profile: {
+            ...prev.profile,
+            ...data.user,
+            role: resolvedRole,
+>>>>>>> Stashed changes
           },
         };
         lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(nextState));
@@ -2034,12 +2213,16 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       } else {
         setIsAuthenticated(true);
       }
+<<<<<<< Updated upstream
       return {
         success: true,
         user: userObj ? { ...userObj, role: verifiedRole } : { role: verifiedRole },
         role: verifiedRole,
         warning: data.warning,
       };
+=======
+      return { success: true, user: userObj, role: resolvedRole, warning: data.warning };
+>>>>>>> Stashed changes
     } catch (err: any) {
       return {
         success: false,
@@ -2054,13 +2237,15 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   ): Promise<{ success: boolean; user?: any; role?: string; error?: string }> => {
     try {
       const data = await apiClient.verifyEmailOtp(challengeId, otp);
-      if (data.token) {
-        setAuthToken(data.token);
-      }
       if (data.error) {
         return { success: false, error: data.error };
       }
+      clearClientSessionStorage();
+      if (data.token) {
+        setAuthToken(data.token);
+      }
       isHydratingRef.current = false;
+<<<<<<< Updated upstream
       const userObj = data.user || data.state?.profile;
       const verifiedRole = normalizeSystemRole(userObj?.role || data.role);
       clearCachedSessionStorage({
@@ -2076,6 +2261,24 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
             ...(data.state.profile || {}),
             ...(data.user || {}),
             role: verifiedRole,
+=======
+      const rawUserObj = data.user || data.state?.profile;
+      const resolvedRole = normalizeUserRole(rawUserObj?.role || data.role);
+      const userObj = rawUserObj ? { ...rawUserObj, role: resolvedRole } : { role: resolvedRole };
+      if (data.state) {
+        const nextState = normalizeUserState(data.state, resolvedRole);
+        lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(nextState));
+        setIsAuthenticated(true);
+        setState(nextState);
+      } else if (data.user) {
+        setIsAuthenticated(true);
+        setState((prev) => ({
+          ...prev,
+          profile: {
+            ...prev.profile,
+            ...data.user,
+            role: resolvedRole,
+>>>>>>> Stashed changes
           },
         };
         lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(nextState));
@@ -2094,11 +2297,15 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       } else {
         setIsAuthenticated(true);
       }
+<<<<<<< Updated upstream
       return {
         success: true,
         user: userObj ? { ...userObj, role: verifiedRole } : { role: verifiedRole },
         role: verifiedRole,
       };
+=======
+      return { success: true, user: userObj, role: resolvedRole };
+>>>>>>> Stashed changes
     } catch (err: any) {
       return {
         success: false,
@@ -2241,17 +2448,26 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const logout = async (): Promise<void> => {
+<<<<<<< Updated upstream
     try {
       await apiClient.logout();
     } catch (err) {
       console.warn('Backend logout warning:', err);
     }
+=======
+>>>>>>> Stashed changes
     lastSyncedPayloadRef.current = null;
     clearCachedSessionStorage({ clearActiveTab: true });
     setAuthToken(null);
+    clearClientSessionStorage();
     setIsAuthenticated(false);
     setState(initialLearnerState);
-    if (window.location.pathname !== '/') {
+    try {
+      await apiClient.logout();
+    } catch (err) {
+      console.warn('Backend logout warning:', err);
+    }
+    if (window.location.pathname !== '/' && window.location.pathname !== '/staff/login') {
       window.history.pushState(null, '', '/');
     }
   };

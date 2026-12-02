@@ -39,6 +39,7 @@ import {
 import { getFocusTaskMetadata } from '../../data/focusCurriculumData';
 import { FocusVisualReferenceLightbox } from './FocusVisualReferenceLightbox';
 import { OutputRenderer } from '../preview';
+import { LearnerSubmissionsSection } from '../clarity/LearnerSubmissionsSection';
 import { apiClient } from '../../api/client';
 import { useLearner } from '../../context/LearnerContext';
 
@@ -1730,6 +1731,15 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
             </button>
           </div>
         </div>
+      )}
+
+      {/* EVALUATOR SUBMISSION STATUS & VERIFIED EVALUATOR FEEDBACK (PostgreSQL Sync) */}
+      {(isLocked || Boolean(result)) && (
+        <LearnerSubmissionsSection
+          currentTaskId={question.questionId}
+          currentTaskTitle={question.title}
+          onRefreshTrigger={result ? 1 : 0}
+        />
       )}
 
       {/* CONFIRMATION SUBMISSION MODAL */}

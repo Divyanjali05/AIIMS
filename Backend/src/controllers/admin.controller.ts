@@ -33,6 +33,53 @@ import { rewardApprovalService } from '../services/rewardApproval.service';
 import { creditsLedgerService } from '../services/creditsLedger.service';
 import { CREDIT_ECONOMY_CONFIG, FREE_QUESTIONS_DEFINITIONS } from '../config/creditEconomy.config';
 
+const ADMIN_SUBMISSION_SAFE_SELECT = {
+  id: true,
+  learnerId: true,
+  learnerName: true,
+  learnerEmail: true,
+  taskId: true,
+  taskTitle: true,
+  answerContent: true,
+  status: true,
+  evaluatorId: true,
+  evaluatorName: true,
+  rubricScores: true,
+  writtenFeedback: true,
+  revisionCount: true,
+  statusHistory: true,
+  submittedAt: true,
+  reviewedAt: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+function resolveAdminSubModule(row: {
+  taskId?: string | null;
+  rubricScores?: unknown;
+}): 'Clarity' | 'Focus' {
+  const meta = toRecord(row?.rubricScores);
+  const metaMod = String(meta.module || '')
+    .trim()
+    .toLowerCase();
+  const taskId = String(row?.taskId || '')
+    .trim()
+    .toLowerCase();
+  if (metaMod.includes('focus') || taskId.startsWith('focus-') || taskId.includes('focus')) {
+    return 'Focus';
+  }
+  return 'Clarity';
+}
+
+function resolveAdminSubScore(row: { score?: number | null; rubricScores?: unknown }): number | null {
+  const meta = toRecord(row?.rubricScores);
+  if (typeof row?.score === 'number' && row.score > 0) return row.score;
+  if (typeof meta.score === 'number') return meta.score;
+  if (typeof meta.percentage === 'number') return meta.percentage;
+  if (typeof meta.overallScore === 'number') return meta.overallScore;
+  return typeof row?.score === 'number' ? row.score : null;
+}
+
 function hashInviteToken(rawToken: string): string {
   return crypto.createHash('sha256').update(rawToken).digest('hex');
 }
@@ -1404,20 +1451,56 @@ export const adminListSubmissions = async (req: AuthenticatedRequest, res: Respo
     });
   }
 
-  const { status, module: moduleFilter, topic: topicFilter, search } = req.query;
+  const {
+    status,
+    module: moduleFilter,
+    topic: topicFilter,
+    search,
+    fromDate,
+    toDate,
+    learnerId,
+  } = req.query;
+  const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || '20'), 10) || 20));
 
   try {
-    const where: any = {};
+    const where: Prisma.SubmissionWhereInput = {
+      learner: { NOT: { track: 'Entrepreneur' } },
+    };
+
+    if (learnerId && typeof learnerId === 'string' && learnerId.trim()) {
+      where.learnerId = learnerId.trim();
+    }
 
     if (status && status !== 'all') {
       if (status === 'pending') {
         where.status = { in: ['submitted', 'claimed', 'in_review', 'resubmitted'] };
       } else if (status === 'completed' || status === 'evaluated' || status === 'approved') {
-        where.status = { in: ['evaluated', 'finalized', 'accepted'] };
+        where.status = { in: ['evaluated', 'finalized', 'accepted', 'reviewed'] };
       } else if (status === 'revision_requested' || status === 'rejected') {
         where.status = 'revision_requested';
       } else {
         where.status = String(status);
+      }
+    }
+
+    if (fromDate || toDate) {
+      const dateFilter: Prisma.DateTimeFilter = {};
+      if (typeof fromDate === 'string' && fromDate.trim()) {
+        const parsedFrom = new Date(fromDate.trim());
+        if (!Number.isNaN(parsedFrom.getTime())) {
+          dateFilter.gte = parsedFrom;
+        }
+      }
+      if (typeof toDate === 'string' && toDate.trim()) {
+        const parsedTo = new Date(toDate.trim());
+        if (!Number.isNaN(parsedTo.getTime())) {
+          parsedTo.setHours(23, 59, 59, 999);
+          dateFilter.lte = parsedTo;
+        }
+      }
+      if (dateFilter.gte || dateFilter.lte) {
+        where.submittedAt = dateFilter;
       }
     }
 
@@ -1432,22 +1515,24 @@ export const adminListSubmissions = async (req: AuthenticatedRequest, res: Respo
       ];
     }
 
-    const rows = await prisma.submission.findMany({
-      where,
-      orderBy: { submittedAt: 'desc' },
-      take: 200,
-    });
+    const useInMemoryPostFilter =
+      (moduleFilter && moduleFilter !== 'all') || (topicFilter && topicFilter !== 'all');
+
+    const [rows, rawTotal] = await Promise.all([
+      prisma.submission.findMany({
+        where,
+        orderBy: { submittedAt: 'desc' },
+        skip: useInMemoryPostFilter ? undefined : (page - 1) * limit,
+        take: useInMemoryPostFilter ? 500 : limit,
+        select: ADMIN_SUBMISSION_SAFE_SELECT,
+      }),
+      useInMemoryPostFilter ? Promise.resolve(0) : prisma.submission.count({ where }),
+    ]);
 
     let mapped = rows.map((row) => {
       const meta = toRecord(row.rubricScores);
-      const numericScore =
-        typeof row.score === 'number' && row.score > 0
-          ? row.score
-          : typeof meta.score === 'number'
-            ? meta.score
-            : typeof meta.overallScore === 'number'
-              ? meta.overallScore
-              : (row.score ?? null);
+      const numericScore = resolveAdminSubScore(row);
+      const effModule = resolveAdminSubModule(row);
       return withLegacyId({
         ...row,
         score: numericScore,
@@ -1456,10 +1541,7 @@ export const adminListSubmissions = async (req: AuthenticatedRequest, res: Respo
         evaluatorName: row.evaluatorName || null,
         rubricScores: meta,
         statusHistory: toArray(row.statusHistory),
-        module:
-          row.module ||
-          meta.module ||
-          (row.taskId?.toLowerCase().includes('focus') ? 'Focus' : 'Clarity'),
+        module: effModule,
         topic: meta.topic || meta.topicId || '',
         userPrompt: meta.userPrompt || row.answerContent,
         aiOutput: meta.aiOutput || '',
@@ -1469,24 +1551,32 @@ export const adminListSubmissions = async (req: AuthenticatedRequest, res: Respo
       });
     });
 
-    // In-memory module filter if requested
     if (moduleFilter && moduleFilter !== 'all') {
       mapped = mapped.filter(
         (sub) => String(sub.module).toLowerCase() === String(moduleFilter).toLowerCase()
       );
     }
 
-    // In-memory topic filter if requested
     if (topicFilter && topicFilter !== 'all') {
       mapped = mapped.filter((sub) =>
         String(sub.topic).toLowerCase().includes(String(topicFilter).toLowerCase())
       );
     }
 
+    const total = useInMemoryPostFilter ? mapped.length : rawTotal;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const pagedSubmissions = useInMemoryPostFilter
+      ? mapped.slice((page - 1) * limit, page * limit)
+      : mapped;
+
     return res.json({
       success: true,
-      count: mapped.length,
-      submissions: mapped,
+      count: pagedSubmissions.length,
+      total,
+      page,
+      limit,
+      totalPages,
+      submissions: pagedSubmissions,
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -1516,7 +1606,10 @@ export const adminGetSubmissionById = async (req: AuthenticatedRequest, res: Res
   }
 
   try {
-    const row = await prisma.submission.findUnique({ where: { id } });
+    const row = await prisma.submission.findUnique({
+      where: { id },
+      select: ADMIN_SUBMISSION_SAFE_SELECT,
+    });
     if (!row) {
       return res.status(404).json({ error: 'Submission not found.', code: 'NOT_FOUND' });
     }
@@ -1524,11 +1617,12 @@ export const adminGetSubmissionById = async (req: AuthenticatedRequest, res: Res
     const meta = toRecord(row.rubricScores);
     const dto = withLegacyId({
       ...row,
+      score: resolveAdminSubScore(row),
       learner: row.learnerId,
       evaluator: row.evaluatorId ?? null,
       rubricScores: meta,
       statusHistory: toArray(row.statusHistory),
-      module: meta.module || (row.taskId?.toLowerCase().includes('focus') ? 'Focus' : 'Clarity'),
+      module: resolveAdminSubModule(row),
       topic: meta.topic || meta.topicId || '',
       userPrompt: meta.userPrompt || row.answerContent,
       aiOutput: meta.aiOutput || '',
@@ -1747,70 +1841,53 @@ export const adminGetDashboardAnalytics = async (_req: AuthenticatedRequest, res
   }
 
   try {
+    const studentWhere: Prisma.UserWhereInput = {
+      role: 'learner',
+      NOT: { track: 'Entrepreneur' },
+    };
+    const studentSubmissionWhere: Prisma.SubmissionWhereInput = {
+      learner: { NOT: { track: 'Entrepreneur' } },
+    };
+
     const [
-      totalUsers,
-      totalLearners,
-      activeLearners,
       totalStudents,
-      totalEntrepreneurs,
+      activeStudents,
       totalEvaluators,
       activeEvaluators,
+      totalAdminUsers,
       totalAssignments,
       pendingAssignments,
       submittedAssignments,
       expiredAssignments,
-      totalSubmissions,
-      pendingSubmissions,
-      completedSubmissions,
-      revisionRequestedSubmissions,
-      claritySubmissions,
-      focusSubmissions,
+      allStudentSubmissions,
       totalAiTools,
       activeAiTools,
-      recentSubmissionRows,
       recentAssignmentRows,
     ] = await Promise.all([
-      prisma.user.count(),
-      prisma.user.count({ where: { role: 'learner' } }),
-      prisma.user.count({ where: { role: 'learner', isActive: true } }),
-      prisma.user.count({ where: { role: 'learner', track: 'Student' } }),
-      prisma.user.count({ where: { role: 'learner', track: 'Entrepreneur' } }),
+      prisma.user.count({ where: studentWhere }),
+      prisma.user.count({ where: { ...studentWhere, isActive: true } }),
       prisma.user.count({ where: { role: 'evaluator' } }),
       prisma.user.count({ where: { role: 'evaluator', isActive: true } }),
-      prisma.questionAssignment.count(),
-      prisma.questionAssignment.count({ where: { status: { in: ['ASSIGNED', 'IN_PROGRESS'] } } }),
-      prisma.questionAssignment.count({ where: { status: 'SUBMITTED' } }),
-      prisma.questionAssignment.count({ where: { status: 'EXPIRED' } }),
-      prisma.submission.count(),
-      prisma.submission.count({
-        where: { status: { in: ['submitted', 'claimed', 'in_review', 'resubmitted'] } },
+      prisma.user.count({ where: { role: { in: ['admin', 'super_admin'] } } }),
+      prisma.questionAssignment.count({ where: { NOT: { track: 'Entrepreneur' } } }),
+      prisma.questionAssignment.count({
+        where: { NOT: { track: 'Entrepreneur' }, status: { in: ['ASSIGNED', 'IN_PROGRESS'] } },
       }),
-      prisma.submission.count({
-        where: { status: { in: ['evaluated', 'finalized', 'accepted'] } },
+      prisma.questionAssignment.count({
+        where: { NOT: { track: 'Entrepreneur' }, status: 'SUBMITTED' },
       }),
-      prisma.submission.count({ where: { status: 'revision_requested' } }),
-      prisma.submission.count({ where: { module: 'CLARITY' } }),
-      prisma.submission.count({ where: { module: 'FOCUS' } }),
+      prisma.questionAssignment.count({
+        where: { NOT: { track: 'Entrepreneur' }, status: 'EXPIRED' },
+      }),
+      prisma.submission.findMany({
+        where: studentSubmissionWhere,
+        orderBy: { submittedAt: 'desc' },
+        select: ADMIN_SUBMISSION_SAFE_SELECT,
+      }),
       prisma.aiTool.count(),
       prisma.aiTool.count({ where: { activeStatus: true } }),
-      prisma.submission.findMany({
-        orderBy: { submittedAt: 'desc' },
-        take: 5,
-        select: {
-          id: true,
-          taskId: true,
-          taskTitle: true,
-          module: true,
-          learnerName: true,
-          learnerEmail: true,
-          status: true,
-          score: true,
-          evaluatorName: true,
-          submittedAt: true,
-          reviewedAt: true,
-        },
-      }),
       prisma.questionAssignment.findMany({
+        where: { NOT: { track: 'Entrepreneur' } },
         orderBy: { assignedAt: 'desc' },
         take: 5,
         include: {
@@ -1821,6 +1898,45 @@ export const adminGetDashboardAnalytics = async (_req: AuthenticatedRequest, res
       }),
     ]);
 
+    const pendingStatuses = new Set(['submitted', 'claimed', 'in_review', 'resubmitted']);
+    const completedStatuses = new Set(['evaluated', 'finalized', 'accepted', 'reviewed']);
+
+    let pendingSubmissions = 0;
+    let completedSubmissions = 0;
+    let revisionRequestedSubmissions = 0;
+    let claritySubmissions = 0;
+    let focusSubmissions = 0;
+
+    for (const row of allStudentSubmissions) {
+      const st = String(row.status || '').toLowerCase();
+      if (pendingStatuses.has(st)) pendingSubmissions++;
+      else if (completedStatuses.has(st)) completedSubmissions++;
+      else if (st === 'revision_requested') revisionRequestedSubmissions++;
+
+      const mod = resolveAdminSubModule(row);
+      if (mod === 'Focus') focusSubmissions++;
+      else claritySubmissions++;
+    }
+
+    const recentSubmissionRows = allStudentSubmissions.slice(0, 5).map((row) => ({
+      id: row.id,
+      taskId: row.taskId,
+      taskTitle: row.taskTitle,
+      module: resolveAdminSubModule(row).toUpperCase(),
+      learnerName: row.learnerName,
+      learnerEmail: row.learnerEmail,
+      status: row.status,
+      score: resolveAdminSubScore(row),
+      evaluatorName: row.evaluatorName,
+      submittedAt: row.submittedAt,
+      reviewedAt: row.reviewedAt,
+    }));
+
+    const totalSubmissions = allStudentSubmissions.length;
+    const totalLearners = totalStudents;
+    const activeLearners = activeStudents;
+    const totalUsers = totalStudents + totalEvaluators + totalAdminUsers;
+
     const [evaluatorUsers, evaluatorSubGroups] = await Promise.all([
       prisma.user.findMany({
         where: { role: 'evaluator' },
@@ -1829,7 +1945,7 @@ export const adminGetDashboardAnalytics = async (_req: AuthenticatedRequest, res
       }),
       prisma.submission.groupBy({
         by: ['evaluatorId', 'status'],
-        where: { evaluatorId: { not: null } },
+        where: { evaluatorId: { not: null }, ...studentSubmissionWhere },
         _count: { id: true },
       }),
     ]);
@@ -1875,7 +1991,7 @@ export const adminGetDashboardAnalytics = async (_req: AuthenticatedRequest, res
         assignmentId: a.assignmentId,
         learnerName: learner?.name || 'User',
         learnerEmail: learner?.email || a.learnerId,
-        learnerTrack: learner?.track || a.track,
+        learnerTrack: learner?.track === 'Entrepreneur' ? 'Student' : learner?.track || 'Student',
         questionTitle: a.question?.title || a.questionId,
         topic: a.question?.topic || a.topic,
         level: a.question?.level || a.level,
@@ -1891,7 +2007,6 @@ export const adminGetDashboardAnalytics = async (_req: AuthenticatedRequest, res
         totalLearners,
         activeLearners,
         totalStudents,
-        totalEntrepreneurs,
         totalEvaluators,
         activeEvaluators,
         totalAssignments,
@@ -1940,7 +2055,10 @@ export const adminListLearners = async (req: AuthenticatedRequest, res: Response
   const sortOrder = req.query.sortOrder === 'asc' ? 'asc' : 'desc';
 
   try {
-    const whereClause: any = { role: 'learner' };
+    const whereClause: any = {
+      role: 'learner',
+      NOT: { track: 'Entrepreneur' },
+    };
 
     if (search) {
       whereClause.OR = [
@@ -1950,7 +2068,7 @@ export const adminListLearners = async (req: AuthenticatedRequest, res: Response
       ];
     }
 
-    if (track && track !== 'ALL') {
+    if (track && track !== 'ALL' && track !== 'Entrepreneur') {
       whereClause.track = track;
     }
 
@@ -2047,6 +2165,7 @@ export const adminGetLearnerById = async (req: AuthenticatedRequest, res: Respon
         where: { learnerId: user.id },
         take: 10,
         orderBy: { submittedAt: 'desc' },
+        select: ADMIN_SUBMISSION_SAFE_SELECT,
       }),
       prisma.questionAttempt.findMany({
         where: { learnerId: user.id },
@@ -2743,7 +2862,18 @@ export const adminGetModulesOverview = async (_req: AuthenticatedRequest, res: R
   }
 
   try {
-    const totalLearners = await prisma.user.count({ where: { role: 'learner' } });
+    const [totalLearners, moduleSubs] = await Promise.all([
+      prisma.user.count({ where: { role: 'learner', NOT: { track: 'Entrepreneur' } } }),
+      prisma.submission.findMany({
+        where: { learner: { NOT: { track: 'Entrepreneur' } } },
+        select: { id: true, taskId: true, status: true, rubricScores: true },
+      }),
+    ]);
+
+    const clarityAll = moduleSubs.filter((s) => resolveAdminSubModule(s) === 'Clarity');
+    const clarityDone = clarityAll.filter((s) => ['finalized', 'accepted'].includes(s.status));
+    const focusAll = moduleSubs.filter((s) => resolveAdminSubModule(s) === 'Focus');
+    const focusDone = focusAll.filter((s) => ['finalized', 'accepted'].includes(s.status));
 
     const modules = [
       {
@@ -2766,20 +2896,16 @@ export const adminGetModulesOverview = async (_req: AuthenticatedRequest, res: R
         id: 'clarity',
         title: 'Clarity Tasks',
         description: 'Guided prompt engineering challenges calibrated to learner skill gaps.',
-        activeLearners: await prisma.submission.count({ where: { module: 'CLARITY' } }),
-        completedLearners: await prisma.submission.count({
-          where: { module: 'CLARITY', status: { in: ['finalized', 'accepted'] } },
-        }),
+        activeLearners: clarityAll.length,
+        completedLearners: clarityDone.length,
         status: 'ACTIVE',
       },
       {
         id: 'focus',
         title: 'Focus Execution',
         description: 'Timed multi-level challenges with server-authoritative timer.',
-        activeLearners: await prisma.submission.count({ where: { module: 'FOCUS' } }),
-        completedLearners: await prisma.submission.count({
-          where: { module: 'FOCUS', status: { in: ['finalized', 'accepted'] } },
-        }),
+        activeLearners: focusAll.length,
+        completedLearners: focusDone.length,
         status: 'ACTIVE',
       },
       {
@@ -3812,36 +3938,35 @@ export const adminGetEvaluatorMonitoring = async (_req: AuthenticatedRequest, re
     const anthropicKey = process.env.ANTHROPIC_API_KEY || '';
     const geminiKey = process.env.GEMINI_API_KEY || '';
 
-    const [totalAttempts, highScoringAttempts, pendingSubmissions, recentEvaluations, errorLogs] =
-      await Promise.all([
-        prisma.submission.count({ where: { status: { in: ['finalized', 'accepted'] } } }),
-        prisma.submission.count({
-          where: { status: { in: ['finalized', 'accepted'] }, score: { gt: 95 } },
-        }),
-        prisma.submission.count({
-          where: { status: { in: ['submitted', 'in_review', 'resubmitted'] } },
-        }),
-        prisma.submission.findMany({
-          where: { status: { in: ['finalized', 'accepted'] } },
-          orderBy: { submittedAt: 'desc' },
-          take: 15,
-          select: {
-            id: true,
-            taskId: true,
-            taskTitle: true,
-            module: true,
-            score: true,
-            status: true,
-            submittedAt: true,
-            learnerName: true,
-          },
-        }),
-        prisma.auditLog.findMany({
-          where: { action: { in: ['AI_EVALUATION_FAILED', 'RUBRIC_EVALUATION_ERROR'] } },
-          take: 10,
-          orderBy: { time: 'desc' },
-        }),
-      ]);
+    const [finalizedSubmissions, pendingSubmissions, errorLogs] = await Promise.all([
+      prisma.submission.findMany({
+        where: { status: { in: ['finalized', 'accepted'] } },
+        orderBy: { submittedAt: 'desc' },
+        select: {
+          id: true,
+          taskId: true,
+          taskTitle: true,
+          rubricScores: true,
+          status: true,
+          submittedAt: true,
+          learnerName: true,
+        },
+      }),
+      prisma.submission.count({
+        where: { status: { in: ['submitted', 'in_review', 'resubmitted'] } },
+      }),
+      prisma.auditLog.findMany({
+        where: { action: { in: ['AI_EVALUATION_FAILED', 'RUBRIC_EVALUATION_ERROR'] } },
+        take: 10,
+        orderBy: { time: 'desc' },
+      }),
+    ]);
+
+    const totalAttempts = finalizedSubmissions.length;
+    const highScoringAttempts = finalizedSubmissions.filter(
+      (s) => (resolveAdminSubScore(s) ?? 0) > 95
+    ).length;
+    const recentEvaluations = finalizedSubmissions.slice(0, 15);
 
     const providers = [
       {
@@ -3872,16 +3997,19 @@ export const adminGetEvaluatorMonitoring = async (_req: AuthenticatedRequest, re
       },
     ];
 
-    const mappedRecentEvaluations = recentEvaluations.map((s) => ({
-      attemptId: s.id,
-      questionId: s.taskId || s.id.slice(0, 8),
-      topic: s.taskTitle || s.module,
-      level: s.module,
-      score: s.score || 0,
-      evaluationStatus: s.status,
-      timeTakenSeconds: 0,
-      submittedAt: s.submittedAt ? s.submittedAt.toISOString() : new Date().toISOString(),
-    }));
+    const mappedRecentEvaluations = recentEvaluations.map((s) => {
+      const mod = resolveAdminSubModule(s);
+      return {
+        attemptId: s.id,
+        questionId: s.taskId || s.id.slice(0, 8),
+        topic: s.taskTitle || mod,
+        level: mod,
+        score: resolveAdminSubScore(s) || 0,
+        evaluationStatus: s.status,
+        timeTakenSeconds: 0,
+        submittedAt: s.submittedAt ? s.submittedAt.toISOString() : new Date().toISOString(),
+      };
+    });
 
     return res.json({
       success: true,

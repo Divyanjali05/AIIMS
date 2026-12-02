@@ -80,11 +80,17 @@ export const generateAuthToken = (
   sessionId?: string,
   deviceIdHash?: string
 ): string => {
+  const normalizedRole =
+    role === 'super_admin' || role === 'admin'
+      ? 'admin'
+      : role === 'evaluator'
+        ? 'evaluator'
+        : 'learner';
   return jwt.sign(
     {
       userId,
       email: email.toLowerCase().trim(),
-      role,
+      role: normalizedRole,
       ...(sessionId ? { sessionId } : {}),
       ...(deviceIdHash ? { deviceIdHash } : {}),
     },

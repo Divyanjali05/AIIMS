@@ -101,9 +101,11 @@ export const Header: React.FC<HeaderProps> = ({
     discover: { section: 'Discover', title: 'Discover' },
     solver: { section: 'Build', title: 'Problem Solver' },
     build: { section: 'Build', title: 'Projects' },
-    mentor: { section: 'Support', title: 'Mentor Workspace' },
-    credits: { section: 'Support', title: 'Credits & Progress' },
-    settings: { section: 'Support', title: 'Account Settings' },
+    mentor: { section: 'Support', title: 'Improve' },
+    submissions: { section: 'Account', title: 'My Submissions' },
+    results: { section: 'Account', title: 'My Results & Feedback' },
+    credits: { section: 'Account', title: 'AI Wallet / Credits' },
+    settings: { section: 'Account', title: 'Profile & Settings' },
   };
 
   const currentBreadcrumb = breadcrumbMap[activeTab] || { section: 'Workspace', title: 'Home' };

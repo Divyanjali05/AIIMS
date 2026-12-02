@@ -1268,12 +1268,22 @@ export const apiClient = {
     module?: string;
     topic?: string;
     search?: string;
+    fromDate?: string;
+    toDate?: string;
+    learnerId?: string;
+    page?: number;
+    limit?: number;
   }) {
     const params = new URLSearchParams();
     if (filters?.status) params.append('status', filters.status);
     if (filters?.module) params.append('module', filters.module);
     if (filters?.topic) params.append('topic', filters.topic);
     if (filters?.search) params.append('search', filters.search);
+    if (filters?.fromDate) params.append('fromDate', filters.fromDate);
+    if (filters?.toDate) params.append('toDate', filters.toDate);
+    if (filters?.learnerId) params.append('learnerId', filters.learnerId);
+    if (filters?.page) params.append('page', String(filters.page));
+    if (filters?.limit) params.append('limit', String(filters.limit));
     const qs = params.toString() ? `?${params.toString()}` : '';
     const res = await apiFetch(`${API_BASE}/admin/submissions${qs}`, {
       headers: getAuthHeaders(),
@@ -1294,6 +1304,8 @@ export const apiClient = {
     module?: string;
     status?: string;
     difficulty?: string;
+    accountStatus?: string;
+    includeAllStudents?: boolean;
     sortBy?: string;
     page?: number;
     limit?: number;
@@ -1424,6 +1436,8 @@ export const apiClient = {
       improvements?: string;
       decision?: 'accepted' | 'revision_requested' | 'finalized' | 'reviewed';
       score?: number;
+      additionalCredits?: number;
+      additionalCreditsReason?: string;
       isCorrection?: boolean;
       idempotencyKey?: string;
     }
@@ -1446,6 +1460,7 @@ export const apiClient = {
   async getSubmittedPrompts(params?: {
     search?: string;
     status?: string;
+    module?: string;
     page?: number;
     limit?: number;
     sort?: string;
@@ -1468,6 +1483,7 @@ export const apiClient = {
   async getReviewHistory(params?: {
     search?: string;
     module?: string;
+    status?: string;
     page?: number;
     limit?: number;
   }) {

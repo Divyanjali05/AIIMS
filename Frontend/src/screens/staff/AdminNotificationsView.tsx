@@ -380,9 +380,8 @@ export const AdminNotificationsView: React.FC = () => {
                     fontSize: 13,
                   }}
                 >
-                  <option value="All">All Active Learners</option>
-                  <option value="Student">Student Track Only</option>
-                  <option value="Entrepreneur">Entrepreneur Track Only</option>
+                  <option value="All">All Active Students</option>
+                  <option value="Student">Student Accounts</option>
                 </select>
               </div>
 

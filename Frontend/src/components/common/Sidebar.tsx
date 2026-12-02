@@ -21,6 +21,11 @@ import {
   ArrowRight,
   Search,
   TrendingUp,
+<<<<<<< Updated upstream
+=======
+  Award,
+  FileText,
+>>>>>>> Stashed changes
 } from 'lucide-react';
 import { useLearner } from '../../context/LearnerContext';
 import { getFeatureAccess } from '../../services/featureAccessService';
@@ -130,7 +135,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         createNavItem('focus', 'Focus', Target),
         createNavItem(
           'wallet',
-          'AI Wallet',
+          'AI Tools',
           Wallet,
           !walletUnlocked
             ? `${completedQuestionsCount}/${MIN_COMPLETED_QUESTIONS_FOR_WALLET}`
@@ -141,6 +146,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       group: 'LEVEL 2: DISCOVER & INVESTIGATE',
       items: [
+        createNavItem('discover', 'Discover', Search),
         createNavItem('radar', 'AI Radar', Radar),
         createNavItem('relevance', 'AI Relevance', Sparkles),
       ],
@@ -148,8 +154,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       group: 'LEVEL 3: BUILD & SOLVE',
       items: [
-        createNavItem('solver', 'Problem Solver', Wrench),
-        createNavItem('build', 'Projects / Build', Layers),
+        createNavItem('solver', 'Solve', Wrench),
+        createNavItem('build', 'Build', Layers),
       ],
     },
     {
@@ -157,15 +163,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
       items: [createNavItem('mentor', 'Improve', MessageCircle)],
     },
     {
+      group: 'SUBMISSIONS & RESULTS',
+      items: [
+        createNavItem('submissions', 'My Submissions', FileText),
+        createNavItem('results', 'My Results / Feedback', Award),
+      ],
+    },
+    {
       group: 'ACCOUNT',
       items: [
         createNavItem(
           'credits',
-          'Credits & Progress',
+          'AI Wallet / Credits',
           Coins,
           state?.credits?.balance ? `${state.credits.balance}` : undefined
         ),
-        createNavItem('settings', 'Settings', Settings),
+        createNavItem('settings', 'Profile / Settings', Settings),
       ],
     },
   ];

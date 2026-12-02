@@ -16,9 +16,10 @@ import {
   CheckCircle,
   FileText,
   History,
+  Users,
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
-import { useLearner } from '../../context/LearnerContext';
+import { useLearner, normalizeUserRole } from '../../context/LearnerContext';
 import { apiClient } from '../../api/client';
 import { PendingSummaryResponse } from '../../types';
 import { Badge } from '../common/Badge';
@@ -33,7 +34,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
   const { isDark, toggleTheme } = useTheme();
   const { state, logout } = useLearner();
   const user = state?.profile;
-  const isAdmin = user?.role === 'admin';
+  const isAdmin = normalizeUserRole(user?.role) === 'admin';
 
   // Pending Reviews Dropdown State
   const [showPendingDropdown, setShowPendingDropdown] = useState(false);
@@ -43,6 +44,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
     clarityPending: 0,
     focusPending: 0,
     learnersWithPending: [],
+    recentPendingSubmissions: [],
   });
   const [pendingLoading, setPendingLoading] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -65,7 +67,14 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
     if (isAdmin) return;
     fetchPending();
     const interval = setInterval(fetchPending, 30000); // 30s auto-refresh for evaluators only
-    return () => clearInterval(interval);
+    const handleRefreshEvent = () => {
+      fetchPending();
+    };
+    window.addEventListener('aiims:evaluator-pending-updated', handleRefreshEvent);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('aiims:evaluator-pending-updated', handleRefreshEvent);
+    };
   }, [isAdmin]);
 
   // Close dropdown when clicking outside
@@ -189,11 +198,15 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                   borderRadius: '8px',
                   border: 'none',
                   background:
-                    currentPath.includes('tab=dashboard') || currentPath === '/staff/dashboard'
+                    currentPath.includes('tab=dashboard') ||
+                    currentPath.startsWith('/staff/dashboard') ||
+                    currentPath === '/staff/queue'
                       ? 'var(--aiims-sky-subtle, #e0f2fe)'
                       : 'transparent',
                   color:
-                    currentPath.includes('tab=dashboard') || currentPath === '/staff/dashboard'
+                    currentPath.includes('tab=dashboard') ||
+                    currentPath.startsWith('/staff/dashboard') ||
+                    currentPath === '/staff/queue'
                       ? 'var(--aiims-sky-text, #0369a1)'
                       : 'var(--aiims-text-secondary, #64748b)',
                   fontWeight: 700,
@@ -207,6 +220,37 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
               </button>
 
               <button
+                onClick={() => onNavigate('/staff/queue?tab=users')}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '6px 12px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background:
+                    currentPath.includes('tab=users') ||
+                    currentPath.startsWith('/staff/users') ||
+                    currentPath.startsWith('/staff/learner')
+                      ? 'var(--aiims-sky-subtle, #e0f2fe)'
+                      : 'transparent',
+                  color:
+                    currentPath.includes('tab=users') ||
+                    currentPath.startsWith('/staff/users') ||
+                    currentPath.startsWith('/staff/learner')
+                      ? 'var(--aiims-sky-text, #0369a1)'
+                      : 'var(--aiims-text-secondary, #64748b)',
+                  fontWeight: 700,
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                <Users size={15} />
+                Users
+              </button>
+
+              <button
                 onClick={() => onNavigate('/staff/queue?tab=prompts')}
                 style={{
                   display: 'flex',
@@ -217,18 +261,12 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                   border: 'none',
                   background:
                     currentPath.includes('tab=prompts') ||
-                    currentPath === '/staff/prompts' ||
-                    (currentPath === '/staff/queue' &&
-                      !window.location.search.includes('tab=dashboard') &&
-                      !window.location.search.includes('tab=history'))
+                    currentPath.startsWith('/staff/prompts')
                       ? 'var(--aiims-sky-subtle, #e0f2fe)'
                       : 'transparent',
                   color:
                     currentPath.includes('tab=prompts') ||
-                    currentPath === '/staff/prompts' ||
-                    (currentPath === '/staff/queue' &&
-                      !window.location.search.includes('tab=dashboard') &&
-                      !window.location.search.includes('tab=history'))
+                    currentPath.startsWith('/staff/prompts')
                       ? 'var(--aiims-sky-text, #0369a1)'
                       : 'var(--aiims-text-secondary, #64748b)',
                   fontWeight: 700,
@@ -238,7 +276,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                 }}
               >
                 <FileText size={15} />
-                Submitted Prompts
+                Submissions
               </button>
 
               <button
@@ -251,11 +289,11 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                   borderRadius: '8px',
                   border: 'none',
                   background:
-                    currentPath.includes('tab=history') || currentPath === '/staff/history'
+                    currentPath.includes('tab=history') || currentPath.startsWith('/staff/history')
                       ? 'var(--aiims-sky-subtle, #e0f2fe)'
                       : 'transparent',
                   color:
-                    currentPath.includes('tab=history') || currentPath === '/staff/history'
+                    currentPath.includes('tab=history') || currentPath.startsWith('/staff/history')
                       ? 'var(--aiims-sky-text, #0369a1)'
                       : 'var(--aiims-text-secondary, #64748b)',
                   fontWeight: 700,
@@ -334,7 +372,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                 border: '1px solid var(--aiims-border-subtle, #e2e8f0)',
                 backgroundColor: showPendingDropdown
                   ? 'var(--aiims-sky-subtle, #e0f2fe)'
-                  : 'var(--aiims-bg-subtle, #f8fafc)',
+                  : 'var(--aiims-bg-card-subtle, #f8fafc)',
                 color: showPendingDropdown
                   ? 'var(--aiims-sky-text, #0369a1)'
                   : 'var(--aiims-text-secondary, #64748b)',
@@ -378,9 +416,10 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                   position: 'absolute',
                   top: '44px',
                   right: 0,
-                  width: '320px',
+                  width: '360px',
+                  maxWidth: 'calc(100vw - 24px)',
                   backgroundColor: 'var(--aiims-bg-card, #ffffff)',
-                  border: '1px solid var(--aiims-border-subtle, #e2e8f0)',
+                  border: '1px solid var(--aiims-border-card, #e2e8f0)',
                   borderRadius: '12px',
                   boxShadow:
                     '0 10px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
@@ -393,7 +432,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                   style={{
                     padding: '12px 16px',
                     borderBottom: '1px solid var(--aiims-border-subtle, #e2e8f0)',
-                    backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
+                    backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
@@ -404,23 +443,24 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                       style={{
                         fontSize: '13px',
                         fontWeight: 800,
-                        color: 'var(--text-heading, #0f172a)',
+                        color: 'var(--aiims-text-heading, #0f172a)',
                       }}
                     >
-                      Pending Reviews
+                      Pending Reviews ({pendingSummary.totalPending})
                     </div>
                     <div
                       style={{
                         fontSize: '11px',
-                        color: 'var(--text-secondary, #64748b)',
+                        color: 'var(--aiims-text-secondary, #64748b)',
                         marginTop: '2px',
                       }}
                     >
-                      {pendingSummary.totalPending} question(s) awaiting evaluation
+                      Click any module, student, or submission below to open
                     </div>
                   </div>
 
                   <button
+                    type="button"
                     onClick={fetchPending}
                     disabled={pendingLoading}
                     title="Refresh"
@@ -428,7 +468,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                       background: 'none',
                       border: 'none',
                       cursor: 'pointer',
-                      color: 'var(--text-secondary, #64748b)',
+                      color: 'var(--aiims-text-secondary, #64748b)',
                       padding: '4px',
                       display: 'flex',
                       alignItems: 'center',
@@ -438,7 +478,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                   </button>
                 </div>
 
-                {/* Module Summary Chips */}
+                {/* Clickable Module Summary Chips */}
                 <div
                   style={{
                     display: 'flex',
@@ -446,37 +486,71 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                     padding: '10px 16px',
                     borderBottom: '1px solid var(--aiims-border-subtle, #f1f5f9)',
                     backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+                    flexWrap: 'wrap',
                   }}
                 >
-                  <span
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowPendingDropdown(false);
+                      onNavigate('/staff/queue?tab=prompts&status=pending');
+                    }}
                     style={{
-                      padding: '2px 8px',
+                      padding: '4px 10px',
+                      borderRadius: '10px',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      backgroundColor: '#fef3c7',
+                      color: '#b45309',
+                      border: '1px solid #fde68a',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Total Pending: {pendingSummary.totalPending}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowPendingDropdown(false);
+                      onNavigate('/staff/queue?tab=prompts&status=pending&module=CLARITY');
+                    }}
+                    style={{
+                      padding: '4px 10px',
                       borderRadius: '10px',
                       fontSize: '11px',
                       fontWeight: 700,
                       backgroundColor: '#eff6ff',
                       color: '#1d4ed8',
+                      border: '1px solid #bfdbfe',
+                      cursor: 'pointer',
                     }}
                   >
                     Clarity: {pendingSummary.clarityPending}
-                  </span>
-                  <span
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowPendingDropdown(false);
+                      onNavigate('/staff/queue?tab=prompts&status=pending&module=FOCUS');
+                    }}
                     style={{
-                      padding: '2px 8px',
+                      padding: '4px 10px',
                       borderRadius: '10px',
                       fontSize: '11px',
                       fontWeight: 700,
                       backgroundColor: '#f5f3ff',
                       color: '#6d28d9',
+                      border: '1px solid #ddd6fe',
+                      cursor: 'pointer',
                     }}
                   >
                     Focus: {pendingSummary.focusPending}
-                  </span>
+                  </button>
                 </div>
 
-                {/* Learners List */}
-                <div style={{ maxHeight: '240px', overflowY: 'auto' }}>
-                  {pendingSummary.learnersWithPending.length === 0 ? (
+                {/* Scrollable Notification Content */}
+                <div style={{ maxHeight: '360px', overflowY: 'auto' }}>
+                  {pendingSummary.totalPending === 0 ? (
                     <div
                       style={{
                         padding: '24px 16px',
@@ -492,62 +566,178 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                       </div>
                     </div>
                   ) : (
-                    pendingSummary.learnersWithPending.map((item) => (
-                      <div
-                        key={item.learnerId}
-                        style={{
-                          padding: '10px 16px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          borderBottom: '1px solid var(--aiims-border-subtle, #f8fafc)',
-                          transition: 'background-color 0.15s ease',
-                        }}
-                      >
-                        <div style={{ minWidth: 0, flex: 1, marginRight: '10px' }}>
+                    <>
+                      {/* Student-wise pending counts */}
+                      {pendingSummary.learnersWithPending.length > 0 && (
+                        <div>
                           <div
                             style={{
-                              fontSize: '13px',
-                              fontWeight: 700,
-                              color: 'var(--text-heading, #0f172a)',
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
+                              padding: '8px 16px 4px',
+                              fontSize: '10.5px',
+                              fontWeight: 800,
+                              textTransform: 'uppercase',
+                              letterSpacing: '0.6px',
+                              color: 'var(--aiims-text-muted, #64748b)',
                             }}
                           >
-                            {item.learnerName}
+                            Student-Wise Pending
                           </div>
-                          <div style={{ fontSize: '11px', color: '#b45309', fontWeight: 600 }}>
-                            {item.pendingCount} Pending ({item.clarityPending} Clarity,{' '}
-                            {item.focusPending} Focus)
-                          </div>
-                        </div>
+                          {pendingSummary.learnersWithPending.map((item) => (
+                            <button
+                              type="button"
+                              key={item.learnerId}
+                              onClick={() => {
+                                setShowPendingDropdown(false);
+                                onNavigate(`/staff/learner/${item.learnerId}`);
+                              }}
+                              style={{
+                                width: '100%',
+                                textAlign: 'left',
+                                background: 'transparent',
+                                border: 'none',
+                                borderBottom: '1px solid var(--aiims-border-subtle, #f1f5f9)',
+                                padding: '9px 16px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                cursor: 'pointer',
+                                transition: 'background-color 0.15s ease',
+                              }}
+                              onMouseEnter={(e) => {
+                                e.currentTarget.style.backgroundColor =
+                                  'var(--aiims-bg-card-hover, #f8fafc)';
+                              }}
+                              onMouseLeave={(e) => {
+                                e.currentTarget.style.backgroundColor = 'transparent';
+                              }}
+                            >
+                              <div style={{ minWidth: 0, flex: 1, marginRight: '10px' }}>
+                                <div
+                                  style={{
+                                    fontSize: '12.5px',
+                                    fontWeight: 700,
+                                    color: 'var(--aiims-text-heading, #0f172a)',
+                                    whiteSpace: 'nowrap',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                  }}
+                                >
+                                  {item.learnerName}
+                                </div>
+                                <div style={{ fontSize: '11px', color: '#b45309', fontWeight: 600 }}>
+                                  {item.pendingCount} Pending ({item.clarityPending} Clarity,{' '}
+                                  {item.focusPending} Focus)
+                                </div>
+                              </div>
 
-                        <button
-                          onClick={() => {
-                            setShowPendingDropdown(false);
-                            onNavigate(`/staff/learner/${item.learnerId}`);
-                          }}
-                          style={{
-                            padding: '4px 10px',
-                            borderRadius: '6px',
-                            border: '1px solid var(--aiims-primary, #6366f1)',
-                            backgroundColor: 'var(--aiims-primary, #6366f1)',
-                            color: '#ffffff',
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                            flexShrink: 0,
-                          }}
-                        >
-                          View
-                          <ArrowRight size={11} />
-                        </button>
-                      </div>
-                    ))
+                              <span
+                                style={{
+                                  padding: '3px 9px',
+                                  borderRadius: '6px',
+                                  backgroundColor: 'var(--aiims-primary, #6366f1)',
+                                  color: '#ffffff',
+                                  fontSize: '11px',
+                                  fontWeight: 700,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                Profile <ArrowRight size={11} />
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Recent Pending Submissions (Opens exact question workspace) */}
+                      {Array.isArray(pendingSummary.recentPendingSubmissions) &&
+                        pendingSummary.recentPendingSubmissions.length > 0 && (
+                          <div>
+                            <div
+                              style={{
+                                padding: '10px 16px 4px',
+                                fontSize: '10.5px',
+                                fontWeight: 800,
+                                textTransform: 'uppercase',
+                                letterSpacing: '0.6px',
+                                color: 'var(--aiims-text-muted, #64748b)',
+                              }}
+                            >
+                              Recent Pending Submissions
+                            </div>
+                            {pendingSummary.recentPendingSubmissions.map((sub) => (
+                              <button
+                                type="button"
+                                key={sub.id}
+                                onClick={() => {
+                                  setShowPendingDropdown(false);
+                                  onNavigate(`/staff/review/${sub.id}`);
+                                }}
+                                style={{
+                                  width: '100%',
+                                  textAlign: 'left',
+                                  background: 'transparent',
+                                  border: 'none',
+                                  borderBottom: '1px solid var(--aiims-border-subtle, #f1f5f9)',
+                                  padding: '9px 16px',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: '8px',
+                                  cursor: 'pointer',
+                                  transition: 'background-color 0.15s ease',
+                                }}
+                                onMouseEnter={(e) => {
+                                  e.currentTarget.style.backgroundColor =
+                                    'var(--aiims-bg-card-hover, #f8fafc)';
+                                }}
+                                onMouseLeave={(e) => {
+                                  e.currentTarget.style.backgroundColor = 'transparent';
+                                }}
+                              >
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div
+                                    style={{
+                                      fontSize: '12.5px',
+                                      fontWeight: 700,
+                                      color: 'var(--aiims-text-heading, #0f172a)',
+                                      whiteSpace: 'nowrap',
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis',
+                                    }}
+                                  >
+                                    {sub.taskTitle}
+                                  </div>
+                                  <div
+                                    style={{
+                                      fontSize: '11px',
+                                      color: 'var(--aiims-text-secondary, #64748b)',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: '6px',
+                                      marginTop: '2px',
+                                    }}
+                                  >
+                                    <span>{sub.learnerName}</span>
+                                    <span>·</span>
+                                    <span
+                                      style={{
+                                        fontWeight: 700,
+                                        color: sub.module === 'FOCUS' ? '#6d28d9' : '#0284c7',
+                                      }}
+                                    >
+                                      {sub.module === 'FOCUS' ? 'Focus' : 'Clarity'}
+                                    </span>
+                                  </div>
+                                </div>
+                                <ArrowRight size={13} color="var(--aiims-primary, #6366f1)" />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                    </>
                   )}
                 </div>
 
@@ -555,15 +745,16 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                 <div
                   style={{
                     padding: '8px 16px',
-                    backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
+                    backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
                     borderTop: '1px solid var(--aiims-border-subtle, #e2e8f0)',
                     textAlign: 'center',
                   }}
                 >
                   <button
+                    type="button"
                     onClick={() => {
                       setShowPendingDropdown(false);
-                      onNavigate('/staff/queue');
+                      onNavigate('/staff/queue?tab=prompts&status=pending');
                     }}
                     style={{
                       background: 'none',
@@ -574,7 +765,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                       cursor: 'pointer',
                     }}
                   >
-                    View All in Evaluator Queue →
+                    Open Pending Review Queue →
                   </button>
                 </div>
               </div>
@@ -591,7 +782,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
             height: '36px',
             borderRadius: '8px',
             border: '1px solid var(--aiims-border-subtle, #e2e8f0)',
-            backgroundColor: 'var(--aiims-bg-subtle, #f8fafc)',
+            backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
             color: 'var(--aiims-text-secondary, #64748b)',
             display: 'flex',
             alignItems: 'center',

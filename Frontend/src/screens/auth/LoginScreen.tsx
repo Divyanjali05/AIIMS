@@ -730,7 +730,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                     margin: '0 0 12px 0',
                   }}
                 >
-                  Single portal for Students, Entrepreneurs & Administrators.
+                  Single portal for Students, Evaluators &amp; Administrators.
                 </p>
                 <div
                   style={{
@@ -748,22 +748,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                 >
                   <span>Student</span>
                   <span style={{ opacity: 0.5 }}>•</span>
-                  {!ENTREPRENEUR_MODE_ENABLED ? (
-                    <span
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '3px',
-                        color: '#D97706',
-                        fontWeight: 700,
-                      }}
-                      title="Entrepreneur mode is currently unavailable"
-                    >
-                      <Lock size={10} /> Entrepreneur (Locked)
-                    </span>
-                  ) : (
-                    <span>Entrepreneur</span>
-                  )}
+                  <span>Evaluator</span>
                   <span style={{ opacity: 0.5 }}>•</span>
                   <span>Admin</span>
                 </div>

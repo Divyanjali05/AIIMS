@@ -153,29 +153,29 @@ export function runEvaluationFrontendTestSuite(): {
     isEvaluationReviewFormValid({}, '') === false
   );
 
-  // 2. Partial scoring: 3 out of 4 criteria scored
+  // 2. Partial scoring: 4 out of 5 criteria scored
   assert(
-    'E2: Send button is disabled when only 3 of 4 criteria are scored',
+    'E2: Send button is disabled when only 4 of 5 criteria are scored',
     isEvaluationReviewFormValid(
-      { accuracy: 4, critical_thinking: 5, clarity: 3 },
+      { clarity: 4, logical_structure: 5, constraint_handling: 3, practical_ai: 4 },
       'Great depth in analysis.'
     ) === false
   );
 
-  // 3. All 4 criteria scored, but feedback is empty string
+  // 3. All 5 criteria scored, but feedback is empty string
   assert(
     'E3: Send button is disabled when all criteria scored but written feedback is empty',
     isEvaluationReviewFormValid(
-      { accuracy: 4, critical_thinking: 5, clarity: 4, ai_application: 5 },
+      { clarity: 4, logical_structure: 5, constraint_handling: 4, practical_ai: 5, output_quality: 4 },
       ''
     ) === false
   );
 
-  // 4. All 4 criteria scored, but feedback is whitespace only
+  // 4. All 5 criteria scored, but feedback is whitespace only
   assert(
     'E4: Send button is disabled when feedback contains only whitespace characters',
     isEvaluationReviewFormValid(
-      { accuracy: 4, critical_thinking: 5, clarity: 4, ai_application: 5 },
+      { clarity: 4, logical_structure: 5, constraint_handling: 4, practical_ai: 5, output_quality: 4 },
       '     \n\t   '
     ) === false
   );
@@ -184,7 +184,7 @@ export function runEvaluationFrontendTestSuite(): {
   assert(
     'E5: Send button is disabled when a criterion score is below minScore 1',
     isEvaluationReviewFormValid(
-      { accuracy: 0, critical_thinking: 4, clarity: 4, ai_application: 4 },
+      { clarity: 0, logical_structure: 4, constraint_handling: 4, practical_ai: 4, output_quality: 4 },
       'Needs correction on constraints.'
     ) === false
   );
@@ -193,7 +193,7 @@ export function runEvaluationFrontendTestSuite(): {
   assert(
     'E6: Send button is disabled when a criterion score exceeds maxScore 5',
     isEvaluationReviewFormValid(
-      { accuracy: 6, critical_thinking: 4, clarity: 4, ai_application: 4 },
+      { clarity: 6, logical_structure: 4, constraint_handling: 4, practical_ai: 4, output_quality: 4 },
       'Outstanding work.'
     ) === false
   );
@@ -202,16 +202,16 @@ export function runEvaluationFrontendTestSuite(): {
   assert(
     'E7: Send button is disabled when a score is a floating point number',
     isEvaluationReviewFormValid(
-      { accuracy: 4.5, critical_thinking: 4, clarity: 4, ai_application: 4 },
+      { clarity: 4.5, logical_structure: 4, constraint_handling: 4, practical_ai: 4, output_quality: 4 },
       'Valid feedback string.'
     ) === false
   );
 
-  // 8. Fully valid evaluation: all 4 criteria scored 1-5 + non-empty feedback
+  // 8. Fully valid evaluation: all 5 criteria scored 1-5 + non-empty feedback
   assert(
-    'E8: Send button is ENABLED when all 4 criteria are scored (1-5) and written feedback is provided',
+    'E8: Send button is ENABLED when all 5 criteria are scored (1-5) and written feedback is provided',
     isEvaluationReviewFormValid(
-      { accuracy: 5, critical_thinking: 4, clarity: 4, ai_application: 5 },
+      { clarity: 5, logical_structure: 4, constraint_handling: 4, practical_ai: 5, output_quality: 5 },
       'Excellent prompt structure, precise constraint definitions, and robust output formatting.'
     ) === true
   );

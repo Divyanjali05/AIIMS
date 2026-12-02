@@ -244,7 +244,7 @@ export const AdminStaffRolesView: React.FC = () => {
           </h2>
           <p style={{ color: 'var(--text-secondary, #64748b)', fontSize: 13, margin: '4px 0 0' }}>
             AIIMS enforces strictly three system roles: Admin (single Super Admin), Evaluator, and
-            User (Student / Entrepreneur).
+            User (Student).
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
@@ -303,11 +303,11 @@ export const AdminStaffRolesView: React.FC = () => {
         <Surface style={{ padding: 16 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
             <Mail size={16} color="#059669" />
-            <strong style={{ fontSize: 14 }}>3. User (Student / Entrepreneur)</strong>
+            <strong style={{ fontSize: 14 }}>3. User (Student)</strong>
           </div>
           <p style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', margin: 0 }}>
-            Learner accounts classified by user type (Student or Entrepreneur). Completes
-            diagnostics, assignments, and prompt submissions.
+            Student learner accounts. Completes diagnostics, assignments, Clarity/Focus tasks, and
+            prompt submissions.
           </p>
         </Surface>
       </div>

@@ -930,6 +930,8 @@ export interface SubmissionItem {
   learnerEmail?: string;
   taskId: string;
   taskTitle?: string;
+  taskDescription?: string;
+  prompt?: string;
   answerContent: string;
   status: SubmissionStatus;
   evaluator?: string | { _id?: string; id?: string; name?: string } | null;
@@ -937,6 +939,7 @@ export interface SubmissionItem {
   rubricScores?: RubricScores;
   score?: number;
   rawScore?: number;
+  percentage?: number;
   writtenFeedback: string;
   strengths?: string;
   improvements?: string;
@@ -944,9 +947,12 @@ export interface SubmissionItem {
   instructions?: string;
   expectedDeliverables?: string;
   claimedAt?: string;
+  evaluatedAt?: string;
   lockExpiresAt?: string;
   rewardAwarded?: boolean;
+  rewardAmount?: number;
   rewardTxId?: string;
+  focusSection?: string;
   executionHistory?: any[];
   evaluationVersions?: any[];
   revisionCount: number;
@@ -986,6 +992,8 @@ export interface LearnerManagementItem {
   learnerEmail: string;
   college?: string;
   track?: string;
+  isActive?: boolean;
+  accountStatus?: string;
   clarityCount: number;
   focusCount: number;
   totalSubmissions: number;
@@ -1030,11 +1038,15 @@ export interface LearnerSubmissionsResponse {
     college?: string;
     track?: string;
     stage?: string;
+    isActive?: boolean;
+    accountStatus?: string;
     xpPoints?: number;
     aiimsCredits?: number;
   };
   stats: {
     totalSubmissions: number;
+    clarityCount?: number;
+    focusCount?: number;
     pendingReviews: number;
     inProgressCount: number;
     completedReviews: number;
@@ -1053,6 +1065,13 @@ export interface LearnerSubmissionsResponse {
       sections: Record<string, { total: number; pending: number; completed: number }>;
     };
   };
+  submissions?: SubmissionItem[];
+  pagination?: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
   clarity: SubmissionItem[];
   focus: SubmissionItem[];
 }
@@ -1070,6 +1089,17 @@ export interface PendingSummaryResponse {
     clarityPending: number;
     focusPending: number;
     latestSubmittedAt: string | null;
+  }>;
+  recentPendingSubmissions?: Array<{
+    id: string;
+    learnerId: string;
+    learnerName: string;
+    learnerEmail: string;
+    taskId: string;
+    taskTitle: string;
+    module: string;
+    status: string;
+    submittedAt: string | null;
   }>;
 }
 

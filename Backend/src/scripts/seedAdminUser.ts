@@ -28,11 +28,11 @@ export async function seedAdminUsers() {
   const defaultPassword = 'AdminSecurePass123!';
   const hashedPassword = await hashPassword(defaultPassword);
 
-  // 1. Super Admin Account
+  // 1. Super Admin Account (canonical 'admin' role)
   const superAdmin = await prisma.user.upsert({
     where: { email: 'admin@aiims.education' },
     update: {
-      role: 'super_admin',
+      role: 'admin',
       isActive: true,
       password: hashedPassword,
       bindingStatus: 'UNBOUND',
@@ -43,7 +43,7 @@ export async function seedAdminUsers() {
       name: 'AIIMS Super Administrator',
       email: 'admin@aiims.education',
       password: hashedPassword,
-      role: 'super_admin',
+      role: 'admin',
       isActive: true,
       college: 'AIIMS Executive Board',
       targetGoal: 'Platform Governance',
@@ -57,11 +57,12 @@ export async function seedAdminUsers() {
     },
   });
 
-  // 2. Standard Operations Admin Account
+  // 2. Operations Evaluator Account (consolidated per 3-role standard)
   const opsAdmin = await prisma.user.upsert({
     where: { email: 'admin@aiims.edu' },
     update: {
-      role: 'admin',
+      role: 'evaluator',
+      name: 'AIIMS Operations Evaluator',
       isActive: true,
       password: hashedPassword,
       bindingStatus: 'UNBOUND',
@@ -69,10 +70,10 @@ export async function seedAdminUsers() {
       activeSessionId: null,
     },
     create: {
-      name: 'AIIMS Operations Administrator',
+      name: 'AIIMS Operations Evaluator',
       email: 'admin@aiims.edu',
       password: hashedPassword,
-      role: 'admin',
+      role: 'evaluator',
       isActive: true,
       college: 'AIIMS Operations',
       targetGoal: 'Ecosystem Management',

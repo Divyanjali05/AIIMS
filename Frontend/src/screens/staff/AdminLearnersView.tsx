@@ -19,7 +19,6 @@ import {
   ChevronRight,
   SlidersHorizontal,
   GraduationCap,
-  Briefcase,
   Layers,
   Calendar,
   Sparkles,
@@ -63,7 +62,7 @@ export const AdminLearnersView: React.FC = () => {
   const [totalPages, setTotalPages] = useState<number>(1);
   const [totalCount, setTotalCount] = useState<number>(0);
   const [search, setSearch] = useState<string>('');
-  const [trackFilter, setTrackFilter] = useState<string>('ALL');
+  const [trackFilter, setTrackFilter] = useState<string>('Student');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
 
   // Selected Learner for Details Modal
@@ -241,11 +240,10 @@ export const AdminLearnersView: React.FC = () => {
               margin: 0,
             }}
           >
-            Users (Students &amp; Entrepreneurs)
+            Users (Students)
           </h2>
           <p style={{ color: 'var(--text-secondary, #64748b)', fontSize: 13, margin: '4px 0 0' }}>
-            Directory of registered User accounts across Student and Entrepreneur types in
-            PostgreSQL.
+            Directory of registered Student accounts in PostgreSQL.
           </p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -351,12 +349,12 @@ export const AdminLearnersView: React.FC = () => {
             />
           </div>
 
-          {/* Track Filter */}
+          {/* User Type (Student only) */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <span
               style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-secondary, #64748b)' }}
             >
-              Track:
+              User Type:
             </span>
             <select
               value={trackFilter}
@@ -373,9 +371,8 @@ export const AdminLearnersView: React.FC = () => {
                 fontSize: 13,
               }}
             >
-              <option value="ALL">All Tracks</option>
               <option value="Student">Student</option>
-              <option value="Entrepreneur">Entrepreneur</option>
+              <option value="ALL">All Students</option>
             </select>
           </div>
 
@@ -496,12 +493,10 @@ export const AdminLearnersView: React.FC = () => {
                     {/* Track & College */}
                     <td style={{ padding: '14px 16px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        {learner.track === 'Entrepreneur' ? (
-                          <Briefcase size={14} style={{ color: '#9333ea' }} />
-                        ) : (
-                          <GraduationCap size={14} style={{ color: '#0284c7' }} />
-                        )}
-                        <span style={{ fontWeight: 500 }}>{learner.track}</span>
+                        <GraduationCap size={14} style={{ color: '#0284c7' }} />
+                        <span style={{ fontWeight: 500 }}>
+                          {learner.track === 'Entrepreneur' ? 'Student' : learner.track || 'Student'}
+                        </span>
                       </div>
                       <div
                         style={{

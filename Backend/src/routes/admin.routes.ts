@@ -168,7 +168,7 @@ router.get('/admin/learners', requireAuth, requireRole('admin'), adminListLearne
 router.get(
   '/admin/learners/:id',
   requireAuth,
-  requireRole('admin', 'evaluator'),
+  requireRole('admin'),
   adminGetLearnerById
 );
 router.patch(
@@ -226,13 +226,13 @@ router.delete('/admin/users/:id', requireAuth, requireRole('admin'), adminDelete
 router.get(
   '/admin/assignments',
   requireAuth,
-  requireRole('admin', 'evaluator'),
+  requireRole('admin'),
   adminListAssignments
 );
 router.get(
   '/admin/assignments/:assignmentId',
   requireAuth,
-  requireRole('admin', 'evaluator'),
+  requireRole('admin'),
   adminGetAssignmentById
 );
 router.post(

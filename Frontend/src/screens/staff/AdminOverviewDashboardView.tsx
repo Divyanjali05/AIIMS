@@ -11,7 +11,6 @@ import {
   AlertCircle,
   ArrowRight,
   GraduationCap,
-  Briefcase,
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { Surface } from '../../components/common/Surface';
@@ -24,7 +23,7 @@ interface OverviewData {
     totalLearners: number;
     activeLearners: number;
     totalStudents: number;
-    totalEntrepreneurs: number;
+    totalEntrepreneurs?: number;
     totalEvaluators: number;
     activeEvaluators: number;
     totalAssignments: number;
@@ -76,7 +75,7 @@ interface OverviewData {
 }
 
 interface AdminOverviewDashboardViewProps {
-  onNavigateTab?: (tab: string) => void;
+  onNavigateTab?: (tab: string, filter?: { submissionStatus?: string }) => void;
 }
 
 export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProps> = ({
@@ -94,7 +93,8 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
       if (res && res.success) {
         setData(res);
       } else {
-        setError(res?.error || 'Failed to fetch platform overview.');
+        const msg = res?.details ? `${res?.error || 'Request failed'}: ${res.details}` : res?.error;
+        setError(msg || 'Failed to fetch platform overview.');
       }
     } catch (err: any) {
       setError(err?.message || 'Error connecting to server.');
@@ -153,7 +153,6 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
     totalLearners: 0,
     activeLearners: 0,
     totalStudents: 0,
-    totalEntrepreneurs: 0,
     totalEvaluators: 0,
     activeEvaluators: 0,
     totalAssignments: 0,
@@ -222,7 +221,7 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
         </Button>
       </div>
 
-      {/* Real Database Summary Cards (Compact 8-Card Operational Overview) */}
+      {/* Real Database Summary Cards (Clickable Operational Overview) */}
       <div
         style={{
           display: 'grid',
@@ -230,55 +229,15 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
           gap: 14,
         }}
       >
-        {/* 1. Total Users */}
-        <Surface style={{ padding: 16 }}>
-          <div
-            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
-          >
-            <div>
-              <span
-                style={{
-                  fontSize: 11,
-                  fontWeight: 700,
-                  color: 'var(--text-secondary, #64748b)',
-                  textTransform: 'uppercase',
-                }}
-              >
-                Total Users
-              </span>
-              <div
-                style={{
-                  fontSize: 26,
-                  fontWeight: 700,
-                  color: 'var(--text-primary, #0f172a)',
-                  marginTop: 4,
-                }}
-              >
-                {ov.totalLearners}
-              </div>
-            </div>
-            <div
-              style={{
-                width: 36,
-                height: 36,
-                borderRadius: 10,
-                backgroundColor: 'rgba(99, 102, 241, 0.1)',
-                color: 'var(--aiims-purple, #6366f1)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Users size={18} />
-            </div>
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
-            {ov.activeLearners} active accounts
-          </div>
-        </Surface>
-
-        {/* 2. Total Students */}
-        <Surface style={{ padding: 16 }}>
+        {/* 1. Total Students */}
+        <Surface
+          style={{
+            padding: 16,
+            cursor: onNavigateTab ? 'pointer' : 'default',
+            transition: 'transform 0.15s ease, box-shadow 0.15s ease',
+          }}
+          onClick={() => onNavigateTab?.('learners')}
+        >
           <div
             style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
           >
@@ -319,60 +278,32 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
               <GraduationCap size={18} />
             </div>
           </div>
-          <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
-            User type: Student
-          </div>
-        </Surface>
-
-        {/* 3. Total Entrepreneurs */}
-        <Surface style={{ padding: 16 }}>
           <div
-            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
+            style={{
+              fontSize: 12,
+              color: 'var(--text-secondary, #64748b)',
+              marginTop: 8,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+            }}
           >
-            <div>
-              <span
-                style={{
-                  fontSize: 11,
-                  fontWeight: 700,
-                  color: 'var(--text-secondary, #64748b)',
-                  textTransform: 'uppercase',
-                }}
-              >
-                Total Entrepreneurs
-              </span>
-              <div
-                style={{
-                  fontSize: 26,
-                  fontWeight: 700,
-                  color: 'var(--text-primary, #0f172a)',
-                  marginTop: 4,
-                }}
-              >
-                {ov.totalEntrepreneurs}
-              </div>
-            </div>
-            <div
-              style={{
-                width: 36,
-                height: 36,
-                borderRadius: 10,
-                backgroundColor: 'rgba(168, 85, 247, 0.1)',
-                color: '#9333ea',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Briefcase size={18} />
-            </div>
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
-            User type: Entrepreneur
+            <span>
+              {ov.activeLearners} Active Student{ov.activeLearners === 1 ? '' : 's'}
+            </span>
+            <span style={{ color: 'var(--aiims-purple, #6366f1)', fontWeight: 700 }}>View →</span>
           </div>
         </Surface>
 
-        {/* 4. Total Evaluators */}
-        <Surface style={{ padding: 16 }}>
+        {/* 2. Total Evaluators */}
+        <Surface
+          style={{
+            padding: 16,
+            cursor: onNavigateTab ? 'pointer' : 'default',
+            transition: 'transform 0.15s ease, box-shadow 0.15s ease',
+          }}
+          onClick={() => onNavigateTab?.('evaluators')}
+        >
           <div
             style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
           >
@@ -413,13 +344,32 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
               <UserCheck size={18} />
             </div>
           </div>
-          <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
-            {ov.activeEvaluators} Active staff evaluator{ov.activeEvaluators === 1 ? '' : 's'}
+          <div
+            style={{
+              fontSize: 12,
+              color: 'var(--text-secondary, #64748b)',
+              marginTop: 8,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+            }}
+          >
+            <span>
+              {ov.activeEvaluators} Active evaluator{ov.activeEvaluators === 1 ? '' : 's'}
+            </span>
+            <span style={{ color: 'var(--aiims-purple, #6366f1)', fontWeight: 700 }}>View →</span>
           </div>
         </Surface>
 
-        {/* 5. Total Prompts Submitted */}
-        <Surface style={{ padding: 16 }}>
+        {/* 3. Total Submissions */}
+        <Surface
+          style={{
+            padding: 16,
+            cursor: onNavigateTab ? 'pointer' : 'default',
+            transition: 'transform 0.15s ease, box-shadow 0.15s ease',
+          }}
+          onClick={() => onNavigateTab?.('submissions', { submissionStatus: 'all' })}
+        >
           <div
             style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
           >
@@ -432,7 +382,7 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
                   textTransform: 'uppercase',
                 }}
               >
-                Total Prompts Submitted
+                Total Submissions
               </span>
               <div
                 style={{
@@ -460,13 +410,32 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
               <FileText size={18} />
             </div>
           </div>
-          <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
-            {ov.claritySubmissions} Clarity • {ov.focusSubmissions} Focus
+          <div
+            style={{
+              fontSize: 12,
+              color: 'var(--text-secondary, #64748b)',
+              marginTop: 8,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+            }}
+          >
+            <span>
+              {ov.claritySubmissions} Clarity • {ov.focusSubmissions} Focus
+            </span>
+            <span style={{ color: 'var(--aiims-purple, #6366f1)', fontWeight: 700 }}>View →</span>
           </div>
         </Surface>
 
-        {/* 6. Pending Evaluations */}
-        <Surface style={{ padding: 16 }}>
+        {/* 4. Pending Submissions */}
+        <Surface
+          style={{
+            padding: 16,
+            cursor: onNavigateTab ? 'pointer' : 'default',
+            transition: 'transform 0.15s ease, box-shadow 0.15s ease',
+          }}
+          onClick={() => onNavigateTab?.('submissions', { submissionStatus: 'pending' })}
+        >
           <div
             style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
           >
@@ -479,7 +448,7 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
                   textTransform: 'uppercase',
                 }}
               >
-                Pending Evaluations
+                Pending Submissions
               </span>
               <div
                 style={{
@@ -507,13 +476,30 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
               <Clock size={18} />
             </div>
           </div>
-          <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
-            Waiting for evaluator scoring
+          <div
+            style={{
+              fontSize: 12,
+              color: 'var(--text-secondary, #64748b)',
+              marginTop: 8,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+            }}
+          >
+            <span>Waiting evaluator scoring</span>
+            <span style={{ color: 'var(--aiims-purple, #6366f1)', fontWeight: 700 }}>Filter →</span>
           </div>
         </Surface>
 
-        {/* 7. Completed Evaluations */}
-        <Surface style={{ padding: 16 }}>
+        {/* 5. Completed / Evaluated Submissions */}
+        <Surface
+          style={{
+            padding: 16,
+            cursor: onNavigateTab ? 'pointer' : 'default',
+            transition: 'transform 0.15s ease, box-shadow 0.15s ease',
+          }}
+          onClick={() => onNavigateTab?.('submissions', { submissionStatus: 'completed' })}
+        >
           <div
             style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
           >
@@ -526,7 +512,7 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
                   textTransform: 'uppercase',
                 }}
               >
-                Completed Evaluations
+                Completed / Evaluated
               </span>
               <div
                 style={{
@@ -554,13 +540,30 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
               <CheckCircle2 size={18} />
             </div>
           </div>
-          <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
-            Evaluated by staff evaluators
+          <div
+            style={{
+              fontSize: 12,
+              color: 'var(--text-secondary, #64748b)',
+              marginTop: 8,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+            }}
+          >
+            <span>Finalized by evaluators</span>
+            <span style={{ color: 'var(--aiims-purple, #6366f1)', fontWeight: 700 }}>Filter →</span>
           </div>
         </Surface>
 
-        {/* 8. Total AI Tools Available */}
-        <Surface style={{ padding: 16 }}>
+        {/* 6. Assignments & AI Tools Quick Cards */}
+        <Surface
+          style={{
+            padding: 16,
+            cursor: onNavigateTab ? 'pointer' : 'default',
+            transition: 'transform 0.15s ease, box-shadow 0.15s ease',
+          }}
+          onClick={() => onNavigateTab?.('tools')}
+        >
           <div
             style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
           >
@@ -573,7 +576,7 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
                   textTransform: 'uppercase',
                 }}
               >
-                Total AI Tools Available
+                AI Tools Catalog
               </span>
               <div
                 style={{
@@ -601,14 +604,30 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
               <Wrench size={18} />
             </div>
           </div>
-          <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', marginTop: 8 }}>
-            {ov.activeAiTools} Active in database
+          <div
+            style={{
+              fontSize: 12,
+              color: 'var(--text-secondary, #64748b)',
+              marginTop: 8,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+            }}
+          >
+            <span>{ov.activeAiTools} Active in catalog</span>
+            <span style={{ color: 'var(--aiims-purple, #6366f1)', fontWeight: 700 }}>Manage →</span>
           </div>
         </Surface>
       </div>
 
-      {/* Compact Submission & Assignment Overview Row */}
-      <Surface style={{ padding: 14 }}>
+      {/* Compact Assignment Status Bar (Clickable) */}
+      <Surface
+        style={{
+          padding: 14,
+          cursor: onNavigateTab ? 'pointer' : 'default',
+        }}
+        onClick={() => onNavigateTab?.('assignments')}
+      >
         <div
           style={{
             display: 'flex',

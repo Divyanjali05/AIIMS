@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { LearnerProvider, useLearner } from './context/LearnerContext';
+import { LearnerProvider, useLearner, normalizeUserRole } from './context/LearnerContext';
 import { Header } from './components/common/Header';
 import { Sidebar } from './components/common/Sidebar';
 import { BottomNav } from './components/common/BottomNav';
@@ -60,17 +60,23 @@ import { AIWalletScreen } from './screens/wallet/AIWalletScreen';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { LockedInterfaceScreen } from './components/common/LockedInterfaceScreen';
 import { getFeatureAccess } from './services/featureAccessService';
-import { StaffHeader } from './components/staff/StaffHeader';
+import { EvaluatorSidebar } from './components/staff/EvaluatorSidebar';
+import { EvaluatorHeader } from './components/staff/EvaluatorHeader';
 import { EvaluatorQueueScreen } from './screens/staff/EvaluatorQueueScreen';
 import { EvaluationReviewScreen } from './screens/staff/EvaluationReviewScreen';
 import { LearnerSubmissionsScreen } from './screens/staff/LearnerSubmissionsScreen';
 import { AdminDashboardScreen } from './screens/staff/AdminDashboardScreen';
+<<<<<<< Updated upstream
 import {
   normalizeSystemRole,
   resolveAuthenticatedRoute,
   getDefaultPortalPath,
   getDefaultPortalTab,
 } from './utils/roleRouting';
+=======
+import { MySubmissionsScreen } from './screens/submissions/MySubmissionsScreen';
+import { MyResultsScreen } from './screens/submissions/MyResultsScreen';
+>>>>>>> Stashed changes
 
 const mapPathToTab = (path: string): string => {
   const cleanPath = path.toLowerCase().replace(/^\/+|\/+$/g, '');
@@ -84,12 +90,17 @@ const mapPathToTab = (path: string): string => {
   if (
     cleanPath === 'staff/queue' ||
     cleanPath === 'staff/dashboard' ||
+    cleanPath === 'staff/users' ||
     cleanPath === 'staff/prompts' ||
-    cleanPath === 'staff/history'
+    cleanPath === 'staff/history' ||
+    cleanPath === 'staff/notifications'
   )
     return 'staff/queue';
   if (cleanPath === 'staff/admin') return 'staff/admin';
   if (cleanPath === 'staff') return 'staff';
+  if (cleanPath === 'submissions' || cleanPath === 'my-submissions') return 'submissions';
+  if (cleanPath === 'results' || cleanPath === 'my-results' || cleanPath === 'feedback')
+    return 'results';
   if (cleanPath === 'problem-solver' || cleanPath === 'solver') return 'solver';
   if (cleanPath === 'profile' || cleanPath === 'settings') return 'settings';
   if (cleanPath === 'wallet' || cleanPath === 'ai-wallet' || cleanPath === 'aiwallet')
@@ -122,8 +133,24 @@ const mapTabToPath = (tab: string): string => {
   if (tab === 'mentor') return '/improve';
   if (tab === 'investigation') return '/investigation';
   if (tab === 'insights') return '/growth-insights';
+  if (tab === 'submissions') return '/submissions';
+  if (tab === 'results') return '/results';
   if (tab === 'hero') return '/hero';
   return `/${tab}`;
+};
+
+const isEvaluatorStaffPath = (path: string): boolean => {
+  const lower = path.toLowerCase();
+  return (
+    lower.startsWith('/staff/queue') ||
+    lower.startsWith('/staff/dashboard') ||
+    lower.startsWith('/staff/users') ||
+    lower.startsWith('/staff/prompts') ||
+    lower.startsWith('/staff/history') ||
+    lower.startsWith('/staff/notifications') ||
+    lower.startsWith('/staff/learner') ||
+    lower.startsWith('/staff/review')
+  );
 };
 
 const AppContent: React.FC = () => {
@@ -164,15 +191,20 @@ const AppContent: React.FC = () => {
     if (!publicPaths.includes(initialPath.toLowerCase())) {
       return tabFromPath;
     }
+<<<<<<< Updated upstream
     const storedTab = localStorage.getItem('aiims_active_tab');
     if (storedTab && !storedTab.startsWith('staff') && storedTab !== 'catalog') {
       return storedTab;
     }
+=======
+>>>>>>> Stashed changes
     return 'home';
   });
 
   const [selectedSignal, setSelectedSignal] = useState<RadarSignal | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [staffNavTick, setStaffNavTick] = useState(0);
+  const staffBackStackRef = useRef<string[]>([]);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     return localStorage.getItem('aiims_sidebar_collapsed') === 'true';
   });
@@ -200,6 +232,7 @@ const AppContent: React.FC = () => {
   }, []);
 
   const setActiveTab = (tab: string) => {
+<<<<<<< Updated upstream
     const userRole = normalizeSystemRole(state?.profile?.role);
     if (userRole === 'admin') {
       setActiveTabState('staff/admin');
@@ -226,6 +259,28 @@ const AppContent: React.FC = () => {
 
     const effectiveTab =
       tab === 'catalog' || tab === 'staff' || tab.startsWith('staff/') ? 'home' : tab;
+=======
+    const userRole = normalizeUserRole(state?.profile?.role);
+    if (userRole === 'admin') {
+      const target = '/staff/admin';
+      setActiveTabState('staff/admin');
+      if (window.location.pathname !== target) {
+        window.history.pushState(null, '', target);
+      }
+      setStaffNavTick((t) => t + 1);
+      return;
+    }
+    if (userRole === 'evaluator') {
+      const target = tab.startsWith('staff/') && tab !== 'staff/admin' ? `/${tab}` : '/staff/queue?tab=dashboard';
+      setActiveTabState(mapPathToTab(target));
+      if (`${window.location.pathname}${window.location.search}` !== target) {
+        window.history.pushState(null, '', target);
+      }
+      setStaffNavTick((t) => t + 1);
+      return;
+    }
+    const effectiveTab = tab === 'catalog' || tab.startsWith('staff') ? 'home' : tab;
+>>>>>>> Stashed changes
     setActiveTabState(effectiveTab);
     try {
       localStorage.setItem('aiims_active_tab', effectiveTab);
@@ -250,7 +305,11 @@ const AppContent: React.FC = () => {
     }
 
     const handleLocationSync = () => {
+      // Wait for /api/auth/me session hydration before mutating browser URL
+      if (isAuthLoading) return;
+
       const currentPath = window.location.pathname.toLowerCase();
+      const legalPaths = ['/privacy', '/terms', '/refunds'];
       const publicPaths = [
         '/',
         '/hero',
@@ -259,9 +318,7 @@ const AppContent: React.FC = () => {
         '/register',
         '/index.html',
         '/staff/login',
-        '/privacy',
-        '/terms',
-        '/refunds',
+        ...legalPaths,
       ];
 
       if (!isAuthenticated) {
@@ -273,9 +330,15 @@ const AppContent: React.FC = () => {
         } else if (!publicPaths.includes(currentPath)) {
           // Unauthenticated attempt to access protected learner route -> save intended route & redirect to /login
           const attemptedTab = mapPathToTab(currentPath);
+<<<<<<< Updated upstream
           if (!attemptedTab.startsWith('staff') && attemptedTab !== 'catalog') {
             setIntendedRoute(attemptedTab);
           }
+=======
+          setIntendedRoute(
+            attemptedTab.startsWith('staff') || attemptedTab === 'catalog' ? null : attemptedTab
+          );
+>>>>>>> Stashed changes
           window.history.replaceState(null, '', '/login');
         }
         return;
@@ -304,19 +367,99 @@ const AppContent: React.FC = () => {
           localStorage.setItem('aiims_active_tab', resolution.targetTab);
         } catch {}
       } else {
+<<<<<<< Updated upstream
         try {
           localStorage.removeItem('aiims_active_tab');
         } catch {}
       }
       if (intendedRouteRef.current) {
         setIntendedRoute(null);
+=======
+        const userRole = normalizeUserRole(state?.profile?.role);
+
+        // 1. Admin role must stay inside /staff/admin (unless viewing legal docs)
+        if (userRole === 'admin') {
+          if (legalPaths.includes(currentPath)) {
+            setActiveTabState(mapPathToTab(currentPath));
+            return;
+          }
+          if (!currentPath.startsWith('/staff/admin')) {
+            window.history.replaceState(null, '', '/staff/admin');
+          }
+          setActiveTabState('staff/admin');
+          setIntendedRoute(null);
+          setStaffNavTick((t) => t + 1);
+          return;
+        }
+
+        // 2. Evaluator role must stay inside Evaluator Portal routes (blocked from /staff/admin and learner routes)
+        if (userRole === 'evaluator') {
+          if (legalPaths.includes(currentPath)) {
+            setActiveTabState(mapPathToTab(currentPath));
+            return;
+          }
+          if (!isEvaluatorStaffPath(currentPath)) {
+            window.history.replaceState(null, '', '/staff/queue?tab=dashboard');
+            setActiveTabState('staff/queue');
+          } else {
+            setActiveTabState(mapPathToTab(currentPath));
+          }
+          setIntendedRoute(null);
+          setStaffNavTick((t) => t + 1);
+          return;
+        }
+
+        // 3. Learner (Student) role: block /staff/* and market catalog routes
+        if (
+          currentPath.startsWith('/staff') ||
+          currentPath === '/catalog' ||
+          currentPath === '/market' ||
+          currentPath === '/market-tools' ||
+          currentPath === '/tools'
+        ) {
+          window.history.replaceState(null, '', '/home');
+          setActiveTabState('home');
+          setIntendedRoute(null);
+          return;
+        }
+
+        // 4. Authenticated learner accessing auth routes -> land on /home (or valid learner intended route)
+        if (['/', '/login', '/register', '/index.html'].includes(currentPath)) {
+          const safeIntended =
+            intendedRouteRef.current &&
+            !intendedRouteRef.current.startsWith('staff') &&
+            intendedRouteRef.current !== 'catalog'
+              ? intendedRouteRef.current
+              : null;
+          const safeActive =
+            activeTabRef.current &&
+            !activeTabRef.current.startsWith('staff') &&
+            activeTabRef.current !== 'catalog'
+              ? activeTabRef.current === 'hero'
+                ? 'hero'
+                : activeTabRef.current
+              : 'home';
+          const targetTab = safeIntended || safeActive || 'home';
+          const targetPath = mapTabToPath(targetTab);
+          window.history.replaceState(null, '', targetPath);
+          setActiveTabState(targetTab);
+          setIntendedRoute(null);
+        } else {
+          const pathTab = mapPathToTab(currentPath);
+          setActiveTabState(pathTab);
+        }
+>>>>>>> Stashed changes
       }
     };
 
     handleLocationSync();
     window.addEventListener('popstate', handleLocationSync);
     return () => window.removeEventListener('popstate', handleLocationSync);
+<<<<<<< Updated upstream
   }, [isAuthenticated, isAuthLoading, state?.profile?.role]);
+=======
+  }, [isAuthLoading, isAuthenticated, state?.profile?.role]);
+>>>>>>> Stashed changes
 
   const handleStartInvestigation = (signal: RadarSignal) => {
     setSelectedSignal(signal);
@@ -401,7 +544,11 @@ const AppContent: React.FC = () => {
     };
   }, []);
 
+<<<<<<< Updated upstream
   // Wait for backend session verification (/auth/me) before rendering login or role-restricted views
+=======
+  // Wait for /api/auth/me before rendering Login or redirecting away from preserved route
+>>>>>>> Stashed changes
   if (isAuthLoading) {
     return (
       <div
@@ -413,6 +560,7 @@ const AppContent: React.FC = () => {
           justifyContent: 'center',
           gap: '12px',
           backgroundColor: 'var(--aiims-bg-page, #f8f7fd)',
+<<<<<<< Updated upstream
           color: 'var(--aiims-text-secondary, #64748b)',
           fontFamily: "'Nunito', -apple-system, sans-serif",
         }}
@@ -423,15 +571,30 @@ const AppContent: React.FC = () => {
         />
         <span style={{ fontSize: '14px', fontWeight: 600 }}>Verifying session...</span>
         <style>{`@keyframes aiimsSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
+=======
+          color: 'var(--aiims-text-primary, #0f172a)',
+          fontFamily: "'Nunito', -apple-system, sans-serif",
+        }}
+      >
+        <Loader2 size={28} className="animate-spin" style={{ color: '#6366f1' }} />
+        <span style={{ fontSize: '14px', fontWeight: 600, opacity: 0.8 }}>
+          Restoring AIIMS session...
+        </span>
+>>>>>>> Stashed changes
       </div>
     );
   }
 
+<<<<<<< Updated upstream
   // Handle Unauthenticated State (Unified Login for Student, Entrepreneur, Admin, and Staff)
+=======
+  // Handle Unauthenticated State (Unified Login for Student, Admin, and Evaluator)
+>>>>>>> Stashed changes
   if (!isAuthenticated) {
     const currentPath = window.location.pathname.toLowerCase();
 
     const handleLoginSuccess = (userRole?: string) => {
+<<<<<<< Updated upstream
       const role = normalizeSystemRole(userRole || state?.profile?.role);
       if (role === 'admin' || role === 'evaluator') {
         const target = getDefaultPortalPath(role);
@@ -454,6 +617,31 @@ const AppContent: React.FC = () => {
         window.history.pushState(null, '', targetPath);
         setActiveTabState(targetTab);
         setIntendedRoute(null);
+=======
+      const role = normalizeUserRole(userRole || state?.profile?.role);
+      setIntendedRoute(null);
+      if (role === 'admin') {
+        const target = '/staff/admin';
+        window.history.pushState(null, '', target);
+        setActiveTabState('staff/admin');
+        setStaffNavTick((t) => t + 1);
+      } else if (role === 'evaluator') {
+        const target = '/staff/queue?tab=dashboard';
+        window.history.pushState(null, '', target);
+        setActiveTabState('staff/queue');
+        setStaffNavTick((t) => t + 1);
+      } else {
+        const safeTargetTab =
+          intendedRoute && !intendedRoute.startsWith('staff') && intendedRoute !== 'catalog'
+            ? intendedRoute
+            : 'home';
+        const targetPath = mapTabToPath(safeTargetTab);
+        setActiveTabState(safeTargetTab);
+        localStorage.setItem('aiims_active_tab', safeTargetTab);
+        if (window.location.pathname !== targetPath) {
+          window.history.pushState(null, '', targetPath);
+        }
+>>>>>>> Stashed changes
       }
     };
 
@@ -471,9 +659,15 @@ const AppContent: React.FC = () => {
     return <LoginScreen initialMode={initialMode} onSuccess={handleLoginSuccess} />;
   }
 
+<<<<<<< Updated upstream
   const userRole = normalizeSystemRole(state?.profile?.role);
+=======
+  const userRole = normalizeUserRole(state?.profile?.role);
+>>>>>>> Stashed changes
   const currentPath = window.location.pathname.toLowerCase();
+  const isLegalRoute = ['/privacy', '/terms', '/refunds'].includes(currentPath);
 
+<<<<<<< Updated upstream
   // STRICT PORTAL SEPARATION:
   // Admin and Evaluator NEVER fall through to the Learner Dashboard / Curriculum shell.
   if (userRole === 'admin') {
@@ -481,15 +675,32 @@ const AppContent: React.FC = () => {
       ? currentPath
       : '/staff/admin';
 
+=======
+  const isAllowedStaffRender =
+    (userRole === 'admin' && (currentPath.startsWith('/staff/admin') || isLegalRoute)) ||
+    (userRole === 'evaluator' && (isEvaluatorStaffPath(currentPath) || isLegalRoute));
+
+  // Prevent rendering wrong portal UI while redirecting staff to their canonical destination
+  if ((userRole === 'admin' || userRole === 'evaluator') && !isAllowedStaffRender) {
+>>>>>>> Stashed changes
     return (
       <div
         style={{
           minHeight: '100vh',
+<<<<<<< Updated upstream
+=======
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: '12px',
+>>>>>>> Stashed changes
           backgroundColor: 'var(--aiims-bg-page, #f8f7fd)',
           color: 'var(--aiims-text-primary, #0f172a)',
           fontFamily: "'Nunito', -apple-system, sans-serif",
         }}
       >
+<<<<<<< Updated upstream
         <StaffHeader
           currentPath={effectiveStaffPath}
           onNavigate={(path) => {
@@ -506,10 +717,17 @@ const AppContent: React.FC = () => {
         >
           <AdminDashboardScreen />
         </main>
+=======
+        <Loader2 size={28} className="animate-spin" style={{ color: '#6366f1' }} />
+        <span style={{ fontSize: '14px', fontWeight: 600, opacity: 0.8 }}>
+          {userRole === 'admin' ? 'Opening AIIMS Admin Console...' : 'Opening Evaluator Portal...'}
+        </span>
+>>>>>>> Stashed changes
       </div>
     );
   }
 
+<<<<<<< Updated upstream
   if (userRole === 'evaluator') {
     const effectiveEvalPath =
       currentPath.startsWith('/staff/') && currentPath !== '/staff/admin'
@@ -517,36 +735,81 @@ const AppContent: React.FC = () => {
         : '/staff/queue';
     const rawPath = window.location.pathname;
     const reviewId = effectiveEvalPath.startsWith('/staff/review/')
+=======
+  // ROLE 1: SUPER ADMIN LAYOUT (Completely Dedicated AdminSidebar + AdminHeader)
+  if (userRole === 'admin' && currentPath.startsWith('/staff/admin')) {
+    return <AdminDashboardScreen />;
+  }
+
+  // ROLE 2: EVALUATOR LAYOUT (Completely Dedicated EvaluatorSidebar + EvaluatorHeader)
+  if (userRole === 'evaluator' && currentPath.startsWith('/staff')) {
+    const rawPath = window.location.pathname;
+    const fullCurrentUrl = `${window.location.pathname}${window.location.search}`;
+    const reviewId = currentPath.startsWith('/staff/review/')
+>>>>>>> Stashed changes
       ? rawPath.replace(/^\/staff\/review\/?/i, '').split('/')[0]
       : '';
     const staffLearnerId = effectiveEvalPath.startsWith('/staff/learner/')
       ? rawPath.replace(/^\/staff\/learner\/?/i, '').split('/')[0]
       : '';
 
+    const navigateStaff = (targetPath: string, options?: { pushBack?: boolean }) => {
+      const curr = `${window.location.pathname}${window.location.search}`;
+      if (options?.pushBack !== false && curr && curr !== targetPath) {
+        const stack = staffBackStackRef.current;
+        if (stack[stack.length - 1] !== curr) {
+          stack.push(curr);
+        }
+      }
+      window.history.pushState(null, '', targetPath);
+      setActiveTabState(mapPathToTab(targetPath));
+      setStaffNavTick((t) => t + 1);
+    };
+
+    const navigateStaffBack = (fallbackPath: string) => {
+      const prev = staffBackStackRef.current.pop();
+      const target = prev || fallbackPath;
+      window.history.pushState(null, '', target);
+      setActiveTabState(mapPathToTab(target));
+      setStaffNavTick((t) => t + 1);
+    };
+
     return (
       <div
         style={{
           minHeight: '100vh',
-          backgroundColor: 'var(--aiims-bg-page, #f8f7fd)',
+          display: 'flex',
+          backgroundColor: 'var(--aiims-bg-page, #f8fafc)',
           color: 'var(--aiims-text-primary, #0f172a)',
           fontFamily: "'Nunito', -apple-system, sans-serif",
         }}
       >
+<<<<<<< Updated upstream
         <StaffHeader
           currentPath={effectiveEvalPath}
           onNavigate={(path) => {
             const safePath = path === '/staff/admin' ? '/staff/queue' : path;
             window.history.pushState(null, '', safePath);
             setActiveTabState(mapPathToTab(safePath));
+=======
+        <EvaluatorSidebar
+          currentPath={fullCurrentUrl.toLowerCase()}
+          onNavigate={(path) => {
+            navigateStaff(path);
+>>>>>>> Stashed changes
           }}
         />
 
-        <main
+        <div
           style={{
-            minHeight: 'calc(100vh - 64px)',
-            paddingBottom: 'calc(32px + env(safe-area-inset-bottom, 0px))',
+            flex: 1,
+            display: 'flex',
+            flexDirection: 'column',
+            minWidth: 0,
+            overflowX: 'hidden',
           }}
         >
+<<<<<<< Updated upstream
           {effectiveEvalPath.startsWith('/staff/learner') ? (
             <LearnerSubmissionsScreen
               learnerId={staffLearnerId}
@@ -594,6 +857,77 @@ const AppContent: React.FC = () => {
             />
           )}
         </main>
+=======
+          <EvaluatorHeader
+            currentPath={fullCurrentUrl.toLowerCase()}
+            onNavigate={(path) => {
+              navigateStaff(path);
+            }}
+          />
+
+          <main
+            style={{
+              flex: 1,
+              minHeight: 'calc(100vh - 64px)',
+              paddingBottom: 'calc(32px + env(safe-area-inset-bottom, 0px))',
+            }}
+          >
+            {(currentPath.startsWith('/staff/queue') ||
+              currentPath.startsWith('/staff/dashboard') ||
+              currentPath.startsWith('/staff/users') ||
+              currentPath.startsWith('/staff/prompts') ||
+              currentPath.startsWith('/staff/history') ||
+              currentPath.startsWith('/staff/notifications')) && (
+              <EvaluatorQueueScreen
+                navTick={staffNavTick}
+                onSelectSubmission={(id) => {
+                  navigateStaff(`/staff/review/${id}`);
+                }}
+                onSelectLearner={(lid) => {
+                  navigateStaff(`/staff/learner/${lid}`);
+                }}
+                onNavigate={(path) => {
+                  navigateStaff(path);
+                }}
+              />
+            )}
+
+            {currentPath.startsWith('/staff/learner') && (
+              <LearnerSubmissionsScreen
+                learnerId={staffLearnerId}
+                onBack={() => {
+                  navigateStaffBack('/staff/queue?tab=users');
+                }}
+                onNavigateToSection={(path) => {
+                  navigateStaff(path);
+                }}
+                onReviewSubmission={(id) => {
+                  navigateStaff(`/staff/review/${id}`);
+                }}
+              />
+            )}
+
+            {currentPath.startsWith('/staff/review') && (
+              <EvaluationReviewScreen
+                key={reviewId}
+                submissionId={reviewId}
+                onBackToQueue={() => {
+                  navigateStaffBack('/staff/queue?tab=prompts');
+                }}
+                onSelectLearner={(lid) => {
+                  navigateStaff(`/staff/learner/${lid}`);
+                }}
+                onNavigateToSection={(path) => {
+                  navigateStaff(path);
+                }}
+                onNextPending={(nextId) => {
+                  navigateStaff(`/staff/review/${nextId}`, { pushBack: false });
+                }}
+              />
+            )}
+          </main>
+        </div>
+>>>>>>> Stashed changes
       </div>
     );
   }
@@ -677,6 +1011,8 @@ const AppContent: React.FC = () => {
 
                   {activeTab === 'analysis' && <AnalysisScreen setActiveTab={setActiveTab} />}
                   {activeTab === 'credits' && <CreditsScreen />}
+                  {activeTab === 'submissions' && <MySubmissionsScreen setActiveTab={setActiveTab} />}
+                  {activeTab === 'results' && <MyResultsScreen setActiveTab={setActiveTab} />}
                   {activeTab === 'clarity' && <ClarityScreen setActiveTab={setActiveTab} />}
                   {activeTab === 'focus' && <FocusScreen setActiveTab={setActiveTab} />}
 

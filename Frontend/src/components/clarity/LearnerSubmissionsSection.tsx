@@ -88,6 +88,23 @@ export const TECHNICAL_METADATA_KEYS = new Set([
   'revision_count',
   'attemptid',
   'attempt_id',
+  'score',
+  'rawscore',
+  'raw_score',
+  'maxscore',
+  'max_score',
+  'percentage',
+  'rewardawarded',
+  'reward_awarded',
+  'rewardamount',
+  'reward_amount',
+  'additionalcredits',
+  'additional_credits',
+  'overallfeedback',
+  'rubricfeedback',
+  'questionid',
+  'timetakenseconds',
+  'attachments',
 ]);
 
 const CRITERIA_LABEL_MAP: Record<string, string> = {
@@ -251,6 +268,7 @@ export function getSubmissionStatusInfo(status: string): {
   pillBorder: string;
 } {
   switch (status) {
+    case 'finalized':
     case 'accepted':
       return {
         label: 'Evaluated · Approved',

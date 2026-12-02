@@ -491,7 +491,7 @@ OUTPUT FORMAT:
   public async executePromptWithAI(
     userPrompt: string,
     testData?: string,
-    options?: { expectedOutputType?: string }
+    options?: { expectedOutputType?: string; strictLiveExecution?: boolean }
   ): Promise<{ output: string; model: string; outputType?: string; imageUrl?: string }> {
     const isImageTask =
       options?.expectedOutputType === 'image' ||
@@ -543,6 +543,8 @@ Please generate the response strictly based on the user's actual instructions.
 - Do NOT wrap normal text, documents, or summaries inside HTML tags.`;
     }
 
+    let lastProviderError: string | null = null;
+
     if (this.client) {
       try {
         const res = await this.client.messages.create({
@@ -562,7 +564,8 @@ Please generate the response strictly based on the user's actual instructions.
           } catch {}
         }
         return { output: cleaned, model: 'Anthropic Claude 3.5' };
-      } catch (err) {
+      } catch (err: any) {
+        lastProviderError = err?.message || 'Anthropic execution failed.';
         console.warn('[ClaudeService] Anthropic execution failed:', err);
       }
     }
@@ -586,9 +589,18 @@ Please generate the response strictly based on the user's actual instructions.
           } catch {}
         }
         return { output: cleaned, model: 'Google Gemini 3.1 Flash' };
-      } catch (err) {
+      } catch (err: any) {
+        lastProviderError = err?.message || 'Gemini execution failed.';
         console.warn('[ClaudeService] Gemini execution failed:', err);
       }
+    }
+
+    if (options?.strictLiveExecution) {
+      throw new Error(
+        lastProviderError
+          ? `Configured AI provider execution failed: ${lastProviderError}`
+          : 'No live AI provider is configured (missing ANTHROPIC_API_KEY or GEMINI_API_KEY). Cannot execute prompt without fabricated output.'
+      );
     }
 
     // Intelligent fallback execution

@@ -19,10 +19,9 @@ import {
   Code2,
   Eye,
   Terminal,
-  Layers,
   Sparkles,
-  ExternalLink,
-  HelpCircle,
+  ChevronRight,
+  Award,
   X,
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
@@ -36,14 +35,24 @@ export { RUBRIC_CRITERIA_LIST };
 interface EvaluationReviewScreenProps {
   submissionId: string;
   onBackToQueue: () => void;
+  onSelectLearner?: (learnerId: string) => void;
+  onNavigateToSection?: (path: string) => void;
   onNextPending?: (nextSubmissionId: string) => void;
 }
 
 type OutputViewTab = 'preview' | 'raw' | 'logs' | 'error';
 
+const notifyPendingUpdated = () => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('aiims:evaluator-pending-updated'));
+  }
+};
+
 export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
   submissionId,
   onBackToQueue,
+  onSelectLearner,
+  onNavigateToSection,
   onNextPending,
 }) => {
   const [submission, setSubmission] = useState<SubmissionItem | null>(null);
@@ -54,13 +63,13 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
   const [nextPending, setNextPending] = useState<{ id: string; taskTitle?: string } | null>(null);
 
-  // Center Panel: Prompt editing state
+  // Middle Panel: Prompt & sandbox copy state (Original prompt stays read-only & untouched)
   const [promptMode, setPromptMode] = useState<'original' | 'test'>('original');
   const [testPrompt, setTestPrompt] = useState('');
   const [testInput, setTestInput] = useState('');
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
-  // Right Panel: Output & Preview state
+  // Middle Panel Output & Preview state
   const [activeOutputTab, setActiveOutputTab] = useState<OutputViewTab>('preview');
   const [activeOutput, setActiveOutput] = useState<string>('');
   const [activeOutputType, setActiveOutputType] = useState<string>('text');
@@ -70,15 +79,16 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
   const [executionLogs, setExecutionLogs] = useState<any[]>([]);
   const [isFullscreenPreview, setIsFullscreenPreview] = useState(false);
 
-  // Rubric Scores (1 to 5 per criterion across all 5 criteria)
+  // Right Panel: Rubric Scores & Feedback
   const [scores, setScores] = useState<Record<string, number>>({});
   const [writtenFeedback, setWrittenFeedback] = useState('');
   const [strengths, setStrengths] = useState('');
   const [improvements, setImprovements] = useState('');
   const [decision, setDecision] = useState<'accepted' | 'revision_requested'>('accepted');
+  const [additionalCreditsInput, setAdditionalCreditsInput] = useState<string>('');
+  const [additionalCreditsReason, setAdditionalCreditsReason] = useState<string>('');
   const [isCorrectionMode, setIsCorrectionMode] = useState(false);
 
-  // Double-submit prevention ref
   const isSubmittingRef = useRef(false);
 
   useEffect(() => {
@@ -86,71 +96,94 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
     const fetchSubmission = async () => {
       setLoading(true);
       setErrorBanner(null);
+      setSuccessBanner(null);
       try {
         const res = await apiClient.evaluatorGetSubmissionById(submissionId);
-        if (isMounted) {
-          if (res && res.success && res.submission) {
-            const sub = res.submission as SubmissionItem;
-            setSubmission(sub);
-            setTestPrompt(sub.answerContent || '');
+        if (!isMounted) return;
 
-            // Initialize scores if present
-            if (sub.rubricScores && typeof sub.rubricScores === 'object') {
-              const initialScores: Record<string, number> = {};
-              RUBRIC_CRITERIA_LIST.forEach((crit) => {
-                const s = sub.rubricScores![crit.id];
-                if (typeof s === 'number') initialScores[crit.id] = s;
-              });
-              setScores(initialScores);
-            }
+        if (res && res.success && res.submission) {
+          const sub = res.submission as SubmissionItem;
+          setSubmission(sub);
 
-            if (sub.writtenFeedback) setWrittenFeedback(sub.writtenFeedback);
-            if (sub.strengths) setStrengths(sub.strengths);
-            if (sub.improvements) setImprovements(sub.improvements);
+          const rubricMeta =
+            sub.rubricScores && typeof sub.rubricScores === 'object'
+              ? (sub.rubricScores as Record<string, any>)
+              : {};
+          const originalPrompt =
+            (typeof sub.userPrompt === 'string' && sub.userPrompt.trim()) ||
+            (typeof rubricMeta.userPrompt === 'string' && rubricMeta.userPrompt.trim()) ||
+            sub.answerContent ||
+            '';
+          setTestPrompt(originalPrompt);
 
-            apiClient
-              .getNextPendingSubmission({
-                excludeId: submissionId,
-                learnerId: String((sub as any).learner || (sub as any).learnerId || ''),
-              })
-              .then((nextRes) => {
-                if (isMounted && nextRes?.success && nextRes.nextSubmission?.id) {
-                  setNextPending(nextRes.nextSubmission);
-                }
-              })
-              .catch(() => {});
+          const initialScores: Record<string, number> = {};
+          RUBRIC_CRITERIA_LIST.forEach((crit) => {
+            const s = rubricMeta[crit.id];
+            if (typeof s === 'number') initialScores[crit.id] = s;
+          });
+          setScores(initialScores);
 
-            // Populate execution history if available
-            if (Array.isArray(sub.executionHistory) && sub.executionHistory.length > 0) {
-              setExecutionLogs(sub.executionHistory);
-              const latestExec = sub.executionHistory[sub.executionHistory.length - 1];
-              if (latestExec) {
-                setActiveOutput(latestExec.output || '');
-                setActiveOutputType(latestExec.outputType || 'text');
-                setExecutionModel(latestExec.model || '');
-                setExecutionLatency(latestExec.latencyMs || null);
-                if (latestExec.status === 'FAILED') {
-                  setExecutionError(latestExec.error || 'Execution failed');
-                  setActiveOutputTab('error');
-                }
+          setWrittenFeedback(sub.writtenFeedback || rubricMeta.overallFeedback || '');
+          setStrengths(sub.strengths || '');
+          setImprovements(sub.improvements || '');
+          setDecision(sub.status === 'revision_requested' ? 'revision_requested' : 'accepted');
+          setAdditionalCreditsInput(
+            typeof rubricMeta.additionalCredits === 'number' && rubricMeta.additionalCredits > 0
+              ? String(rubricMeta.additionalCredits)
+              : ''
+          );
+          setAdditionalCreditsReason(
+            typeof rubricMeta.additionalCreditsReason === 'string'
+              ? rubricMeta.additionalCreditsReason
+              : ''
+          );
+
+          apiClient
+            .getNextPendingSubmission({
+              excludeId: submissionId,
+              learnerId: String((sub as any).learner || (sub as any).learnerId || ''),
+            })
+            .then((nextRes) => {
+              if (isMounted && nextRes?.success && nextRes.nextSubmission?.id) {
+                setNextPending(nextRes.nextSubmission);
               }
-            } else if (
-              sub.rubricScores &&
-              typeof sub.rubricScores === 'object' &&
-              (sub.rubricScores as any).aiOutput
-            ) {
-              const prevOutput = String((sub.rubricScores as any).aiOutput);
-              setActiveOutput(prevOutput);
-              const isHtml =
-                prevOutput.includes('<!DOCTYPE html>') ||
-                prevOutput.includes('<html') ||
-                prevOutput.includes('```html');
-              setActiveOutputType(isHtml ? 'html' : 'text');
-              setExecutionModel((sub.rubricScores as any).modelUsed || 'Existing Generated Output');
+            })
+            .catch(() => {});
+
+          if (Array.isArray(sub.executionHistory) && sub.executionHistory.length > 0) {
+            setExecutionLogs(sub.executionHistory);
+            const latestExec = sub.executionHistory[sub.executionHistory.length - 1];
+            if (latestExec) {
+              setActiveOutput(latestExec.output || '');
+              setActiveOutputType(latestExec.outputType || 'text');
+              setExecutionModel(latestExec.model || '');
+              setExecutionLatency(latestExec.latencyMs || null);
+              if (latestExec.status === 'FAILED') {
+                setExecutionError(latestExec.error || 'Execution failed');
+                setActiveOutputTab('error');
+              } else {
+                setExecutionError(null);
+                setActiveOutputTab('preview');
+              }
             }
+          } else if (sub.aiOutput || rubricMeta.aiOutput) {
+            const prevOutput = String(sub.aiOutput || rubricMeta.aiOutput);
+            setActiveOutput(prevOutput);
+            const isHtml =
+              prevOutput.includes('<!DOCTYPE html>') ||
+              prevOutput.includes('<html') ||
+              prevOutput.includes('```html') ||
+              prevOutput.includes('<svg');
+            setActiveOutputType(isHtml ? 'html' : 'text');
+            setExecutionModel(rubricMeta.modelUsed || 'Recorded Student AI Output');
+            setActiveOutputTab('preview');
           } else {
-            setErrorBanner(res?.error || 'Failed to load submission details.');
+            setActiveOutput('');
+            setExecutionError(null);
+            setExecutionLogs([]);
           }
+        } else {
+          setErrorBanner(res?.error || 'Failed to load submission details.');
         }
       } catch (err: any) {
         if (isMounted) {
@@ -167,7 +200,6 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
     };
   }, [submissionId]);
 
-  // Scoring Calculations: 5 criteria (1-5 each), max 25
   const rawScore = RUBRIC_CRITERIA_LIST.reduce((acc, crit) => acc + (scores[crit.id] || 0), 0);
   const isRubricComplete = RUBRIC_CRITERIA_LIST.every((crit) => {
     const s = scores[crit.id];
@@ -175,9 +207,23 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
   });
   const calculatedPercentage = isRubricComplete ? Math.round((rawScore / 25) * 100) : null;
   const isFeedbackComplete = writtenFeedback.trim().length > 0;
-  const isFormValid = isRubricComplete && isFeedbackComplete;
 
-  // Reward qualification: strictly score ABOVE 95%
+  const parsedAdditionalCredits =
+    additionalCreditsInput.trim() === '' ? 0 : Number(additionalCreditsInput);
+  const isAdditionalCreditsValid =
+    Number.isInteger(parsedAdditionalCredits) &&
+    parsedAdditionalCredits >= 0 &&
+    parsedAdditionalCredits <= 100;
+  const requiresAdditionalCreditsReason =
+    decision === 'accepted' && parsedAdditionalCredits > 0;
+  const isAdditionalCreditsReasonValid =
+    !requiresAdditionalCreditsReason || additionalCreditsReason.trim().length >= 3;
+
+  const isFormValid =
+    isRubricComplete &&
+    isFeedbackComplete &&
+    isAdditionalCreditsValid &&
+    isAdditionalCreditsReasonValid;
   const qualifiesForReward =
     decision === 'accepted' && calculatedPercentage !== null && calculatedPercentage > 95;
 
@@ -192,8 +238,22 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
     }));
   };
 
+  const rubricMetaObj =
+    submission?.rubricScores && typeof submission.rubricScores === 'object'
+      ? (submission.rubricScores as Record<string, any>)
+      : {};
+  const originalLearnerPrompt =
+    (typeof submission?.userPrompt === 'string' && submission.userPrompt.trim()) ||
+    (typeof rubricMetaObj.userPrompt === 'string' && rubricMetaObj.userPrompt.trim()) ||
+    submission?.answerContent ||
+    '';
+  const originalLearnerAnswer =
+    submission?.answerContent && submission.answerContent.trim() !== originalLearnerPrompt.trim()
+      ? submission.answerContent
+      : '';
+
   const handleCopyPrompt = () => {
-    const textToCopy = promptMode === 'original' ? submission?.answerContent || '' : testPrompt;
+    const textToCopy = promptMode === 'original' ? originalLearnerPrompt : testPrompt;
     navigator.clipboard.writeText(textToCopy);
     setCopiedPrompt(true);
     setTimeout(() => setCopiedPrompt(false), 2000);
@@ -201,30 +261,39 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
 
   const handleRunPrompt = async () => {
     if (isExecuting) return;
+    const promptToRun = promptMode === 'original' ? originalLearnerPrompt : testPrompt;
+    if (!promptToRun.trim()) {
+      setExecutionError('Prompt text is empty.');
+      setActiveOutputTab('error');
+      return;
+    }
+
     setIsExecuting(true);
     setErrorBanner(null);
     setExecutionError(null);
-
-    const promptToRun = promptMode === 'original' ? submission?.answerContent || '' : testPrompt;
 
     try {
       const res = await apiClient.executeEvaluatorPrompt(submissionId, {
         prompt: promptToRun,
         testInput: testInput.trim() || undefined,
         expectedOutputType:
-          promptToRun.includes('<html') || promptToRun.includes('website') ? 'website' : 'text',
+          promptToRun.toLowerCase().includes('<html') ||
+          promptToRun.toLowerCase().includes('website') ||
+          promptToRun.toLowerCase().includes('landing page')
+            ? 'website'
+            : 'text',
       });
 
       if (res && res.success && res.execution) {
         const exec = res.execution;
         setActiveOutput(exec.output || '');
         setActiveOutputType(exec.outputType || 'text');
-        setExecutionModel(exec.model || 'Configured AI Provider');
+        setExecutionModel(exec.model || 'Live AI Provider');
         setExecutionLatency(exec.latencyMs || null);
         setActiveOutputTab('preview');
         setExecutionLogs((prev) => [...prev, exec]);
       } else {
-        const errMsg = res?.error || 'AI prompt execution failed.';
+        const errMsg = res?.error || 'Live AI execution failed.';
         setExecutionError(errMsg);
         setActiveOutputTab('error');
         if (res?.execution) {
@@ -232,7 +301,7 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
         }
       }
     } catch (err: any) {
-      const errMsg = err?.message || 'Outbound AI execution error. Provider may be unreachable.';
+      const errMsg = err?.message || 'Live AI provider error or unconfigured API key.';
       setExecutionError(errMsg);
       setActiveOutputTab('error');
     } finally {
@@ -249,6 +318,7 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
     setSuccessBanner(null);
 
     const idempotencyKey = `review-sub-${submissionId}-${Date.now()}`;
+    const bonusToAward = decision === 'accepted' ? parsedAdditionalCredits : 0;
 
     try {
       const payload = {
@@ -259,19 +329,26 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
         decision:
           decision === 'accepted' ? ('finalized' as const) : ('revision_requested' as const),
         score: calculatedPercentage ?? undefined,
+        additionalCredits: bonusToAward,
+        additionalCreditsReason:
+          bonusToAward > 0 ? additionalCreditsReason.trim() : undefined,
         isCorrection: isCorrectionMode,
         idempotencyKey,
       };
 
       const res = await apiClient.submitReview(submissionId, payload);
       if (res && res.success) {
+        const totalBonus =
+          (qualifiesForReward ? 10 : 0) + (bonusToAward > 0 ? bonusToAward : 0);
         setSuccessBanner(
-          `Evaluation finalized successfully! Status: ${
-            decision === 'accepted' ? 'Finalized & Approved' : 'Revision Requested'
-          }.${qualifiesForReward ? ' +10 AC reward awarded (Score > 95%).' : ''}`
+          `Evaluation finalized! Status: ${
+            decision === 'accepted' ? 'Evaluated & Approved' : 'Revision Requested'
+          }.${totalBonus > 0 ? ` Student rewarded +${totalBonus} AC and notified.` : ' Student notified.'}`
         );
         setSubmission(res.submission);
         setIsCorrectionMode(false);
+        notifyPendingUpdated();
+
         const learnerRef = String(
           (res.submission as any)?.learner ||
             (res.submission as any)?.learnerId ||
@@ -285,10 +362,10 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
           })
           .catch(() => {});
       } else {
-        setErrorBanner(res?.error || 'Failed to submit review.');
+        setErrorBanner(res?.error || 'Failed to finalize evaluation.');
       }
     } catch (err: any) {
-      setErrorBanner(err.message || 'Failed to submit review.');
+      setErrorBanner(err.message || 'Failed to finalize evaluation.');
     } finally {
       setSubmittingReview(false);
       isSubmittingRef.current = false;
@@ -296,10 +373,11 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
   };
 
   const handleRelease = async () => {
-    if (!window.confirm('Release this submission back to the queue for other evaluators?')) return;
+    if (!window.confirm('Release this submission back to the pending queue?')) return;
     try {
       const res = await apiClient.releaseSubmission(submissionId);
       if (res && res.success) {
+        notifyPendingUpdated();
         onBackToQueue();
       } else {
         setErrorBanner(res?.error || 'Failed to release submission.');
@@ -319,12 +397,10 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
           minHeight: '60vh',
           flexDirection: 'column',
           gap: '12px',
+          color: 'var(--aiims-text-secondary, #64748b)',
         }}
       >
-        <div className="aiims-spinner" />
-        <p style={{ color: 'var(--text-secondary, #64748b)', fontSize: '14px' }}>
-          Loading evaluation workspace...
-        </p>
+        Loading 3-panel evaluation workspace...
       </div>
     );
   }
@@ -337,11 +413,11 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
           <h2 style={{ fontSize: '18px', fontWeight: 700, marginBottom: '8px' }}>
             Submission Not Found
           </h2>
-          <p style={{ color: 'var(--text-secondary, #64748b)', marginBottom: '20px' }}>
-            The requested task submission could not be retrieved from the database.
+          <p style={{ color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '20px' }}>
+            {errorBanner || 'The requested student submission could not be retrieved.'}
           </p>
-          <Button onClick={onBackToQueue} variant="secondary">
-            <ArrowLeft size={16} style={{ marginRight: '6px' }} /> Return to Queue
+          <Button onClick={onBackToQueue} variant="outline" icon={<ArrowLeft size={15} />}>
+            Return Back
           </Button>
         </Surface>
       </div>
@@ -351,6 +427,10 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
   const cleanHtmlForIframe = (raw: string): string => {
     if (!raw) return '';
     let content = raw.trim();
+    const htmlMatch = content.match(/```html\s*([\s\S]*?)```/i);
+    if (htmlMatch && htmlMatch[1]) {
+      return htmlMatch[1].trim();
+    }
     if (content.startsWith('```html')) {
       content = content.replace(/^```html\s*/i, '').replace(/\s*```$/i, '');
     } else if (content.startsWith('```')) {
@@ -364,18 +444,28 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
     activeOutput.includes('<!DOCTYPE html>') ||
     activeOutput.includes('<html') ||
     activeOutput.includes('```html') ||
-    activeOutput.includes('<div id="root">');
+    activeOutput.includes('<div id="root">') ||
+    activeOutput.includes('<svg');
+
+  const isCodeOutput =
+    !isHtmlOutput &&
+    (activeOutputType === 'code' ||
+      activeOutput.includes('```') ||
+      /^\s*(import |export |function |const |def |class )/m.test(activeOutput));
+
+  const learnerIdRef = String((submission as any).learner || (submission as any).learnerId || '');
+  const moduleName = (submission.module || 'CLARITY').toUpperCase();
 
   return (
     <div
       style={{
-        maxWidth: '1680px',
+        maxWidth: '1720px',
         margin: '0 auto',
-        padding: '16px 20px 40px 20px',
+        padding: '18px 20px 48px 20px',
         boxSizing: 'border-box',
       }}
     >
-      {/* Top Header Bar */}
+      {/* Top Bar + Breadcrumb */}
       <div
         style={{
           display: 'flex',
@@ -386,79 +476,125 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
           marginBottom: '16px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <Button onClick={onBackToQueue} variant="secondary" size="sm">
-            <ArrowLeft size={15} style={{ marginRight: '6px' }} /> Back to Submitted Prompts
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <Button onClick={onBackToQueue} variant="outline" size="sm" icon={<ArrowLeft size={14} />}>
+            Back
           </Button>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <h1
-                style={{
-                  fontSize: '18px',
-                  fontWeight: 800,
-                  margin: 0,
-                  color: 'var(--text-primary, #0f172a)',
-                }}
-              >
-                {submission.taskTitle || submission.taskId}
-              </h1>
-              <Badge variant="primary" size="sm">
-                {submission.module || 'CLARITY'}
-              </Badge>
-              <Badge
-                variant={
-                  submission.status === 'finalized' || submission.status === 'accepted'
-                    ? 'success'
-                    : submission.status === 'revision_requested'
-                      ? 'warning'
-                      : 'neutral'
-                }
-                size="sm"
-              >
-                {submission.status.toUpperCase()}
-              </Badge>
-            </div>
-            <div
-              style={{
-                fontSize: '12px',
-                color: 'var(--text-secondary, #64748b)',
-                marginTop: '2px',
-              }}
-            >
-              Learner: {submission.learnerName || submission.learnerEmail || 'Anonymous'} ·
-              Submitted: {new Date(submission.submittedAt).toLocaleString()}
-            </div>
-          </div>
-        </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          {!isFinalized && (
-            <Button onClick={handleRelease} variant="secondary" size="sm">
-              <RotateCcw size={14} style={{ marginRight: '6px' }} /> Release Task
-            </Button>
-          )}
-          {isFinalized && !isCorrectionMode && (
-            <Button onClick={() => setIsCorrectionMode(true)} variant="secondary" size="sm">
-              <RotateCcw size={14} style={{ marginRight: '6px' }} /> Authorized Correction
-            </Button>
-          )}
-          {isFinalized && (
-            <div
+          {onNavigateToSection && (
+            <nav
+              aria-label="Breadcrumb"
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 gap: '6px',
-                padding: '6px 12px',
-                borderRadius: '6px',
-                backgroundColor: 'rgba(16, 185, 129, 0.1)',
-                border: '1px solid rgba(16, 185, 129, 0.3)',
-                color: '#059669',
-                fontSize: '12px',
-                fontWeight: 700,
+                fontSize: '13px',
+                color: 'var(--aiims-text-secondary, #64748b)',
               }}
             >
-              <ShieldCheck size={14} /> Evaluation Finalized (Read-Only)
-            </div>
+              <button
+                type="button"
+                onClick={() => onNavigateToSection('/staff/queue?tab=dashboard')}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  cursor: 'pointer',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                  fontWeight: 600,
+                }}
+              >
+                Dashboard
+              </button>
+              <ChevronRight size={13} />
+              <button
+                type="button"
+                onClick={() => onNavigateToSection('/staff/users')}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  cursor: 'pointer',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                  fontWeight: 600,
+                }}
+              >
+                Users
+              </button>
+              {learnerIdRef && onSelectLearner && (
+                <>
+                  <ChevronRight size={13} />
+                  <button
+                    type="button"
+                    onClick={() => onSelectLearner(learnerIdRef)}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      padding: 0,
+                      cursor: 'pointer',
+                      color: 'var(--aiims-primary, #4f46e5)',
+                      fontWeight: 700,
+                    }}
+                  >
+                    {submission.learnerName || 'Student'}
+                  </button>
+                </>
+              )}
+              <ChevronRight size={13} />
+              <span style={{ color: 'var(--aiims-text-heading, #0f172a)', fontWeight: 700 }}>
+                {submission.taskTitle || submission.taskId}
+              </span>
+            </nav>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          {learnerIdRef && onSelectLearner && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onSelectLearner(learnerIdRef)}
+              icon={<User size={14} />}
+            >
+              {submission.learnerName || 'Student Profile'}
+            </Button>
+          )}
+
+          <Badge variant={moduleName === 'FOCUS' ? 'purple' : 'sky'}>{moduleName}</Badge>
+          {submission.difficulty && <Badge variant="neutral">{submission.difficulty}</Badge>}
+          <Badge
+            variant={
+              submission.status === 'finalized' ||
+              submission.status === 'accepted' ||
+              submission.status === 'evaluated'
+                ? 'success'
+                : submission.status === 'revision_requested'
+                ? 'warning'
+                : 'sky'
+            }
+          >
+            {String(submission.status).replace('_', ' ').toUpperCase()}
+          </Badge>
+
+          {(String(submission.status) === 'pending' ||
+            String(submission.status) === 'submitted' ||
+            String(submission.status) === 'in_progress' ||
+            String(submission.status) === 'in_review' ||
+            String(submission.status) === 'claimed') && (
+            <Button onClick={handleRelease} variant="outline" size="sm" icon={<RotateCcw size={14} />}>
+              Release Task
+            </Button>
+          )}
+
+          {(submission.status === 'finalized' || submission.status === 'accepted') && (
+            <Button
+              onClick={() => setIsCorrectionMode(!isCorrectionMode)}
+              variant={isCorrectionMode ? 'primary' : 'outline'}
+              size="sm"
+              icon={<ShieldCheck size={14} />}
+            >
+              {isCorrectionMode ? 'Cancel Correction' : 'Edit Finalized Score'}
+            </Button>
           )}
         </div>
       </div>
@@ -468,15 +604,16 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
         <div
           style={{
             padding: '12px 16px',
-            borderRadius: '8px',
+            borderRadius: '10px',
             backgroundColor: '#fef2f2',
             border: '1px solid #fecaca',
             color: '#b91c1c',
-            fontSize: '13px',
+            marginBottom: '16px',
             display: 'flex',
             alignItems: 'center',
             gap: '8px',
-            marginBottom: '16px',
+            fontSize: '14px',
+            fontWeight: 600,
           }}
         >
           <AlertCircle size={16} /> {errorBanner}
@@ -487,21 +624,22 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
         <div
           style={{
             padding: '12px 16px',
-            borderRadius: '8px',
+            borderRadius: '10px',
             backgroundColor: '#ecfdf5',
             border: '1px solid #a7f3d0',
-            color: '#047857',
-            fontSize: '13px',
+            color: '#065f46',
+            marginBottom: '16px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             flexWrap: 'wrap',
             gap: '10px',
-            marginBottom: '16px',
+            fontSize: '14px',
+            fontWeight: 600,
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <CheckCircle2 size={16} /> <span>{successBanner}</span>
+            <CheckCircle2 size={16} /> {successBanner}
           </div>
           {nextPending && onNextPending && (
             <Button
@@ -510,1214 +648,735 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
               onClick={() => onNextPending(nextPending.id)}
               icon={<ArrowRight size={14} />}
             >
-              Next Pending{nextPending.taskTitle ? `: ${nextPending.taskTitle}` : ''}
+              Next Pending: {nextPending.taskTitle || 'Next Submission'}
             </Button>
           )}
         </div>
       )}
 
-      {/* Three-Panel Main Workspace */}
+      {/* 3-PANEL MAIN EVALUATION WORKSPACE */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'minmax(300px, 340px) minmax(360px, 1fr) minmax(400px, 1.2fr)',
-          gap: '16px',
-          minHeight: '620px',
-          marginBottom: '20px',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
+          gap: '18px',
+          alignItems: 'start',
         }}
-        className="aiims-three-panel-workspace"
       >
-        {/* ======================================================== */}
-        {/* LEFT PANEL: Question & Requirements                      */}
-        {/* ======================================================== */}
-        <Surface
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            overflow: 'hidden',
-            height: '100%',
-          }}
-        >
-          <div
-            style={{
-              padding: '12px 16px',
-              borderBottom: '1px solid var(--border-color, #e2e8f0)',
-              backgroundColor: 'var(--surface-secondary, #f8fafc)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-            }}
-          >
-            <FileText size={16} color="var(--aiims-purple, #6366f1)" />
-            <h2
-              style={{ fontSize: '13px', fontWeight: 800, margin: 0, textTransform: 'uppercase' }}
-            >
-              Question & Requirements
+        {/* PANEL 1 (LEFT): QUESTION, INSTRUCTIONS & EVALUATION RUBRIC */}
+        <Surface style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)', paddingBottom: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800, fontSize: '15px', color: 'var(--aiims-text-heading, #0f172a)' }}>
+              <FileText size={16} color="var(--aiims-primary, #4f46e5)" />
+              1. Question & Rubric
+            </div>
+            <span style={{ fontSize: '12px', color: 'var(--aiims-text-secondary, #64748b)' }}>
+              Submitted {new Date(submission.submittedAt).toLocaleString()}
+            </span>
+          </div>
+
+          <div>
+            <div style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '4px' }}>
+              Assigned Question
+            </div>
+            <h2 style={{ margin: '0 0 8px 0', fontSize: '17px', fontWeight: 800, color: 'var(--aiims-text-heading, #0f172a)' }}>
+              {submission.taskTitle || submission.taskId}
             </h2>
+            <div
+              style={{
+                padding: '12px 14px',
+                borderRadius: '8px',
+                backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                fontSize: '13px',
+                lineHeight: 1.6,
+                color: 'var(--aiims-text-body, #334155)',
+                whiteSpace: 'pre-wrap',
+              }}
+            >
+              {submission.taskDescription ||
+                submission.prompt ||
+                'Evaluate the student prompt and generated deliverable against clarity, logical structure, constraints, practical AI usefulness, and output quality.'}
+            </div>
           </div>
 
           <div
             style={{
-              padding: '16px',
-              overflowY: 'auto',
-              flex: 1,
-              fontSize: '13px',
-              lineHeight: 1.6,
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: '8px',
+              padding: '10px 12px',
+              borderRadius: '8px',
+              backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
+              border: '1px solid var(--aiims-border-card, #e2e8f0)',
+              fontSize: '12px',
             }}
           >
-            {/* Metadata Summary */}
-            <div
-              style={{
-                marginBottom: '16px',
-                padding: '10px 12px',
-                borderRadius: '6px',
-                backgroundColor: 'var(--surface-secondary, #f8fafc)',
-                border: '1px solid var(--border-color, #e2e8f0)',
-              }}
-            >
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '1fr 1fr',
-                  gap: '8px',
-                  fontSize: '11px',
-                }}
-              >
-                <div>
-                  <span style={{ color: 'var(--text-secondary, #64748b)' }}>Module:</span>{' '}
-                  <span style={{ fontWeight: 700 }}>{submission.module || 'CLARITY'}</span>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--text-secondary, #64748b)' }}>Set:</span>{' '}
-                  <span style={{ fontWeight: 700 }}>
-                    {submission.formattedSet ||
-                      (submission.setNumber
-                        ? `Set ${String(submission.setNumber).padStart(2, '0')}`
-                        : 'Set 01')}
-                  </span>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--text-secondary, #64748b)' }}>Difficulty:</span>{' '}
-                  <Badge
-                    variant={
-                      submission.difficulty === 'Easy'
-                        ? 'success'
-                        : submission.difficulty === 'Medium'
-                          ? 'warning'
-                          : 'primary'
-                    }
-                    size="sm"
-                  >
-                    {submission.difficulty || 'Easy'}
-                  </Badge>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--text-secondary, #64748b)' }}>Question:</span>{' '}
-                  <span style={{ fontWeight: 700 }}>
-                    {submission.formattedQuestionNumber || 'Q1'}
-                  </span>
-                </div>
-                {submission.sectionName && (
-                  <div style={{ gridColumn: 'span 2' }}>
-                    <span style={{ color: 'var(--text-secondary, #64748b)' }}>
-                      Section / Topic:
-                    </span>{' '}
-                    <span style={{ fontWeight: 700 }}>{submission.sectionName}</span>
-                  </div>
-                )}
-                <div>
-                  <span style={{ color: 'var(--text-secondary, #64748b)' }}>Revision:</span>{' '}
-                  <span style={{ fontWeight: 700 }}>#{submission.revisionCount || 0}</span>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--text-secondary, #64748b)' }}>Status:</span>{' '}
-                  <span style={{ fontWeight: 700 }}>{submission.status}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Original Question */}
-            <div style={{ marginBottom: '16px' }}>
-              <div
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  textTransform: 'uppercase',
-                  color: 'var(--text-secondary, #64748b)',
-                  marginBottom: '4px',
-                }}
-              >
-                Assigned Question
-              </div>
-              <div
-                style={{
-                  fontWeight: 600,
-                  color: 'var(--text-primary, #0f172a)',
-                  backgroundColor: 'var(--surface-primary, #ffffff)',
-                  padding: '10px 12px',
-                  borderRadius: '6px',
-                  border: '1px solid var(--border-color, #e2e8f0)',
-                }}
-              >
-                {submission.questionText ||
-                  submission.taskTitle ||
-                  'Evaluate model capabilities and construct production-grade prompt specifications.'}
-              </div>
-            </div>
-
-            {/* Instructions */}
-            <div style={{ marginBottom: '16px' }}>
-              <div
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  textTransform: 'uppercase',
-                  color: 'var(--text-secondary, #64748b)',
-                  marginBottom: '4px',
-                }}
-              >
-                Task Instructions
-              </div>
-              <div
-                style={{
-                  color: 'var(--text-secondary, #475569)',
-                  backgroundColor: 'var(--surface-primary, #ffffff)',
-                  padding: '10px 12px',
-                  borderRadius: '6px',
-                  border: '1px solid var(--border-color, #e2e8f0)',
-                  whiteSpace: 'pre-line',
-                }}
-              >
-                {submission.instructions ||
-                  `1. Formulate a precise, structured system and user prompt.\n2. Incorporate explicit constraints and boundary edge-cases.\n3. Verify that the output meets production standard formatting.\n4. Avoid ambiguous or conversational filler.`}
-              </div>
-            </div>
-
-            {/* Expected Deliverables */}
-            <div style={{ marginBottom: '16px' }}>
-              <div
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  textTransform: 'uppercase',
-                  color: 'var(--text-secondary, #64748b)',
-                  marginBottom: '4px',
-                }}
-              >
-                Expected Deliverables
-              </div>
-              <div
-                style={{
-                  color: 'var(--text-secondary, #475569)',
-                  backgroundColor: 'var(--surface-primary, #ffffff)',
-                  padding: '10px 12px',
-                  borderRadius: '6px',
-                  border: '1px solid var(--border-color, #e2e8f0)',
-                }}
-              >
-                {submission.expectedDeliverables ||
-                  'Structured Prompt Artifact, Domain Constraints, Expected Output Schema.'}
-              </div>
-            </div>
-
-            {/* Input Requirements */}
-            {submission.inputRequirements && (
-              <div style={{ marginBottom: '16px' }}>
-                <div
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    textTransform: 'uppercase',
-                    color: 'var(--text-secondary, #64748b)',
-                    marginBottom: '4px',
-                  }}
-                >
-                  Input Requirements
-                </div>
-                <div
-                  style={{
-                    color: 'var(--text-secondary, #475569)',
-                    backgroundColor: 'var(--surface-primary, #ffffff)',
-                    padding: '10px 12px',
-                    borderRadius: '6px',
-                    border: '1px solid var(--border-color, #e2e8f0)',
-                  }}
-                >
-                  {submission.inputRequirements}
-                </div>
-              </div>
-            )}
-
-            {/* Output Requirements */}
-            {submission.outputRequirements && (
-              <div style={{ marginBottom: '16px' }}>
-                <div
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    textTransform: 'uppercase',
-                    color: 'var(--text-secondary, #64748b)',
-                    marginBottom: '4px',
-                  }}
-                >
-                  Output Requirements
-                </div>
-                <div
-                  style={{
-                    color: 'var(--text-secondary, #475569)',
-                    backgroundColor: 'var(--surface-primary, #ffffff)',
-                    padding: '10px 12px',
-                    borderRadius: '6px',
-                    border: '1px solid var(--border-color, #e2e8f0)',
-                  }}
-                >
-                  {submission.outputRequirements}
-                </div>
-              </div>
-            )}
-
-            {/* 5-Criteria Rubric Summary */}
             <div>
-              <div
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  textTransform: 'uppercase',
-                  color: 'var(--text-secondary, #64748b)',
-                  marginBottom: '8px',
-                }}
-              >
-                5-Dimensional Evaluation Rubric
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                {RUBRIC_CRITERIA_LIST.map((crit, idx) => (
-                  <div
-                    key={crit.id}
-                    style={{
-                      padding: '8px 10px',
-                      borderRadius: '6px',
-                      backgroundColor: 'var(--surface-secondary, #f8fafc)',
-                      border: '1px solid var(--border-color, #e2e8f0)',
-                      fontSize: '11px',
-                    }}
-                  >
-                    <div style={{ fontWeight: 700, color: 'var(--text-primary, #0f172a)' }}>
-                      {idx + 1}. {crit.name} (1 to 5)
-                    </div>
-                    <div style={{ color: 'var(--text-secondary, #64748b)', marginTop: '2px' }}>
-                      {crit.description}
-                    </div>
+              <span style={{ color: 'var(--aiims-text-secondary, #64748b)' }}>Module:</span>{' '}
+              <strong>{moduleName}</strong>
+            </div>
+            <div>
+              <span style={{ color: 'var(--aiims-text-secondary, #64748b)' }}>Level / Set:</span>{' '}
+              <strong>{submission.focusSection || submission.difficulty || 'Standard'}</strong>
+            </div>
+            <div>
+              <span style={{ color: 'var(--aiims-text-secondary, #64748b)' }}>Student:</span>{' '}
+              <strong>{submission.learnerName || 'Student'}</strong>
+            </div>
+            <div>
+              <span style={{ color: 'var(--aiims-text-secondary, #64748b)' }}>Revision #:</span>{' '}
+              <strong>{submission.revisionCount ?? 0}</strong>
+            </div>
+          </div>
+
+          {/* 5-Criteria Reference Rubric */}
+          <div>
+            <div style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '8px' }}>
+              Evaluation Rubric Criteria (5 × 1–5 = 25 Max)
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {RUBRIC_CRITERIA_LIST.map((crit: RubricCriterion) => (
+                <div
+                  key={crit.id}
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+                    border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
+                    <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--aiims-text-heading, #0f172a)' }}>
+                      {crit.name}
+                    </span>
+                    <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--aiims-primary, #4f46e5)' }}>
+                      {scores[crit.id] ? `${scores[crit.id]}/5` : '1–5'}
+                    </span>
                   </div>
-                ))}
-              </div>
+                  <div style={{ fontSize: '12px', color: 'var(--aiims-text-secondary, #64748b)' }}>
+                    {crit.description}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </Surface>
 
-        {/* ======================================================== */}
-        {/* CENTER PANEL: Learner Prompt & Engine Testing            */}
-        {/* ======================================================== */}
-        <Surface
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            overflow: 'hidden',
-            height: '100%',
-          }}
-        >
-          <div
-            style={{
-              padding: '10px 16px',
-              borderBottom: '1px solid var(--border-color, #e2e8f0)',
-              backgroundColor: 'var(--surface-secondary, #f8fafc)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Code2 size={16} color="var(--aiims-purple, #6366f1)" />
-              <h2
-                style={{ fontSize: '13px', fontWeight: 800, margin: 0, textTransform: 'uppercase' }}
-              >
-                Learner Prompt
-              </h2>
+        {/* PANEL 2 (MIDDLE): SUBMISSION, RUN PROMPT & ACTUAL GENERATED OUTPUT */}
+        <Surface style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)', paddingBottom: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800, fontSize: '15px', color: 'var(--aiims-text-heading, #0f172a)' }}>
+              <Code2 size={16} color="#0284c7" />
+              2. Prompt Execution & Output
             </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <div
-                style={{
-                  display: 'flex',
-                  backgroundColor: 'var(--surface-primary, #ffffff)',
-                  borderRadius: '6px',
-                  border: '1px solid var(--border-color, #e2e8f0)',
-                  overflow: 'hidden',
-                }}
-              >
-                <button
-                  onClick={() => setPromptMode('original')}
-                  style={{
-                    padding: '4px 10px',
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    border: 'none',
-                    cursor: 'pointer',
-                    backgroundColor:
-                      promptMode === 'original' ? 'var(--aiims-purple, #6366f1)' : 'transparent',
-                    color: promptMode === 'original' ? '#ffffff' : 'var(--text-secondary, #64748b)',
-                  }}
-                >
-                  Original Prompt
-                </button>
-                <button
-                  onClick={() => setPromptMode('test')}
-                  style={{
-                    padding: '4px 10px',
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    border: 'none',
-                    cursor: 'pointer',
-                    backgroundColor:
-                      promptMode === 'test' ? 'var(--aiims-purple, #6366f1)' : 'transparent',
-                    color: promptMode === 'test' ? '#ffffff' : 'var(--text-secondary, #64748b)',
-                  }}
-                >
-                  Test Copy
-                </button>
-              </div>
-
+            <div style={{ display: 'flex', gap: '6px' }}>
               <button
-                onClick={handleCopyPrompt}
-                title="Copy Prompt"
+                type="button"
+                onClick={() => setPromptMode('original')}
                 style={{
-                  padding: '4px 8px',
-                  borderRadius: '4px',
-                  border: '1px solid var(--border-color, #e2e8f0)',
-                  backgroundColor: 'var(--surface-primary, #ffffff)',
+                  padding: '4px 10px',
+                  borderRadius: '6px',
+                  fontSize: '12px',
+                  fontWeight: 700,
                   cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  fontSize: '11px',
-                  color: 'var(--text-primary, #0f172a)',
+                  border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                  backgroundColor: promptMode === 'original' ? '#0f172a' : 'var(--aiims-bg-card, #ffffff)',
+                  color: promptMode === 'original' ? '#ffffff' : 'var(--aiims-text-body, #334155)',
                 }}
               >
-                <Copy size={12} /> {copiedPrompt ? 'Copied!' : 'Copy'}
+                Original Prompt
+              </button>
+              <button
+                type="button"
+                onClick={() => setPromptMode('test')}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: '6px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                  backgroundColor: promptMode === 'test' ? '#4f46e5' : 'var(--aiims-bg-card, #ffffff)',
+                  color: promptMode === 'test' ? '#ffffff' : 'var(--aiims-text-body, #334155)',
+                }}
+              >
+                Test Sandbox Copy
               </button>
             </div>
           </div>
 
-          <div
-            style={{
-              padding: '12px 16px',
-              display: 'flex',
-              flexDirection: 'column',
-              flex: 1,
-              overflow: 'hidden',
-              gap: '12px',
-            }}
-          >
-            {promptMode === 'test' && (
+          {/* Prompt Viewer / Sandbox Editor */}
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+              <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--aiims-text-secondary, #64748b)' }}>
+                {promptMode === 'original'
+                  ? 'Original Learner-Submitted Prompt (Read-Only Preserved)'
+                  : 'Evaluator Test Copy (Does Not Modify Student Record)'}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyPrompt}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  color: 'var(--aiims-primary, #4f46e5)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                }}
+              >
+                <Copy size={13} /> {copiedPrompt ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+
+            {promptMode === 'original' ? (
               <div
                 style={{
-                  fontSize: '11px',
-                  color: '#b45309',
-                  backgroundColor: '#fffbeb',
-                  padding: '6px 10px',
-                  borderRadius: '4px',
-                  border: '1px solid #fde68a',
+                  padding: '12px 14px',
+                  borderRadius: '8px',
+                  backgroundColor: '#f8fafc',
+                  border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                  fontSize: '12.5px',
+                  lineHeight: 1.55,
+                  color: '#0f172a',
+                  maxHeight: '190px',
+                  overflowY: 'auto',
+                  whiteSpace: 'pre-wrap',
                 }}
               >
-                Editing this temporary copy will NOT modify the learner's original submitted prompt.
+                {originalLearnerPrompt || 'No prompt text recorded.'}
               </div>
-            )}
-
-            {/* Prompt Editor / Viewer Area */}
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: '260px' }}>
-              {promptMode === 'original' ? (
-                <pre
-                  style={{
-                    flex: 1,
-                    margin: 0,
-                    padding: '12px 14px',
-                    borderRadius: '6px',
-                    backgroundColor: 'var(--surface-secondary, #f8fafc)',
-                    border: '1px solid var(--border-color, #e2e8f0)',
-                    color: 'var(--text-primary, #0f172a)',
-                    fontSize: '12.5px',
-                    lineHeight: 1.6,
-                    fontFamily: "'Fira Code', Menlo, Monaco, Consolas, monospace",
-                    overflowY: 'auto',
-                    whiteSpace: 'pre-wrap',
-                    wordBreak: 'break-word',
-                  }}
-                >
-                  {submission.answerContent || '(Empty prompt submitted)'}
-                </pre>
-              ) : (
-                <textarea
-                  value={testPrompt}
-                  onChange={(e) => setTestPrompt(e.target.value)}
-                  placeholder="Edit prompt copy for testing..."
-                  style={{
-                    flex: 1,
-                    width: '100%',
-                    padding: '12px 14px',
-                    borderRadius: '6px',
-                    backgroundColor: 'var(--surface-primary, #ffffff)',
-                    border: '1px solid var(--aiims-purple, #6366f1)',
-                    color: 'var(--text-primary, #0f172a)',
-                    fontSize: '12.5px',
-                    lineHeight: 1.6,
-                    fontFamily: "'Fira Code', Menlo, Monaco, Consolas, monospace",
-                    resize: 'none',
-                    boxSizing: 'border-box',
-                    outline: 'none',
-                  }}
-                />
-              )}
-            </div>
-
-            {/* Test Input Data Optional Field */}
-            <div>
-              <label
-                style={{
-                  display: 'block',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  color: 'var(--text-secondary, #64748b)',
-                  marginBottom: '4px',
-                }}
-              >
-                Test Input Data (Optional context parameters):
-              </label>
+            ) : (
               <textarea
-                value={testInput}
-                onChange={(e) => setTestInput(e.target.value)}
-                placeholder="e.g. Sample customer support ticket, mock API payload, raw warranty text..."
-                rows={2}
+                value={testPrompt}
+                onChange={(e) => setTestPrompt(e.target.value)}
+                rows={6}
                 style={{
                   width: '100%',
-                  padding: '8px 10px',
-                  borderRadius: '6px',
-                  border: '1px solid var(--border-color, #e2e8f0)',
-                  backgroundColor: 'var(--surface-primary, #ffffff)',
-                  fontSize: '12px',
-                  color: 'var(--text-primary, #0f172a)',
                   boxSizing: 'border-box',
-                  fontFamily: 'inherit',
-                  resize: 'vertical',
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  border: '1px solid #818cf8',
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                  fontSize: '12.5px',
+                  lineHeight: 1.5,
                 }}
               />
-            </div>
+            )}
+          </div>
 
-            {/* Run Button Bar */}
+          {/* Original Submitted Answer / Deliverable (when separate from prompt) */}
+          {originalLearnerAnswer && (
+            <div>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '4px' }}>
+                Original Student Answer / Submission Content
+              </div>
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                  border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                  fontSize: '12.5px',
+                  lineHeight: 1.5,
+                  maxHeight: '140px',
+                  overflowY: 'auto',
+                  whiteSpace: 'pre-wrap',
+                  color: 'var(--aiims-text-body, #334155)',
+                }}
+              >
+                {originalLearnerAnswer}
+              </div>
+            </div>
+          )}
+
+          {/* Optional Test Input + Run Prompt Action */}
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <input
+              type="text"
+              value={testInput}
+              onChange={(e) => setTestInput(e.target.value)}
+              placeholder="Optional runtime test input / context..."
+              style={{
+                flex: '1 1 200px',
+                padding: '9px 12px',
+                borderRadius: '8px',
+                border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                fontSize: '13px',
+                backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+              }}
+            />
+            <Button
+              variant="primary"
+              onClick={handleRunPrompt}
+              disabled={isExecuting}
+              icon={isExecuting ? <RefreshCw size={14} /> : <Play size={14} />}
+            >
+              {isExecuting ? 'Running Live AI...' : 'Run Prompt'}
+            </Button>
+          </div>
+
+          {/* Output Display Area */}
+          <div
+            style={{
+              border: '1px solid var(--aiims-border-card, #cbd5e1)',
+              borderRadius: '10px',
+              overflow: 'hidden',
+              backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+            }}
+          >
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                paddingTop: '8px',
-                borderTop: '1px solid var(--border-color, #e2e8f0)',
+                padding: '8px 12px',
+                backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)',
+                flexWrap: 'wrap',
+                gap: '8px',
               }}
             >
-              <div style={{ fontSize: '11px', color: 'var(--text-secondary, #64748b)' }}>
-                {isExecuting ? 'Executing prompt through AI engine...' : 'Ready to execute'}
-              </div>
-              <Button
-                onClick={handleRunPrompt}
-                disabled={isExecuting}
-                variant="primary"
-                size="sm"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  backgroundColor: 'var(--aiims-purple, #6366f1)',
-                }}
-              >
-                {isExecuting ? (
-                  <>
-                    <RefreshCw size={14} className="aiims-spin" /> Running...
-                  </>
-                ) : (
-                  <>
-                    <Play size={14} /> Run Prompt
-                  </>
-                )}
-              </Button>
-            </div>
-          </div>
-        </Surface>
-
-        {/* ======================================================== */}
-        {/* RIGHT PANEL: Live Output Preview                         */}
-        {/* ======================================================== */}
-        <Surface
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            overflow: 'hidden',
-            height: '100%',
-          }}
-        >
-          {/* Output Header Tabs */}
-          <div
-            style={{
-              padding: '10px 16px',
-              borderBottom: '1px solid var(--border-color, #e2e8f0)',
-              backgroundColor: 'var(--surface-secondary, #f8fafc)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <button
-                onClick={() => setActiveOutputTab('preview')}
-                style={{
-                  padding: '4px 10px',
-                  borderRadius: '4px',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  border: 'none',
-                  cursor: 'pointer',
-                  backgroundColor:
-                    activeOutputTab === 'preview' ? 'var(--aiims-purple, #6366f1)' : 'transparent',
-                  color:
-                    activeOutputTab === 'preview' ? '#ffffff' : 'var(--text-secondary, #64748b)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                }}
-              >
-                <Eye size={12} /> Preview
-              </button>
-              <button
-                onClick={() => setActiveOutputTab('raw')}
-                style={{
-                  padding: '4px 10px',
-                  borderRadius: '4px',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  border: 'none',
-                  cursor: 'pointer',
-                  backgroundColor:
-                    activeOutputTab === 'raw' ? 'var(--aiims-purple, #6366f1)' : 'transparent',
-                  color: activeOutputTab === 'raw' ? '#ffffff' : 'var(--text-secondary, #64748b)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                }}
-              >
-                <Code2 size={12} /> Raw
-              </button>
-              <button
-                onClick={() => setActiveOutputTab('logs')}
-                style={{
-                  padding: '4px 10px',
-                  borderRadius: '4px',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  border: 'none',
-                  cursor: 'pointer',
-                  backgroundColor:
-                    activeOutputTab === 'logs' ? 'var(--aiims-purple, #6366f1)' : 'transparent',
-                  color: activeOutputTab === 'logs' ? '#ffffff' : 'var(--text-secondary, #64748b)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                }}
-              >
-                <Terminal size={12} /> Logs ({executionLogs.length})
-              </button>
-              {executionError && (
-                <button
-                  onClick={() => setActiveOutputTab('error')}
-                  style={{
-                    padding: '4px 10px',
-                    borderRadius: '4px',
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    border: 'none',
-                    cursor: 'pointer',
-                    backgroundColor: activeOutputTab === 'error' ? '#ef4444' : 'transparent',
-                    color: activeOutputTab === 'error' ? '#ffffff' : '#ef4444',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                  }}
-                >
-                  <AlertCircle size={12} /> Error
-                </button>
-              )}
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <button
-                onClick={() => setIsFullscreenPreview(true)}
-                title="Fullscreen Preview"
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  cursor: 'pointer',
-                  color: 'var(--text-secondary, #64748b)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  padding: '4px',
-                }}
-              >
-                <Maximize2 size={14} />
-              </button>
-            </div>
-          </div>
-
-          {/* Output Content Area */}
-          <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-            {activeOutputTab === 'preview' && (
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%' }}>
-                {activeOutput ? (
-                  isHtmlOutput ? (
-                    <iframe
-                      title="AI Output Sandboxed Preview"
-                      srcDoc={cleanHtmlForIframe(activeOutput)}
-                      sandbox="allow-scripts allow-modals"
+              <div style={{ display: 'flex', gap: '4px' }}>
+                {(['preview', 'raw', 'logs', 'error'] as OutputViewTab[]).map((tab) => {
+                  const active = activeOutputTab === tab;
+                  return (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => setActiveOutputTab(tab)}
                       style={{
-                        width: '100%',
-                        height: '100%',
+                        padding: '4px 9px',
+                        borderRadius: '6px',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
                         border: 'none',
-                        backgroundColor: '#ffffff',
-                      }}
-                    />
-                  ) : (
-                    <div
-                      style={{
-                        padding: '16px',
-                        overflowY: 'auto',
-                        flex: 1,
-                        fontSize: '13px',
-                        lineHeight: 1.6,
-                        whiteSpace: 'pre-wrap',
-                        color: 'var(--text-primary, #0f172a)',
+                        backgroundColor: active ? '#0f172a' : 'transparent',
+                        color: active ? '#ffffff' : 'var(--aiims-text-secondary, #64748b)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
                       }}
                     >
-                      {activeOutput}
-                    </div>
-                  )
-                ) : (
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      height: '100%',
-                      padding: '32px',
-                      textAlign: 'center',
-                      color: 'var(--text-secondary, #64748b)',
-                    }}
+                      {tab === 'preview' && <Eye size={12} />}
+                      {tab === 'raw' && <Code2 size={12} />}
+                      {tab === 'logs' && <Terminal size={12} />}
+                      {tab === 'error' && <AlertCircle size={12} />}
+                      {tab.toUpperCase()}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px', color: 'var(--aiims-text-secondary, #64748b)' }}>
+                {executionModel && <span>{executionModel}</span>}
+                {executionLatency != null && <span>• {executionLatency}ms</span>}
+                {activeOutput && (
+                  <button
+                    type="button"
+                    onClick={() => setIsFullscreenPreview(true)}
+                    title="Expand output"
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#4f46e5', display: 'inline-flex' }}
                   >
-                    <Sparkles
-                      size={36}
-                      color="var(--aiims-purple, #6366f1)"
-                      style={{ marginBottom: '12px', opacity: 0.7 }}
-                    />
-                    <div style={{ fontWeight: 700, fontSize: '14px', marginBottom: '4px' }}>
-                      No Output Generated Yet
-                    </div>
-                    <div style={{ fontSize: '12px', maxWidth: '280px' }}>
-                      Click <strong>Run Prompt</strong> in the center panel to execute this prompt
-                      using the configured AI engine.
-                    </div>
-                  </div>
+                    <Maximize2 size={14} />
+                  </button>
                 )}
               </div>
-            )}
+            </div>
 
-            {activeOutputTab === 'raw' && (
-              <div style={{ flex: 1, padding: '12px', overflowY: 'auto' }}>
-                <pre
-                  style={{
-                    margin: 0,
-                    padding: '12px',
-                    borderRadius: '6px',
-                    backgroundColor: 'var(--surface-secondary, #f8fafc)',
-                    border: '1px solid var(--border-color, #e2e8f0)',
-                    color: 'var(--text-primary, #0f172a)',
-                    fontSize: '12px',
-                    lineHeight: 1.5,
-                    fontFamily: "'Fira Code', monospace",
-                    whiteSpace: 'pre-wrap',
-                    wordBreak: 'break-word',
-                  }}
-                >
-                  {activeOutput || '(No raw output available)'}
-                </pre>
-              </div>
-            )}
-
-            {activeOutputTab === 'logs' && (
-              <div style={{ flex: 1, padding: '12px', overflowY: 'auto', fontSize: '12px' }}>
-                {executionLogs.length > 0 ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    {executionLogs.map((log, i) => (
+            <div style={{ minHeight: '280px', maxHeight: '420px', overflow: 'auto' }}>
+              {isExecuting ? (
+                <div style={{ padding: '48px 20px', textAlign: 'center', color: 'var(--aiims-text-secondary, #64748b)', fontSize: '13px' }}>
+                  Executing prompt against live AI provider...
+                </div>
+              ) : activeOutputTab === 'error' || (executionError && activeOutputTab === 'preview' && !activeOutput) ? (
+                <div style={{ padding: '20px', backgroundColor: '#fef2f2', color: '#991b1b', fontSize: '13px' }}>
+                  <div style={{ fontWeight: 700, marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <AlertCircle size={15} /> Execution Failed
+                  </div>
+                  <div style={{ whiteSpace: 'pre-wrap', marginBottom: '12px' }}>
+                    {executionError || 'No live execution error recorded.'}
+                  </div>
+                  <Button variant="outline" size="sm" onClick={handleRunPrompt} icon={<RefreshCw size={13} />}>
+                    Retry Run Prompt
+                  </Button>
+                </div>
+              ) : activeOutputTab === 'logs' ? (
+                <div style={{ padding: '14px', fontSize: '12px', fontFamily: 'monospace' }}>
+                  {executionLogs.length === 0 ? (
+                    <span style={{ color: 'var(--aiims-text-secondary, #64748b)' }}>No live runs triggered yet in this session.</span>
+                  ) : (
+                    executionLogs.map((log, i) => (
                       <div
                         key={i}
                         style={{
-                          padding: '10px 12px',
-                          borderRadius: '6px',
-                          backgroundColor: 'var(--surface-secondary, #f8fafc)',
-                          border: '1px solid var(--border-color, #e2e8f0)',
+                          padding: '8px 10px',
+                          borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)',
                         }}
                       >
-                        <div
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            fontWeight: 700,
-                          }}
-                        >
-                          <span>{log.model || 'AI Model'}</span>
-                          <span style={{ color: log.status === 'SUCCESS' ? '#10b981' : '#ef4444' }}>
-                            {log.status}
-                          </span>
-                        </div>
-                        <div
-                          style={{
-                            color: 'var(--text-secondary, #64748b)',
-                            fontSize: '11px',
-                            marginTop: '4px',
-                          }}
-                        >
-                          Latency: {log.latencyMs ? `${log.latencyMs}ms` : 'N/A'} · Executed:{' '}
-                          {new Date(log.executedAt).toLocaleTimeString()}
-                        </div>
+                        <strong>Run #{i + 1}</strong> · {log.status || 'SUCCESS'} · Model: {log.model || 'AI'} ·{' '}
+                        {log.latencyMs ?? 0}ms {log.error ? `· Error: ${log.error}` : ''}
                       </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div
-                    style={{
-                      textAlign: 'center',
-                      padding: '24px',
-                      color: 'var(--text-secondary, #64748b)',
-                    }}
-                  >
-                    No execution logs recorded yet.
-                  </div>
-                )}
-              </div>
-            )}
-
-            {activeOutputTab === 'error' && (
-              <div style={{ flex: 1, padding: '16px', overflowY: 'auto' }}>
+                    ))
+                  )}
+                </div>
+              ) : activeOutputTab === 'raw' ? (
+                <pre
+                  style={{
+                    margin: 0,
+                    padding: '14px',
+                    fontSize: '12px',
+                    lineHeight: 1.5,
+                    whiteSpace: 'pre-wrap',
+                    color: '#0f172a',
+                  }}
+                >
+                  {activeOutput || 'Click "Run Prompt" to view actual AI output.'}
+                </pre>
+              ) : !activeOutput ? (
+                <div style={{ padding: '48px 20px', textAlign: 'center', color: 'var(--aiims-text-secondary, #64748b)', fontSize: '13px' }}>
+                  No execution output loaded yet. Click <strong>Run Prompt</strong> to execute this prompt live.
+                </div>
+              ) : isHtmlOutput ? (
+                <iframe
+                  title="Sandboxed HTML Preview"
+                  srcDoc={cleanHtmlForIframe(activeOutput)}
+                  sandbox="allow-scripts allow-modals"
+                  style={{ width: '100%', height: '360px', border: 'none', backgroundColor: '#ffffff' }}
+                />
+              ) : isCodeOutput ? (
+                <pre
+                  style={{
+                    margin: 0,
+                    padding: '16px',
+                    backgroundColor: '#0f172a',
+                    color: '#e2e8f0',
+                    fontSize: '12.5px',
+                    lineHeight: 1.55,
+                    overflowX: 'auto',
+                    whiteSpace: 'pre-wrap',
+                  }}
+                >
+                  {activeOutput}
+                </pre>
+              ) : (
                 <div
                   style={{
                     padding: '16px',
-                    borderRadius: '8px',
-                    backgroundColor: '#fef2f2',
-                    border: '1px solid #fecaca',
-                    color: '#991b1b',
+                    fontSize: '13.5px',
+                    lineHeight: 1.65,
+                    color: 'var(--aiims-text-body, #1e293b)',
+                    whiteSpace: 'pre-wrap',
                   }}
                 >
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      fontWeight: 700,
-                      marginBottom: '6px',
-                    }}
-                  >
-                    <AlertCircle size={16} /> AI Provider Execution Failure
-                  </div>
-                  <div style={{ fontSize: '12px', lineHeight: 1.6, marginBottom: '12px' }}>
-                    {executionError ||
-                      'The configured AI provider was unavailable or returned an error.'}
-                  </div>
-                  <Button onClick={handleRunPrompt} variant="secondary" size="sm">
-                    <RefreshCw size={13} style={{ marginRight: '6px' }} /> Retry Outbound Execution
-                  </Button>
+                  {activeOutput}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </Surface>
-      </div>
 
-      {/* ======================================================== */}
-      {/* BOTTOM PANEL: Authoritative Evaluation & Rubric Scoring */}
-      {/* ======================================================== */}
-      <Surface style={{ padding: '20px 24px' }}>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: '16px',
-          }}
-        >
-          <div>
-            <h2
-              style={{
-                fontSize: '15px',
-                fontWeight: 800,
-                margin: 0,
-                color: 'var(--text-primary, #0f172a)',
-              }}
-            >
-              Structured Rubric Evaluation & Outcome
-            </h2>
-            <p
-              style={{
-                fontSize: '12px',
-                color: 'var(--text-secondary, #64748b)',
-                margin: '2px 0 0 0',
-              }}
-            >
-              Score each of the 5 criteria from 1 to 5. Maximum score: 25. Final score = (Total /
-              25) × 100%.
-            </p>
-          </div>
-
-          {/* Dynamic Score & Reward Calculation Preview */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <div
-              style={{
-                textAlign: 'right',
-                padding: '6px 14px',
-                borderRadius: '8px',
-                backgroundColor: 'var(--surface-secondary, #f8fafc)',
-                border: '1px solid var(--border-color, #e2e8f0)',
-              }}
-            >
-              <div
-                style={{
-                  fontSize: '11px',
-                  color: 'var(--text-secondary, #64748b)',
-                  fontWeight: 600,
-                }}
-              >
-                Calculated Score
+        {/* PANEL 3 (RIGHT): SCORING, FEEDBACK, CREDITS & FINALIZE */}
+        <Surface style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)', paddingBottom: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800, fontSize: '15px', color: 'var(--aiims-text-heading, #0f172a)' }}>
+              <Star size={16} color="#eab308" />
+              3. Score & Finalize
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--aiims-primary, #4f46e5)' }}>
+                {calculatedPercentage !== null ? `${calculatedPercentage}%` : '—'}
               </div>
-              <div
-                style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-primary, #0f172a)' }}
-              >
-                {calculatedPercentage !== null ? `${calculatedPercentage}%` : '--'}
-                <span
-                  style={{
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    color: 'var(--text-secondary, #64748b)',
-                    marginLeft: '4px',
-                  }}
-                >
-                  ({rawScore}/25)
-                </span>
+              <div style={{ fontSize: '11px', color: 'var(--aiims-text-secondary, #64748b)' }}>
+                {rawScore} / 25 pts
               </div>
             </div>
-
-            <Badge variant={qualifiesForReward ? 'success' : 'neutral'} size="md">
-              {qualifiesForReward
-                ? '+10 AC Reward Qualified (Score > 95%)'
-                : '0 AC Reward (Score <= 95%)'}
-            </Badge>
           </div>
-        </div>
 
-        {/* 5-Criteria Rubric Scoring Row */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-            gap: '12px',
-            marginBottom: '20px',
-          }}
-        >
-          {RUBRIC_CRITERIA_LIST.map((crit, idx) => {
-            const currentVal = scores[crit.id];
-            return (
-              <div
-                key={crit.id}
+          {isFinalized && (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: '8px',
+                backgroundColor: '#ecfdf5',
+                border: '1px solid #a7f3d0',
+                fontSize: '12.5px',
+                color: '#065f46',
+                fontWeight: 600,
+              }}
+            >
+              Evaluation finalized{' '}
+              {submission.evaluatedAt ? `on ${new Date(submission.evaluatedAt).toLocaleString()}` : ''}.
+              {submission.rewardAwarded && (submission.rewardAmount || 0) > 0
+                ? ` Student awarded +${submission.rewardAmount} AC.`
+                : ''}
+            </div>
+          )}
+
+          {/* Rubric Criterion Score Selectors */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            {RUBRIC_CRITERIA_LIST.map((crit: RubricCriterion) => {
+              const current = scores[crit.id];
+              return (
+                <div
+                  key={crit.id}
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                    backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                    <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--aiims-text-heading, #0f172a)' }}>
+                      {crit.name}
+                    </span>
+                    <span style={{ fontSize: '12px', fontWeight: 700, color: current ? '#4f46e5' : '#94a3b8' }}>
+                      {current ? `${current} / 5` : 'Required'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    {[1, 2, 3, 4, 5].map((val) => {
+                      const active = current === val;
+                      return (
+                        <button
+                          key={val}
+                          type="button"
+                          disabled={isFinalized}
+                          onClick={() => handleScoreChange(crit.id, val)}
+                          style={{
+                            flex: 1,
+                            padding: '6px 0',
+                            borderRadius: '6px',
+                            fontSize: '13px',
+                            fontWeight: 700,
+                            cursor: isFinalized ? 'not-allowed' : 'pointer',
+                            border: active ? '1px solid #4f46e5' : '1px solid #cbd5e1',
+                            backgroundColor: active ? '#4f46e5' : '#ffffff',
+                            color: active ? '#ffffff' : '#334155',
+                          }}
+                        >
+                          {val}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {qualifiesForReward && (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: '8px',
+                backgroundColor: '#fefce8',
+                border: '1px solid #fde047',
+                color: '#854d0e',
+                fontSize: '12.5px',
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+              }}
+            >
+              <Sparkles size={14} /> High-score reward applies automatically (+10 AC for &gt;95%).
+            </div>
+          )}
+
+          {/* Decision */}
+          <div>
+            <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '6px' }}>
+              Evaluation Decision
+            </div>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
+                disabled={isFinalized}
+                onClick={() => setDecision('accepted')}
                 style={{
-                  padding: '12px',
+                  flex: 1,
+                  padding: '9px 10px',
                   borderRadius: '8px',
-                  backgroundColor: 'var(--surface-secondary, #f8fafc)',
-                  border: `1px solid ${currentVal ? 'var(--aiims-purple, #6366f1)' : 'var(--border-color, #e2e8f0)'}`,
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: isFinalized ? 'not-allowed' : 'pointer',
+                  border: decision === 'accepted' ? '2px solid #059669' : '1px solid #cbd5e1',
+                  backgroundColor: decision === 'accepted' ? '#ecfdf5' : '#ffffff',
+                  color: decision === 'accepted' ? '#047857' : '#334155',
                 }}
               >
-                <div
+                Approve & Finalize
+              </button>
+              <button
+                type="button"
+                disabled={isFinalized}
+                onClick={() => setDecision('revision_requested')}
+                style={{
+                  flex: 1,
+                  padding: '9px 10px',
+                  borderRadius: '8px',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: isFinalized ? 'not-allowed' : 'pointer',
+                  border: decision === 'revision_requested' ? '2px solid #d97706' : '1px solid #cbd5e1',
+                  backgroundColor: decision === 'revision_requested' ? '#fffbeb' : '#ffffff',
+                  color: decision === 'revision_requested' ? '#b45309' : '#334155',
+                }}
+              >
+                Request Revision
+              </button>
+            </div>
+          </div>
+
+          {/* Written Feedback */}
+          <div>
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '4px' }}>
+              Written Feedback (Required for Student)
+            </label>
+            <textarea
+              value={writtenFeedback}
+              onChange={(e) => setWrittenFeedback(e.target.value)}
+              disabled={isFinalized}
+              rows={4}
+              placeholder="Write clear, constructive feedback visible in the student's workspace..."
+              style={{
+                width: '100%',
+                boxSizing: 'border-box',
+                padding: '10px 12px',
+                borderRadius: '8px',
+                border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                fontSize: '13px',
+                resize: 'vertical',
+              }}
+            />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '4px' }}>
+                Key Strengths
+              </label>
+              <textarea
+                value={strengths}
+                onChange={(e) => setStrengths(e.target.value)}
+                disabled={isFinalized}
+                rows={2}
+                placeholder="Optional strengths..."
+                style={{
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  padding: '8px 10px',
+                  borderRadius: '8px',
+                  border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                  fontSize: '12.5px',
+                }}
+              />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '4px' }}>
+                Improvements
+              </label>
+              <textarea
+                value={improvements}
+                onChange={(e) => setImprovements(e.target.value)}
+                disabled={isFinalized}
+                rows={2}
+                placeholder="Optional improvements..."
+                style={{
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  padding: '8px 10px',
+                  borderRadius: '8px',
+                  border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                  fontSize: '12.5px',
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Optional Additional Credit Award */}
+          <div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '4px' }}>
+              <Award size={14} color="#b45309" />
+              Optional Additional Credit Award (0–100 AC)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={100}
+              step={1}
+              value={additionalCreditsInput}
+              onChange={(e) => setAdditionalCreditsInput(e.target.value)}
+              disabled={isFinalized || decision === 'revision_requested'}
+              placeholder="0 (optional bonus AC via ledger)"
+              style={{
+                width: '100%',
+                boxSizing: 'border-box',
+                padding: '9px 12px',
+                borderRadius: '8px',
+                border: isAdditionalCreditsValid
+                  ? '1px solid var(--aiims-border-card, #cbd5e1)'
+                  : '1px solid #ef4444',
+                fontSize: '13px',
+              }}
+            />
+            {requiresAdditionalCreditsReason && (
+              <div style={{ marginTop: '8px' }}>
+                <label
                   style={{
+                    display: 'block',
+                    fontSize: '11.5px',
                     fontWeight: 700,
-                    fontSize: '12px',
-                    color: 'var(--text-primary, #0f172a)',
+                    color: 'var(--aiims-text-secondary, #64748b)',
                     marginBottom: '4px',
                   }}
                 >
-                  {idx + 1}. {crit.name}
-                </div>
-                <div
+                  Reason for Additional Credits (Required for Audit Ledger)
+                </label>
+                <input
+                  type="text"
+                  value={additionalCreditsReason}
+                  onChange={(e) => setAdditionalCreditsReason(e.target.value)}
+                  disabled={isFinalized}
+                  placeholder="e.g., Exceptional edge-case coverage & reproducible prompt design"
                   style={{
-                    fontSize: '10.5px',
-                    color: 'var(--text-secondary, #64748b)',
-                    minHeight: '32px',
-                    marginBottom: '10px',
+                    width: '100%',
+                    boxSizing: 'border-box',
+                    padding: '8px 10px',
+                    borderRadius: '8px',
+                    border: isAdditionalCreditsReasonValid
+                      ? '1px solid var(--aiims-border-card, #cbd5e1)'
+                      : '1px solid #ef4444',
+                    fontSize: '12.5px',
                   }}
-                >
-                  {crit.description}
-                </div>
-
-                {/* 1 to 5 Score Stepper / Radio Group */}
-                <div style={{ display: 'flex', gap: '4px' }}>
-                  {[1, 2, 3, 4, 5].map((val) => (
-                    <button
-                      key={val}
-                      disabled={isFinalized}
-                      onClick={() => handleScoreChange(crit.id, val)}
-                      style={{
-                        flex: 1,
-                        padding: '6px 0',
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        borderRadius: '4px',
-                        border: '1px solid',
-                        borderColor:
-                          currentVal === val
-                            ? 'var(--aiims-purple, #6366f1)'
-                            : 'var(--border-color, #e2e8f0)',
-                        backgroundColor:
-                          currentVal === val
-                            ? 'var(--aiims-purple, #6366f1)'
-                            : 'var(--surface-primary, #ffffff)',
-                        color: currentVal === val ? '#ffffff' : 'var(--text-primary, #0f172a)',
-                        cursor: isFinalized ? 'not-allowed' : 'pointer',
-                        transition: 'all 0.15s ease',
-                      }}
-                    >
-                      {val}
-                    </button>
-                  ))}
-                </div>
+                />
               </div>
-            );
-          })}
-        </div>
-
-        {/* Written Feedback, Strengths, Improvement Suggestions */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '1.2fr 1fr 1fr',
-            gap: '16px',
-            marginBottom: '20px',
-          }}
-        >
-          <div>
-            <label
-              style={{
-                display: 'block',
-                fontSize: '12px',
-                fontWeight: 700,
-                color: 'var(--text-primary, #0f172a)',
-                marginBottom: '6px',
-              }}
-            >
-              Constructive Written Feedback * (Required)
-            </label>
-            <textarea
-              disabled={isFinalized}
-              value={writtenFeedback}
-              onChange={(e) => setWrittenFeedback(e.target.value)}
-              placeholder="Provide actionable, detailed feedback analyzing prompt structure, constraint adherence, and AI execution accuracy..."
-              rows={3}
-              style={{
-                width: '100%',
-                padding: '10px 12px',
-                borderRadius: '6px',
-                border: '1px solid var(--border-color, #e2e8f0)',
-                backgroundColor: isFinalized
-                  ? 'var(--surface-secondary, #f8fafc)'
-                  : 'var(--surface-primary, #ffffff)',
-                fontSize: '12px',
-                color: 'var(--text-primary, #0f172a)',
-                boxSizing: 'border-box',
-                fontFamily: 'inherit',
-                resize: 'vertical',
-              }}
-            />
-          </div>
-
-          <div>
-            <label
-              style={{
-                display: 'block',
-                fontSize: '12px',
-                fontWeight: 700,
-                color: 'var(--text-primary, #0f172a)',
-                marginBottom: '6px',
-              }}
-            >
-              Key Strengths (Optional)
-            </label>
-            <textarea
-              disabled={isFinalized}
-              value={strengths}
-              onChange={(e) => setStrengths(e.target.value)}
-              placeholder="e.g. Excellent role framing, precise negative constraints..."
-              rows={3}
-              style={{
-                width: '100%',
-                padding: '10px 12px',
-                borderRadius: '6px',
-                border: '1px solid var(--border-color, #e2e8f0)',
-                backgroundColor: isFinalized
-                  ? 'var(--surface-secondary, #f8fafc)'
-                  : 'var(--surface-primary, #ffffff)',
-                fontSize: '12px',
-                color: 'var(--text-primary, #0f172a)',
-                boxSizing: 'border-box',
-                fontFamily: 'inherit',
-                resize: 'vertical',
-              }}
-            />
-          </div>
-
-          <div>
-            <label
-              style={{
-                display: 'block',
-                fontSize: '12px',
-                fontWeight: 700,
-                color: 'var(--text-primary, #0f172a)',
-                marginBottom: '6px',
-              }}
-            >
-              Improvement Suggestions (Optional)
-            </label>
-            <textarea
-              disabled={isFinalized}
-              value={improvements}
-              onChange={(e) => setImprovements(e.target.value)}
-              placeholder="e.g. Specify expected output token budget, clarify edge-case handling..."
-              rows={3}
-              style={{
-                width: '100%',
-                padding: '10px 12px',
-                borderRadius: '6px',
-                border: '1px solid var(--border-color, #e2e8f0)',
-                backgroundColor: isFinalized
-                  ? 'var(--surface-secondary, #f8fafc)'
-                  : 'var(--surface-primary, #ffffff)',
-                fontSize: '12px',
-                color: 'var(--text-primary, #0f172a)',
-                boxSizing: 'border-box',
-                fontFamily: 'inherit',
-                resize: 'vertical',
-              }}
-            />
-          </div>
-        </div>
-
-        {/* Action Controls & Send Review Button */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            paddingTop: '16px',
-            borderTop: '1px solid var(--border-color, #e2e8f0)',
-            flexWrap: 'wrap',
-            gap: '12px',
-          }}
-        >
-          {/* Decision Outcome Selector */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <span
-              style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-primary, #0f172a)' }}
-            >
-              Final Decision:
-            </span>
-            <div style={{ display: 'flex', gap: '8px' }}>
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  cursor: isFinalized ? 'not-allowed' : 'pointer',
-                }}
-              >
-                <input
-                  type="radio"
-                  name="evaluationDecision"
-                  value="accepted"
-                  disabled={isFinalized}
-                  checked={decision === 'accepted'}
-                  onChange={() => setDecision('accepted')}
-                />
-                Accept & Approve
-              </label>
-
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  cursor: isFinalized ? 'not-allowed' : 'pointer',
-                }}
-              >
-                <input
-                  type="radio"
-                  name="evaluationDecision"
-                  value="revision_requested"
-                  disabled={isFinalized}
-                  checked={decision === 'revision_requested'}
-                  onChange={() => setDecision('revision_requested')}
-                />
-                Request Revision
-              </label>
-            </div>
-          </div>
-
-          {/* Send Review Button with Idempotency & Loading Protection */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            {!isFormValid && !isFinalized && (
-              <span style={{ fontSize: '11px', color: '#b45309' }}>
-                {!isRubricComplete ? 'Score all 5 rubric criteria' : 'Written feedback is required'}
-              </span>
             )}
-
-            <Button
-              onClick={handleSubmitReview}
-              disabled={!isFormValid || submittingReview || isFinalized}
-              variant="primary"
-              size="md"
-              style={{
-                backgroundColor: 'var(--aiims-purple, #6366f1)',
-                minWidth: '150px',
-              }}
-            >
-              {submittingReview ? (
-                <>
-                  <RefreshCw size={14} className="aiims-spin" style={{ marginRight: '6px' }} />{' '}
-                  Finalizing...
-                </>
-              ) : isFinalized ? (
-                <>
-                  <CheckCircle2 size={14} style={{ marginRight: '6px' }} /> Evaluation Completed
-                </>
-              ) : (
-                <>
-                  <Send size={14} style={{ marginRight: '6px' }} /> Send Review
-                </>
-              )}
-            </Button>
           </div>
-        </div>
-      </Surface>
+
+          {/* Finalize Action */}
+          <Button
+            variant="primary"
+            onClick={handleSubmitReview}
+            disabled={!isFormValid || submittingReview || isFinalized}
+            icon={submittingReview ? <RefreshCw size={15} /> : isFinalized ? <CheckCircle2 size={15} /> : <Send size={15} />}
+          >
+            {submittingReview
+              ? 'Finalizing Evaluation...'
+              : isFinalized
+              ? 'Evaluation Finalized'
+              : 'Finalize Evaluation'}
+          </Button>
+        </Surface>
+      </div>
 
       {/* Fullscreen Preview Modal */}
       {isFullscreenPreview && (
@@ -1726,7 +1385,7 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
             position: 'fixed',
             inset: 0,
             zIndex: 9999,
-            backgroundColor: 'rgba(0, 0, 0, 0.75)',
+            backgroundColor: 'rgba(15, 23, 42, 0.82)',
             display: 'flex',
             flexDirection: 'column',
           }}
@@ -1734,7 +1393,7 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
           <div
             style={{
               padding: '12px 20px',
-              backgroundColor: '#1e293b',
+              backgroundColor: '#0f172a',
               color: '#ffffff',
               display: 'flex',
               alignItems: 'center',
@@ -1742,40 +1401,45 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
             }}
           >
             <div style={{ fontWeight: 700, fontSize: '14px' }}>
-              Interactive Preview — {submission.taskTitle || submission.taskId}
+              Generated Output Preview — {submission.taskTitle || submission.taskId}
             </div>
             <button
+              type="button"
               onClick={() => setIsFullscreenPreview(false)}
               style={{
                 background: 'none',
                 border: 'none',
                 color: '#ffffff',
                 cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
               }}
             >
-              <X size={20} />
+              <Minimize2 size={16} /> <X size={18} />
             </button>
           </div>
-          <div style={{ flex: 1, backgroundColor: '#ffffff' }}>
+          <div style={{ flex: 1, backgroundColor: '#ffffff', overflow: 'auto' }}>
             {isHtmlOutput ? (
               <iframe
-                title="Fullscreen Preview"
+                title="Fullscreen Sandboxed Output"
                 srcDoc={cleanHtmlForIframe(activeOutput)}
                 sandbox="allow-scripts allow-modals"
                 style={{ width: '100%', height: '100%', border: 'none' }}
               />
             ) : (
-              <div
+              <pre
                 style={{
+                  margin: 0,
                   padding: '24px',
-                  overflowY: 'auto',
-                  height: '100%',
                   whiteSpace: 'pre-wrap',
                   color: '#0f172a',
+                  fontSize: '14px',
+                  lineHeight: 1.6,
                 }}
               >
                 {activeOutput}
-              </div>
+              </pre>
             )}
           </div>
         </div>

@@ -193,6 +193,114 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
       </header>
 
       {/* =========================================================================
+          ELEMENT A2: LIVE STUDENT SNAPSHOT CARDS
+          ========================================================================= */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
+          gap: '12px',
+          marginBottom: '20px',
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTab('credits')}
+          style={{
+            textAlign: 'left',
+            padding: '14px 16px',
+            borderRadius: '12px',
+            backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+            border: '1px solid var(--aiims-border-card, #ede9fe)',
+            cursor: 'pointer',
+          }}
+        >
+          <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
+            AI Credits &amp; XP
+          </div>
+          <div style={{ fontSize: '20px', fontWeight: 800, color: '#4f46e5', marginTop: '4px' }}>
+            {state.credits?.balance ?? state.profile?.aiimsCredits ?? 0} AC
+          </div>
+          <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+            {state.profile?.xpPoints ?? 0} XP earned →
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab(state.assessment?.status === 'completed' ? 'analysis' : 'assessment')}
+          style={{
+            textAlign: 'left',
+            padding: '14px 16px',
+            borderRadius: '12px',
+            backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+            border: '1px solid var(--aiims-border-card, #ede9fe)',
+            cursor: 'pointer',
+          }}
+        >
+          <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
+            Baseline Assessment
+          </div>
+          <div style={{ fontSize: '18px', fontWeight: 800, color: state.assessment?.status === 'completed' ? '#059669' : '#d97706', marginTop: '4px' }}>
+            {state.assessment?.status === 'completed'
+              ? `Completed${typeof state.assessment?.evaluationResult?.overallScore === 'number' ? ` (${state.assessment.evaluationResult.overallScore}%)` : ''}`
+              : state.assessment?.status === 'in_progress'
+                ? 'In Progress'
+                : 'Not Started'}
+          </div>
+          <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+            {state.assessment?.status === 'completed' ? 'View AI Profile →' : 'Start diagnostic →'}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('clarity')}
+          style={{
+            textAlign: 'left',
+            padding: '14px 16px',
+            borderRadius: '12px',
+            backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+            border: '1px solid var(--aiims-border-card, #ede9fe)',
+            cursor: 'pointer',
+          }}
+        >
+          <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
+            Clarity &amp; Focus
+          </div>
+          <div style={{ fontSize: '18px', fontWeight: 800, color: '#0284c7', marginTop: '4px' }}>
+            {Object.keys(state.clarity?.taskScores || {}).length} Clarity • {(state.focus?.history || []).length} Focus
+          </div>
+          <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+            Continue prompt practice →
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('results')}
+          style={{
+            textAlign: 'left',
+            padding: '14px 16px',
+            borderRadius: '12px',
+            backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+            border: '1px solid var(--aiims-border-card, #ede9fe)',
+            cursor: 'pointer',
+          }}
+        >
+          <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
+            Results &amp; Alerts
+          </div>
+          <div style={{ fontSize: '18px', fontWeight: 800, color: '#0f172a', marginTop: '4px' }}>
+            {(state.notifications || []).filter((n) => !n.read).length} Unread
+          </div>
+          <div style={{ fontSize: '11.5px', color: '#4f46e5', fontWeight: 700, marginTop: '2px' }}>
+            View My Results →
+          </div>
+        </button>
+      </div>
+
+      {/* =========================================================================
           ELEMENT B: LEARNER PROGRESS LINE
           ========================================================================= */}
       <div

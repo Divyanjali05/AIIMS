@@ -22,6 +22,8 @@ import {
   History,
   ChevronRight,
   Mail,
+  LogOut,
+  Settings,
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { EvaluatorItem, TaskItem, AuditLogItem } from '../../types';
@@ -42,18 +44,20 @@ import { useLearner } from '../../context/LearnerContext';
 export type AdminTab =
   | 'overview'
   | 'learners'
+  | 'evaluators'
+  | 'assignments'
+  | 'questionBank'
+  | 'tasks'
   | 'submissions'
   | 'tools'
-  | 'tasks'
-  | 'questionBank'
-  | 'assignments'
   | 'notifications'
+  | 'settings'
   | 'staff'
-  | 'evaluators'
   | 'audit';
 
 export const AdminDashboardScreen: React.FC = () => {
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [submissionFilterStatus, setSubmissionFilterStatus] = useState<string>('all');
   const [loading, setLoading] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
@@ -61,8 +65,18 @@ export const AdminDashboardScreen: React.FC = () => {
   const [globalSearch, setGlobalSearch] = useState('');
 
   const { theme, toggleTheme, isDarkMode } = useTheme();
-  const { state } = useLearner();
+  const { state, logout } = useLearner();
   const currentUser = state?.profile;
+
+  const [assignmentSubTab, setAssignmentSubTab] = useState<
+    'assignments' | 'questionBank' | 'tasks'
+  >('assignments');
+  const [settingsSubTab, setSettingsSubTab] = useState<'general' | 'staff' | 'audit'>('general');
+
+  // Platform Settings State
+  const [discoveryStatus, setDiscoveryStatus] = useState<Record<string, any> | null>(null);
+  const [exclusionConfig, setExclusionConfig] = useState<Record<string, any> | null>(null);
+  const [settingsLoading, setSettingsLoading] = useState(false);
 
   // Evaluators Data
   const [evaluators, setEvaluators] = useState<EvaluatorItem[]>([]);
@@ -103,15 +117,27 @@ export const AdminDashboardScreen: React.FC = () => {
         if (res && res.success && Array.isArray(res.evaluators)) {
           setEvaluators(res.evaluators);
         }
-      } else if (activeTab === 'tasks') {
+      } else if (activeTab === 'tasks' || (activeTab === 'assignments' && assignmentSubTab === 'tasks')) {
         const res = await apiClient.getAdminTasks();
         if (res && res.success && Array.isArray(res.tasks)) {
           setTasks(res.tasks);
         }
-      } else if (activeTab === 'audit') {
+      } else if (activeTab === 'audit' || (activeTab === 'settings' && settingsSubTab === 'audit')) {
         const res = await apiClient.getAdminAuditLogs({ limit: 100 });
         if (res && res.success && Array.isArray(res.auditLogs)) {
           setAuditLogs(res.auditLogs);
+        }
+      } else if (activeTab === 'settings' && settingsSubTab === 'general') {
+        setSettingsLoading(true);
+        try {
+          const [discRes, exRes] = await Promise.all([
+            apiClient.adminGetToolsDiscoveryStatus().catch(() => null),
+            apiClient.getAdminExclusionConfig().catch(() => null),
+          ]);
+          if (discRes?.success) setDiscoveryStatus(discRes);
+          if (exRes?.success && exRes.config) setExclusionConfig(exRes.config);
+        } finally {
+          setSettingsLoading(false);
         }
       }
     } catch (err: any) {
@@ -123,7 +149,7 @@ export const AdminDashboardScreen: React.FC = () => {
 
   useEffect(() => {
     fetchData();
-  }, [activeTab]);
+  }, [activeTab, assignmentSubTab, settingsSubTab]);
 
   // Evaluator Actions
   const handleCreateEvaluator = async (e: React.FormEvent) => {
@@ -336,38 +362,55 @@ export const AdminDashboardScreen: React.FC = () => {
     return true;
   });
 
-  // Navigation Items Definition (Strictly 3 Permitted Roles & Existing PostgreSQL Tables)
+  // Navigation Items Definition (Super Admin 9-Section Governance Console)
   const navSections = [
     {
-      title: 'Operations',
+      title: 'Platform Overview',
+      items: [{ id: 'overview', label: 'Platform Overview', icon: BarChart3 }],
+    },
+    {
+      title: 'User & Access Management',
       items: [
-        { id: 'overview', label: 'Dashboard', icon: BarChart3 },
-        { id: 'learners', label: 'Users (Students & Entrepreneurs)', icon: Users },
-        { id: 'evaluators', label: 'Evaluators', icon: UserCheck },
+        { id: 'learners', label: 'Students Management', icon: Users },
+        { id: 'evaluators', label: 'Evaluators Management', icon: UserCheck },
       ],
     },
     {
-      title: 'Assignments & Submissions',
+      title: 'Curriculum & Monitoring',
       items: [
-        { id: 'assignments', label: 'Assignments', icon: Layers },
-        { id: 'submissions', label: 'Prompt Submissions', icon: FileText },
-        { id: 'questionBank', label: 'Question Bank', icon: BookOpen },
-        { id: 'tasks', label: 'Task Catalogue', icon: BookOpen },
+        { id: 'assignments', label: 'Assignments Management', icon: Layers },
+        { id: 'submissions', label: 'Submissions Monitoring', icon: FileText },
+        { id: 'tools', label: 'AI Tools Management', icon: Wrench },
       ],
     },
     {
-      title: 'Ecosystem',
-      items: [{ id: 'tools', label: 'AI Tools Catalog', icon: Wrench }],
-    },
-    {
-      title: 'Governance & Security',
+      title: 'Governance & Configuration',
       items: [
-        { id: 'staff', label: 'Roles & Access (RBAC)', icon: Shield },
-        { id: 'notifications', label: 'Announcements', icon: Megaphone },
-        { id: 'audit', label: 'System Audit Logs', icon: History },
+        { id: 'notifications', label: 'Notifications', icon: Megaphone },
+        { id: 'settings', label: 'Platform Settings', icon: Settings },
       ],
     },
   ];
+
+  const handleAdminLogout = async () => {
+    await logout();
+    window.location.href = '/login';
+  };
+
+  const tabTitles: Record<AdminTab, string> = {
+    overview: 'Platform Overview',
+    learners: 'Students Management',
+    evaluators: 'Evaluators Management',
+    assignments: 'Assignments Management',
+    questionBank: 'Question Bank',
+    tasks: 'Task Catalogue',
+    submissions: 'Submissions Monitoring',
+    tools: 'AI Tools Management',
+    notifications: 'Notifications',
+    settings: 'Platform Settings',
+    staff: 'Roles & Access',
+    audit: 'System Audit Logs',
+  };
 
   return (
     <div
@@ -547,68 +590,106 @@ export const AdminDashboardScreen: React.FC = () => {
           ))}
         </div>
 
-        {/* Sidebar Footer */}
+        {/* Sidebar Footer — My Account / Logout */}
         <div
           style={{
-            padding: '16px 14px',
+            padding: '14px',
             borderTop: '1px solid var(--border-color, #e2e8f0)',
             display: 'flex',
-            alignItems: 'center',
-            justifyContent: sidebarOpen ? 'space-between' : 'center',
+            flexDirection: 'column',
+            gap: 10,
           }}
         >
           {sidebarOpen ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 16,
+                    backgroundColor: 'rgba(99, 102, 241, 0.15)',
+                    color: 'var(--aiims-purple, #6366f1)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontWeight: 700,
+                    fontSize: 13,
+                    flexShrink: 0,
+                  }}
+                >
+                  {currentUser?.name ? currentUser.name.charAt(0).toUpperCase() : 'A'}
+                </div>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 700,
+                      color: 'var(--text-primary, #0f172a)',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    {currentUser?.name || 'Super Administrator'}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 11,
+                      color: 'var(--text-secondary, #64748b)',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    {currentUser?.email || 'Super Admin'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleAdminLogout}
                 style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 16,
-                  backgroundColor: 'rgba(99, 102, 241, 0.15)',
-                  color: 'var(--aiims-purple, #6366f1)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
+                  gap: 8,
+                  width: '100%',
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  border: '1px solid var(--border-color, #e2e8f0)',
+                  background: 'rgba(239, 68, 68, 0.06)',
+                  color: '#dc2626',
+                  fontSize: 12.5,
                   fontWeight: 700,
-                  fontSize: 13,
+                  cursor: 'pointer',
                 }}
               >
-                {currentUser?.name ? currentUser.name.charAt(0).toUpperCase() : 'A'}
-              </div>
-              <div style={{ maxWidth: 140, overflow: 'hidden' }}>
-                <div
-                  style={{
-                    fontSize: 13,
-                    fontWeight: 700,
-                    color: 'var(--text-primary, #0f172a)',
-                    whiteSpace: 'nowrap',
-                    textOverflow: 'ellipsis',
-                  }}
-                >
-                  {currentUser?.name || 'Administrator'}
-                </div>
-                <div style={{ fontSize: 11, color: 'var(--text-secondary, #64748b)' }}>
-                  Admin (Super Admin)
-                </div>
-              </div>
-            </div>
+                <LogOut size={14} />
+                My Account / Logout
+              </button>
+            </>
           ) : (
-            <div
+            <button
+              type="button"
+              onClick={handleAdminLogout}
+              title="Logout"
               style={{
-                width: 32,
-                height: 32,
-                borderRadius: 16,
-                backgroundColor: 'rgba(99, 102, 241, 0.15)',
-                color: 'var(--aiims-purple, #6366f1)',
+                width: 36,
+                height: 36,
+                borderRadius: 8,
+                border: '1px solid var(--border-color, #e2e8f0)',
+                background: 'rgba(239, 68, 68, 0.06)',
+                color: '#dc2626',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                fontWeight: 700,
-                fontSize: 13,
+                cursor: 'pointer',
+                margin: '0 auto',
               }}
             >
-              {currentUser?.name ? currentUser.name.charAt(0).toUpperCase() : 'A'}
-            </div>
+              <LogOut size={16} />
+            </button>
           )}
         </div>
       </aside>
@@ -623,7 +704,7 @@ export const AdminDashboardScreen: React.FC = () => {
           overflowX: 'hidden',
         }}
       >
-        {/* Top Navbar */}
+        {/* Top Admin Header */}
         <header
           style={{
             height: 64,
@@ -663,16 +744,18 @@ export const AdminDashboardScreen: React.FC = () => {
                 gap: 6,
               }}
             >
-              <span>AIIMS Admin</span>
+              <span>AIIMS Super Admin</span>
               <ChevronRight size={14} />
               <span style={{ fontWeight: 700, color: 'var(--text-primary, #0f172a)' }}>
-                {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)}
+                {tabTitles[activeTab] || activeTab}
               </span>
             </div>
           </div>
 
           {/* Right Header Actions */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <Badge variant="primary">Super Admin (admin)</Badge>
+
             {/* Dark/Light Theme Toggle */}
             <button
               onClick={toggleTheme}
@@ -692,6 +775,30 @@ export const AdminDashboardScreen: React.FC = () => {
             >
               {isDarkMode ? <Sun size={18} /> : <Moon size={18} />}
             </button>
+<<<<<<< Updated upstream
+=======
+
+            <button
+              type="button"
+              onClick={handleAdminLogout}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 13,
+                fontWeight: 700,
+                color: '#dc2626',
+                border: '1px solid rgba(239, 68, 68, 0.25)',
+                padding: '7px 12px',
+                borderRadius: 8,
+                background: 'rgba(239, 68, 68, 0.06)',
+                cursor: 'pointer',
+              }}
+            >
+              <LogOut size={14} />
+              Sign Out
+            </button>
+>>>>>>> Stashed changes
           </div>
         </header>
 
@@ -756,14 +863,23 @@ export const AdminDashboardScreen: React.FC = () => {
         <main style={{ flex: 1, padding: 24 }}>
           {/* TAB: DASHBOARD OVERVIEW */}
           {activeTab === 'overview' && (
-            <AdminOverviewDashboardView onNavigateTab={(tab) => setActiveTab(tab as AdminTab)} />
+            <AdminOverviewDashboardView
+              onNavigateTab={(tab, filter) => {
+                if (tab === 'submissions') {
+                  setSubmissionFilterStatus(filter?.submissionStatus || 'all');
+                }
+                setActiveTab(tab as AdminTab);
+              }}
+            />
           )}
 
-          {/* TAB: USERS (STUDENTS & ENTREPRENEURS) */}
+          {/* TAB: USERS (STUDENTS) */}
           {activeTab === 'learners' && <AdminLearnersView />}
 
-          {/* TAB: PROMPT SUBMISSIONS (READ-ONLY) */}
-          {activeTab === 'submissions' && <AdminSubmissionsReviewView />}
+          {/* TAB: PROMPT SUBMISSIONS (READ-ONLY MONITORING) */}
+          {activeTab === 'submissions' && (
+            <AdminSubmissionsReviewView initialStatusFilter={submissionFilterStatus} />
+          )}
 
           {/* TAB: AI TOOLS CATALOG */}
           {activeTab === 'tools' && <AdminToolsManagementView />}
@@ -771,11 +887,257 @@ export const AdminDashboardScreen: React.FC = () => {
           {/* TAB: QUESTION BANK */}
           {activeTab === 'questionBank' && <AdminQuestionBankView />}
 
-          {/* TAB: ASSIGNMENTS */}
-          {activeTab === 'assignments' && <AdminAssignmentsView />}
+          {/* TAB: ASSIGNMENTS MANAGEMENT (Assignments + Question Bank + Task Catalogue) */}
+          {activeTab === 'assignments' && (
+            <div>
+              <div
+                style={{
+                  display: 'flex',
+                  gap: 8,
+                  marginBottom: 18,
+                  borderBottom: '1px solid var(--border-color, #e2e8f0)',
+                  paddingBottom: 12,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <Button
+                  size="sm"
+                  variant={assignmentSubTab === 'assignments' ? 'primary' : 'secondary'}
+                  onClick={() => setAssignmentSubTab('assignments')}
+                >
+                  Student Assignments
+                </Button>
+                <Button
+                  size="sm"
+                  variant={assignmentSubTab === 'questionBank' ? 'primary' : 'secondary'}
+                  onClick={() => setAssignmentSubTab('questionBank')}
+                >
+                  Question Bank
+                </Button>
+                <Button
+                  size="sm"
+                  variant={assignmentSubTab === 'tasks' ? 'primary' : 'secondary'}
+                  onClick={() => setAssignmentSubTab('tasks')}
+                >
+                  Task Catalogue
+                </Button>
+              </div>
+              {assignmentSubTab === 'assignments' && <AdminAssignmentsView />}
+              {assignmentSubTab === 'questionBank' && <AdminQuestionBankView />}
+              {assignmentSubTab === 'tasks' && (
+                <div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: 16,
+                    }}
+                  >
+                    <div>
+                      <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>
+                        Task Catalogue Management
+                      </h3>
+                      <p style={{ color: 'var(--text-secondary, #64748b)', fontSize: 13, margin: '4px 0 0' }}>
+                        Configure prompt tasks available across Clarity and Focus modules.
+                      </p>
+                    </div>
+                    <Button onClick={openCreateTaskModal} variant="primary" size="sm">
+                      <Plus size={14} style={{ marginRight: 6 }} />
+                      Create Task
+                    </Button>
+                  </div>
+                  <Surface style={{ padding: 0, overflow: 'hidden' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
+                      <thead>
+                        <tr style={{ background: 'rgba(0,0,0,0.02)', borderBottom: '1px solid var(--border-color, #e2e8f0)', color: 'var(--text-secondary, #64748b)', fontWeight: 600 }}>
+                          <th style={{ padding: '12px 16px' }}>Task ID</th>
+                          <th style={{ padding: '12px 16px' }}>Title</th>
+                          <th style={{ padding: '12px 16px' }}>Category</th>
+                          <th style={{ padding: '12px 16px' }}>Level</th>
+                          <th style={{ padding: '12px 16px', textAlign: 'right' }}>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {tasks.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} style={{ padding: 30, textAlign: 'center', color: 'var(--text-secondary, #64748b)' }}>
+                              No tasks configured in catalogue.
+                            </td>
+                          </tr>
+                        ) : (
+                          tasks.map((task) => (
+                            <tr key={task.id || task.taskId} style={{ borderBottom: '1px solid var(--border-color, #e2e8f0)' }}>
+                              <td style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--aiims-purple, #6366f1)' }}>{task.taskId}</td>
+                              <td style={{ padding: '12px 16px', fontWeight: 600 }}>{task.title}</td>
+                              <td style={{ padding: '12px 16px' }}>{task.category}</td>
+                              <td style={{ padding: '12px 16px' }}>Level {task.level}</td>
+                              <td style={{ padding: '12px 16px', textAlign: 'right' }}>
+                                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                                  <Button onClick={() => openEditTaskModal(task)} variant="secondary" size="sm">
+                                    <Edit2 size={13} style={{ marginRight: 4 }} /> Edit
+                                  </Button>
+                                  <Button onClick={() => handleDeleteTask(task.taskId)} variant="danger" size="sm">
+                                    <Trash2 size={13} />
+                                  </Button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </Surface>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* TAB: ANNOUNCEMENTS & NOTIFICATIONS */}
           {activeTab === 'notifications' && <AdminNotificationsView />}
+
+          {/* TAB: PLATFORM SETTINGS (Governance, Policies, Staff Roles & Audit Logs) */}
+          {activeTab === 'settings' && (
+            <div>
+              <div
+                style={{
+                  display: 'flex',
+                  gap: 8,
+                  marginBottom: 18,
+                  borderBottom: '1px solid var(--border-color, #e2e8f0)',
+                  paddingBottom: 12,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <Button
+                  size="sm"
+                  variant={settingsSubTab === 'general' ? 'primary' : 'secondary'}
+                  onClick={() => setSettingsSubTab('general')}
+                >
+                  Platform Policies &amp; Security
+                </Button>
+                <Button
+                  size="sm"
+                  variant={settingsSubTab === 'staff' ? 'primary' : 'secondary'}
+                  onClick={() => setSettingsSubTab('staff')}
+                >
+                  Roles &amp; Staff Access
+                </Button>
+                <Button
+                  size="sm"
+                  variant={settingsSubTab === 'audit' ? 'primary' : 'secondary'}
+                  onClick={() => setSettingsSubTab('audit')}
+                >
+                  System Audit Logs
+                </Button>
+              </div>
+
+              {settingsSubTab === 'general' && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
+                  <Surface style={{ padding: 20 }}>
+                    <h3 style={{ fontSize: 16, fontWeight: 700, margin: '0 0 8px' }}>
+                      Role Architecture &amp; Security
+                    </h3>
+                    <p style={{ fontSize: 13, color: 'var(--text-secondary, #64748b)', margin: '0 0 14px' }}>
+                      Platform enforces 3 canonical backend-verified roles with isolated portals and server-side RBAC.
+                    </p>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
+                      <div><strong>Super Admin (`admin`):</strong> Platform management console (`/staff/admin`), read-only submission monitoring.</div>
+                      <div><strong>Evaluator (`evaluator`):</strong> Review queue, student directory, prompt execution, rubric scoring (`/staff/queue`).</div>
+                      <div><strong>Student (`learner`):</strong> Learning journey, baseline assessment, Clarity/Focus, wallet &amp; results (`/home`).</div>
+                    </div>
+                  </Surface>
+
+                  <Surface style={{ padding: 20 }}>
+                    <h3 style={{ fontSize: 16, fontWeight: 700, margin: '0 0 8px' }}>
+                      Active Credit Rules (Server Enforced)
+                    </h3>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
+                      <div>Baseline Completed Attempt Deduction: <strong>-100 AC (once)</strong></div>
+                      <div>First Clarity / Focus Question per Level: <strong>Free (0 AC)</strong></div>
+                      <div>Subsequent Clarity / Focus Questions: <strong>-15 AC each</strong></div>
+                      <div>High Score Reward (&gt;95/100): <strong>+10 AC (once)</strong></div>
+                    </div>
+                  </Surface>
+
+                  <Surface style={{ padding: 20 }}>
+                    <h3 style={{ fontSize: 16, fontWeight: 700, margin: '0 0 8px' }}>
+                      AI Integrations &amp; Question Protection
+                    </h3>
+                    {settingsLoading && !discoveryStatus && !exclusionConfig ? (
+                      <p style={{ fontSize: 13, color: 'var(--text-secondary, #64748b)' }}>Loading settings...</p>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
+                        <div>Configured AI Providers Active: <strong>{discoveryStatus?.configuredProvidersCount ?? discoveryStatus?.status?.configuredProviders ?? 'Server Protected'}</strong></div>
+                        <div>Exclusion Window Days: <strong>{exclusionConfig?.exclusionDays ?? 90} days</strong></div>
+                        <div>Environment Credentials &amp; Keys: <strong>Protected server-side (never exposed)</strong></div>
+                        <div style={{ marginTop: 6 }}>
+                          <Button size="sm" variant="secondary" onClick={fetchData}>
+                            <RefreshCw size={13} style={{ marginRight: 6 }} />
+                            Refresh Platform Settings
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </Surface>
+                </div>
+              )}
+
+              {settingsSubTab === 'staff' && <AdminStaffRolesView />}
+
+              {settingsSubTab === 'audit' && (
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
+                    <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>Recent Security &amp; Audit Events</h3>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        type="text"
+                        placeholder="Search logs..."
+                        value={auditSearchQuery}
+                        onChange={(e) => setAuditSearchQuery(e.target.value)}
+                        style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid var(--border-color, #e2e8f0)', fontSize: 13 }}
+                      />
+                      <Button size="sm" variant="secondary" onClick={fetchData}>
+                        <RefreshCw size={13} style={{ marginRight: 4 }} /> Refresh
+                      </Button>
+                    </div>
+                  </div>
+                  <Surface style={{ padding: 0, overflow: 'hidden' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
+                      <thead>
+                        <tr style={{ background: 'rgba(0,0,0,0.02)', borderBottom: '1px solid var(--border-color, #e2e8f0)', color: 'var(--text-secondary, #64748b)', fontWeight: 600 }}>
+                          <th style={{ padding: '10px 14px' }}>Time</th>
+                          <th style={{ padding: '10px 14px' }}>Actor</th>
+                          <th style={{ padding: '10px 14px' }}>Action</th>
+                          <th style={{ padding: '10px 14px' }}>Target</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredAuditLogs.length === 0 ? (
+                          <tr>
+                            <td colSpan={4} style={{ padding: 24, textAlign: 'center', color: 'var(--text-secondary, #64748b)' }}>
+                              No audit logs match your filter.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredAuditLogs.slice(0, 50).map((log) => (
+                            <tr key={log.id} style={{ borderBottom: '1px solid var(--border-color, #e2e8f0)' }}>
+                              <td style={{ padding: '10px 14px', fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>
+                                {new Date(log.time).toLocaleString()}
+                              </td>
+                              <td style={{ padding: '10px 14px', fontWeight: 600 }}>{log.actorName || log.actor}</td>
+                              <td style={{ padding: '10px 14px' }}><Badge variant="primary">{log.action}</Badge></td>
+                              <td style={{ padding: '10px 14px', color: 'var(--text-secondary, #64748b)' }}>{log.target || '—'}</td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </Surface>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* TAB: ROLES & ACCESS (RBAC) */}
           {activeTab === 'staff' && <AdminStaffRolesView />}

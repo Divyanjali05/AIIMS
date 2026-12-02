@@ -150,6 +150,20 @@ export function defaultAiWallet(): IUser['aiWallet'] {
 }
 
 /**
+ * Normalizes stored database role values to the 3 canonical application roles.
+ * Legacy 'super_admin' records map cleanly to 'admin'.
+ */
+export function normalizeUserRole(rawRole?: string | null): UserRole {
+  if (rawRole === 'super_admin' || rawRole === 'admin') {
+    return 'admin';
+  }
+  if (rawRole === 'evaluator') {
+    return 'evaluator';
+  }
+  return 'learner';
+}
+
+/**
  * Maps a PostgreSQL User row returned by Prisma to an application IUser object.
  */
 export function userRecordToIUser(row: PrismaUser): IUser {
@@ -180,7 +194,7 @@ export function userRecordToIUser(row: PrismaUser): IUser {
     name: row.name,
     email: row.email,
     password: row.password,
-    role: (row.role as UserRole) || 'learner',
+    role: normalizeUserRole(row.role),
     isActive: row.isActive,
     mustChangePassword: row.mustChangePassword,
     inviteToken: row.inviteToken,

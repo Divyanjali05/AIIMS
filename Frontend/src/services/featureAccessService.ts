@@ -26,7 +26,9 @@ export type FeatureId =
   | 'insights'
   | 'settings'
   | 'journey'
-  | 'discover';
+  | 'discover'
+  | 'submissions'
+  | 'results';
 
 export type JourneyLevel = 'Level 1' | 'Level 2' | 'Level 3' | 'Level 4' | 'Other';
 
@@ -105,8 +107,8 @@ export function normalizeFeatureId(tabOrPath: string): FeatureId {
   if (clean === 'problem-solver' || clean === 'solver') return 'solver';
   if (clean === 'projects' || clean === 'build') return 'build';
   if (clean === 'profile' || clean === 'settings') return 'settings';
-  if (clean === 'wallet' || clean === 'ai-wallet' || clean === 'aiwallet' || clean === 'discover')
-    return 'wallet';
+  if (clean === 'wallet' || clean === 'ai-wallet' || clean === 'aiwallet') return 'wallet';
+  if (clean === 'discover') return 'discover';
   if (clean === 'catalog' || clean === 'market' || clean === 'market-tools' || clean === 'tools')
     return 'catalog';
   if (
@@ -123,6 +125,8 @@ export function normalizeFeatureId(tabOrPath: string): FeatureId {
   if (clean === 'growth-insights' || clean === 'insights') return 'insights';
   if (clean === 'baseline-assessment' || clean === 'assessment') return 'assessment';
   if (clean === 'credits-progress' || clean === 'credits') return 'credits';
+  if (clean === 'submissions' || clean === 'my-submissions') return 'submissions';
+  if (clean === 'results' || clean === 'my-results' || clean === 'feedback') return 'results';
   return (clean as FeatureId) || 'home';
 }
 
@@ -212,8 +216,16 @@ export function getFeatureAccess(rawFeatureId: string, state: LearnerState): Fea
       };
     }
 
-    case 'wallet':
-    case 'discover': {
+    case 'discover':
+      return {
+        featureId: 'discover',
+        name: 'Discover',
+        level: 'Level 1',
+        visible: true,
+        unlocked: true,
+      };
+
+    case 'wallet': {
       const unlocked = isWalletUnlocked(state);
       const completedCount = getCompletedQuestionsCount(state);
       if (!unlocked) {
@@ -461,6 +473,24 @@ export function getFeatureAccess(rawFeatureId: string, state: LearnerState): Fea
         unlocked: true,
       };
 
+    case 'submissions':
+      return {
+        featureId: 'submissions',
+        name: 'My Submissions',
+        level: 'Level 1',
+        visible: true,
+        unlocked: true,
+      };
+
+    case 'results':
+      return {
+        featureId: 'results',
+        name: 'My Results & Feedback',
+        level: 'Level 1',
+        visible: true,
+        unlocked: true,
+      };
+
     default:
       return {
         featureId: 'home',
@@ -495,6 +525,8 @@ export function getAllFeatureAccess(state: LearnerState): Record<FeatureId, Feat
     'insights',
     'settings',
     'journey',
+    'submissions',
+    'results',
   ];
 
   const result = {} as Record<FeatureId, FeatureAccess>;

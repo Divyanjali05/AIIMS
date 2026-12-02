@@ -1,18 +1,84 @@
 import { Response } from 'express';
-import { Submission as PrismaSubmission } from '@prisma/client';
+import { Prisma, Submission as PrismaSubmission } from '@prisma/client';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
 import { prisma, isDatabaseConnected } from '../config/prisma';
 import { getDefaultTasks } from '../data/aiimsCatalog';
 import { isValidId, toArray, toRecord, withLegacyId } from '../utils/id';
 import { toJsonInput } from '../utils/userMapper';
 
-function submissionToDTO(row: PrismaSubmission) {
+const SUBMISSION_SAFE_SELECT = {
+  id: true,
+  learnerId: true,
+  learnerName: true,
+  learnerEmail: true,
+  taskId: true,
+  taskTitle: true,
+  answerContent: true,
+  status: true,
+  evaluatorId: true,
+  evaluatorName: true,
+  rubricScores: true,
+  writtenFeedback: true,
+  revisionCount: true,
+  statusHistory: true,
+  submittedAt: true,
+  reviewedAt: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+type SafeSubmissionRow = {
+  id: string;
+  learnerId: string;
+  learnerName: string | null;
+  learnerEmail: string | null;
+  taskId: string;
+  taskTitle: string | null;
+  answerContent: string;
+  status: string;
+  evaluatorId: string | null;
+  evaluatorName: string | null;
+  rubricScores: Prisma.JsonValue;
+  writtenFeedback: string | null;
+  revisionCount: number;
+  statusHistory: Prisma.JsonValue;
+  submittedAt: Date;
+  reviewedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+function submissionToDTO(row: SafeSubmissionRow | PrismaSubmission) {
+  const meta = toRecord(row.rubricScores);
+  const modRaw = String(meta.module || '');
+  const taskIdLower = String(row.taskId || '').toLowerCase();
+  const resolvedModule =
+    modRaw.toLowerCase().includes('focus') || taskIdLower.includes('focus')
+      ? 'FOCUS'
+      : 'CLARITY';
+  const rawScore =
+    typeof meta.percentage === 'number'
+      ? meta.percentage
+      : typeof meta.score === 'number'
+        ? meta.score
+        : typeof meta.rawScore === 'number'
+          ? meta.rawScore
+          : null;
+
   return withLegacyId({
     ...row,
     learner: row.learnerId,
     evaluator: row.evaluatorId ?? null,
-    rubricScores: toRecord(row.rubricScores),
+    rubricScores: meta,
     statusHistory: toArray(row.statusHistory),
+    module: resolvedModule,
+    difficulty: String(meta.difficulty || meta.level || ''),
+    score: rawScore,
+    rewardAwarded: Boolean(meta.rewardAwarded),
+    userPrompt: String(meta.userPrompt || row.answerContent || ''),
+    aiOutput: String(meta.aiOutput || ''),
+    modelUsed: String(meta.modelUsed || ''),
+    questionText: String(meta.questionText || ''),
   });
 }
 
@@ -87,6 +153,7 @@ export const submitTask = async (req: AuthenticatedRequest, res: Response) => {
         taskId: taskId.trim(),
       },
       orderBy: { submittedAt: 'desc' },
+      select: SUBMISSION_SAFE_SELECT,
     });
 
     if (existing) {
@@ -140,6 +207,7 @@ export const submitTask = async (req: AuthenticatedRequest, res: Response) => {
             statusHistory: toJsonInput(nextHistory),
             submittedAt: now,
           },
+          select: SUBMISSION_SAFE_SELECT,
         });
 
         // Also lock question assignment if exists
@@ -184,6 +252,7 @@ export const submitTask = async (req: AuthenticatedRequest, res: Response) => {
         ]),
         submittedAt: now,
       },
+      select: SUBMISSION_SAFE_SELECT,
     });
 
     // Lock corresponding question assignment if exists
@@ -232,6 +301,7 @@ export const getMySubmissions = async (req: AuthenticatedRequest, res: Response)
     const submissions = await prisma.submission.findMany({
       where,
       orderBy: { submittedAt: 'desc' },
+      select: SUBMISSION_SAFE_SELECT,
     });
 
     return res.json({
@@ -271,7 +341,10 @@ export const getSubmissionById = async (req: AuthenticatedRequest, res: Response
   const userRole = user.role || 'learner';
 
   try {
-    const submission = await prisma.submission.findUnique({ where: { id } });
+    const submission = await prisma.submission.findUnique({
+      where: { id },
+      select: SUBMISSION_SAFE_SELECT,
+    });
     if (!submission) {
       return res.status(404).json({ error: 'Submission not found.' });
     }
@@ -323,7 +396,10 @@ export const resubmitTask = async (req: AuthenticatedRequest, res: Response) => 
   }
 
   try {
-    const submission = await prisma.submission.findUnique({ where: { id } });
+    const submission = await prisma.submission.findUnique({
+      where: { id },
+      select: SUBMISSION_SAFE_SELECT,
+    });
     if (!submission) {
       return res.status(404).json({ error: 'Submission not found.' });
     }
@@ -368,6 +444,7 @@ export const resubmitTask = async (req: AuthenticatedRequest, res: Response) => 
         submittedAt: now,
         statusHistory: toJsonInput([...toArray(submission.statusHistory), historyEntry]),
       },
+      select: SUBMISSION_SAFE_SELECT,
     });
 
     return res.json({
