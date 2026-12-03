@@ -688,12 +688,12 @@ export const CreditsScreen: React.FC = () => {
                 color: 'var(--aiims-text-secondary, #64748b)',
               }}
             >
-              Strict AIIMS Credit Policy: Positive credit rewards are awarded ONLY upon Admin
-              Evaluation.
+              Strict AIIMS Credit Policy: New accounts receive a 500 AC welcome grant; ongoing
+              positive credit rewards are awarded ONLY upon Evaluator Review.
             </p>
           </div>
           <Badge variant="cyan" size="sm">
-            Admin Evaluation Only
+            Evaluator Review Only
           </Badge>
         </div>
 
@@ -739,7 +739,7 @@ export const CreditsScreen: React.FC = () => {
                 color: 'var(--aiims-text-heading, #0f172a)',
               }}
             >
-              Admin Evaluation (High Performance)
+              Evaluator Review (High Performance)
             </h3>
             <p
               style={{
@@ -749,7 +749,7 @@ export const CreditsScreen: React.FC = () => {
                 lineHeight: 1.5,
               }}
             >
-              Awarded strictly when an authorized Admin completes evaluation of a submitted Clarity
+              Awarded strictly when an authorized Evaluator completes review of a submitted Clarity
               or Focus task with a final score <strong>strictly greater than 95</strong>.
             </p>
             <div
@@ -799,7 +799,7 @@ export const CreditsScreen: React.FC = () => {
                 color: 'var(--aiims-text-heading, #0f172a)',
               }}
             >
-              Admin Evaluation (Standard / Passing)
+              Evaluator Review (Standard / Passing)
             </h3>
             <p
               style={{
@@ -837,10 +837,12 @@ export const CreditsScreen: React.FC = () => {
             lineHeight: 1.45,
           }}
         >
-          <strong>Authoritative Economy Rule:</strong> Newly registered students receive a one-time
-          +500 AC initial grant. Baseline Assessment submission charges -100 AC once (+100 XP),
-          first questions per Clarity/Focus level are free (0 AC), subsequent submissions deduct 15
-          AC, and Evaluator scores strictly above 95 award +10 AC once per submission.
+          <strong>Authoritative Economy Rule:</strong> Newly registered learners receive a one-time
+          +500 AC welcome grant with an idempotent ledger entry. Automated progression grants
+          (diagnostic assessments, signal investigations, quest progression) are strictly disabled.
+          Baseline Assessment submission charges -100 AC once (+100 XP), first questions per
+          Clarity/Focus level are free (0 AC), subsequent submissions deduct 15 AC with overdraft
+          protection, and Evaluator scores strictly above 95 award +10 AC once per submission.
         </div>
       </Card>
 
@@ -1017,7 +1019,7 @@ export const CreditsScreen: React.FC = () => {
                 ? 'No provider refunds recorded. Automated compensations trigger strictly upon external model API execution faults.'
                 : activeFilter === 'SPEND'
                   ? 'No utilized credits recorded. Hands-on prompt exercises in Clarity and tool executions will log debits here.'
-                  : 'Complete your baseline diagnostic, explore Clarity tasks, or investigate radar signals to earn verifiable credits.'}
+                  : 'Submit your Baseline Assessment (100 AC) to unlock Clarity & Focus, then earn +10 AC per Clarity or Focus task scored > 95 by an Evaluator.'}
             </p>
           </div>
         ) : (

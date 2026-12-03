@@ -222,7 +222,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
     Object.keys(state.clarity.reflections || {}).length > 0 ||
     Boolean(
       state.credits.claimedActions &&
-      state.credits.claimedActions.some((a) => a.includes('clarity') || a.includes('CLARITY'))
+        state.credits.claimedActions.some((a) => a.includes('clarity') || a.includes('CLARITY'))
     );
 
   const isAdminOrEvaluator =
@@ -543,7 +543,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
             workspace.
           </p>
           <Button
-            variant="amber"
+            variant="primary"
             size="lg"
             icon={<ArrowRight size={16} />}
             onClick={() => setActiveTab && setActiveTab('assessment')}
@@ -598,7 +598,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
             Open My AI Profile to review your diagnostic insights before starting Focus practice.
           </p>
           <Button
-            variant="amber"
+            variant="primary"
             size="lg"
             icon={<ArrowRight size={16} />}
             onClick={() => setActiveTab && setActiveTab('analysis')}
@@ -673,6 +673,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
 
     return (
       <div
+        data-testid="focus-purple-workspace"
         style={{
           maxWidth: '1120px',
           margin: '0 auto',
@@ -736,6 +737,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
 
   return (
     <div
+      data-testid="focus-purple-workspace"
       style={{
         maxWidth: '1180px',
         margin: '0 auto',
@@ -1440,24 +1442,44 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                     gap: '8px',
                   }}
                 >
-                  <label
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      fontSize: '11.5px',
-                      color: 'var(--aiims-text-secondary)',
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={draftConfig.enableLongBreak}
-                      onChange={(e) =>
-                        setDraftConfig({ ...draftConfig, enableLongBreak: e.target.checked })
-                      }
-                    />
-                    Auto Long Break
-                  </label>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        fontSize: '11.5px',
+                        color: 'var(--aiims-text-secondary)',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={draftConfig.enableLongBreak}
+                        onChange={(e) =>
+                          setDraftConfig({ ...draftConfig, enableLongBreak: e.target.checked })
+                        }
+                      />
+                      Auto Long Break
+                    </label>
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        fontSize: '11.5px',
+                        color: 'var(--aiims-text-secondary)',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={draftConfig.soundEnabled}
+                        onChange={(e) =>
+                          setDraftConfig({ ...draftConfig, soundEnabled: e.target.checked })
+                        }
+                      />
+                      Sound Alerts
+                    </label>
+                  </div>
                   <Button variant="violet" size="sm" onClick={handleSaveTimerSettings}>
                     Save Settings
                   </Button>
@@ -2339,3 +2361,5 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
     </div>
   );
 };
+
+export default FocusScreen;

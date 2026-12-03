@@ -4,7 +4,7 @@
  * AIIMS Master Credit Economy Configuration
  *
  * Authoritative Business Rules:
- *  - Initial Student Registration Grant: +500 AC (awarded strictly once per new student via CreditLedger)
+ *  - Initial Student Registration Grant: +500 AC (awarded strictly once per new student with idempotent CreditLedger entry)
  *  - Baseline Assessment Completion: -100 AC (deducted strictly once per completed attempt; 0 AC bonus)
  *  - Clarity & Focus First Question in each level (Easy, Medium, Hard): FREE (0 AC)
  *  - Clarity & Focus Subsequent Question Submissions: -15 AC (only on accepted submission)

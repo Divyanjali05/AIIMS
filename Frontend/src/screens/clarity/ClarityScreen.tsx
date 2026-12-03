@@ -410,7 +410,7 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
           </p>
 
           <Button
-            variant="amber"
+            variant="primary"
             size="lg"
             icon={<ArrowRight size={16} />}
             onClick={() => setActiveTab && setActiveTab('analysis')}
@@ -1756,3 +1756,5 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
     </div>
   );
 };
+
+export default ClarityScreen;

@@ -183,7 +183,7 @@ export async function runStrictAdminCreditTests() {
 
   // Section 1: Verify Configuration Invariants
   console.log(
-    '--- Section 1: Configuration Invariants (500 AC Student Start / Zero Task Auto-Rewards) ---'
+    '--- Section 1: Configuration Invariants (500 AC Student Start / Zero Automated Progression Grants) ---'
   );
   assert('STARTING_CREDITS is 500', STARTING_CREDITS === 500, '500', String(STARTING_CREDITS));
   assert(

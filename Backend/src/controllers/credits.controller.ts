@@ -79,9 +79,9 @@ export const getCreditCosts = async (_req: AuthenticatedRequest, res: Response) 
       status: 'PREVIEW',
       integrated: false,
       message:
-        'Direct credit purchases via payment gateway are currently in preview. Credits are earned exclusively through completed quests, diagnostic assessments, and investigations.',
+        'Direct credit purchases via payment gateway are currently in preview. New accounts receive a 500 AC welcome grant, and ongoing credits are earned through verified Evaluator reviews (score > 95).',
       notice:
-        'Direct credit purchases via payment gateway are currently in preview. Credits are earned exclusively through completed quests, diagnostic assessments, and investigations.',
+        'Direct credit purchases via payment gateway are currently in preview. New accounts receive a 500 AC welcome grant, and ongoing credits are earned through verified Evaluator reviews (score > 95).',
     },
   });
 };
