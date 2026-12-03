@@ -173,14 +173,19 @@ export const testApiConnection = async (
  * - Automatically attaches X-CSRF-Token on state-changing browser mutations.
  * - Native Android auto-fallback between emulator (10.0.2.2) and host LAN IP (192.168.1.5).
  */
-export const apiFetch = async (input: string, init: RequestInit = {}): Promise<Response> => {
+export interface ApiFetchOptions extends RequestInit {
+  timeoutMs?: number;
+}
+
+export const apiFetch = async (input: string, init: ApiFetchOptions = {}): Promise<Response> => {
+  const { timeoutMs: customTimeoutMs, ...fetchInit } = init;
   const authHeaders = getAuthHeaders();
   const mergedHeaders: Record<string, string> = {
     ...authHeaders,
-    ...((init.headers as Record<string, string>) || {}),
+    ...((fetchInit.headers as Record<string, string>) || {}),
   };
 
-  const method = (init.method || 'GET').toUpperCase();
+  const method = (fetchInit.method || 'GET').toUpperCase();
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !isMobileClient()) {
     const csrfToken = getCookie('aiims_csrf');
     if (csrfToken && !mergedHeaders['X-CSRF-Token'] && !mergedHeaders['x-csrf-token']) {
@@ -192,9 +197,11 @@ export const apiFetch = async (input: string, init: RequestInit = {}): Promise<R
   const isMobile = isMobileClient();
   const isCandidateUrl =
     typeof input === 'string' && (input.includes(':5001') || input.includes('10.0.2.2'));
-  const timeoutMs = isMobile && isCandidateUrl ? 5000 : 15000;
+  const defaultTimeoutMs = isMobile && isCandidateUrl ? 5000 : 15000;
+  const timeoutMs =
+    typeof customTimeoutMs === 'number' && customTimeoutMs > 0 ? customTimeoutMs : defaultTimeoutMs;
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
-  let signal = init.signal;
+  let signal = fetchInit.signal;
   if (!signal && typeof AbortController !== 'undefined') {
     const controller = new AbortController();
     timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -204,7 +211,7 @@ export const apiFetch = async (input: string, init: RequestInit = {}): Promise<R
   try {
     const response = await fetch(input, {
       credentials: 'include',
-      ...init,
+      ...fetchInit,
       headers: mergedHeaders,
       signal,
     });
@@ -241,7 +248,7 @@ export const apiFetch = async (input: string, init: RequestInit = {}): Promise<R
         try {
           const fallbackResponse = await fetch(altUrl, {
             credentials: 'include',
-            ...init,
+            ...fetchInit,
             headers: mergedHeaders,
             signal: fallbackController ? fallbackController.signal : undefined,
           });
@@ -365,6 +372,7 @@ export const apiClient = {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify({ answers, scores, attemptId }),
+      timeoutMs: 45000,
     });
     return res.json();
   },
@@ -2190,7 +2198,14 @@ export const apiClient = {
     return res.json();
   },
 
-  // 19. Admin Wallet Credit Adjustments
+  // 19. Admin Wallet Credit Adjustments & Billing Summary
+  async getAdminBillingSummary() {
+    const res = await apiFetch(`${API_BASE}/admin/billing/summary`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
   async adminAdjustLearnerBalance(payload: {
     userId: string;
     amount: number;

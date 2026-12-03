@@ -25,7 +25,12 @@ interface LedgerItem {
   amount: number;
   balanceBefore?: number;
   balanceAfter?: number;
+  reason?: string;
   description?: string;
+  status?: string;
+  source?: string;
+  sourceId?: string;
+  relatedTaskId?: string;
   idempotencyKey?: string;
   referenceId?: string;
   createdAt?: string | Date;
@@ -95,6 +100,7 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
   const [totalCount, setTotalCount] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [ledgerError, setLedgerError] = useState<string | null>(null);
   const [_creditCosts, setCreditCosts] = useState<CreditCostsResponse | null>(null);
 
   // Filter & Pagination State
@@ -108,6 +114,7 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
     async (showRefreshSpinner = false) => {
       if (showRefreshSpinner) setRefreshing(true);
       else setLoading(true);
+      setLedgerError(null);
 
       try {
         const params: { type?: string; category?: string; limit: number; skip: number } = {
@@ -122,20 +129,23 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
           apiClient.getCreditCosts().catch(() => null),
         ]);
 
-        if (ledgerRes) {
+        if (ledgerRes && Array.isArray(ledgerRes.transactions)) {
           setBalance(ledgerRes.balance ?? 0);
           setTotalEarned(ledgerRes.totalEarned ?? 0);
           setTotalSpent(ledgerRes.totalSpent ?? 0);
           setTotalRefunded(ledgerRes.totalRefunded ?? 0);
           setTransactions(ledgerRes.transactions || []);
-          setTotalCount(ledgerRes.total || 0);
+          setTotalCount(ledgerRes.total ?? ledgerRes.transactions.length);
+        } else {
+          setLedgerError(ledgerRes?.error || 'Unable to load wallet ledger from backend.');
         }
 
         if (costsRes && costsRes.costs) {
           setCreditCosts(costsRes as CreditCostsResponse);
         }
-      } catch (err) {
+      } catch (err: any) {
         console.error('Failed to load credit ledger:', err);
+        setLedgerError(err?.message || 'Network error while fetching credit ledger.');
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -900,6 +910,31 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
           </div>
         </div>
 
+        {ledgerError && (
+          <div
+            role="alert"
+            style={{
+              padding: '12px 16px',
+              borderRadius: '10px',
+              backgroundColor: 'var(--aiims-card-rose-bg, #fff1f2)',
+              border: '1px solid var(--aiims-card-rose-border, #fecdd3)',
+              color: 'var(--aiims-card-rose-text, #be123c)',
+              fontSize: '12.5px',
+              fontWeight: 700,
+              marginBottom: '14px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '10px',
+            }}
+          >
+            <span>{ledgerError}</span>
+            <Button variant="ghost" size="sm" onClick={() => fetchLedger(false)}>
+              Retry
+            </Button>
+          </div>
+        )}
+
         {loading ? (
           <div style={{ textAlign: 'center', padding: '30px', color: 'var(--aiims-text-muted)' }}>
             <RefreshCw size={20} className="spin" style={{ margin: '0 auto 8px' }} />
@@ -939,11 +974,11 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                 >
                   <th style={{ padding: '8px 10px' }}>Date & Time</th>
                   <th style={{ padding: '8px 10px' }}>Type</th>
-                  <th style={{ padding: '8px 10px' }}>Category</th>
+                  <th style={{ padding: '8px 10px' }}>Status</th>
                   <th style={{ padding: '8px 10px' }}>Amount</th>
                   <th style={{ padding: '8px 10px' }}>Balance After</th>
                   <th style={{ padding: '8px 10px' }}>Description</th>
-                  <th style={{ padding: '8px 10px' }}>Idempotency Ref</th>
+                  <th style={{ padding: '8px 10px' }}>Activity / Ref</th>
                 </tr>
               </thead>
               <tbody>
@@ -979,10 +1014,10 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                         style={{
                           padding: '10px',
                           color: 'var(--aiims-text-secondary)',
-                          textTransform: 'capitalize',
+                          fontWeight: 600,
                         }}
                       >
-                        {tx.category || 'general'}
+                        {tx.status || 'COMPLETED'}
                       </td>
                       <td
                         style={{
@@ -992,8 +1027,7 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        {amountPrefix}
-                        {Math.abs(tx.amount)} AC
+                        {tx.amount === 0 ? '0 AC' : `${amountPrefix}${Math.abs(tx.amount)} AC`}
                       </td>
                       <td
                         style={{
@@ -1008,7 +1042,7 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                         style={{
                           padding: '10px',
                           color: 'var(--aiims-text-heading)',
-                          maxWidth: '240px',
+                          maxWidth: '260px',
                         }}
                       >
                         <div
@@ -1018,7 +1052,7 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                             whiteSpace: 'nowrap',
                           }}
                         >
-                          {tx.description || 'System credit transaction'}
+                          {tx.reason || tx.description || 'System credit transaction'}
                         </div>
                       </td>
                       <td
@@ -1029,7 +1063,7 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                           fontFamily: 'monospace',
                         }}
                       >
-                        {tx.idempotencyKey ? `${tx.idempotencyKey.slice(0, 16)}...` : '—'}
+                        {tx.relatedTaskId || tx.sourceId || tx.idempotencyKey?.slice(0, 18) || '—'}
                       </td>
                     </tr>
                   );

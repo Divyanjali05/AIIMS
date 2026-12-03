@@ -321,12 +321,14 @@ interface LearnerSubmissionsSectionProps {
   currentTaskId?: string;
   currentTaskTitle?: string;
   onRefreshTrigger?: number;
+  moduleFilter?: 'CLARITY' | 'FOCUS';
 }
 
 export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps> = ({
   currentTaskId,
   currentTaskTitle: _currentTaskTitle,
   onRefreshTrigger,
+  moduleFilter,
 }) => {
   const [submissions, setSubmissions] = useState<SubmissionItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -346,7 +348,12 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
     try {
       const res = await apiClient.getMySubmissions();
       if (res && res.success && Array.isArray(res.submissions)) {
-        setSubmissions(res.submissions);
+        const filtered = moduleFilter
+          ? res.submissions.filter(
+              (item: SubmissionItem) => String(item.module || '').toUpperCase() === moduleFilter
+            )
+          : res.submissions;
+        setSubmissions(filtered);
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -358,7 +365,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
 
   useEffect(() => {
     fetchSubmissions();
-  }, [onRefreshTrigger]);
+  }, [onRefreshTrigger, moduleFilter]);
 
   const handleStartResubmit = (sub: SubmissionItem) => {
     const subId = String(sub._id || sub.id);

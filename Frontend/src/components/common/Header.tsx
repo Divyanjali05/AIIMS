@@ -59,7 +59,7 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleSidebarCollapse,
   onToggleMobileMenu,
 }) => {
-  const { state, markNotificationRead, clearNotifications, logout } = useLearner();
+  const { state, isAuthLoading, markNotificationRead, clearNotifications, logout } = useLearner();
   const { theme, isDarkMode, toggleTheme } = useTheme();
 
   // Dialog & Dropdown States
@@ -81,7 +81,15 @@ export const Header: React.FC<HeaderProps> = ({
   const userName = state?.profile?.name ? state.profile.name.split(' ')[0] : 'Learner';
   const userFullName = state?.profile?.name || 'Learner';
   const userStage = state?.profile?.stage || 'Explorer';
-  const creditsBalance = state?.credits?.balance || 0;
+  const resolvedRawCredits =
+    typeof state?.credits?.balance === 'number'
+      ? state.credits.balance
+      : state?.profile?.aiimsCredits;
+  const creditsBalance = typeof resolvedRawCredits === 'number' ? resolvedRawCredits : 0;
+  const creditsDisplay =
+    isAuthLoading && typeof resolvedRawCredits !== 'number'
+      ? '...'
+      : creditsBalance.toLocaleString();
 
   const isMac = typeof window !== 'undefined' && /Mac|iPod|iPhone|iPad/.test(navigator.platform);
   const shortcutSymbol = isMac ? '⌘K' : 'Ctrl+K';
@@ -594,7 +602,7 @@ export const Header: React.FC<HeaderProps> = ({
             onMouseLeave={(e) => (e.currentTarget.style.transform = 'none')}
           >
             <Coins size={14} color="var(--aiims-card-amber-text, #b45309)" />
-            <span>{creditsBalance.toLocaleString()}</span>
+            <span>{creditsDisplay}</span>
           </button>
 
           {/* Theme Toggle Button */}
@@ -974,7 +982,7 @@ export const Header: React.FC<HeaderProps> = ({
                   onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                 >
                   <Coins size={14} color="var(--aiims-card-amber-text, #b45309)" />
-                  AIIMS Wallet ({creditsBalance})
+                  AIIMS Wallet ({creditsDisplay})
                 </div>
 
                 <div

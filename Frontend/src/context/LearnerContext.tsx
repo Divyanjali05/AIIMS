@@ -453,6 +453,12 @@ const normalizeUserState = (rawState: LearnerState, fallbackRole?: string): Lear
     rawState?.aiWallet?.audienceMode,
     rawState?.academicProfile?.primaryGoal || rawState?.profile?.targetGoal
   );
+  const resolvedBalance =
+    typeof rawState?.profile?.aiimsCredits === 'number'
+      ? rawState.profile.aiimsCredits
+      : typeof rawState?.credits?.balance === 'number'
+        ? rawState.credits.balance
+        : 0;
   return {
     ...initialLearnerState,
     ...rawState,
@@ -460,6 +466,12 @@ const normalizeUserState = (rawState: LearnerState, fallbackRole?: string): Lear
       ...initialLearnerState.profile,
       ...(rawState?.profile || {}),
       role: resolvedRole,
+      aiimsCredits: resolvedBalance,
+    },
+    credits: {
+      ...initialLearnerState.credits,
+      ...(rawState?.credits || {}),
+      balance: resolvedBalance,
     },
     focus: {
       ...initialLearnerState.focus,
@@ -564,33 +576,37 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
             if (loaded.profile && loaded.credits) {
               loaded.credits.balance = loaded.profile.aiimsCredits ?? loaded.credits.balance ?? 0;
             }
-            lastSyncedPayloadRef.current = JSON.stringify(
-              buildWritableLearnerStatePayload(loaded)
-            );
+            lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(loaded));
             setState(loaded);
             setIsAuthenticated(true);
             return;
           }
         } catch (stateErr) {
-          console.warn(
-            'Network issue fetching live state, preserving restored session:',
-            stateErr
-          );
+          console.warn('Network issue fetching live state, preserving restored session:', stateErr);
         }
 
         if (res.state) {
           const restored = normalizeUserState(res.state, authRole);
-          lastSyncedPayloadRef.current = JSON.stringify(
-            buildWritableLearnerStatePayload(restored)
-          );
+          lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(restored));
           setState(restored);
         } else if (res.user) {
+          const userCredits =
+            typeof res.user.aiimsCredits === 'number'
+              ? res.user.aiimsCredits
+              : typeof res.aiimsCredits === 'number'
+                ? res.aiimsCredits
+                : 0;
           setState((prev) => ({
             ...prev,
             profile: {
               ...prev.profile,
               ...(res.user || {}),
               role: authRole,
+              aiimsCredits: userCredits,
+            },
+            credits: {
+              ...prev.credits,
+              balance: userCredits,
             },
           }));
         }
@@ -2032,12 +2048,18 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setState(nextState);
         setIsAuthenticated(true);
       } else if (data.user) {
+        const userCredits = typeof data.user.aiimsCredits === 'number' ? data.user.aiimsCredits : 0;
         setState({
           ...initialLearnerState,
           profile: {
             ...initialLearnerState.profile,
             ...data.user,
             role: resolvedRole,
+            aiimsCredits: userCredits,
+          },
+          credits: {
+            ...initialLearnerState.credits,
+            balance: userCredits,
           },
         });
         setIsAuthenticated(true);
@@ -2098,12 +2120,18 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setState(nextState);
         setIsAuthenticated(true);
       } else if (data.user) {
+        const userCredits = typeof data.user.aiimsCredits === 'number' ? data.user.aiimsCredits : 0;
         setState({
           ...initialLearnerState,
           profile: {
             ...initialLearnerState.profile,
             ...data.user,
             role: resolvedRole,
+            aiimsCredits: userCredits,
+          },
+          credits: {
+            ...initialLearnerState.credits,
+            balance: userCredits,
           },
         });
         setIsAuthenticated(true);
@@ -2143,12 +2171,18 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setState(nextState);
         setIsAuthenticated(true);
       } else if (data.user) {
+        const userCredits = typeof data.user.aiimsCredits === 'number' ? data.user.aiimsCredits : 0;
         setState({
           ...initialLearnerState,
           profile: {
             ...initialLearnerState.profile,
             ...data.user,
             role: resolvedRole,
+            aiimsCredits: userCredits,
+          },
+          credits: {
+            ...initialLearnerState.credits,
+            balance: userCredits,
           },
         });
         setIsAuthenticated(true);
@@ -2251,12 +2285,19 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setState(nextState);
         setIsAuthenticated(true);
       } else if (resData.user) {
+        const userCredits =
+          typeof resData.user.aiimsCredits === 'number' ? resData.user.aiimsCredits : 0;
         setState({
           ...initialLearnerState,
           profile: {
             ...initialLearnerState.profile,
             ...resData.user,
             role: verifiedRole,
+            aiimsCredits: userCredits,
+          },
+          credits: {
+            ...initialLearnerState.credits,
+            balance: userCredits,
           },
           academicProfile: resData.academicProfile,
           entrepreneurProfile: resData.entrepreneurProfile,

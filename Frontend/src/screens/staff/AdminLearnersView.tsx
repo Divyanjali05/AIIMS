@@ -99,6 +99,35 @@ export const AdminLearnersView: React.FC = () => {
   );
   const [submittingCreditAdjust, setSubmittingCreditAdjust] = useState<boolean>(false);
 
+  // Platform Billing & Wallet Summary State
+  const [billingSummary, setBillingSummary] = useState<{
+    circulatingCredits: number;
+    totalEarned: number;
+    totalSpent: number;
+    totalRefunded: number;
+    totalLedgerEntries: number;
+    totalUsers: number;
+  } | null>(null);
+  const [billingLoading, setBillingLoading] = useState<boolean>(false);
+  const [billingError, setBillingError] = useState<string | null>(null);
+
+  const fetchBillingSummary = async () => {
+    setBillingLoading(true);
+    setBillingError(null);
+    try {
+      const res = await apiClient.getAdminBillingSummary();
+      if (res && res.success && res.ledgerMetrics) {
+        setBillingSummary(res.ledgerMetrics);
+      } else {
+        setBillingError(res?.error || 'Unable to load platform wallet metrics.');
+      }
+    } catch (err: any) {
+      setBillingError(err?.message || 'Error loading platform wallet summary.');
+    } finally {
+      setBillingLoading(false);
+    }
+  };
+
   const fetchLearners = async () => {
     setLoading(true);
     setErrorBanner(null);
@@ -135,6 +164,10 @@ export const AdminLearnersView: React.FC = () => {
   useEffect(() => {
     fetchLearners();
   }, [page, trackFilter, statusFilter]);
+
+  useEffect(() => {
+    fetchBillingSummary();
+  }, []);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -287,6 +320,10 @@ export const AdminLearnersView: React.FC = () => {
         }
         setCreditAdjustTarget(null);
         fetchLearners();
+        fetchBillingSummary();
+        if (selectedLearner && selectedLearner.learner.id === creditAdjustTarget.id) {
+          handleOpenDetails(creditAdjustTarget.id);
+        }
       } else {
         setErrorBanner(res?.error || 'Failed to adjust learner credits.');
       }
@@ -325,7 +362,14 @@ export const AdminLearnersView: React.FC = () => {
           </p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Button onClick={fetchLearners} variant="secondary" size="sm">
+          <Button
+            onClick={() => {
+              fetchLearners();
+              fetchBillingSummary();
+            }}
+            variant="secondary"
+            size="sm"
+          >
             <RefreshCw
               size={14}
               style={{ marginRight: 6 }}
@@ -335,6 +379,72 @@ export const AdminLearnersView: React.FC = () => {
           </Button>
         </div>
       </div>
+
+      {/* Platform AI Wallet & Credit Ledger Summary */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
+          gap: 12,
+        }}
+      >
+        <Surface style={{ padding: 14, borderRadius: 12 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary, #64748b)' }}>
+            CIRCULATING BALANCES
+          </div>
+          <div style={{ fontSize: 20, fontWeight: 800, marginTop: 4, color: '#6366f1' }}>
+            {billingLoading && !billingSummary
+              ? 'Loading...'
+              : billingError && !billingSummary
+                ? '—'
+                : `${(billingSummary?.circulatingCredits ?? 0).toLocaleString()} AC`}
+          </div>
+        </Surface>
+        <Surface style={{ padding: 14, borderRadius: 12 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: '#059669' }}>
+            TOTAL CREDIT REWARDS
+          </div>
+          <div style={{ fontSize: 20, fontWeight: 800, marginTop: 4, color: '#059669' }}>
+            {billingLoading && !billingSummary
+              ? 'Loading...'
+              : billingError && !billingSummary
+                ? '—'
+                : `+${(billingSummary?.totalEarned ?? 0).toLocaleString()} AC`}
+          </div>
+        </Surface>
+        <Surface style={{ padding: 14, borderRadius: 12 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: '#d97706' }}>TOTAL CREDITS USED</div>
+          <div style={{ fontSize: 20, fontWeight: 800, marginTop: 4, color: '#d97706' }}>
+            {billingLoading && !billingSummary
+              ? 'Loading...'
+              : billingError && !billingSummary
+                ? '—'
+                : `-${(billingSummary?.totalSpent ?? 0).toLocaleString()} AC`}
+          </div>
+        </Surface>
+        <Surface style={{ padding: 14, borderRadius: 12 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary, #64748b)' }}>
+            WALLET LEDGER ENTRIES
+          </div>
+          <div
+            style={{
+              fontSize: 20,
+              fontWeight: 800,
+              marginTop: 4,
+              color: 'var(--text-primary, #0f172a)',
+            }}
+          >
+            {billingLoading && !billingSummary
+              ? 'Loading...'
+              : billingError && !billingSummary
+                ? '—'
+                : (billingSummary?.totalLedgerEntries ?? 0).toLocaleString()}
+          </div>
+        </Surface>
+      </div>
+      {billingError && (
+        <div style={{ fontSize: 12, color: '#b45309' }}>Wallet summary notice: {billingError}</div>
+      )}
 
       {/* Notifications / Alerts */}
       {errorBanner && (
@@ -573,7 +683,9 @@ export const AdminLearnersView: React.FC = () => {
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         <GraduationCap size={14} style={{ color: '#0284c7' }} />
                         <span style={{ fontWeight: 500 }}>
-                          {learner.track === 'Entrepreneur' ? 'Student' : learner.track || 'Student'}
+                          {learner.track === 'Entrepreneur'
+                            ? 'Student'
+                            : learner.track || 'Student'}
                         </span>
                       </div>
                       <div
@@ -892,6 +1004,22 @@ export const AdminLearnersView: React.FC = () => {
                       display: 'flex',
                       justifyContent: 'space-between',
                       padding: '8px 12px',
+                      background: 'rgba(99, 102, 241, 0.06)',
+                      borderRadius: 6,
+                    }}
+                  >
+                    <span style={{ color: 'var(--text-secondary, #64748b)' }}>
+                      AI Wallet Balance:
+                    </span>
+                    <span style={{ fontWeight: 800, color: '#4f46e5' }}>
+                      {(selectedLearner.learner.aiimsCredits ?? 0).toLocaleString()} AC
+                    </span>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      padding: '8px 12px',
                       background: 'rgba(0,0,0,0.02)',
                       borderRadius: 6,
                     }}
@@ -1077,6 +1205,84 @@ export const AdminLearnersView: React.FC = () => {
                       </div>
                     </div>
                   ))}
+                </div>
+
+                {/* Wallet Transaction History */}
+                <h5
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: 'var(--text-secondary, #64748b)',
+                    marginTop: 16,
+                    marginBottom: 8,
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  Wallet Transaction History ({selectedLearner.activity?.recentLedger?.length || 0})
+                </h5>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                    maxHeight: 180,
+                    overflowY: 'auto',
+                  }}
+                >
+                  {selectedLearner.activity?.recentLedger?.length > 0 ? (
+                    selectedLearner.activity.recentLedger.map((tx: any) => {
+                      const isDebit = tx.type === 'SPEND';
+                      return (
+                        <div
+                          key={tx.id}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 10,
+                            padding: '8px 10px',
+                            background: 'rgba(0,0,0,0.02)',
+                            borderRadius: 6,
+                            fontSize: 12,
+                          }}
+                        >
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div
+                              style={{
+                                fontWeight: 600,
+                                color: 'var(--text-primary, #0f172a)',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {tx.reason || 'Wallet transaction'}
+                            </div>
+                            <div style={{ fontSize: 11, color: 'var(--text-secondary, #64748b)' }}>
+                              {tx.type} • {tx.balanceBefore} → {tx.balanceAfter} AC •{' '}
+                              {tx.status || 'COMPLETED'} •{' '}
+                              {new Date(tx.createdAt).toLocaleDateString()}
+                            </div>
+                          </div>
+                          <span
+                            style={{
+                              fontWeight: 700,
+                              whiteSpace: 'nowrap',
+                              color: isDebit ? '#d97706' : '#059669',
+                            }}
+                          >
+                            {tx.amount === 0
+                              ? '0 AC'
+                              : `${isDebit ? '-' : '+'}${Math.abs(tx.amount)} AC`}
+                          </span>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>
+                      No wallet transactions recorded yet.
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

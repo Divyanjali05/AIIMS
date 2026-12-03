@@ -344,7 +344,11 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
       setIsSubmitting(true);
       setShowSubmitModal(false);
       await completeAssessment();
-      setStage('COMPLETE');
+      if (setActiveTab) {
+        setActiveTab('credits');
+      } else {
+        setStage('COMPLETE');
+      }
     } catch (err: any) {
       console.error('Assessment submission error:', err);
       setValidationError(err?.message || 'An error occurred during submission. Please try again.');
@@ -1863,6 +1867,17 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
             >
               Explore My AI Profile Analysis →
             </Button>
+
+            {setActiveTab && (
+              <Button
+                variant="outline"
+                size="lg"
+                icon={<Wallet size={17} />}
+                onClick={() => setActiveTab('credits')}
+              >
+                Open AI Wallet
+              </Button>
+            )}
 
             {setActiveTab && (
               <Button

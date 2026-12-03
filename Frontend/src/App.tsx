@@ -228,7 +228,9 @@ const AppContent: React.FC = () => {
     }
     if (userRole === 'evaluator') {
       const target =
-        tab.startsWith('staff/') && tab !== 'staff/admin' ? `/${tab}` : '/staff/queue?tab=dashboard';
+        tab.startsWith('staff/') && tab !== 'staff/admin'
+          ? `/${tab}`
+          : '/staff/queue?tab=dashboard';
       setActiveTabState(mapPathToTab(target));
       if (`${window.location.pathname}${window.location.search}` !== target) {
         window.history.pushState(null, '', target);
@@ -769,7 +771,9 @@ const AppContent: React.FC = () => {
 
                   {activeTab === 'analysis' && <AnalysisScreen setActiveTab={setActiveTab} />}
                   {activeTab === 'credits' && <CreditsScreen />}
-                  {activeTab === 'submissions' && <MySubmissionsScreen setActiveTab={setActiveTab} />}
+                  {activeTab === 'submissions' && (
+                    <MySubmissionsScreen setActiveTab={setActiveTab} />
+                  )}
                   {activeTab === 'results' && <MyResultsScreen setActiveTab={setActiveTab} />}
                   {activeTab === 'clarity' && <ClarityScreen setActiveTab={setActiveTab} />}
                   {activeTab === 'focus' && <FocusScreen setActiveTab={setActiveTab} />}
@@ -1295,7 +1299,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
                 marginTop: '2px',
               }}
             >
-              {state.credits.balance} AC
+              {state.credits?.balance ?? state.profile?.aiimsCredits ?? 0} AC
             </div>
           </div>
           <div

@@ -139,47 +139,76 @@ export const submitAssessment = async (req: AuthenticatedRequest, res: Response)
     });
   }
 
-  // 2. Open-ended evaluations via Claude (with graceful fallback if unavailable)
+  // 2. Open-ended evaluations via Claude/Gemini in parallel with bounded timeout (graceful fallback if slow/unavailable)
+  const AI_EVAL_TIMEOUT_MS = 12000;
+  const evaluateOpenEndedWithTimeout = async (
+    questionId: string,
+    question: string,
+    purpose: string,
+    capability: string,
+    rubric: string,
+    learnerAnswer: unknown
+  ) => {
+    if (typeof learnerAnswer !== 'string' || !learnerAnswer.trim()) {
+      return null;
+    }
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      return await Promise.race([
+        claudeService.evaluateOpenEndedAnswer(
+          questionId,
+          question,
+          purpose,
+          capability,
+          rubric,
+          learnerAnswer
+        ),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => {
+            console.warn(
+              `[Assessment] Open-ended AI evaluation timed out after ${AI_EVAL_TIMEOUT_MS}ms for ${questionId}; falling back to deterministic rubric scoring.`
+            );
+            resolve(null);
+          }, AI_EVAL_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
   const openEndedEvaluations: Record<number, any> = {};
   try {
-    const q11Text = typeof userAnswers[11] === 'string' ? userAnswers[11] : userAnswers['11'];
-    if (q11Text) {
-      const eval11 = await claudeService.evaluateOpenEndedAnswer(
+    const [eval11, eval12, eval25] = await Promise.all([
+      evaluateOpenEndedWithTimeout(
         'Q11',
         'AI THINKING LAB: Designing Software Architecture',
         'Evaluates authentic problem-framing, system boundary definition, role setting, and technical constraint specification.',
         'Solving with AI',
         'Strong: explicit role, technical stack, modular components, non-functional requirements. Weak: generic vague prompt.',
-        q11Text
-      );
-      if (eval11) openEndedEvaluations[11] = eval11;
-    }
-
-    const q12Text = typeof userAnswers[12] === 'string' ? userAnswers[12] : userAnswers['12'];
-    if (q12Text) {
-      const eval12 = await claudeService.evaluateOpenEndedAnswer(
+        userAnswers[11] ?? userAnswers['11']
+      ),
+      evaluateOpenEndedWithTimeout(
         'Q12',
         'AI THINKING LAB: Building a Working Prototype (MVP)',
         'Evaluates code generation prompting strategy: component modularity, API contract definition, and edge case instructions.',
         'Solving with AI',
         'Strong: explicit languages/frameworks, step-by-step code snippets, mock data, edge cases. Weak: generic request.',
-        q12Text
-      );
-      if (eval12) openEndedEvaluations[12] = eval12;
-    }
-
-    const q25Text = typeof userAnswers[25] === 'string' ? userAnswers[25] : userAnswers['25'];
-    if (q25Text) {
-      const eval25 = await claudeService.evaluateOpenEndedAnswer(
+        userAnswers[12] ?? userAnswers['12']
+      ),
+      evaluateOpenEndedWithTimeout(
         'Q25',
         'AI THINKING LAB: What separates someone who merely uses AI from someone who adapts to AI?',
         'Evaluates meta-cognition, understanding of paradigm shifts, workflow redesign, and human-AI co-evolution.',
         'Adapting to AI',
         'Strong: workflow redesign mindset, understanding capabilities/limits, continuous learning. Weak: superficial statement.',
-        q25Text
-      );
-      if (eval25) openEndedEvaluations[25] = eval25;
-    }
+        userAnswers[25] ?? userAnswers['25']
+      ),
+    ]);
+
+    if (eval11) openEndedEvaluations[11] = eval11;
+    if (eval12) openEndedEvaluations[12] = eval12;
+    if (eval25) openEndedEvaluations[25] = eval25;
   } catch (err) {
     console.warn(
       'Claude open-ended evaluation warning (continuing with deterministic scoring):',

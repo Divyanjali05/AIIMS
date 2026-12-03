@@ -6,7 +6,6 @@ import { PageHeader } from '../../components/common/PageHeader';
 import { useLearner } from '../../context/LearnerContext';
 import { useTheme } from '../../context/ThemeContext';
 import { apiClient } from '../../api/client';
-import { CreditTransaction } from '../../types';
 import {
   ArrowDownLeft,
   Info,
@@ -18,6 +17,8 @@ import {
   ShieldCheck,
   RotateCcw,
   Zap,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 
 export interface LedgerItem {
@@ -42,11 +43,19 @@ export const CreditsScreen: React.FC = () => {
   const [selectedTx, setSelectedTx] = useState<LedgerItem | null>(null);
   const [activeFilter, setActiveFilter] = useState<'ALL' | 'EARN' | 'SPEND' | 'REFUND'>('ALL');
   const [ledgerTxs, setLedgerTxs] = useState<LedgerItem[]>([]);
-  const [stats, setStats] = useState({
-    balance: state.credits.balance ?? 0,
-    totalEarned: 0,
-    totalSpent: 0,
-    totalRefunded: 0,
+  const [totalTxCount, setTotalTxCount] = useState<number>(0);
+  const [page, setPage] = useState<number>(0);
+  const pageLimit = 10;
+  const [stats, setStats] = useState<{
+    balance: number | null;
+    totalEarned: number | null;
+    totalSpent: number | null;
+    totalRefunded: number | null;
+  }>({
+    balance: null,
+    totalEarned: null,
+    totalSpent: null,
+    totalRefunded: null,
   });
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -91,96 +100,47 @@ export const CreditsScreen: React.FC = () => {
       setErrorMessage(null);
 
       try {
-        const res = await apiClient.getCreditsLedger();
+        const res = await apiClient.getCreditsLedger({
+          type: activeFilter !== 'ALL' ? activeFilter : undefined,
+          limit: pageLimit,
+          skip: page * pageLimit,
+        });
         if (res && Array.isArray(res.transactions)) {
           setLedgerTxs(res.transactions);
+          setTotalTxCount(typeof res.total === 'number' ? res.total : res.transactions.length);
           setStats({
-            balance: typeof res.balance === 'number' ? res.balance : state.credits.balance,
+            balance: typeof res.balance === 'number' ? res.balance : 0,
             totalEarned: res.totalEarned ?? 0,
             totalSpent: res.totalSpent ?? 0,
             totalRefunded: res.totalRefunded ?? 0,
           });
         } else {
-          // Fallback to state.credits if API returns legacy shape
-          const fallbackList: LedgerItem[] = (state.credits.transactions || []).map(
-            (t: CreditTransaction) => ({
-              id: t.id,
-              type: (t.type === 'SPEND' ? 'SPEND' : 'EARN') as 'SPEND' | 'EARN',
-              category: t.transactionType || 'REWARD',
-              amount: t.amount,
-              balanceBefore: t.previousBalance ?? 0,
-              balanceAfter: t.newBalance ?? 0,
-              reason: t.description,
-              source: t.source || 'SYSTEM',
-              sourceId: t.sourceId,
-              status: 'COMPLETED',
-              createdAt: t.timestamp,
-            })
-          );
-          setLedgerTxs(fallbackList);
-          setStats({
-            balance: state.credits.balance,
-            totalEarned: fallbackList
-              .filter((t) => t.type === 'EARN')
-              .reduce((s, c) => s + c.amount, 0),
-            totalSpent: fallbackList
-              .filter((t) => t.type === 'SPEND')
-              .reduce((s, c) => s + c.amount, 0),
-            totalRefunded: 0,
-          });
+          setLedgerTxs([]);
+          setTotalTxCount(0);
+          setErrorMessage(res?.error || 'Unable to load authoritative wallet ledger.');
         }
       } catch (err: unknown) {
-        console.warn(
-          'Failed to load server-authoritative ledger, falling back to cached state:',
-          err
-        );
-        // Populate from learner state cache
-        const fallbackList: LedgerItem[] = (state.credits.transactions || []).map(
-          (t: CreditTransaction) => ({
-            id: t.id,
-            type: (t.type === 'SPEND' ? 'SPEND' : 'EARN') as 'SPEND' | 'EARN',
-            category: t.transactionType || 'REWARD',
-            amount: t.amount,
-            balanceBefore: t.previousBalance ?? 0,
-            balanceAfter: t.newBalance ?? 0,
-            reason: t.description,
-            source: t.source || 'SYSTEM',
-            sourceId: t.sourceId,
-            status: 'COMPLETED',
-            createdAt: t.timestamp,
-          })
-        );
-        setLedgerTxs(fallbackList);
-        setStats({
-          balance: state.credits.balance,
-          totalEarned: fallbackList
-            .filter((t) => t.type === 'EARN')
-            .reduce((s, c) => s + c.amount, 0),
-          totalSpent: fallbackList
-            .filter((t) => t.type === 'SPEND')
-            .reduce((s, c) => s + c.amount, 0),
-          totalRefunded: 0,
-        });
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Unable to load wallet balance and transactions from the server.';
+        setErrorMessage(msg);
       } finally {
         setIsLoading(false);
         setIsRefreshing(false);
       }
     },
-    [state.credits.balance, state.credits.transactions]
+    [activeFilter, page]
   );
 
   useEffect(() => {
     fetchLedger();
   }, [fetchLedger]);
 
-  const filteredTransactions = useMemo(() => {
-    return ledgerTxs.filter((tx) => {
-      if (activeFilter === 'ALL') return true;
-      return tx.type === activeFilter;
-    });
-  }, [ledgerTxs, activeFilter]);
+  const filteredTransactions = ledgerTxs;
+  const totalPages = Math.max(1, Math.ceil(totalTxCount / pageLimit));
 
-  // Counts for tabs
+  // Counts for visible ledger page tabs
   const earnCount = useMemo(() => ledgerTxs.filter((t) => t.type === 'EARN').length, [ledgerTxs]);
   const spendCount = useMemo(() => ledgerTxs.filter((t) => t.type === 'SPEND').length, [ledgerTxs]);
   const refundCount = useMemo(
@@ -308,10 +268,18 @@ export const CreditsScreen: React.FC = () => {
                 lineHeight: 1.1,
               }}
             >
-              {stats.balance.toLocaleString()}{' '}
-              <span style={{ fontSize: '18px', color: '#d97706', fontWeight: 700 }}>
-                AIIMS Credits
-              </span>
+              {isLoading && stats.balance === null ? (
+                <span>Loading...</span>
+              ) : errorMessage && stats.balance === null ? (
+                <span style={{ color: 'var(--aiims-card-rose-text, #be123c)' }}>Unavailable</span>
+              ) : (
+                <>
+                  {(stats.balance ?? 0).toLocaleString()}{' '}
+                  <span style={{ fontSize: '18px', color: '#d97706', fontWeight: 700 }}>
+                    AIIMS Credits
+                  </span>
+                </>
+              )}
             </div>
 
             <p
@@ -535,7 +503,11 @@ export const CreditsScreen: React.FC = () => {
               margin: '2px 0',
             }}
           >
-            +{stats.totalEarned.toLocaleString()} AC
+            {isLoading && stats.totalEarned === null
+              ? '...'
+              : errorMessage && stats.totalEarned === null
+                ? '—'
+                : `+${(stats.totalEarned ?? 0).toLocaleString()} AC`}
           </div>
           <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-muted, #64748b)' }}>
             Via diagnostics, tasks & signals
@@ -570,7 +542,11 @@ export const CreditsScreen: React.FC = () => {
               margin: '2px 0',
             }}
           >
-            -{stats.totalSpent.toLocaleString()} AC
+            {isLoading && stats.totalSpent === null
+              ? '...'
+              : errorMessage && stats.totalSpent === null
+                ? '—'
+                : `-${(stats.totalSpent ?? 0).toLocaleString()} AC`}
           </div>
           <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-muted, #64748b)' }}>
             Clarity tasks & lab simulations
@@ -605,7 +581,11 @@ export const CreditsScreen: React.FC = () => {
               margin: '2px 0',
             }}
           >
-            +{stats.totalRefunded.toLocaleString()} AC
+            {isLoading && stats.totalRefunded === null
+              ? '...'
+              : errorMessage && stats.totalRefunded === null
+                ? '—'
+                : `+${(stats.totalRefunded ?? 0).toLocaleString()} AC`}
           </div>
           <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-muted, #64748b)' }}>
             Automated fault compensation
@@ -857,10 +837,10 @@ export const CreditsScreen: React.FC = () => {
             lineHeight: 1.45,
           }}
         >
-          <strong>Authoritative Economy Rule:</strong> Automated positive credit grants (welcome
-          grants, diagnostic assessments, signal investigations, quest progression) are strictly
-          disabled across the platform. Submissions for first questions per level are free (0 AC);
-          subsequent question submissions deduct 15 AC with overdraft protection.
+          <strong>Authoritative Economy Rule:</strong> Newly registered students receive a one-time
+          +500 AC initial grant. Baseline Assessment submission charges -100 AC once (+100 XP),
+          first questions per Clarity/Focus level are free (0 AC), subsequent submissions deduct 15
+          AC, and Evaluator scores strictly above 95 award +10 AC once per submission.
         </div>
       </Card>
 
@@ -889,8 +869,9 @@ export const CreditsScreen: React.FC = () => {
               Authoritative Ledger History
             </h2>
             <div style={{ fontSize: '12px', color: 'var(--aiims-text-secondary, #64748b)' }}>
-              Every transaction is cryptographically tied to an idempotency key. Click any entry to
-              inspect audit record.
+              Showing {totalTxCount > 0 ? page * pageLimit + 1 : 0}–
+              {Math.min((page + 1) * pageLimit, totalTxCount)} of {totalTxCount} authoritative
+              entries. Click any entry to inspect its audit record.
             </div>
           </div>
 
@@ -898,10 +879,26 @@ export const CreditsScreen: React.FC = () => {
           <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
             {(
               [
-                { key: 'ALL', label: 'All Activities', count: ledgerTxs.length },
-                { key: 'EARN', label: 'Earned (+)', count: earnCount },
-                { key: 'SPEND', label: 'Utilized (-)', count: spendCount },
-                { key: 'REFUND', label: 'Refunds (↺)', count: refundCount },
+                {
+                  key: 'ALL',
+                  label: 'All Activities',
+                  count: activeFilter === 'ALL' ? totalTxCount : undefined,
+                },
+                {
+                  key: 'EARN',
+                  label: 'Credits (+)',
+                  count: activeFilter === 'EARN' ? totalTxCount : earnCount,
+                },
+                {
+                  key: 'SPEND',
+                  label: 'Debits (-)',
+                  count: activeFilter === 'SPEND' ? totalTxCount : spendCount,
+                },
+                {
+                  key: 'REFUND',
+                  label: 'Refunds (↺)',
+                  count: activeFilter === 'REFUND' ? totalTxCount : refundCount,
+                },
               ] as const
             ).map((tab) => {
               const isActive = activeFilter === tab.key;
@@ -909,7 +906,10 @@ export const CreditsScreen: React.FC = () => {
                 <button
                   key={tab.key}
                   type="button"
-                  onClick={() => setActiveFilter(tab.key)}
+                  onClick={() => {
+                    setActiveFilter(tab.key);
+                    setPage(0);
+                  }}
                   style={{
                     padding: '6px 14px',
                     fontSize: '12px',
@@ -1152,6 +1152,18 @@ export const CreditsScreen: React.FC = () => {
                             ? `${tx.balanceBefore} → ${tx.balanceAfter} AC`
                             : tx.source}
                         </span>
+                        <span>•</span>
+                        <span style={{ fontWeight: 700, color: '#059669' }}>
+                          {tx.status || 'COMPLETED'}
+                        </span>
+                        {(tx.relatedTaskId || tx.sourceId) && (
+                          <>
+                            <span>•</span>
+                            <span style={{ fontFamily: 'monospace', fontSize: '10.5px' }}>
+                              Ref: {tx.relatedTaskId || tx.sourceId}
+                            </span>
+                          </>
+                        )}
                         {isRefund && (
                           <span
                             style={{
@@ -1205,6 +1217,44 @@ export const CreditsScreen: React.FC = () => {
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {/* PAGINATION CONTROLS */}
+        {totalTxCount > pageLimit && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginTop: '16px',
+              paddingTop: '12px',
+              borderTop: '1px solid var(--aiims-border-card, #e2e8f0)',
+            }}
+          >
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page === 0 || isLoading}
+              icon={<ChevronLeft size={14} />}
+              iconPosition="left"
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+            >
+              Previous
+            </Button>
+            <span style={{ fontSize: '12.5px', color: 'var(--aiims-text-secondary, #64748b)' }}>
+              Page <strong>{page + 1}</strong> of <strong>{totalPages}</strong> ({totalTxCount}{' '}
+              entries)
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page >= totalPages - 1 || isLoading}
+              icon={<ChevronRight size={14} />}
+              onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+            >
+              Next
+            </Button>
           </div>
         )}
       </Card>

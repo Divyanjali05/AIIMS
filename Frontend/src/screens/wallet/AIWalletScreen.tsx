@@ -25,6 +25,10 @@ import {
   Rocket,
   Search,
   Lock,
+  TrendingUp,
+  TrendingDown,
+  Clock,
+  Receipt,
 } from 'lucide-react';
 import { useLearner, resolveAudienceMode } from '../../context/LearnerContext';
 import {
@@ -60,8 +64,9 @@ import { MarketCatalogView } from '../catalog/MarketCatalogView';
 import { MarketTierBadge } from '../../components/wallet/MarketTierBadge';
 import { ConfirmRemoveModal } from '../../components/wallet/ConfirmRemoveModal';
 import { ToolComparisonView } from '../../components/wallet/ToolComparisonView';
-import { LearnAISection } from './LearnAISection';
 import { PromptToolAnalysisSection } from './PromptToolAnalysisSection';
+import { CreditsLedgerSection } from './CreditsLedgerSection';
+import { WalletOperationCard } from './WalletOperationCard';
 
 /**
  * Startup Toolkit Gaps — capability categories identified as essential
@@ -141,8 +146,63 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
   );
 
   const [activeSection, setActiveSection] = useState<
-    'matching' | 'wallet' | 'discover' | 'compare' | 'learn' | 'analyze' | 'admin'
+    'matching' | 'wallet' | 'transactions' | 'discover' | 'compare' | 'analyze' | 'admin'
   >('matching');
+
+  // Authoritative Wallet Ledger Dashboard State (from /api/credits/ledger)
+  const [walletLedgerLoading, setWalletLedgerLoading] = useState<boolean>(true);
+  const [walletLedgerError, setWalletLedgerError] = useState<string | null>(null);
+  const [walletLedgerSummary, setWalletLedgerSummary] = useState<{
+    balance: number | null;
+    totalEarned: number;
+    totalSpent: number;
+    totalRefunded: number;
+    totalTransactions: number;
+    recentTransactions: Array<{
+      id: string;
+      type: string;
+      category?: string;
+      amount: number;
+      reason?: string;
+      description?: string;
+      status?: string;
+      source?: string;
+      sourceId?: string;
+      relatedTaskId?: string;
+      createdAt?: string;
+    }>;
+  }>({
+    balance: null,
+    totalEarned: 0,
+    totalSpent: 0,
+    totalRefunded: 0,
+    totalTransactions: 0,
+    recentTransactions: [],
+  });
+
+  const loadWalletSummary = async () => {
+    setWalletLedgerLoading(true);
+    setWalletLedgerError(null);
+    try {
+      const res = await apiClient.getCreditsLedger({ limit: 5, skip: 0 });
+      if (res && Array.isArray(res.transactions)) {
+        setWalletLedgerSummary({
+          balance: typeof res.balance === 'number' ? res.balance : 0,
+          totalEarned: res.totalEarned ?? 0,
+          totalSpent: res.totalSpent ?? 0,
+          totalRefunded: res.totalRefunded ?? 0,
+          totalTransactions: typeof res.total === 'number' ? res.total : res.transactions.length,
+          recentTransactions: res.transactions,
+        });
+      } else {
+        setWalletLedgerError(res?.error || 'Unable to load wallet ledger from backend.');
+      }
+    } catch (err: any) {
+      setWalletLedgerError(err?.message || 'Unable to load wallet summary from backend.');
+    } finally {
+      setWalletLedgerLoading(false);
+    }
+  };
   const [catalog, setCatalog] = useState<AITool[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -263,6 +323,7 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
     // Synchronize authoritative credits and learner state on mount
     if (refreshCredits) refreshCredits().catch(() => {});
     if (refreshLearnerState) refreshLearnerState().catch(() => {});
+    loadWalletSummary();
 
     Promise.all([
       apiClient.getWalletCatalog(),
@@ -586,9 +647,10 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
               margin: 0,
             }}
           >
-            To unlock your personalized AI Wallet, complete at least{' '}
-            {MIN_COMPLETED_QUESTIONS_FOR_WALLET} question attempts across Clarity and Focus.
-            Questions must be submitted and recorded inside Clarity or Focus topics.
+            To unlock your personalized AI Tools workspace, complete at least{' '}
+            {MIN_COMPLETED_QUESTIONS_FOR_WALLET} question attempts across Clarity and Focus. Your AI
+            Credit Balance and Transaction Ledger remain accessible anytime under AI Wallet /
+            Credits.
           </p>
         </div>
 
@@ -646,7 +708,10 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
 
         {/* Action CTAs */}
         <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'center' }}>
-          <Button variant="primary" onClick={() => _setActiveTab('clarity')}>
+          <Button variant="primary" onClick={() => _setActiveTab('credits')}>
+            View AI Wallet &amp; Credits
+          </Button>
+          <Button variant="outline" onClick={() => _setActiveTab('clarity')}>
             Go to Clarity
           </Button>
           <Button variant="outline" onClick={() => _setActiveTab('focus')}>
@@ -674,14 +739,27 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
       <PageHeader
         icon={<Wallet style={{ width: '24px', height: '24px', color: 'var(--aiims-primary)' }} />}
         title="AI Wallet & Tool Intelligence"
-        description="Dynamic AI tool discovery, natural language requirement matching, verified pricing, 5-level learning tracks, task comparison, and personal toolkit layer."
+        description="Authoritative AI credit balance, transaction activity, verified tool discovery, natural language requirement matching, and personal toolkit layer."
         action={
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
             <Badge variant="warning" icon={<Zap size={12} />}>
-              {(typeof state.credits?.balance === 'number'
-                ? state.credits.balance
-                : state.profile?.aiimsCredits) ?? 0}{' '}
-              AC
+              {walletLedgerLoading &&
+              walletLedgerSummary.balance === null &&
+              typeof state.credits?.balance !== 'number' &&
+              typeof state.profile?.aiimsCredits !== 'number'
+                ? 'Loading...'
+                : walletLedgerError &&
+                    walletLedgerSummary.balance === null &&
+                    typeof state.credits?.balance !== 'number' &&
+                    typeof state.profile?.aiimsCredits !== 'number'
+                  ? 'Balance unavailable'
+                  : `${(
+                      walletLedgerSummary.balance ??
+                      (typeof state.credits?.balance === 'number'
+                        ? state.credits.balance
+                        : state.profile?.aiimsCredits) ??
+                      0
+                    ).toLocaleString()} AC`}
             </Badge>
             <Badge variant="primary" icon={<Briefcase size={12} />}>
               {userTools.length} Tools in Wallet
@@ -692,6 +770,325 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
           </div>
         }
       />
+
+      {/* Real-Time AI Wallet Financial & Activity Dashboard */}
+      <Surface variant="bordered" radius="lg" padding="md">
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '10px',
+            marginBottom: '14px',
+          }}
+        >
+          <div>
+            <div
+              style={{
+                fontSize: '11px',
+                fontWeight: 800,
+                color: 'var(--aiims-primary)',
+                letterSpacing: '0.6px',
+                textTransform: 'uppercase',
+              }}
+            >
+              AI WALLET OVERVIEW
+            </div>
+            <div style={{ fontSize: '15px', fontWeight: 800, color: 'var(--aiims-text-heading)' }}>
+              Credits, Activity &amp; Available Services
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={walletLedgerLoading}
+              icon={<RefreshCw size={13} className={walletLedgerLoading ? 'spin' : ''} />}
+              onClick={loadWalletSummary}
+            >
+              {walletLedgerLoading ? 'Syncing...' : 'Refresh Wallet'}
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<Receipt size={13} />}
+              onClick={() => setActiveSection('transactions')}
+            >
+              View Full Transactions ({walletLedgerSummary.totalTransactions})
+            </Button>
+          </div>
+        </div>
+
+        {walletLedgerError && (
+          <div
+            role="alert"
+            style={{
+              padding: '10px 14px',
+              borderRadius: '10px',
+              backgroundColor: 'var(--aiims-card-rose-bg, #fff1f2)',
+              border: '1px solid var(--aiims-card-rose-border, #fecdd3)',
+              color: 'var(--aiims-card-rose-text, #be123c)',
+              fontSize: '12.5px',
+              fontWeight: 700,
+              marginBottom: '12px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '10px',
+            }}
+          >
+            <span>{walletLedgerError}</span>
+            <Button variant="ghost" size="sm" onClick={loadWalletSummary}>
+              Retry
+            </Button>
+          </div>
+        )}
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+            gap: '12px',
+            marginBottom: '14px',
+          }}
+        >
+          <div
+            style={{
+              padding: '12px 14px',
+              borderRadius: '12px',
+              backgroundColor: 'var(--aiims-card-banner-bg)',
+              border: '1px solid var(--aiims-border-card)',
+            }}
+          >
+            <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--aiims-primary)' }}>
+              CURRENT BALANCE
+            </div>
+            <div
+              style={{
+                fontSize: '22px',
+                fontWeight: 800,
+                color: 'var(--aiims-text-heading)',
+                marginTop: '4px',
+              }}
+            >
+              {walletLedgerLoading && walletLedgerSummary.balance === null
+                ? 'Loading...'
+                : walletLedgerError && walletLedgerSummary.balance === null
+                  ? 'Unavailable'
+                  : `${(walletLedgerSummary.balance ?? 0).toLocaleString()} AC`}
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: '12px 14px',
+              borderRadius: '12px',
+              backgroundColor: 'var(--aiims-tint-emerald-bg)',
+              border: '1px solid var(--aiims-tint-emerald-border)',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                fontSize: '11px',
+                fontWeight: 800,
+                color: 'var(--aiims-tint-emerald-text)',
+              }}
+            >
+              <TrendingUp size={13} /> TOTAL CREDITS EARNED
+            </div>
+            <div
+              style={{
+                fontSize: '22px',
+                fontWeight: 800,
+                color: 'var(--aiims-tint-emerald-text)',
+                marginTop: '4px',
+              }}
+            >
+              {walletLedgerLoading && walletLedgerSummary.balance === null
+                ? 'Loading...'
+                : walletLedgerError && walletLedgerSummary.balance === null
+                  ? '—'
+                  : `+${walletLedgerSummary.totalEarned.toLocaleString()} AC`}
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: '12px 14px',
+              borderRadius: '12px',
+              backgroundColor: 'var(--aiims-tint-amber-bg)',
+              border: '1px solid var(--aiims-tint-amber-border)',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                fontSize: '11px',
+                fontWeight: 800,
+                color: 'var(--aiims-tint-amber-text)',
+              }}
+            >
+              <TrendingDown size={13} /> TOTAL CREDITS USED
+            </div>
+            <div
+              style={{
+                fontSize: '22px',
+                fontWeight: 800,
+                color: 'var(--aiims-tint-amber-text)',
+                marginTop: '4px',
+              }}
+            >
+              {walletLedgerLoading && walletLedgerSummary.balance === null
+                ? 'Loading...'
+                : walletLedgerError && walletLedgerSummary.balance === null
+                  ? '—'
+                  : `-${walletLedgerSummary.totalSpent.toLocaleString()} AC`}
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: '12px 14px',
+              borderRadius: '12px',
+              backgroundColor: 'var(--aiims-bg-card-subtle)',
+              border: '1px solid var(--aiims-border-card)',
+            }}
+          >
+            <div
+              style={{ fontSize: '11px', fontWeight: 800, color: 'var(--aiims-text-secondary)' }}
+            >
+              AVAILABLE TOOLS &amp; STACK
+            </div>
+            <div
+              style={{
+                fontSize: '22px',
+                fontWeight: 800,
+                color: 'var(--aiims-text-heading)',
+                marginTop: '4px',
+              }}
+            >
+              {catalog.length} Services
+            </div>
+            <div style={{ fontSize: '11px', color: 'var(--aiims-text-muted)' }}>
+              {userTools.length} saved in your wallet
+            </div>
+          </div>
+        </div>
+
+        {/* Recent Transactions Preview */}
+        <div
+          style={{
+            borderTop: '1px solid var(--aiims-border-card)',
+            paddingTop: '12px',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: '8px',
+            }}
+          >
+            <span
+              style={{
+                fontSize: '12px',
+                fontWeight: 800,
+                color: 'var(--aiims-text-heading)',
+              }}
+            >
+              Recent Transactions
+            </span>
+            <span style={{ fontSize: '11.5px', color: 'var(--aiims-text-muted)' }}>
+              Authoritative PostgreSQL ledger
+            </span>
+          </div>
+
+          {walletLedgerLoading && walletLedgerSummary.recentTransactions.length === 0 ? (
+            <div style={{ fontSize: '12.5px', color: 'var(--aiims-text-muted)', padding: '8px 0' }}>
+              Loading recent transactions...
+            </div>
+          ) : walletLedgerSummary.recentTransactions.length === 0 ? (
+            <div
+              style={{
+                fontSize: '12.5px',
+                color: 'var(--aiims-text-muted)',
+                padding: '10px 12px',
+                borderRadius: '8px',
+                backgroundColor: 'var(--aiims-bg-card-subtle)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+              }}
+            >
+              <Clock size={14} />
+              <span>No wallet transactions recorded yet.</span>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {walletLedgerSummary.recentTransactions.slice(0, 4).map((tx, idx) => {
+                const isCredit = tx.type === 'EARN' || tx.type === 'REFUND';
+                const txLabel = tx.reason || tx.description || 'Credit transaction';
+                return (
+                  <div
+                    key={tx.id || idx}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '10px',
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      backgroundColor: 'var(--aiims-bg-card-subtle)',
+                      fontSize: '12.5px',
+                    }}
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div
+                        style={{
+                          fontWeight: 700,
+                          color: 'var(--aiims-text-heading)',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {txLabel}
+                      </div>
+                      <div style={{ fontSize: '11px', color: 'var(--aiims-text-muted)' }}>
+                        {tx.type === 'SPEND' ? 'Debit' : 'Credit'} • {tx.status || 'COMPLETED'} •{' '}
+                        {tx.createdAt ? new Date(tx.createdAt).toLocaleDateString() : '—'}
+                        {tx.relatedTaskId || tx.sourceId
+                          ? ` • Ref: ${tx.relatedTaskId || tx.sourceId}`
+                          : ''}
+                      </div>
+                    </div>
+                    <span
+                      style={{
+                        fontWeight: 800,
+                        whiteSpace: 'nowrap',
+                        color: isCredit
+                          ? 'var(--aiims-tint-emerald-text)'
+                          : 'var(--aiims-tint-amber-text)',
+                      }}
+                    >
+                      {tx.amount === 0
+                        ? '0 AC'
+                        : `${tx.type === 'SPEND' ? '-' : '+'}${Math.abs(tx.amount)} AC`}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </Surface>
 
       {/* Transient Toast / Feedback Banner */}
       {addedBanner && (
@@ -923,11 +1320,12 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
         }
       />
 
-      {/* Primary 4 Section Navigation Tabs */}
+      {/* Primary Section Navigation Tabs */}
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
+          flexWrap: 'wrap',
           gap: '8px',
           backgroundColor: 'var(--aiims-bg-card)',
           padding: '6px',
@@ -945,16 +1343,21 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
           },
           { id: 'wallet', label: '2. My Tool Stack', icon: Wallet, badge: `${userTools.length}` },
           {
+            id: 'transactions',
+            label: '3. Credits & Transactions',
+            icon: Receipt,
+            badge: `${walletLedgerSummary.totalTransactions}`,
+          },
+          {
             id: 'discover',
             label:
               state.profile?.role === 'admin'
-                ? '3. 33 Domain Cards & Catalog'
-                : '3. 33 Domain Cards & Explorer',
+                ? '4. 33 Domain Cards & Catalog'
+                : '4. 33 Domain Cards & Explorer',
             icon: Compass,
             badge: '33',
           },
-          { id: 'compare', label: '4. Task Comparison', icon: ArrowRightLeft, badge: undefined },
-          { id: 'learn', label: '5. Learn AI', icon: BookOpen, badge: undefined },
+          { id: 'compare', label: '5. Task Comparison', icon: ArrowRightLeft, badge: undefined },
           { id: 'analyze', label: '6. Prompt Analysis', icon: Sparkles, badge: undefined },
           ...(state.profile?.role === 'admin'
             ? [
@@ -2282,15 +2685,26 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
       )}
 
       {/* ========================================================================= */}
-      {/* SECTION 5: LEARN AI (RESOURCES, TUTORIALS & CASE STUDIES) */}
+      {/* SECTION 3: CREDITS LEDGER, TRANSACTIONS & WALLET SERVICES */}
       {/* ========================================================================= */}
-      {activeSection === 'learn' && (
-        <LearnAISection
-          currentAudienceMode={currentAudienceMode}
-          onAddTool={handleAddToolWithFeedback}
-          userToolIds={userTools.map((t) => t.toolId)}
-          catalog={catalog}
-        />
+      {activeSection === 'transactions' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          <WalletOperationCard
+            balance={
+              walletLedgerSummary.balance ??
+              (typeof state.credits?.balance === 'number'
+                ? state.credits.balance
+                : state.profile?.aiimsCredits) ??
+              0
+            }
+            onOperationComplete={() => {
+              if (refreshCredits) refreshCredits().catch(() => {});
+              if (refreshLearnerState) refreshLearnerState().catch(() => {});
+              loadWalletSummary();
+            }}
+          />
+          <CreditsLedgerSection onNavigateToMatching={() => setActiveSection('matching')} />
+        </div>
       )}
 
       {/* ========================================================================= */}

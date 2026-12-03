@@ -66,7 +66,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isOpen = false,
   onClose,
 }) => {
-  const { state } = useLearner();
+  const { state, isAuthLoading } = useLearner();
   const [lockedModal, setLockedModal] = useState<{
     title: string;
     message: string;
@@ -150,10 +150,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       group: 'LEVEL 3: BUILD & SOLVE',
-      items: [
-        createNavItem('solver', 'Solve', Wrench),
-        createNavItem('build', 'Build', Layers),
-      ],
+      items: [createNavItem('solver', 'Solve', Wrench), createNavItem('build', 'Build', Layers)],
     },
     {
       group: 'LEVEL 4: IMPROVE & MASTER',
@@ -173,7 +170,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           'credits',
           'AI Wallet / Credits',
           Coins,
-          state?.credits?.balance ? `${state.credits.balance}` : undefined
+          !isAuthLoading &&
+            typeof (state?.credits?.balance ?? state?.profile?.aiimsCredits) === 'number'
+            ? `${state?.credits?.balance ?? state?.profile?.aiimsCredits}`
+            : undefined
         ),
         createNavItem('settings', 'Profile / Settings', Settings),
       ],
