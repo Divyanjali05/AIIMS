@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
 import { prisma, isDatabaseConnected } from '../config/prisma';
+import { config } from '../config/env';
 import { formatUserState } from '../config/credits.config';
 import {
   STREAMS,
@@ -127,6 +128,22 @@ export const updateLearnerState = async (req: AuthenticatedRequest, res: Respons
     return res.status(403).json({
       error: 'Privilege escalation prohibited: modifying user role is not permitted.',
       code: 'ROLE_ESCALATION_FORBIDDEN',
+    });
+  }
+
+  // 1b. Global Entrepreneur Lock Guard (Phase 1 — postpone Entrepreneur assignments while preserving history)
+  const incomingTrack =
+    req.body.track || req.body.profile?.track || state.track || state.profile?.track;
+  const incomingAudienceMode = state.aiWallet?.audienceMode || req.body.aiWallet?.audienceMode;
+  if (
+    !config.entrepreneurModeEnabled &&
+    ((typeof incomingTrack === 'string' && incomingTrack.trim().toLowerCase() === 'entrepreneur') ||
+      (typeof incomingAudienceMode === 'string' &&
+        incomingAudienceMode.trim().toLowerCase() === 'entrepreneur'))
+  ) {
+    return res.status(403).json({
+      error: 'Entrepreneur track is currently postponed. Active learner track is Student.',
+      code: 'ENTREPRENEUR_MODE_LOCKED',
     });
   }
 

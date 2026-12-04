@@ -31,6 +31,7 @@ import {
   Receipt,
 } from 'lucide-react';
 import { useLearner, resolveAudienceMode } from '../../context/LearnerContext';
+import { ENTREPRENEUR_MODE_ENABLED } from '../../config/appConfig';
 import {
   MIN_COMPLETED_QUESTIONS_FOR_WALLET,
   isWalletUnlocked,
@@ -1273,36 +1274,38 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
             <span>Student</span>
           </button>
 
-          <button
-            type="button"
-            role="radio"
-            aria-checked={currentAudienceMode === 'entrepreneur'}
-            onClick={() => setAudienceMode('entrepreneur')}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '8px 14px',
-              borderRadius: '8px',
-              border: 'none',
-              backgroundColor:
-                currentAudienceMode === 'entrepreneur' ? 'var(--aiims-bg-card)' : 'transparent',
-              color:
-                currentAudienceMode === 'entrepreneur'
-                  ? 'var(--aiims-tint-emerald-text)'
-                  : 'var(--aiims-text-muted)',
-              fontWeight: currentAudienceMode === 'entrepreneur' ? 800 : 600,
-              fontSize: '12.5px',
-              fontFamily: "'Nunito', sans-serif",
-              cursor: 'pointer',
-              boxShadow:
-                currentAudienceMode === 'entrepreneur' ? 'var(--aiims-shadow-card)' : 'none',
-              transition: 'all 0.15s ease',
-            }}
-          >
-            <Rocket size={15} />
-            <span>Entrepreneur</span>
-          </button>
+          {ENTREPRENEUR_MODE_ENABLED && (
+            <button
+              type="button"
+              role="radio"
+              aria-checked={currentAudienceMode === 'entrepreneur'}
+              onClick={() => setAudienceMode('entrepreneur')}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 14px',
+                borderRadius: '8px',
+                border: 'none',
+                backgroundColor:
+                  currentAudienceMode === 'entrepreneur' ? 'var(--aiims-bg-card)' : 'transparent',
+                color:
+                  currentAudienceMode === 'entrepreneur'
+                    ? 'var(--aiims-tint-emerald-text)'
+                    : 'var(--aiims-text-muted)',
+                fontWeight: currentAudienceMode === 'entrepreneur' ? 800 : 600,
+                fontSize: '12.5px',
+                fontFamily: "'Nunito', sans-serif",
+                cursor: 'pointer',
+                boxShadow:
+                  currentAudienceMode === 'entrepreneur' ? 'var(--aiims-shadow-card)' : 'none',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <Rocket size={15} />
+              <span>Entrepreneur</span>
+            </button>
+          )}
         </div>
       </div>
 

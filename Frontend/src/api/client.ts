@@ -1216,6 +1216,246 @@ export const apiClient = {
     return res.json();
   },
 
+  // --- Stream-Based Clarity Platform ---
+  async getClarityStreams(filters?: {
+    search?: string;
+    category?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const params = new URLSearchParams();
+    if (filters?.search) params.append('search', filters.search);
+    if (filters?.category && filters.category !== 'All')
+      params.append('category', filters.category);
+    if (filters?.page) params.append('page', String(filters.page));
+    if (filters?.limit) params.append('limit', String(filters.limit));
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const res = await apiFetch(`${API_BASE}/clarity/streams${qs}`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async getClarityStreamDetail(slug: string) {
+    const res = await apiFetch(`${API_BASE}/clarity/streams/${encodeURIComponent(slug)}`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async getClarityLevelQuestionsById(levelId: string) {
+    const res = await apiFetch(
+      `${API_BASE}/clarity/levels/by-id/${encodeURIComponent(levelId)}/questions`,
+      {
+        headers: getAuthHeaders(),
+      }
+    );
+    return res.json();
+  },
+
+  async recordClarityCourseProgress(payload: {
+    streamId: string;
+    courseId: string;
+    levelId?: string;
+    lastMaterialId?: string;
+    lastQuestionId?: string;
+    markMaterialCompletedId?: string;
+    status?: 'in_progress' | 'completed';
+  }) {
+    const res = await apiFetch(`${API_BASE}/clarity/progress`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  async submitClarityQuizAttempt(quizId: string, answers: Record<string, string>) {
+    const res = await apiFetch(
+      `${API_BASE}/clarity/quizzes/${encodeURIComponent(quizId)}/attempt`,
+      {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ answers }),
+      }
+    );
+    return res.json();
+  },
+
+  async submitClarityAssignment(
+    assignmentId: string,
+    payload: { submissionText: string; attachmentUrl?: string }
+  ) {
+    const res = await apiFetch(
+      `${API_BASE}/clarity/assignments/${encodeURIComponent(assignmentId)}/submit`,
+      {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(payload),
+      }
+    );
+    return res.json();
+  },
+
+  async adminListClarityStreams() {
+    const res = await apiFetch(`${API_BASE}/clarity/admin/streams`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async adminUpsertClarityStream(payload: {
+    slug: string;
+    title: string;
+    tagline?: string;
+    description?: string;
+    category?: string;
+    iconKey?: string;
+    accentColor?: string;
+    sortOrder?: number;
+    isPublished?: boolean;
+  }) {
+    const res = await apiFetch(`${API_BASE}/clarity/admin/streams`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  async adminUpsertClarityCourse(payload: {
+    streamId: string;
+    slug: string;
+    title: string;
+    subtitle?: string;
+    description?: string;
+    estimatedHours?: number;
+    isPublished?: boolean;
+  }) {
+    const res = await apiFetch(`${API_BASE}/clarity/admin/courses`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  async adminCreateClarityMaterial(payload: {
+    courseId: string;
+    levelId?: string | null;
+    materialType: 'PPT' | 'DOCUMENT' | 'HARDWARE_SPEC' | 'VIDEO';
+    title: string;
+    description?: string;
+    fileFormat?: string;
+    fileUrl?: string | null;
+    externalUrl?: string | null;
+    contentBody?: string | null;
+    durationLabel?: string | null;
+  }) {
+    const res = await apiFetch(`${API_BASE}/clarity/admin/materials`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  async adminDeleteClarityMaterial(id: string) {
+    const res = await apiFetch(`${API_BASE}/clarity/admin/materials/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async adminLinkCourseAiTool(
+    courseId: string,
+    payload: { toolId: string; roleInCourse?: string; usageNotes?: string }
+  ) {
+    const res = await apiFetch(
+      `${API_BASE}/clarity/admin/courses/${encodeURIComponent(courseId)}/tools`,
+      {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(payload),
+      }
+    );
+    return res.json();
+  },
+
+  async adminUnlinkCourseAiTool(courseId: string, toolId: string) {
+    const res = await apiFetch(
+      `${API_BASE}/clarity/admin/courses/${encodeURIComponent(courseId)}/tools/${encodeURIComponent(toolId)}`,
+      {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      }
+    );
+    return res.json();
+  },
+
+  async adminCreateClarityQuiz(payload: {
+    courseId: string;
+    levelId?: string | null;
+    title: string;
+    description?: string;
+    passingScore?: number;
+    questions: Array<{
+      questionText: string;
+      options: Array<{ id: string; label: string }>;
+      correctOptionId: string;
+      explanation?: string;
+      points?: number;
+    }>;
+  }) {
+    const res = await apiFetch(`${API_BASE}/clarity/admin/quizzes`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  async adminCreateClarityAssignment(payload: {
+    courseId: string;
+    levelId?: string | null;
+    title: string;
+    description?: string;
+    instructions: string;
+    deliverableFormat?: string;
+    maxScore?: number;
+  }) {
+    const res = await apiFetch(`${API_BASE}/clarity/admin/assignments`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  async adminMapLevelQuestions(levelId: string, questionIds: string[]) {
+    const res = await apiFetch(
+      `${API_BASE}/clarity/admin/levels/${encodeURIComponent(levelId)}/questions`,
+      {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ questionIds }),
+      }
+    );
+    return res.json();
+  },
+
+  async adminUnmapLevelQuestion(levelId: string, questionId: string) {
+    const res = await apiFetch(
+      `${API_BASE}/clarity/admin/levels/${encodeURIComponent(levelId)}/questions/${encodeURIComponent(questionId)}`,
+      {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      }
+    );
+    return res.json();
+  },
+
   // 13. Task Submissions & Learner Review
   async submitTask(params: {
     taskId: string;
@@ -2043,6 +2283,168 @@ export const apiClient = {
         method: 'PATCH',
         headers: getAuthHeaders(),
         body: JSON.stringify({ status, reviewNotes }),
+      }
+    );
+    return res.json();
+  },
+
+  // --- Timed Focus Practice Sets & Attempts ---
+  async getFocusSetsOverview() {
+    const res = await apiFetch(`${API_BASE}/focus/sets/overview`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async listFocusSets(difficulty: 'Easy' | 'Medium' | 'Hard') {
+    const res = await apiFetch(
+      `${API_BASE}/focus/sets?difficulty=${encodeURIComponent(difficulty)}`,
+      {
+        headers: getAuthHeaders(),
+      }
+    );
+    return res.json();
+  },
+
+  async startOrResumeFocusSet(setId: string, forceNew: boolean = false) {
+    const res = await apiFetch(`${API_BASE}/focus/sets/${encodeURIComponent(setId)}/start`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ forceNew }),
+    });
+    return res.json();
+  },
+
+  async saveFocusSetProgress(
+    attemptId: string,
+    payload: {
+      answers?: Record<string, string>;
+      markedForReview?: string[];
+      currentQuestionIndex?: number;
+    }
+  ) {
+    const res = await apiFetch(
+      `${API_BASE}/focus/sets/attempts/${encodeURIComponent(attemptId)}/progress`,
+      {
+        method: 'PATCH',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(payload),
+      }
+    );
+    return res.json();
+  },
+
+  async submitFocusSetAttempt(
+    attemptId: string,
+    payload: {
+      answers?: Record<string, string>;
+      markedForReview?: string[];
+      timedOut?: boolean;
+      idempotencyKey?: string;
+    }
+  ) {
+    const res = await apiFetch(
+      `${API_BASE}/focus/sets/attempts/${encodeURIComponent(attemptId)}/submit`,
+      {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(payload),
+      }
+    );
+    return res.json();
+  },
+
+  async getFocusSetResults(attemptId: string) {
+    const res = await apiFetch(
+      `${API_BASE}/focus/sets/attempts/${encodeURIComponent(attemptId)}/results`,
+      {
+        headers: getAuthHeaders(),
+      }
+    );
+    return res.json();
+  },
+
+  async adminListFocusSets() {
+    const res = await apiFetch(`${API_BASE}/focus/admin/sets`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async adminUpsertFocusSet(payload: {
+    id?: string;
+    setNumber: number;
+    difficulty: 'Easy' | 'Medium' | 'Hard';
+    title: string;
+    description?: string;
+    durationSeconds?: number;
+    passingScore?: number;
+    isPublished?: boolean;
+  }) {
+    const res = await apiFetch(`${API_BASE}/focus/admin/sets`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  async adminToggleFocusSetPublish(setId: string, isPublished: boolean) {
+    const res = await apiFetch(
+      `${API_BASE}/focus/admin/sets/${encodeURIComponent(setId)}/publish`,
+      {
+        method: 'PATCH',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ isPublished }),
+      }
+    );
+    return res.json();
+  },
+
+  async adminPreviewFocusSet(setId: string) {
+    const res = await apiFetch(
+      `${API_BASE}/focus/admin/sets/${encodeURIComponent(setId)}/preview`,
+      {
+        headers: getAuthHeaders(),
+      }
+    );
+    return res.json();
+  },
+
+  async adminUpsertFocusSetQuestion(
+    setId: string,
+    payload: {
+      id?: string;
+      questionId?: string | null;
+      questionType: 'PROMPT' | 'MCQ';
+      title: string;
+      promptText: string;
+      instructions?: string;
+      hint?: string | null;
+      options?: Array<{ id: string; label: string }>;
+      correctOptionId?: string | null;
+      explanation?: string;
+      expectedCriteria?: string[];
+      sortOrder?: number;
+    }
+  ) {
+    const res = await apiFetch(
+      `${API_BASE}/focus/admin/sets/${encodeURIComponent(setId)}/questions`,
+      {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(payload),
+      }
+    );
+    return res.json();
+  },
+
+  async adminDeleteFocusSetQuestion(itemId: string) {
+    const res = await apiFetch(
+      `${API_BASE}/focus/admin/sets/questions/${encodeURIComponent(itemId)}`,
+      {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
       }
     );
     return res.json();

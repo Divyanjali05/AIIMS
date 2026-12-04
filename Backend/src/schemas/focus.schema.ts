@@ -122,3 +122,63 @@ export type StartFocusTaskInput = z.infer<typeof startFocusTaskSchema>;
 export type SubmitFocusTaskInput = z.infer<typeof submitFocusTaskSchema>;
 export type AdminCreateFocusQuestionInput = z.infer<typeof adminCreateFocusQuestionSchema>;
 export type AdminUpdateFocusStatusInput = z.infer<typeof adminUpdateFocusStatusSchema>;
+
+export const focusSetProgressSchema = z.object({
+  answers: z.record(z.string(), z.string()).optional(),
+  markedForReview: z.array(z.string().trim()).optional(),
+  currentQuestionIndex: z.number().int().min(0).max(50).optional(),
+});
+
+export const focusSetSubmitSchema = z.object({
+  answers: z.record(z.string(), z.string()).optional(),
+  markedForReview: z.array(z.string().trim()).optional(),
+  timedOut: z.boolean().optional().default(false),
+  idempotencyKey: z.string().trim().max(128).optional(),
+});
+
+export const adminUpsertFocusSetSchema = z.object({
+  id: z.string().trim().optional(),
+  slug: z
+    .string()
+    .trim()
+    .min(2)
+    .max(100)
+    .regex(/^[a-z0-9-]+$/)
+    .optional(),
+  setNumber: z.number().int().min(1).max(30),
+  difficulty: focusLevelEnum,
+  title: z.string().trim().min(3).max(160),
+  description: z.string().trim().max(2000).optional().default(''),
+  durationSeconds: z.number().int().min(60).max(7200).optional(),
+  passingScore: z.number().int().min(1).max(100).optional().default(60),
+  isPublished: z.boolean().optional().default(false),
+});
+
+export const adminUpsertFocusSetQuestionSchema = z.object({
+  id: z.string().trim().optional(),
+  questionId: z.string().trim().optional().nullable(),
+  questionType: z.enum(['PROMPT', 'MCQ']).default('MCQ'),
+  title: z.string().trim().min(3).max(200),
+  promptText: z.string().trim().min(5).max(8000),
+  instructions: z.string().trim().max(8000).optional().default(''),
+  hint: z.string().trim().max(2000).optional().nullable(),
+  options: z
+    .array(z.object({ id: z.string().trim().min(1), label: z.string().trim().min(1) }))
+    .optional()
+    .default([]),
+  correctOptionId: z.string().trim().optional().nullable(),
+  explanation: z.string().trim().max(4000).optional().default(''),
+  expectedCriteria: z.array(z.string().trim()).optional().default([]),
+  scoringRubric: z
+    .array(
+      z.object({
+        criterion: z.string().trim().min(1),
+        maxScore: z.number().int().min(1),
+        description: z.string().trim().min(1),
+      })
+    )
+    .optional()
+    .default([]),
+  maxScore: z.number().int().min(1).max(1000).optional().default(100),
+  sortOrder: z.number().int().min(1).max(100).optional().default(1),
+});

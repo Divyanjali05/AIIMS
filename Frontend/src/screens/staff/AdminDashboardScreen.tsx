@@ -38,6 +38,8 @@ import { AdminNotificationsView } from './AdminNotificationsView';
 import { AdminStaffRolesView } from './AdminStaffRolesView';
 import { AdminQuestionBankView } from './AdminQuestionBankView';
 import { AdminAssignmentsView } from './AdminAssignmentsView';
+import { AdminClarityCoursesView } from './AdminClarityCoursesView';
+import { AdminFocusSetsView } from './AdminFocusSetsView';
 import { useTheme } from '../../context/ThemeContext';
 import { useLearner } from '../../context/LearnerContext';
 
@@ -45,6 +47,8 @@ export type AdminTab =
   | 'overview'
   | 'learners'
   | 'evaluators'
+  | 'clarityCourses'
+  | 'focusSets'
   | 'assignments'
   | 'questionBank'
   | 'tasks'
@@ -117,12 +121,18 @@ export const AdminDashboardScreen: React.FC = () => {
         if (res && res.success && Array.isArray(res.evaluators)) {
           setEvaluators(res.evaluators);
         }
-      } else if (activeTab === 'tasks' || (activeTab === 'assignments' && assignmentSubTab === 'tasks')) {
+      } else if (
+        activeTab === 'tasks' ||
+        (activeTab === 'assignments' && assignmentSubTab === 'tasks')
+      ) {
         const res = await apiClient.getAdminTasks();
         if (res && res.success && Array.isArray(res.tasks)) {
           setTasks(res.tasks);
         }
-      } else if (activeTab === 'audit' || (activeTab === 'settings' && settingsSubTab === 'audit')) {
+      } else if (
+        activeTab === 'audit' ||
+        (activeTab === 'settings' && settingsSubTab === 'audit')
+      ) {
         const res = await apiClient.getAdminAuditLogs({ limit: 100 });
         if (res && res.success && Array.isArray(res.auditLogs)) {
           setAuditLogs(res.auditLogs);
@@ -378,6 +388,8 @@ export const AdminDashboardScreen: React.FC = () => {
     {
       title: 'Curriculum & Monitoring',
       items: [
+        { id: 'clarityCourses', label: 'Clarity Courses', icon: BookOpen },
+        { id: 'focusSets', label: 'Focus Practice Sets', icon: CheckCircle2 },
         { id: 'assignments', label: 'Assignments Management', icon: Layers },
         { id: 'submissions', label: 'Submissions Monitoring', icon: FileText },
         { id: 'tools', label: 'AI Tools Management', icon: Wrench },
@@ -401,6 +413,8 @@ export const AdminDashboardScreen: React.FC = () => {
     overview: 'Platform Overview',
     learners: 'Students Management',
     evaluators: 'Evaluators Management',
+    clarityCourses: 'Clarity Course Management',
+    focusSets: 'Focus Practice Sets Management',
     assignments: 'Assignments Management',
     questionBank: 'Question Bank',
     tasks: 'Task Catalogue',
@@ -880,6 +894,12 @@ export const AdminDashboardScreen: React.FC = () => {
           {/* TAB: AI TOOLS CATALOG */}
           {activeTab === 'tools' && <AdminToolsManagementView />}
 
+          {/* TAB: CLARITY COURSE MANAGEMENT */}
+          {activeTab === 'clarityCourses' && <AdminClarityCoursesView />}
+
+          {/* TAB: FOCUS PRACTICE SETS MANAGEMENT */}
+          {activeTab === 'focusSets' && <AdminFocusSetsView />}
+
           {/* TAB: QUESTION BANK */}
           {activeTab === 'questionBank' && <AdminQuestionBankView />}
 
@@ -934,7 +954,13 @@ export const AdminDashboardScreen: React.FC = () => {
                       <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>
                         Task Catalogue Management
                       </h3>
-                      <p style={{ color: 'var(--text-secondary, #64748b)', fontSize: 13, margin: '4px 0 0' }}>
+                      <p
+                        style={{
+                          color: 'var(--text-secondary, #64748b)',
+                          fontSize: 13,
+                          margin: '4px 0 0',
+                        }}
+                      >
                         Configure prompt tasks available across Clarity and Focus modules.
                       </p>
                     </div>
@@ -944,9 +970,23 @@ export const AdminDashboardScreen: React.FC = () => {
                     </Button>
                   </div>
                   <Surface style={{ padding: 0, overflow: 'hidden' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
+                    <table
+                      style={{
+                        width: '100%',
+                        borderCollapse: 'collapse',
+                        textAlign: 'left',
+                        fontSize: 13,
+                      }}
+                    >
                       <thead>
-                        <tr style={{ background: 'rgba(0,0,0,0.02)', borderBottom: '1px solid var(--border-color, #e2e8f0)', color: 'var(--text-secondary, #64748b)', fontWeight: 600 }}>
+                        <tr
+                          style={{
+                            background: 'rgba(0,0,0,0.02)',
+                            borderBottom: '1px solid var(--border-color, #e2e8f0)',
+                            color: 'var(--text-secondary, #64748b)',
+                            fontWeight: 600,
+                          }}
+                        >
                           <th style={{ padding: '12px 16px' }}>Task ID</th>
                           <th style={{ padding: '12px 16px' }}>Title</th>
                           <th style={{ padding: '12px 16px' }}>Category</th>
@@ -957,23 +997,53 @@ export const AdminDashboardScreen: React.FC = () => {
                       <tbody>
                         {tasks.length === 0 ? (
                           <tr>
-                            <td colSpan={5} style={{ padding: 30, textAlign: 'center', color: 'var(--text-secondary, #64748b)' }}>
+                            <td
+                              colSpan={5}
+                              style={{
+                                padding: 30,
+                                textAlign: 'center',
+                                color: 'var(--text-secondary, #64748b)',
+                              }}
+                            >
                               No tasks configured in catalogue.
                             </td>
                           </tr>
                         ) : (
                           tasks.map((task) => (
-                            <tr key={task.id || task.taskId} style={{ borderBottom: '1px solid var(--border-color, #e2e8f0)' }}>
-                              <td style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--aiims-purple, #6366f1)' }}>{task.taskId}</td>
-                              <td style={{ padding: '12px 16px', fontWeight: 600 }}>{task.title}</td>
+                            <tr
+                              key={task.id || task.taskId}
+                              style={{ borderBottom: '1px solid var(--border-color, #e2e8f0)' }}
+                            >
+                              <td
+                                style={{
+                                  padding: '12px 16px',
+                                  fontWeight: 600,
+                                  color: 'var(--aiims-purple, #6366f1)',
+                                }}
+                              >
+                                {task.taskId}
+                              </td>
+                              <td style={{ padding: '12px 16px', fontWeight: 600 }}>
+                                {task.title}
+                              </td>
                               <td style={{ padding: '12px 16px' }}>{task.category}</td>
                               <td style={{ padding: '12px 16px' }}>Level {task.level}</td>
                               <td style={{ padding: '12px 16px', textAlign: 'right' }}>
-                                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-                                  <Button onClick={() => openEditTaskModal(task)} variant="secondary" size="sm">
+                                <div
+                                  style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}
+                                >
+                                  <Button
+                                    onClick={() => openEditTaskModal(task)}
+                                    variant="secondary"
+                                    size="sm"
+                                  >
                                     <Edit2 size={13} style={{ marginRight: 4 }} /> Edit
                                   </Button>
-                                  <Button onClick={() => handleDeleteTask(task.taskId)} variant="danger" size="sm">
+                                  <Button
+                                    onClick={() => handleDeleteTask(task.taskId)}
+                                    variant="danger"
+                                    size="sm"
+                                  >
                                     <Trash2 size={13} />
                                   </Button>
                                 </div>
@@ -1029,18 +1099,40 @@ export const AdminDashboardScreen: React.FC = () => {
               </div>
 
               {settingsSubTab === 'general' && (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+                    gap: 16,
+                  }}
+                >
                   <Surface style={{ padding: 20 }}>
                     <h3 style={{ fontSize: 16, fontWeight: 700, margin: '0 0 8px' }}>
                       Role Architecture &amp; Security
                     </h3>
-                    <p style={{ fontSize: 13, color: 'var(--text-secondary, #64748b)', margin: '0 0 14px' }}>
-                      Platform enforces 3 canonical backend-verified roles with isolated portals and server-side RBAC.
+                    <p
+                      style={{
+                        fontSize: 13,
+                        color: 'var(--text-secondary, #64748b)',
+                        margin: '0 0 14px',
+                      }}
+                    >
+                      Platform enforces 3 canonical backend-verified roles with isolated portals and
+                      server-side RBAC.
                     </p>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
-                      <div><strong>Super Admin (`admin`):</strong> Platform management console (`/staff/admin`), read-only submission monitoring.</div>
-                      <div><strong>Evaluator (`evaluator`):</strong> Review queue, student directory, prompt execution, rubric scoring (`/staff/queue`).</div>
-                      <div><strong>Student (`learner`):</strong> Learning journey, baseline assessment, Clarity/Focus, wallet &amp; results (`/home`).</div>
+                      <div>
+                        <strong>Super Admin (`admin`):</strong> Platform management console
+                        (`/staff/admin`), read-only submission monitoring.
+                      </div>
+                      <div>
+                        <strong>Evaluator (`evaluator`):</strong> Review queue, student directory,
+                        prompt execution, rubric scoring (`/staff/queue`).
+                      </div>
+                      <div>
+                        <strong>Student (`learner`):</strong> Learning journey, baseline assessment,
+                        Clarity/Focus, wallet &amp; results (`/home`).
+                      </div>
                     </div>
                   </Surface>
 
@@ -1049,10 +1141,18 @@ export const AdminDashboardScreen: React.FC = () => {
                       Active Credit Rules (Server Enforced)
                     </h3>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
-                      <div>Baseline Completed Attempt Deduction: <strong>-100 AC (once)</strong></div>
-                      <div>First Clarity / Focus Question per Level: <strong>Free (0 AC)</strong></div>
-                      <div>Subsequent Clarity / Focus Questions: <strong>-15 AC each</strong></div>
-                      <div>High Score Reward (&gt;95/100): <strong>+10 AC (once)</strong></div>
+                      <div>
+                        Baseline Completed Attempt Deduction: <strong>-100 AC (once)</strong>
+                      </div>
+                      <div>
+                        First Clarity / Focus Question per Level: <strong>Free (0 AC)</strong>
+                      </div>
+                      <div>
+                        Subsequent Clarity / Focus Questions: <strong>-15 AC each</strong>
+                      </div>
+                      <div>
+                        High Score Reward (&gt;95/100): <strong>+10 AC (once)</strong>
+                      </div>
                     </div>
                   </Surface>
 
@@ -1061,12 +1161,29 @@ export const AdminDashboardScreen: React.FC = () => {
                       AI Integrations &amp; Question Protection
                     </h3>
                     {settingsLoading && !discoveryStatus && !exclusionConfig ? (
-                      <p style={{ fontSize: 13, color: 'var(--text-secondary, #64748b)' }}>Loading settings...</p>
+                      <p style={{ fontSize: 13, color: 'var(--text-secondary, #64748b)' }}>
+                        Loading settings...
+                      </p>
                     ) : (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
-                        <div>Configured AI Providers Active: <strong>{discoveryStatus?.configuredProvidersCount ?? discoveryStatus?.status?.configuredProviders ?? 'Server Protected'}</strong></div>
-                        <div>Exclusion Window Days: <strong>{exclusionConfig?.exclusionDays ?? 90} days</strong></div>
-                        <div>Environment Credentials &amp; Keys: <strong>Protected server-side (never exposed)</strong></div>
+                      <div
+                        style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}
+                      >
+                        <div>
+                          Configured AI Providers Active:{' '}
+                          <strong>
+                            {discoveryStatus?.configuredProvidersCount ??
+                              discoveryStatus?.status?.configuredProviders ??
+                              'Server Protected'}
+                          </strong>
+                        </div>
+                        <div>
+                          Exclusion Window Days:{' '}
+                          <strong>{exclusionConfig?.exclusionDays ?? 90} days</strong>
+                        </div>
+                        <div>
+                          Environment Credentials &amp; Keys:{' '}
+                          <strong>Protected server-side (never exposed)</strong>
+                        </div>
                         <div style={{ marginTop: 6 }}>
                           <Button size="sm" variant="secondary" onClick={fetchData}>
                             <RefreshCw size={13} style={{ marginRight: 6 }} />
@@ -1083,15 +1200,31 @@ export const AdminDashboardScreen: React.FC = () => {
 
               {settingsSubTab === 'audit' && (
                 <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
-                    <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>Recent Security &amp; Audit Events</h3>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: 12,
+                      flexWrap: 'wrap',
+                      gap: 10,
+                    }}
+                  >
+                    <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>
+                      Recent Security &amp; Audit Events
+                    </h3>
                     <div style={{ display: 'flex', gap: 8 }}>
                       <input
                         type="text"
                         placeholder="Search logs..."
                         value={auditSearchQuery}
                         onChange={(e) => setAuditSearchQuery(e.target.value)}
-                        style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid var(--border-color, #e2e8f0)', fontSize: 13 }}
+                        style={{
+                          padding: '6px 10px',
+                          borderRadius: 6,
+                          border: '1px solid var(--border-color, #e2e8f0)',
+                          fontSize: 13,
+                        }}
                       />
                       <Button size="sm" variant="secondary" onClick={fetchData}>
                         <RefreshCw size={13} style={{ marginRight: 4 }} /> Refresh
@@ -1099,9 +1232,23 @@ export const AdminDashboardScreen: React.FC = () => {
                     </div>
                   </div>
                   <Surface style={{ padding: 0, overflow: 'hidden' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
+                    <table
+                      style={{
+                        width: '100%',
+                        borderCollapse: 'collapse',
+                        textAlign: 'left',
+                        fontSize: 13,
+                      }}
+                    >
                       <thead>
-                        <tr style={{ background: 'rgba(0,0,0,0.02)', borderBottom: '1px solid var(--border-color, #e2e8f0)', color: 'var(--text-secondary, #64748b)', fontWeight: 600 }}>
+                        <tr
+                          style={{
+                            background: 'rgba(0,0,0,0.02)',
+                            borderBottom: '1px solid var(--border-color, #e2e8f0)',
+                            color: 'var(--text-secondary, #64748b)',
+                            fontWeight: 600,
+                          }}
+                        >
                           <th style={{ padding: '10px 14px' }}>Time</th>
                           <th style={{ padding: '10px 14px' }}>Actor</th>
                           <th style={{ padding: '10px 14px' }}>Action</th>
@@ -1111,19 +1258,46 @@ export const AdminDashboardScreen: React.FC = () => {
                       <tbody>
                         {filteredAuditLogs.length === 0 ? (
                           <tr>
-                            <td colSpan={4} style={{ padding: 24, textAlign: 'center', color: 'var(--text-secondary, #64748b)' }}>
+                            <td
+                              colSpan={4}
+                              style={{
+                                padding: 24,
+                                textAlign: 'center',
+                                color: 'var(--text-secondary, #64748b)',
+                              }}
+                            >
                               No audit logs match your filter.
                             </td>
                           </tr>
                         ) : (
                           filteredAuditLogs.slice(0, 50).map((log) => (
-                            <tr key={log.id} style={{ borderBottom: '1px solid var(--border-color, #e2e8f0)' }}>
-                              <td style={{ padding: '10px 14px', fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>
+                            <tr
+                              key={log.id}
+                              style={{ borderBottom: '1px solid var(--border-color, #e2e8f0)' }}
+                            >
+                              <td
+                                style={{
+                                  padding: '10px 14px',
+                                  fontSize: 12,
+                                  color: 'var(--text-secondary, #64748b)',
+                                }}
+                              >
                                 {new Date(log.time).toLocaleString()}
                               </td>
-                              <td style={{ padding: '10px 14px', fontWeight: 600 }}>{log.actorName || log.actor}</td>
-                              <td style={{ padding: '10px 14px' }}><Badge variant="primary">{log.action}</Badge></td>
-                              <td style={{ padding: '10px 14px', color: 'var(--text-secondary, #64748b)' }}>{log.target || '—'}</td>
+                              <td style={{ padding: '10px 14px', fontWeight: 600 }}>
+                                {log.actorName || log.actor}
+                              </td>
+                              <td style={{ padding: '10px 14px' }}>
+                                <Badge variant="primary">{log.action}</Badge>
+                              </td>
+                              <td
+                                style={{
+                                  padding: '10px 14px',
+                                  color: 'var(--text-secondary, #64748b)',
+                                }}
+                              >
+                                {log.target || '—'}
+                              </td>
                             </tr>
                           ))
                         )}

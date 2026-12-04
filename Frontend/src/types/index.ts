@@ -1321,6 +1321,196 @@ export interface ClarityProgressSummary {
   };
 }
 
+export interface ClarityCourseLevelSummary {
+  id: string;
+  slug: string;
+  levelNumber: number;
+  title: string;
+  subtitle: string;
+  description?: string;
+  difficulty: 'Easy' | 'Medium' | 'Hard' | string;
+  legacyTopic?: string | null;
+  questionCount: number;
+  completedCount: number;
+  avgScore?: number | null;
+  isFirstAttemptFree?: boolean;
+  costPerSubmission?: number;
+}
+
+export interface ClarityCourseMaterialItem {
+  id: string;
+  levelId?: string | null;
+  materialType: 'PPT' | 'DOCUMENT' | 'HARDWARE_SPEC' | 'VIDEO' | string;
+  title: string;
+  description: string;
+  fileFormat: string;
+  fileUrl?: string | null;
+  externalUrl?: string | null;
+  contentBody?: string | null;
+  durationLabel?: string | null;
+  isCompleted: boolean;
+}
+
+export interface ClarityCourseAiToolItem {
+  linkId: string;
+  toolId: string;
+  name: string;
+  provider?: string;
+  category: string;
+  shortDescription?: string;
+  pricing?: string;
+  officialWebsite?: string | null;
+  tags?: string[];
+  skillLevel?: string | null;
+  roleInCourse: string;
+  usageNotes: string;
+}
+
+export interface ClarityQuizOption {
+  id: string;
+  label: string;
+}
+
+export interface ClarityQuizItem {
+  id: string;
+  levelId?: string | null;
+  title: string;
+  description: string;
+  passingScore: number;
+  isOptional: boolean;
+  questionCount: number;
+  questions: Array<{
+    id: string;
+    questionText: string;
+    options: ClarityQuizOption[];
+    points: number;
+    sortOrder: number;
+  }>;
+  latestAttempt?: {
+    id: string;
+    attemptNumber: number;
+    score: number;
+    maxScore: number;
+    percentage: number;
+    passed: boolean;
+    attemptedAt: string;
+  } | null;
+}
+
+export interface ClarityAssignmentItem {
+  id: string;
+  levelId?: string | null;
+  title: string;
+  description: string;
+  instructions: string;
+  deliverableFormat: string;
+  maxScore: number;
+  latestSubmission?: {
+    id: string;
+    submissionText: string;
+    attachmentUrl?: string | null;
+    status: string;
+    score?: number | null;
+    feedback?: string;
+    submittedAt: string;
+  } | null;
+}
+
+export interface ClarityCourseDetail {
+  id: string;
+  slug: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  estimatedHours: number;
+  totalQuestions: number;
+  completedQuestions: number;
+  progressPct: number;
+  completedMaterialIds: string[];
+  materials: ClarityCourseMaterialItem[];
+  aiTools: ClarityCourseAiToolItem[];
+  quizzes: ClarityQuizItem[];
+  assignments: ClarityAssignmentItem[];
+  levels: ClarityCourseLevelSummary[];
+}
+
+export interface ClarityStreamSummary {
+  id: string;
+  slug: string;
+  title: string;
+  tagline: string;
+  description: string;
+  category: string;
+  iconKey: string;
+  accentColor: string;
+  courseCount: number;
+  questionCount: number;
+  completedQuestionCount: number;
+  progressPct: number;
+  materialCount: number;
+  toolCount: number;
+  quizCount: number;
+  assignmentCount: number;
+  courses: Array<{
+    id: string;
+    slug: string;
+    title: string;
+    subtitle: string;
+    estimatedHours: number;
+    questionCount: number;
+    completedQuestionCount: number;
+    progressPct: number;
+    materialCount: number;
+    toolCount: number;
+    quizCount: number;
+    assignmentCount: number;
+    levels: ClarityCourseLevelSummary[];
+  }>;
+}
+
+export interface ClarityStreamsListResponse {
+  success: boolean;
+  streams: ClarityStreamSummary[];
+  categories: string[];
+  pagination: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+  summary: {
+    totalStreams: number;
+    totalCourses: number;
+    totalQuestions: number;
+    completedQuestions: number;
+    overallProgressPct: number;
+  };
+  continueLearning: {
+    streamSlug: string;
+    streamTitle: string;
+    courseId: string;
+    courseTitle: string;
+    levelId: string | null;
+    levelTitle: string | null;
+    lastAccessedAt: string;
+  } | null;
+}
+
+export interface ClarityStreamDetailResponse {
+  success: boolean;
+  stream: {
+    id: string;
+    slug: string;
+    title: string;
+    tagline: string;
+    description: string;
+    category: string;
+    iconKey: string;
+    accentColor: string;
+  };
+  courses: ClarityCourseDetail[];
+}
+
 // ============================================================================
 // Phase 5: Focus Module Practice Challenges & Timer Types
 // ============================================================================
@@ -1422,6 +1612,187 @@ export interface FocusHistoryItem {
   rubricFeedback: any[];
   overallFeedback: string;
   suggestedTool: string;
+}
+
+export interface FocusDifficultySummary {
+  difficulty: FocusChallengeTier;
+  publishedSetCount: number;
+  targetSetCount: number;
+  totalQuestions: number;
+  completedQuestions: number;
+  completedSets: number;
+  avgAccuracy: number | null;
+  durationSeconds: number;
+}
+
+export interface FocusSetAttemptSummary {
+  attemptId: string;
+  setId: string;
+  setNumber: number;
+  setTitle: string;
+  difficulty: FocusChallengeTier;
+  attemptNumber: number;
+  status: 'in_progress' | 'submitted' | 'expired' | string;
+  score: number;
+  accuracyPct: number;
+  correctCount: number;
+  incorrectCount: number;
+  unansweredCount: number;
+  totalQuestions: number;
+  timeSpentSeconds: number;
+  creditsCharged: number;
+  startedAt: string;
+  submittedAt?: string | null;
+}
+
+export interface FocusOverviewResponse {
+  success: boolean;
+  totalQuestionsCompleted: number;
+  totalPublishedQuestions: number;
+  totalSetsCompleted: number;
+  totalPublishedSets: number;
+  averageAccuracy: number;
+  averageTimePerQuestionSeconds: number;
+  totalTimeSpentSeconds: number;
+  totalAttempts: number;
+  currentProgressPct: number;
+  continuePractice: {
+    mode: 'resume' | 'start';
+    attemptId: string | null;
+    setId: string;
+    setNumber: number;
+    setTitle: string;
+    difficulty: FocusChallengeTier;
+    remainingSeconds: number;
+  } | null;
+  recentAttempts: FocusSetAttemptSummary[];
+  difficulties: FocusDifficultySummary[];
+}
+
+export interface FocusPracticeSetCard {
+  id: string;
+  slug: string;
+  setNumber: number;
+  difficulty: FocusChallengeTier;
+  title: string;
+  description: string;
+  durationSeconds: number;
+  passingScore: number;
+  questionCount: number;
+  targetQuestionCount: number;
+  isCompleteSet: boolean;
+  completionStatus: 'not_started' | 'in_progress' | 'completed';
+  bestScore: number | null;
+  previousAttemptsCount: number;
+  activeAttemptId: string | null;
+  latestAttemptId: string | null;
+}
+
+export interface FocusSetQuestionItem {
+  id: string;
+  questionId?: string | null;
+  order: number;
+  questionType: 'PROMPT' | 'MCQ' | string;
+  title: string;
+  promptText: string;
+  instructions: string;
+  hint?: string | null;
+  options: Array<{ id: string; label: string }>;
+  expectedCriteria: string[];
+  scoringRubric: Array<{ criterion: string; maxScore: number; description: string }>;
+  maxScore: number;
+}
+
+export interface FocusSetActiveSessionResponse {
+  success: boolean;
+  attempt: {
+    id: string;
+    attemptNumber: number;
+    status: string;
+    startedAt: string;
+    targetEndTime: string;
+    durationSeconds: number;
+    remainingSeconds: number;
+    answers: Record<string, string>;
+    markedForReview: string[];
+    currentQuestionIndex: number;
+  };
+  set: {
+    id: string;
+    slug: string;
+    setNumber: number;
+    difficulty: FocusChallengeTier;
+    title: string;
+    description: string;
+    questionCount: number;
+    targetQuestionCount: number;
+  };
+  pricing: {
+    isFirstQuestionFree: boolean;
+    paidQuestionCostAC: number;
+  };
+  questions: FocusSetQuestionItem[];
+}
+
+export interface FocusSetQuestionResultItem {
+  setQuestionId: string;
+  questionId?: string | null;
+  questionType: 'PROMPT' | 'MCQ' | string;
+  title: string;
+  promptText: string;
+  options?: Array<{ id: string; label: string }>;
+  submittedAnswer: string;
+  correctOptionId?: string | null;
+  explanation?: string;
+  isAnswered: boolean;
+  isCorrect: boolean;
+  score: number;
+  maxScore: number;
+  feedback: string;
+  rubricFeedback?: Array<{ criterion: string; score: number; maxScore: number; comment: string }>;
+  costAC: number;
+}
+
+export interface FocusSetResultsResponse {
+  success: boolean;
+  attempt: {
+    id: string;
+    attemptNumber: number;
+    status: string;
+    score: number;
+    accuracyPct: number;
+    correctCount: number;
+    incorrectCount: number;
+    unansweredCount: number;
+    totalQuestions: number;
+    timeSpentSeconds: number;
+    creditsCharged: number;
+    startedAt: string;
+    submittedAt: string | null;
+    questionResults: FocusSetQuestionResultItem[];
+  };
+  set: {
+    id: string;
+    slug: string;
+    setNumber: number;
+    difficulty: FocusChallengeTier;
+    title: string;
+    passingScore: number;
+    durationSeconds: number;
+  };
+  previousAttempts: Array<{
+    id: string;
+    attemptNumber: number;
+    score: number;
+    accuracyPct: number;
+    correctCount: number;
+    incorrectCount: number;
+    unansweredCount: number;
+    totalQuestions: number;
+    timeSpentSeconds: number;
+    creditsCharged: number;
+    submittedAt: string | null;
+  }>;
 }
 
 export type {

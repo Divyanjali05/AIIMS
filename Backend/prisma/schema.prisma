@@ -78,8 +78,12 @@ model User {
   focusSessions        FocusSession[]
   deviceResetTargets   DeviceResetAudit[] @relation("DeviceResetTarget")
   deviceResetAdmins    DeviceResetAudit[] @relation("DeviceResetAdmin")
-  toolReports          ToolReport[]       @relation("UserToolReports")
-  reviewedToolReports  ToolReport[]       @relation("ReviewerToolReports")
+  toolReports                  ToolReport[]                  @relation("UserToolReports")
+  reviewedToolReports          ToolReport[]                  @relation("ReviewerToolReports")
+  clarityQuizAttempts          ClarityQuizAttempt[]
+  clarityAssignmentSubmissions ClarityAssignmentSubmission[]
+  clarityCourseProgresses      ClarityLearnerProgress[]
+  focusSetAttempts             FocusSetAttempt[]
 
   @@index([role, createdAt(sort: Desc)])
   @@index([inviteToken])
@@ -422,8 +426,10 @@ model QuestionBank {
   createdAt        DateTime  @default(now()) @map("created_at")
   updatedAt        DateTime  @updatedAt @map("updated_at")
 
-  assignments QuestionAssignment[]
-  attempts    QuestionAttempt[]
+  assignments       QuestionAssignment[]
+  attempts          QuestionAttempt[]
+  clarityLevelLinks ClarityLevelQuestion[]
+  focusSetLinks     FocusSetQuestion[]
 
   @@index([topic, level, track, status])
   @@index([source, status])
@@ -587,9 +593,10 @@ model AiTool {
   createdAt           DateTime @default(now()) @map("created_at")
   updatedAt           DateTime @updatedAt @map("updated_at")
 
-  evidences        ToolEvidence[]
-  versionHistories ToolVersionHistory[]
-  reports          ToolReport[]
+  evidences          ToolEvidence[]
+  versionHistories   ToolVersionHistory[]
+  reports            ToolReport[]
+  clarityCourseLinks ClarityCourseAiTool[]
 
   @@index([activeStatus, verificationStatus])
   @@index([category])
@@ -698,5 +705,365 @@ model ToolReport {
   @@index([reportCategory])
   @@index([createdAt(sort: Desc)])
   @@map("tool_reports")
+}
+
+// ============================================================================
+// 13. Clarity Stream-Based Course Learning Platform
+// ============================================================================
+
+model ClarityStream {
+  id          String                   @id @default(uuid())
+  slug        String                   @unique
+  title       String
+  tagline     String                   @default("")
+  description String                   @default("")
+  category    String                   @default("Technology")
+  iconKey     String                   @default("brain") @map("icon_key")
+  accentColor String                   @default("#2563eb") @map("accent_color")
+  sortOrder   Int                      @default(1) @map("sort_order")
+  isPublished Boolean                  @default(true) @map("is_published")
+  isActive    Boolean                  @default(true) @map("is_active")
+  createdAt   DateTime                 @default(now()) @map("created_at")
+  updatedAt   DateTime                 @updatedAt @map("updated_at")
+
+  courses    ClarityCourse[]
+  progresses ClarityLearnerProgress[]
+
+  @@index([isPublished, isActive, sortOrder])
+  @@index([category])
+  @@map("clarity_streams")
+}
+
+model ClarityCourse {
+  id             String                   @id @default(uuid())
+  streamId       String                   @map("stream_id")
+  stream         ClarityStream            @relation(fields: [streamId], references: [id], onDelete: Cascade)
+  slug           String
+  title          String
+  subtitle       String                   @default("")
+  description    String                   @default("")
+  estimatedHours Int                      @default(6) @map("estimated_hours")
+  sortOrder      Int                      @default(1) @map("sort_order")
+  isPublished    Boolean                  @default(true) @map("is_published")
+  isActive       Boolean                  @default(true) @map("is_active")
+  createdBy      String?                  @map("created_by")
+  createdAt      DateTime                 @default(now()) @map("created_at")
+  updatedAt      DateTime                 @updatedAt @map("updated_at")
+
+  levels      ClarityLearningLevel[]
+  materials   ClarityCourseMaterial[]
+  aiToolLinks ClarityCourseAiTool[]
+  quizzes     ClarityQuiz[]
+  assignments ClarityAssignment[]
+  progresses  ClarityLearnerProgress[]
+
+  @@unique([streamId, slug])
+  @@index([streamId, isPublished, isActive, sortOrder])
+  @@map("clarity_courses")
+}
+
+model ClarityLearningLevel {
+  id          String                   @id @default(uuid())
+  courseId    String                   @map("course_id")
+  course      ClarityCourse            @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  slug        String                   // beginner | intermediate | advanced
+  levelNumber Int                      @default(1) @map("level_number")
+  title       String                   // Beginner | Intermediate | Advanced
+  subtitle    String                   @default("")
+  description String                   @default("")
+  difficulty  String                   @default("Easy") // Easy | Medium | Hard
+  legacyTopic String?                  @map("legacy_topic") // Understanding | Workflow | AI Agents
+  sortOrder   Int                      @default(1) @map("sort_order")
+  isPublished Boolean                  @default(true) @map("is_published")
+  isActive    Boolean                  @default(true) @map("is_active")
+  createdAt   DateTime                 @default(now()) @map("created_at")
+  updatedAt   DateTime                 @updatedAt @map("updated_at")
+
+  materials     ClarityCourseMaterial[]
+  questionLinks ClarityLevelQuestion[]
+  quizzes       ClarityQuiz[]
+  assignments   ClarityAssignment[]
+  progresses    ClarityLearnerProgress[]
+
+  @@unique([courseId, slug])
+  @@index([courseId, isPublished, isActive, sortOrder])
+  @@map("clarity_learning_levels")
+}
+
+model ClarityCourseMaterial {
+  id            String                @id @default(uuid())
+  courseId      String                @map("course_id")
+  course        ClarityCourse         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  levelId       String?               @map("level_id")
+  level         ClarityLearningLevel? @relation(fields: [levelId], references: [id], onDelete: SetNull)
+  materialType  String                @map("material_type") // PPT | DOCUMENT | HARDWARE_SPEC | VIDEO
+  title         String
+  description   String                @default("")
+  fileFormat    String                @default("PDF") @map("file_format") // PPTX | PDF | DOCX | SPEC | MP4
+  fileUrl       String?               @map("file_url")
+  externalUrl   String?               @map("external_url")
+  contentBody   String?               @map("content_body")
+  durationLabel String?               @map("duration_label")
+  sortOrder     Int                   @default(1) @map("sort_order")
+  isPublished   Boolean               @default(true) @map("is_published")
+  isActive      Boolean               @default(true) @map("is_active")
+  createdBy     String?               @map("created_by")
+  createdAt     DateTime              @default(now()) @map("created_at")
+  updatedAt     DateTime              @updatedAt @map("updated_at")
+
+  @@index([courseId, materialType, isPublished, isActive, sortOrder])
+  @@index([levelId])
+  @@map("clarity_course_materials")
+}
+
+model ClarityCourseAiTool {
+  id           String        @id @default(uuid())
+  courseId     String        @map("course_id")
+  course       ClarityCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  toolId       String        @map("tool_id")
+  tool         AiTool        @relation(fields: [toolId], references: [id], onDelete: Cascade)
+  roleInCourse String        @default("Recommended Tool") @map("role_in_course")
+  usageNotes   String        @default("") @map("usage_notes")
+  sortOrder    Int           @default(1) @map("sort_order")
+  isPublished  Boolean       @default(true) @map("is_published")
+  createdAt    DateTime      @default(now()) @map("created_at")
+
+  @@unique([courseId, toolId])
+  @@index([courseId, sortOrder])
+  @@index([toolId])
+  @@map("clarity_course_ai_tools")
+}
+
+model ClarityLevelQuestion {
+  id         String               @id @default(uuid())
+  levelId    String               @map("level_id")
+  level      ClarityLearningLevel @relation(fields: [levelId], references: [id], onDelete: Cascade)
+  questionId String               @map("question_id")
+  question   QuestionBank         @relation(fields: [questionId], references: [questionId], onDelete: Cascade)
+  sortOrder  Int                  @default(1) @map("sort_order")
+  mappedBy   String               @default("SYSTEM_BACKFILL") @map("mapped_by")
+  createdAt  DateTime             @default(now()) @map("created_at")
+
+  @@unique([levelId, questionId])
+  @@index([levelId, sortOrder])
+  @@index([questionId])
+  @@map("clarity_level_questions")
+}
+
+model ClarityQuiz {
+  id           String                @id @default(uuid())
+  courseId     String                @map("course_id")
+  course       ClarityCourse         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  levelId      String?               @map("level_id")
+  level        ClarityLearningLevel? @relation(fields: [levelId], references: [id], onDelete: SetNull)
+  title        String
+  description  String                @default("")
+  passingScore Int                   @default(60) @map("passing_score")
+  isOptional   Boolean               @default(true) @map("is_optional")
+  isPublished  Boolean               @default(true) @map("is_published")
+  isActive     Boolean               @default(true) @map("is_active")
+  sortOrder    Int                   @default(1) @map("sort_order")
+  createdBy    String?               @map("created_by")
+  createdAt    DateTime              @default(now()) @map("created_at")
+  updatedAt    DateTime              @updatedAt @map("updated_at")
+
+  questions ClarityQuizQuestion[]
+  attempts  ClarityQuizAttempt[]
+
+  @@index([courseId, isPublished, isActive, sortOrder])
+  @@index([levelId])
+  @@map("clarity_quizzes")
+}
+
+model ClarityQuizQuestion {
+  id              String      @id @default(uuid())
+  quizId          String      @map("quiz_id")
+  quiz            ClarityQuiz @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  questionText    String      @map("question_text")
+  options         Json        @default("[]")
+  correctOptionId String      @map("correct_option_id")
+  explanation     String      @default("")
+  points          Int         @default(1)
+  sortOrder       Int         @default(1) @map("sort_order")
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+
+  @@index([quizId, sortOrder])
+  @@map("clarity_quiz_questions")
+}
+
+model ClarityQuizAttempt {
+  id            String      @id @default(uuid())
+  quizId        String      @map("quiz_id")
+  quiz          ClarityQuiz @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  learnerId     String      @map("learner_id")
+  learner       User        @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+  attemptNumber Int         @default(1) @map("attempt_number")
+  answers       Json        @default("{}")
+  score         Int         @default(0)
+  maxScore      Int         @default(0) @map("max_score")
+  percentage    Int         @default(0)
+  passed        Boolean     @default(false)
+  results       Json        @default("[]")
+  attemptedAt   DateTime    @default(now()) @map("attempted_at")
+
+  @@index([quizId, learnerId, attemptedAt(sort: Desc)])
+  @@index([learnerId, attemptedAt(sort: Desc)])
+  @@map("clarity_quiz_attempts")
+}
+
+model ClarityAssignment {
+  id                String                @id @default(uuid())
+  courseId          String                @map("course_id")
+  course            ClarityCourse         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  levelId           String?               @map("level_id")
+  level             ClarityLearningLevel? @relation(fields: [levelId], references: [id], onDelete: SetNull)
+  title             String
+  description       String                @default("")
+  instructions      String                @default("")
+  deliverableFormat String                @default("Markdown / Document / Link") @map("deliverable_format")
+  maxScore          Int                   @default(100) @map("max_score")
+  sortOrder         Int                   @default(1) @map("sort_order")
+  isPublished       Boolean               @default(true) @map("is_published")
+  isActive          Boolean               @default(true) @map("is_active")
+  createdBy         String?               @map("created_by")
+  createdAt         DateTime              @default(now()) @map("created_at")
+  updatedAt         DateTime              @updatedAt @map("updated_at")
+
+  submissions ClarityAssignmentSubmission[]
+
+  @@index([courseId, isPublished, isActive, sortOrder])
+  @@index([levelId])
+  @@map("clarity_assignments")
+}
+
+model ClarityAssignmentSubmission {
+  id             String            @id @default(uuid())
+  assignmentId   String            @map("assignment_id")
+  assignment     ClarityAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  learnerId      String            @map("learner_id")
+  learner        User              @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+  submissionText String            @map("submission_text")
+  attachmentUrl  String?           @map("attachment_url")
+  status         String            @default("submitted") // submitted | reviewed | revision_requested
+  score          Float?
+  feedback       String            @default("")
+  submittedAt    DateTime          @default(now()) @map("submitted_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+
+  @@index([assignmentId, learnerId, submittedAt(sort: Desc)])
+  @@index([learnerId, submittedAt(sort: Desc)])
+  @@map("clarity_assignment_submissions")
+}
+
+model ClarityLearnerProgress {
+  id                   String                @id @default(uuid())
+  learnerId            String                @map("learner_id")
+  learner              User                  @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+  streamId             String                @map("stream_id")
+  stream               ClarityStream         @relation(fields: [streamId], references: [id], onDelete: Cascade)
+  courseId             String                @map("course_id")
+  course               ClarityCourse         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  levelId              String?               @map("level_id")
+  level                ClarityLearningLevel? @relation(fields: [levelId], references: [id], onDelete: SetNull)
+  lastMaterialId       String?               @map("last_material_id")
+  lastQuestionId       String?               @map("last_question_id")
+  completedMaterialIds String[]              @default([]) @map("completed_material_ids")
+  status               String                @default("in_progress") // in_progress | completed
+  lastAccessedAt       DateTime              @default(now()) @map("last_accessed_at")
+  updatedAt            DateTime              @updatedAt @map("updated_at")
+
+  @@unique([learnerId, courseId])
+  @@index([learnerId, lastAccessedAt(sort: Desc)])
+  @@index([streamId])
+  @@map("clarity_learner_progress")
+}
+
+// ============================================================================
+// 14. Focus Timed Practice Sets, Questions & Attempts
+// ============================================================================
+
+model FocusQuestionSet {
+  id              String             @id @default(uuid())
+  slug            String             @unique
+  setNumber       Int                @map("set_number")
+  difficulty      String             // Easy | Medium | Hard
+  title           String
+  description     String             @default("")
+  durationSeconds Int                @default(600) @map("duration_seconds")
+  passingScore    Int                @default(60) @map("passing_score")
+  sortOrder       Int                @default(1) @map("sort_order")
+  isPublished     Boolean            @default(true) @map("is_published")
+  isActive        Boolean            @default(true) @map("is_active")
+  createdBy       String?            @map("created_by")
+  createdAt       DateTime           @default(now()) @map("created_at")
+  updatedAt       DateTime           @updatedAt @map("updated_at")
+
+  questions FocusSetQuestion[]
+  attempts  FocusSetAttempt[]
+
+  @@unique([difficulty, setNumber])
+  @@index([difficulty, isPublished, isActive, sortOrder])
+  @@map("focus_question_sets")
+}
+
+model FocusSetQuestion {
+  id               String           @id @default(uuid())
+  setId            String           @map("set_id")
+  set              FocusQuestionSet @relation(fields: [setId], references: [id], onDelete: Cascade)
+  questionId       String?          @map("question_id")
+  question         QuestionBank?    @relation(fields: [questionId], references: [questionId], onDelete: SetNull)
+  questionType     String           @default("PROMPT") @map("question_type") // PROMPT | MCQ
+  title            String
+  promptText       String           @map("prompt_text")
+  instructions     String           @default("")
+  hint             String?
+  options          Json             @default("[]")
+  correctOptionId  String?          @map("correct_option_id")
+  explanation      String           @default("")
+  expectedCriteria String[]         @default([]) @map("expected_criteria")
+  scoringRubric    Json             @default("[]") @map("scoring_rubric")
+  maxScore         Int              @default(100) @map("max_score")
+  sortOrder        Int              @default(1) @map("sort_order")
+  isActive         Boolean          @default(true) @map("is_active")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+
+  @@index([setId, isActive, sortOrder])
+  @@index([questionId])
+  @@map("focus_set_questions")
+}
+
+model FocusSetAttempt {
+  id                   String           @id @default(uuid())
+  setId                String           @map("set_id")
+  set                  FocusQuestionSet @relation(fields: [setId], references: [id], onDelete: Cascade)
+  learnerId            String           @map("learner_id")
+  learner              User             @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+  attemptNumber        Int              @default(1) @map("attempt_number")
+  status               String           @default("in_progress") // in_progress | submitted | expired
+  startedAt            DateTime         @default(now()) @map("started_at")
+  targetEndTime        DateTime         @map("target_end_time")
+  submittedAt          DateTime?        @map("submitted_at")
+  durationSeconds      Int              @default(600) @map("duration_seconds")
+  timeSpentSeconds     Int              @default(0) @map("time_spent_seconds")
+  answers              Json             @default("{}")
+  markedForReview      String[]         @default([]) @map("marked_for_review")
+  currentQuestionIndex Int              @default(0) @map("current_question_index")
+  score                Float            @default(0)
+  accuracyPct          Float            @default(0) @map("accuracy_pct")
+  correctCount         Int              @default(0) @map("correct_count")
+  incorrectCount       Int              @default(0) @map("incorrect_count")
+  unansweredCount      Int              @default(0) @map("unanswered_count")
+  totalQuestions       Int              @default(0) @map("total_questions")
+  questionResults      Json             @default("[]") @map("question_results")
+  creditsCharged       Int              @default(0) @map("credits_charged")
+  creditTxIds          String[]         @default([]) @map("credit_tx_ids")
+  createdAt            DateTime         @default(now()) @map("created_at")
+  updatedAt            DateTime         @updatedAt @map("updated_at")
+
+  @@index([learnerId, status, startedAt(sort: Desc)])
+  @@index([setId, learnerId, attemptNumber])
+  @@map("focus_set_attempts")
 }
 

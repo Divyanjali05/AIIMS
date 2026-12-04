@@ -17,7 +17,6 @@ import {
   BookOpen,
   School,
   Building,
-  Lock,
 } from 'lucide-react';
 import { useLearner, RegistrationPayload } from '../../context/LearnerContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -695,14 +694,22 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                   margin: 0,
                 }}
               >
-                Choose your track and set up your login credentials.
+                {ENTREPRENEUR_MODE_ENABLED
+                  ? 'Choose your track and set up your login credentials.'
+                  : 'Create your Student account and set up your login credentials.'}
               </p>
             </div>
 
             {/* Track Selector */}
             <div style={{ marginBottom: '20px' }}>
               <label style={labelStyle}>I am registering as</label>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: ENTREPRENEUR_MODE_ENABLED ? '1fr 1fr' : '1fr',
+                  gap: '10px',
+                }}
+              >
                 <button
                   type="button"
                   onClick={() => setTrack('Student')}
@@ -752,94 +759,53 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                   </span>
                 </button>
 
-                <button
-                  type="button"
-                  disabled={!ENTREPRENEUR_MODE_ENABLED}
-                  onClick={() => {
-                    if (ENTREPRENEUR_MODE_ENABLED) {
-                      setTrack('Entrepreneur');
-                    }
-                  }}
-                  style={{
-                    padding: '14px 12px',
-                    borderRadius: '12px',
-                    border:
-                      track === 'Entrepreneur' && ENTREPRENEUR_MODE_ENABLED
-                        ? '2px solid #5B4BFF'
-                        : '1.5px solid var(--aiims-input-border, #E2E8F0)',
-                    background: !ENTREPRENEUR_MODE_ENABLED
-                      ? isDarkMode
-                        ? 'rgba(148, 163, 184, 0.06)'
-                        : '#F8FAFC'
-                      : track === 'Entrepreneur'
-                        ? isDarkMode
-                          ? 'rgba(91, 75, 255, 0.15)'
-                          : '#EEF2FF'
-                        : 'transparent',
-                    cursor: !ENTREPRENEUR_MODE_ENABLED ? 'not-allowed' : 'pointer',
-                    opacity: !ENTREPRENEUR_MODE_ENABLED ? 0.72 : 1,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: '6px',
-                    transition: 'all 0.2s',
-                    fontFamily: 'inherit',
-                    position: 'relative',
-                  }}
-                  title={
-                    !ENTREPRENEUR_MODE_ENABLED
-                      ? 'Entrepreneur mode is currently unavailable'
-                      : undefined
-                  }
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Briefcase
-                      size={20}
-                      color={
-                        !ENTREPRENEUR_MODE_ENABLED
-                          ? isDarkMode
-                            ? '#64748B'
-                            : '#94A3B8'
-                          : track === 'Entrepreneur'
-                            ? '#5B4BFF'
-                            : isDarkMode
-                              ? '#94A3B8'
-                              : '#64748B'
-                      }
-                    />
-                    {!ENTREPRENEUR_MODE_ENABLED && <Lock size={14} color="#D97706" />}
-                  </div>
-                  <span
+                {ENTREPRENEUR_MODE_ENABLED && (
+                  <button
+                    type="button"
+                    onClick={() => setTrack('Entrepreneur')}
                     style={{
-                      fontSize: '14px',
-                      fontWeight: 700,
-                      color: !ENTREPRENEUR_MODE_ENABLED
-                        ? 'var(--aiims-text-muted, #64748B)'
-                        : track === 'Entrepreneur'
-                          ? '#5B4BFF'
-                          : 'var(--aiims-text-heading, #0F172A)',
+                      padding: '14px 12px',
+                      borderRadius: '12px',
+                      border:
+                        track === 'Entrepreneur'
+                          ? '2px solid #5B4BFF'
+                          : '1.5px solid var(--aiims-input-border, #E2E8F0)',
+                      background:
+                        track === 'Entrepreneur'
+                          ? isDarkMode
+                            ? 'rgba(91, 75, 255, 0.15)'
+                            : '#EEF2FF'
+                          : 'transparent',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: '6px',
+                      transition: 'all 0.2s',
+                      fontFamily: 'inherit',
+                      position: 'relative',
                     }}
                   >
-                    Entrepreneur
-                  </span>
-                  {!ENTREPRENEUR_MODE_ENABLED ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <Briefcase
+                        size={20}
+                        color={
+                          track === 'Entrepreneur' ? '#5B4BFF' : isDarkMode ? '#94A3B8' : '#64748B'
+                        }
+                      />
+                    </div>
                     <span
                       style={{
-                        fontSize: '10px',
-                        padding: '2px 7px',
-                        borderRadius: '6px',
-                        background: 'rgba(245, 158, 11, 0.12)',
-                        color: '#D97706',
+                        fontSize: '14px',
                         fontWeight: 700,
-                        letterSpacing: '0.2px',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '3px',
+                        color:
+                          track === 'Entrepreneur'
+                            ? '#5B4BFF'
+                            : 'var(--aiims-text-heading, #0F172A)',
                       }}
                     >
-                      Currently Unavailable
+                      Entrepreneur
                     </span>
-                  ) : (
                     <span
                       style={{
                         fontSize: '11px',
@@ -849,8 +815,8 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                     >
                       Founders, Startups & Builders
                     </span>
-                  )}
-                </button>
+                  </button>
+                )}
               </div>
             </div>
 

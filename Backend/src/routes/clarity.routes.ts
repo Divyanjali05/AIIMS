@@ -26,6 +26,25 @@ import {
   adminUpdateClarityQuestionStatus,
   adminGetClarityStats,
 } from '../controllers/clarity.controller';
+import {
+  listClarityStreams,
+  getClarityStreamDetail,
+  getCourseLevelQuestions,
+  recordClarityProgress,
+  submitClarityQuizAttempt,
+  submitClarityAssignment,
+  adminListClarityStreams,
+  adminUpsertClarityStream,
+  adminUpsertClarityCourse,
+  adminCreateClarityMaterial,
+  adminDeleteClarityMaterial,
+  adminLinkCourseAiTool,
+  adminUnlinkCourseAiTool,
+  adminCreateClarityQuiz,
+  adminCreateClarityAssignment,
+  adminMapLevelQuestions,
+  adminUnmapLevelQuestion,
+} from '../controllers/clarityPlatform.controller';
 
 const router = Router();
 
@@ -119,5 +138,78 @@ router.put(
 // Legacy / Helper endpoints
 router.post('/clarity/save-task-score', requireAuth, requireClarityUnlocked, saveTaskScore);
 router.post('/clarity/suggest-reflection', requireAuth, requireClarityUnlocked, suggestReflection);
+
+// ============================================================================
+// Stream-Based Clarity Course Learning Platform
+// ============================================================================
+router.get('/clarity/streams', requireAuth, requireClarityUnlocked, listClarityStreams);
+router.get('/clarity/streams/:slug', requireAuth, requireClarityUnlocked, getClarityStreamDetail);
+router.get(
+  '/clarity/levels/by-id/:levelId/questions',
+  requireAuth,
+  requireClarityUnlocked,
+  getCourseLevelQuestions
+);
+router.post('/clarity/progress', requireAuth, requireClarityUnlocked, recordClarityProgress);
+router.post(
+  '/clarity/quizzes/:quizId/attempt',
+  requireAuth,
+  requireClarityUnlocked,
+  submitClarityQuizAttempt
+);
+router.post(
+  '/clarity/assignments/:assignmentId/submit',
+  requireAuth,
+  requireClarityUnlocked,
+  submitClarityAssignment
+);
+
+// Super Admin Clarity Stream & Course Management
+router.get('/clarity/admin/streams', requireAuth, requireRole('admin'), adminListClarityStreams);
+router.post('/clarity/admin/streams', requireAuth, requireRole('admin'), adminUpsertClarityStream);
+router.post('/clarity/admin/courses', requireAuth, requireRole('admin'), adminUpsertClarityCourse);
+router.post(
+  '/clarity/admin/materials',
+  requireAuth,
+  requireRole('admin'),
+  adminCreateClarityMaterial
+);
+router.delete(
+  '/clarity/admin/materials/:id',
+  requireAuth,
+  requireRole('admin'),
+  adminDeleteClarityMaterial
+);
+router.post(
+  '/clarity/admin/courses/:courseId/tools',
+  requireAuth,
+  requireRole('admin'),
+  adminLinkCourseAiTool
+);
+router.delete(
+  '/clarity/admin/courses/:courseId/tools/:toolId',
+  requireAuth,
+  requireRole('admin'),
+  adminUnlinkCourseAiTool
+);
+router.post('/clarity/admin/quizzes', requireAuth, requireRole('admin'), adminCreateClarityQuiz);
+router.post(
+  '/clarity/admin/assignments',
+  requireAuth,
+  requireRole('admin'),
+  adminCreateClarityAssignment
+);
+router.post(
+  '/clarity/admin/levels/:levelId/questions',
+  requireAuth,
+  requireRole('admin'),
+  adminMapLevelQuestions
+);
+router.delete(
+  '/clarity/admin/levels/:levelId/questions/:questionId',
+  requireAuth,
+  requireRole('admin'),
+  adminUnmapLevelQuestion
+);
 
 export default router;
