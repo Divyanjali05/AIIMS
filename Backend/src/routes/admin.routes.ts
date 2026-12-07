@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { resetUserDevice } from '../controllers/auth.controller';
+import { adminCorrectSubmission } from '../controllers/evaluator.controller';
 import { requireAuth, requireRole } from '../middleware/auth.middleware';
 import { adminRateLimiter } from '../middleware/rateLimit.middleware';
 import {
@@ -56,7 +57,12 @@ import {
   adminGetExclusionConfigHandler,
   adminUpdateExclusionConfigHandler,
   adminTriggerAIGenerationHandler,
+  adminSoftDeleteQuestionHandler,
 } from '../controllers/question.controller';
+import {
+  adminListRecycleBinHandler,
+  adminRestoreRecycleBinItemHandler,
+} from '../controllers/recycleBin.controller';
 
 const router = Router();
 
@@ -143,6 +149,12 @@ router.patch(
   requireRole('admin'),
   adminUpdateStatusHandler
 );
+router.delete(
+  '/admin/questions/:id',
+  requireAuth,
+  requireRole('admin'),
+  adminSoftDeleteQuestionHandler
+);
 
 // Admin Prompt Submissions Review Management
 router.get('/admin/submissions/stats', requireAuth, requireRole('admin'), adminGetSubmissionStats);
@@ -153,6 +165,12 @@ router.post(
   requireAuth,
   requireRole('admin'),
   adminReviewSubmission
+);
+router.post(
+  '/admin/submissions/:id/correct',
+  requireAuth,
+  requireRole('admin'),
+  adminCorrectSubmission
 );
 
 // Admin Executive Dashboard Analytics
@@ -165,12 +183,7 @@ router.get(
 
 // Admin Learner Management
 router.get('/admin/learners', requireAuth, requireRole('admin'), adminListLearners);
-router.get(
-  '/admin/learners/:id',
-  requireAuth,
-  requireRole('admin'),
-  adminGetLearnerById
-);
+router.get('/admin/learners/:id', requireAuth, requireRole('admin'), adminGetLearnerById);
 router.patch(
   '/admin/learners/:id/status',
   requireAuth,
@@ -223,12 +236,7 @@ router.post(
 router.delete('/admin/users/:id', requireAuth, requireRole('admin'), adminDeleteUser);
 
 // Admin Question Assignments (Phase 2)
-router.get(
-  '/admin/assignments',
-  requireAuth,
-  requireRole('admin'),
-  adminListAssignments
-);
+router.get('/admin/assignments', requireAuth, requireRole('admin'), adminListAssignments);
 router.get(
   '/admin/assignments/:assignmentId',
   requireAuth,
@@ -251,5 +259,14 @@ router.post(
   adminReviewInferredTool
 );
 router.get('/admin/tools/domains-overview', requireAuth, requireRole('admin'), adminGetDomainRules);
+
+// Super Admin Permanent Recycle Bin (Lifetime retention, Soft-delete & Restore only)
+router.get('/admin/recycle-bin', requireAuth, requireRole('admin'), adminListRecycleBinHandler);
+router.post(
+  '/admin/recycle-bin/restore',
+  requireAuth,
+  requireRole('admin'),
+  adminRestoreRecycleBinItemHandler
+);
 
 export default router;

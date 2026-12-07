@@ -114,7 +114,6 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
   const [selectedDifficulty, setSelectedDifficulty] = useState<FocusChallengeTier>('Easy');
   const [setsList, setSetsList] = useState<FocusPracticeSetCard[]>([]);
   const [setsMeta, setSetsMeta] = useState<{
-    targetSetCount: number;
     publishedSetCount: number;
     isFirstQuestionFree: boolean;
     paidQuestionCostAC: number;
@@ -162,7 +161,6 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
       if (res?.success && Array.isArray(res.sets)) {
         setSetsList(res.sets);
         setSetsMeta({
-          targetSetCount: res.targetSetCount ?? 30,
           publishedSetCount: res.publishedSetCount ?? res.sets.length,
           isFirstQuestionFree: Boolean(res.isFirstQuestionFree),
           paidQuestionCostAC: res.paidQuestionCostAC ?? 15,
@@ -482,9 +480,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
             <span
               style={{ fontSize: '13px', color: 'var(--aiims-text-secondary)', fontWeight: 600 }}
             >
-              {setsMeta
-                ? `${setsMeta.publishedSetCount} Published Sets / ${setsMeta.targetSetCount} Target Capacity`
-                : ''}
+              {setsMeta ? `${setsMeta.publishedSetCount} Published Sets Available` : ''}
             </span>
           </div>
 
@@ -1006,9 +1002,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                           color: 'var(--aiims-text-muted)',
                         }}
                       >
-                        {stats
-                          ? `${stats.publishedSetCount} / ${stats.targetSetCount} Target Sets`
-                          : 'Loading...'}
+                        {stats ? `${stats.publishedSetCount} Published Sets` : 'Loading...'}
                       </span>
                     </div>
 

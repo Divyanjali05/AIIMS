@@ -18,6 +18,7 @@ import {
   X,
   Send,
   AlertCircle,
+  Download,
 } from 'lucide-react';
 import {
   ClarityAssignmentItem,
@@ -101,6 +102,42 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
 
   const [viewingMaterial, setViewingMaterial] = useState<ClarityCourseMaterialItem | null>(null);
   const [markingMaterialId, setMarkingMaterialId] = useState<string | null>(null);
+  const [downloadingMaterialId, setDownloadingMaterialId] = useState<string | null>(null);
+  const [materialFileError, setMaterialFileError] = useState<string | null>(null);
+
+  const formatMaterialSize = (bytes?: number | null): string => {
+    if (!bytes || bytes <= 0) return '';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
+
+  const isPdfMaterial = (mat: ClarityCourseMaterialItem): boolean =>
+    mat.mimeType?.toLowerCase() === 'application/pdf' ||
+    mat.fileFormat?.trim().toUpperCase() === 'PDF';
+
+  const handleDownloadMaterialFile = async (mat: ClarityCourseMaterialItem) => {
+    setMaterialFileError(null);
+    setDownloadingMaterialId(mat.id);
+    try {
+      const blob = await apiClient.fetchClarityMaterialBlob(mat.id, true);
+      const blobUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = blobUrl;
+      anchor.download =
+        mat.originalFileName || `${mat.title}.${(mat.fileFormat || 'pdf').toLowerCase()}`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+    } catch (err: unknown) {
+      setMaterialFileError(
+        err instanceof Error ? err.message : 'Unable to download this material.'
+      );
+    } finally {
+      setDownloadingMaterialId(null);
+    }
+  };
 
   // Interactive Quiz modal state
   const [activeQuiz, setActiveQuiz] = useState<ClarityQuizItem | null>(null);
@@ -130,6 +167,7 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
   const [assignmentError, setAssignmentError] = useState<string | null>(null);
 
   const handleOpenMaterial = async (mat: ClarityCourseMaterialItem) => {
+    setMaterialFileError(null);
     setViewingMaterial(mat);
     if (course) {
       try {
@@ -567,13 +605,34 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
                             )}
                           </div>
                           <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-muted)' }}>
-                            {item.fileFormat}
-                            {item.durationLabel ? ` · ${item.durationLabel}` : ''}
+                            {item.originalFileName
+                              ? `${item.originalFileName} · ${item.fileFormat}${item.fileSizeBytes ? ` · ${formatMaterialSize(item.fileSizeBytes)}` : ''}`
+                              : `${item.fileFormat}${item.durationLabel ? ` · ${item.durationLabel}` : ''}`}
                           </div>
                         </div>
-                        <Button variant="sky" size="sm" onClick={() => handleOpenMaterial(item)}>
-                          Open
-                        </Button>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {item.fileUrl && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={downloadingMaterialId === item.id}
+                              onClick={() => handleDownloadMaterialFile(item)}
+                              icon={<Download size={13} />}
+                            >
+                              {downloadingMaterialId === item.id ? '...' : 'Download'}
+                            </Button>
+                          )}
+                          <Button variant="sky" size="sm" onClick={() => handleOpenMaterial(item)}>
+                            Open
+                          </Button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -1002,9 +1061,111 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
                   {viewingMaterial.contentBody}
                 </div>
               )}
-              {(viewingMaterial.externalUrl || viewingMaterial.fileUrl) && (
+              {viewingMaterial.fileUrl && (
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '10px',
+                    padding: '12px',
+                    borderRadius: '10px',
+                    backgroundColor: 'var(--aiims-bg-card-subtle)',
+                    border: '1px solid var(--aiims-border-card)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '10px',
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontSize: '13px',
+                          fontWeight: 700,
+                          color: 'var(--aiims-text-heading)',
+                          wordBreak: 'break-word',
+                        }}
+                      >
+                        {viewingMaterial.originalFileName ||
+                          `${viewingMaterial.title}.${(viewingMaterial.fileFormat || 'pdf').toLowerCase()}`}
+                      </div>
+                      <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-muted)' }}>
+                        {viewingMaterial.fileFormat}
+                        {viewingMaterial.fileSizeBytes
+                          ? ` · ${formatMaterialSize(viewingMaterial.fileSizeBytes)}`
+                          : ''}
+                      </div>
+                    </div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      {isPdfMaterial(viewingMaterial) && (
+                        <a
+                          href={apiClient.getClarityMaterialFileUrl(viewingMaterial.id, false)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{
+                            color: '#2563eb',
+                            fontWeight: 700,
+                            fontSize: '12.5px',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            textDecoration: 'none',
+                          }}
+                        >
+                          Open in New Tab <ExternalLink size={13} />
+                        </a>
+                      )}
+                      <Button
+                        variant="sky"
+                        size="sm"
+                        disabled={downloadingMaterialId === viewingMaterial.id}
+                        onClick={() => handleDownloadMaterialFile(viewingMaterial)}
+                        icon={<Download size={14} />}
+                      >
+                        {downloadingMaterialId === viewingMaterial.id
+                          ? 'Downloading...'
+                          : 'Download File'}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {isPdfMaterial(viewingMaterial) && (
+                    <iframe
+                      title={viewingMaterial.originalFileName || viewingMaterial.title}
+                      src={apiClient.getClarityMaterialFileUrl(viewingMaterial.id, false)}
+                      style={{
+                        width: '100%',
+                        height: '420px',
+                        borderRadius: '8px',
+                        border: '1px solid var(--aiims-border-card)',
+                        backgroundColor: '#ffffff',
+                      }}
+                    />
+                  )}
+
+                  {materialFileError && (
+                    <div style={{ fontSize: '12px', color: '#dc2626', fontWeight: 600 }}>
+                      {materialFileError}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {viewingMaterial.externalUrl && (
                 <a
-                  href={viewingMaterial.externalUrl || viewingMaterial.fileUrl || '#'}
+                  href={viewingMaterial.externalUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{

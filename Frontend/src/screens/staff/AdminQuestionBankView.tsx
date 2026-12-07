@@ -17,6 +17,7 @@ import {
   Award,
   Users,
   Copy,
+  Trash2,
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { Surface } from '../../components/common/Surface';
@@ -266,6 +267,30 @@ export const AdminQuestionBankView: React.FC = () => {
     }
   };
 
+  const handleSoftDeleteQuestion = async (q: QuestionBankItem) => {
+    if (
+      !window.confirm(
+        `Move question '${q.title}' to the Permanent Recycle Bin? Historical student attempts remain preserved.`
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await apiClient.adminDeleteQuestionBankItem(q.questionId);
+      if (res && res.success) {
+        setSuccessBanner(`Question '${q.title}' moved to Permanent Recycle Bin.`);
+        if (selectedQuestion?.questionId === q.questionId) {
+          setSelectedQuestion(null);
+        }
+        fetchQuestions();
+      } else {
+        setErrorBanner(res?.error || 'Failed to move question to Recycle Bin.');
+      }
+    } catch (err: any) {
+      setErrorBanner(err.message || 'Error moving question to Recycle Bin.');
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       {/* Header Bar */}
@@ -291,7 +316,7 @@ export const AdminQuestionBankView: React.FC = () => {
             }}
           >
             <BookOpen size={22} style={{ color: '#0284c7' }} />
-            Authoritative Question Bank (Clarity 30 &amp; Focus 30/45)
+            Authoritative Question Bank (Clarity &amp; Focus)
           </h2>
           <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
             Manage approved sets, duplicate validation, scoring rubrics, versioning, and learner
@@ -430,7 +455,7 @@ export const AdminQuestionBankView: React.FC = () => {
                 color: moduleFilter === 'FOCUS' ? '#ffffff' : '#475569',
               }}
             >
-              Focus Lab (30/45 Sets)
+              Focus Lab (Dynamic Sets)
             </button>
           </div>
 
@@ -471,32 +496,37 @@ export const AdminQuestionBankView: React.FC = () => {
             </select>
 
             {/* Search Input */}
-            <div style={{ position: 'relative' }}>
-              <Search
-                size={14}
-                style={{
-                  position: 'absolute',
-                  left: '10px',
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  color: '#94a3b8',
-                }}
-              />
-              <input
-                type="text"
-                placeholder="Search title, prompt, or ID..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && fetchQuestions()}
-                style={{
-                  padding: '6px 10px 6px 30px',
-                  borderRadius: '6px',
-                  border: '1px solid #cbd5e1',
-                  fontSize: '12px',
-                  outline: 'none',
-                  width: '210px',
-                }}
-              />
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <div style={{ position: 'relative' }}>
+                <Search
+                  size={14}
+                  style={{
+                    position: 'absolute',
+                    left: '10px',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    color: '#94a3b8',
+                  }}
+                />
+                <input
+                  type="text"
+                  placeholder="Search title, prompt, or ID..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && fetchQuestions()}
+                  style={{
+                    padding: '6px 10px 6px 30px',
+                    borderRadius: '6px',
+                    border: '1px solid #cbd5e1',
+                    fontSize: '12px',
+                    outline: 'none',
+                    width: '210px',
+                  }}
+                />
+              </div>
+              <Button variant="secondary" size="sm" onClick={fetchQuestions}>
+                Search
+              </Button>
             </div>
           </div>
         </div>
@@ -681,6 +711,20 @@ export const AdminQuestionBankView: React.FC = () => {
                               }}
                             >
                               <Archive size={13} />
+                            </button>
+                            <button
+                              onClick={() => handleSoftDeleteQuestion(q)}
+                              title="Move to Recycle Bin"
+                              style={{
+                                padding: '4px 8px',
+                                background: '#f8fafc',
+                                border: '1px solid #cbd5e1',
+                                borderRadius: '4px',
+                                cursor: 'pointer',
+                                color: '#dc2626',
+                              }}
+                            >
+                              <Trash2 size={13} />
                             </button>
                           </div>
                         </td>

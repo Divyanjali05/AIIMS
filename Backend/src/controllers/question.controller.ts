@@ -14,6 +14,7 @@ import { questionBankService } from '../services/questionBank.service';
 import { aiQuestionGeneratorService } from '../services/aiQuestionGenerator.service';
 import { creditsLedgerService } from '../services/creditsLedger.service';
 import { writeAuditLog } from '../services/auditLog.service';
+import { RecycleBinService } from '../services/recycleBin.service';
 import { IQuestionBank } from '../types/models';
 import { isValidId, toArray, withLegacyId } from '../utils/id';
 import { toJsonInput, defaultClarity, defaultFocus } from '../utils/userMapper';
@@ -289,7 +290,7 @@ export const adminListQuestionsHandler = async (req: AuthenticatedRequest, res: 
     }
 
     const { topic, level, track, status, source, search } = req.query as Record<string, string>;
-    const where: Prisma.QuestionBankWhereInput = {};
+    const where: Prisma.QuestionBankWhereInput = { deletedAt: null };
 
     if (topic) where.topic = topic;
     if (level) where.level = level;
@@ -436,7 +437,7 @@ export const adminUpdateQuestionHandler = async (req: AuthenticatedRequest, res:
     }
 
     const existing = await prisma.questionBank.findUnique({ where: { questionId: id } });
-    if (!existing) {
+    if (!existing || existing.deletedAt) {
       return res.status(404).json({ error: 'Question not found' });
     }
 
@@ -541,7 +542,7 @@ export const adminUpdateStatusHandler = async (req: AuthenticatedRequest, res: R
     const adminId = String(req.user?.id || req.user?._id || 'admin');
 
     const existing = await prisma.questionBank.findUnique({ where: { questionId: id } });
-    if (!existing) {
+    if (!existing || existing.deletedAt) {
       return res.status(404).json({ error: 'Question not found' });
     }
 
@@ -773,5 +774,40 @@ export const recordQuestionAttemptHandler = async (req: AuthenticatedRequest, re
   } catch (err: any) {
     console.error('[QuestionController] recordQuestionAttempt error:', err);
     return res.status(500).json({ error: err.message || 'Failed to record question attempt' });
+  }
+};
+
+/**
+ * DELETE /api/admin/questions/:id
+ * Soft-deletes a QuestionBank item into the permanent Recycle Bin.
+ */
+export const adminSoftDeleteQuestionHandler = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!req.user || req.user.role !== 'admin') {
+      return res
+        .status(403)
+        .json({ error: 'Administrator access required', code: 'ADMIN_REQUIRED' });
+    }
+    const id = String(req.params.id || '').trim();
+    if (!id) {
+      return res.status(400).json({ error: 'Question ID is required.' });
+    }
+    const reason =
+      typeof req.body?.reason === 'string' && req.body.reason.trim()
+        ? req.body.reason.trim()
+        : undefined;
+    const result = await RecycleBinService.softDeleteQuestionBankItem({
+      questionIdOrId: id,
+      adminEmail: String(req.user.email || req.user.id || req.user._id),
+      adminName: req.user.name,
+      reason,
+    });
+    return res.status(200).json({ ...result, movedToRecycleBin: true });
+  } catch (err: unknown) {
+    const e = err as Error & { status?: number; code?: string };
+    return res.status(typeof e.status === 'number' ? e.status : 500).json({
+      error: e.message || 'Failed to move question to Recycle Bin',
+      code: e.code,
+    });
   }
 };

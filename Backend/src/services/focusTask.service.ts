@@ -37,6 +37,8 @@ import { toJsonInput, userRecordToIUser } from '../utils/userMapper';
 import { isValidId, toArray, toRecord } from '../utils/id';
 import { FreeQuestionsService } from './freeQuestions.service';
 import { CREDIT_ECONOMY_CONFIG } from '../config/creditEconomy.config';
+import { requireAdminEmail } from './focusAdminCms.service';
+import { writeAuditLog } from './auditLog.service';
 
 export const FOCUS_TIER_DURATIONS: Record<'Easy' | 'Medium' | 'Hard', number> = {
   Easy: 600, // 10 minutes
@@ -1066,9 +1068,10 @@ export class FocusTaskService {
    * Admin: Create a new draft question in QuestionBank.
    */
   public static async adminCreateQuestion(data: any, adminEmail: string): Promise<any> {
+    const verifiedAdminEmail = requireAdminEmail(adminEmail);
     const questionId = `focus-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
 
-    return prisma.questionBank.create({
+    const created = await prisma.questionBank.create({
       data: {
         questionId,
         topic: data.topic,
@@ -1084,10 +1087,21 @@ export class FocusTaskService {
         source: 'Human',
         status: data.status || 'DRAFT',
         version: 1,
-        createdBy: adminEmail,
+        createdBy: verifiedAdminEmail,
         reviewNotes: data.reviewNotes || null,
       },
     });
+
+    await writeAuditLog({
+      actor: verifiedAdminEmail,
+      actorRole: 'admin',
+      action: 'FOCUS_QUESTION_CREATED',
+      target: created.questionId,
+      targetType: 'QuestionBank',
+      details: { topic: created.topic, level: created.level, status: created.status },
+    });
+
+    return created;
   }
 
   /**
@@ -1099,15 +1113,64 @@ export class FocusTaskService {
     reviewNotes: string | undefined,
     adminEmail: string
   ): Promise<any> {
-    return prisma.questionBank.update({
+    const verifiedAdminEmail = requireAdminEmail(adminEmail);
+    const existing = await prisma.questionBank.findUnique({
+      where: { questionId },
+      include: {
+        clarityLevelLinks: { select: { id: true } },
+        focusSetLinks: {
+          where: { isActive: true },
+          include: { set: { select: { id: true, title: true, isPublished: true } } },
+        },
+      },
+    });
+    if (!existing) {
+      const err: Error & { status?: number; code?: string } = new Error('Question not found.');
+      err.status = 404;
+      err.code = 'QUESTION_NOT_FOUND';
+      throw err;
+    }
+    if (
+      (existing.clarityLevelLinks?.length ?? 0) > 0 ||
+      existing.questionId.startsWith('clarity-')
+    ) {
+      const err: Error & { status?: number; code?: string } = new Error(
+        'Clarity questions cannot be modified through Focus admin status endpoints.'
+      );
+      err.status = 400;
+      err.code = 'CLARITY_QUESTION_PROTECTED';
+      throw err;
+    }
+    const inPublishedSet = (existing.focusSetLinks || []).some((l) => l.set?.isPublished);
+    if (inPublishedSet && status !== 'APPROVED') {
+      const err: Error & { status?: number; code?: string } = new Error(
+        'Questions in a published Focus set must remain APPROVED. Unpublish the set before downgrading status.'
+      );
+      err.status = 400;
+      err.code = 'PUBLISHED_SET_REQUIRES_APPROVED_QUESTION';
+      throw err;
+    }
+
+    const updated = await prisma.questionBank.update({
       where: { questionId },
       data: {
         status,
-        reviewedBy: adminEmail,
+        reviewedBy: verifiedAdminEmail,
         reviewedAt: new Date(),
         reviewNotes: reviewNotes || null,
       },
     });
+
+    await writeAuditLog({
+      actor: verifiedAdminEmail,
+      actorRole: 'admin',
+      action: 'FOCUS_QUESTION_STATUS_UPDATED',
+      target: updated.questionId,
+      targetType: 'QuestionBank',
+      details: { previousStatus: existing.status, newStatus: status },
+    });
+
+    return updated;
   }
 
   private static sanitizeQuestionForLearner(question: any, durationSeconds: number): any {

@@ -6,8 +6,9 @@ import { rubricEvaluatorService, RubricCriterionInput } from './rubricEvaluator.
 import { FOCUS_TIER_DURATIONS } from './focusTask.service';
 import { toJsonInput, userRecordToIUser } from '../utils/userMapper';
 import { isValidId, toArray, toRecord } from '../utils/id';
+import { requireAdminEmail, validateQuestionFields } from './focusAdminCms.service';
+import { writeAuditLog } from './auditLog.service';
 
-const TARGET_SETS_PER_DIFFICULTY = 30;
 const TARGET_QUESTIONS_PER_SET = 10;
 const TIMER_GRACE_MS = 15_000;
 const FOCUS_TOPICS = ['Prompt Engineering', 'Evaluation & Auditing', 'Agentic Systems'];
@@ -28,11 +29,11 @@ export class FocusSetService {
     const now = new Date();
     const [publishedSets, setAttempts, legacyQuestionAttempts] = await Promise.all([
       prisma.focusQuestionSet.findMany({
-        where: { isPublished: true, isActive: true },
+        where: { isPublished: true, isActive: true, deletedAt: null },
         orderBy: [{ difficulty: 'asc' }, { setNumber: 'asc' }],
         include: {
           questions: {
-            where: { isActive: true },
+            where: { isActive: true, deletedAt: null },
             select: { id: true, questionId: true },
           },
         },
@@ -155,7 +156,6 @@ export class FocusSetService {
       return {
         difficulty: diff,
         publishedSetCount: tierSets.length,
-        targetSetCount: TARGET_SETS_PER_DIFFICULTY,
         totalQuestions: totalQ,
         completedQuestions: Math.min(totalQ, difficultyCompletedKeys[diff].size),
         completedSets: completedSetIdsInTier.size,
@@ -251,11 +251,11 @@ export class FocusSetService {
     const now = new Date();
     const [sets, attempts, pricing] = await Promise.all([
       prisma.focusQuestionSet.findMany({
-        where: { difficulty, isPublished: true, isActive: true },
+        where: { difficulty, isPublished: true, isActive: true, deletedAt: null },
         orderBy: [{ setNumber: 'asc' }, { sortOrder: 'asc' }],
         include: {
           questions: {
-            where: { isActive: true },
+            where: { isActive: true, deletedAt: null },
             select: { id: true, questionType: true },
           },
         },
@@ -289,6 +289,7 @@ export class FocusSetService {
         slug: s.slug,
         setNumber: s.setNumber,
         difficulty: s.difficulty,
+        category: s.category || 'General Practice',
         title: s.title,
         description: s.description,
         durationSeconds: s.durationSeconds,
@@ -306,7 +307,6 @@ export class FocusSetService {
 
     return {
       difficulty,
-      targetSetCount: TARGET_SETS_PER_DIFFICULTY,
       publishedSetCount: mappedSets.length,
       isFirstQuestionFree: pricing.isFree,
       paidQuestionCostAC: CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE,
@@ -334,18 +334,19 @@ export class FocusSetService {
       where: {
         isPublished: true,
         isActive: true,
+        deletedAt: null,
         OR: [{ id: setId }, { slug: setId }],
       },
       include: {
         questions: {
-          where: { isActive: true },
+          where: { isActive: true, deletedAt: null },
           orderBy: { sortOrder: 'asc' },
           include: { question: true },
         },
       },
     });
 
-    if (!setRow) {
+    if (!setRow || setRow.deletedAt) {
       const err: Error & { status?: number } = new Error('Focus practice set not found.');
       err.status = 404;
       throw err;
@@ -424,7 +425,6 @@ export class FocusSetService {
       hint: sq.hint,
       options: toArray(sq.options),
       expectedCriteria: sq.expectedCriteria,
-      scoringRubric: toArray(sq.scoringRubric),
       maxScore: sq.maxScore,
     }));
 
@@ -1059,12 +1059,23 @@ export class FocusSetService {
 
   public static async adminListSets() {
     return prisma.focusQuestionSet.findMany({
-      where: { isActive: true },
+      where: { isActive: true, deletedAt: null },
       orderBy: [{ difficulty: 'asc' }, { setNumber: 'asc' }],
       include: {
         questions: {
-          where: { isActive: true },
+          where: { isActive: true, deletedAt: null },
           orderBy: { sortOrder: 'asc' },
+          include: {
+            question: {
+              select: {
+                id: true,
+                questionId: true,
+                topic: true,
+                level: true,
+                status: true,
+              },
+            },
+          },
         },
         _count: {
           select: { attempts: true },
@@ -1073,12 +1084,98 @@ export class FocusSetService {
     });
   }
 
+  public static async assertSetPublishReady(setId: string) {
+    const setRow = await prisma.focusQuestionSet.findUnique({
+      where: { id: setId },
+      include: {
+        questions: {
+          where: { isActive: true, deletedAt: null },
+          orderBy: { sortOrder: 'asc' },
+          include: {
+            question: {
+              select: {
+                questionId: true,
+                status: true,
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!setRow || setRow.deletedAt) {
+      const err: Error & { status?: number; code?: string } = new Error('Focus set not found.');
+      err.status = 404;
+      err.code = 'SET_NOT_FOUND';
+      throw err;
+    }
+
+    if (setRow.questions.length !== TARGET_QUESTIONS_PER_SET) {
+      const err: Error & { status?: number; code?: string } = new Error(
+        `Cannot publish an incomplete set: requires exactly ${TARGET_QUESTIONS_PER_SET} active questions (currently ${setRow.questions.length}). Save as Draft until all ${TARGET_QUESTIONS_PER_SET} questions are attached.`
+      );
+      err.status = 400;
+      err.code = 'INCOMPLETE_SET';
+      throw err;
+    }
+
+    const seenTitles = new Set<string>();
+    const seenQbIds = new Set<string>();
+    for (const q of setRow.questions) {
+      const normTitle = q.title.trim().toLowerCase();
+      if (seenTitles.has(normTitle)) {
+        const err: Error & { status?: number; code?: string } = new Error(
+          `Duplicate question detected in set: "${q.title}". Remove duplicate mappings before publishing.`
+        );
+        err.status = 400;
+        err.code = 'DUPLICATE_SET_QUESTION';
+        throw err;
+      }
+      seenTitles.add(normTitle);
+
+      if (q.questionId) {
+        if (seenQbIds.has(q.questionId)) {
+          const err: Error & { status?: number; code?: string } = new Error(
+            `Duplicate QuestionBank mapping "${q.questionId}" in set.`
+          );
+          err.status = 400;
+          err.code = 'DUPLICATE_SET_QUESTION';
+          throw err;
+        }
+        seenQbIds.add(q.questionId);
+        if (q.question && q.question.status !== 'APPROVED') {
+          const err: Error & { status?: number; code?: string } = new Error(
+            `Question "${q.title}" has status "${q.question.status}". Only APPROVED questions can be published.`
+          );
+          err.status = 400;
+          err.code = 'UNAPPROVED_QUESTION';
+          throw err;
+        }
+      }
+
+      if (q.questionType === 'MCQ') {
+        const opts = toArray<{ id: string; label: string }>(q.options);
+        const hasValidCorrect =
+          Boolean(q.correctOptionId) && opts.some((o) => o.id === q.correctOptionId);
+        if (opts.length < 2 || !hasValidCorrect || q.explanation.trim().length < 3) {
+          const err: Error & { status?: number; code?: string } = new Error(
+            `MCQ question "${q.title}" requires at least 2 options, a valid correct option, and an answer explanation before publishing.`
+          );
+          err.status = 400;
+          err.code = 'INVALID_MCQ_QUESTION';
+          throw err;
+        }
+      }
+    }
+    return setRow;
+  }
+
   public static async adminUpsertSet(
     data: {
       id?: string;
       slug?: string;
       setNumber: number;
       difficulty: 'Easy' | 'Medium' | 'Hard';
+      category?: string;
       title: string;
       description?: string;
       durationSeconds?: number;
@@ -1087,64 +1184,149 @@ export class FocusSetService {
     },
     adminEmail: string
   ) {
+    const verifiedAdminEmail = requireAdminEmail(adminEmail);
     const slug = data.slug || `focus-${data.difficulty.toLowerCase()}-set-${data.setNumber}`;
     const defaultDuration = FOCUS_TIER_DURATIONS[data.difficulty] || 600;
+    const category = (data.category || 'General Practice').trim() || 'General Practice';
 
     if (data.id) {
-      return prisma.focusQuestionSet.update({
+      const existingById = await prisma.focusQuestionSet.findUnique({ where: { id: data.id } });
+      if (!existingById || existingById.deletedAt) {
+        const err: Error & { status?: number; code?: string } = new Error('Focus set not found.');
+        err.status = 404;
+        err.code = 'SET_NOT_FOUND';
+        throw err;
+      }
+      if (data.isPublished === true) {
+        await this.assertSetPublishReady(data.id);
+      }
+      const updated = await prisma.focusQuestionSet.update({
         where: { id: data.id },
         data: {
           setNumber: data.setNumber,
           difficulty: data.difficulty,
+          category,
           title: data.title,
           description: data.description ?? '',
           durationSeconds: data.durationSeconds ?? defaultDuration,
           passingScore: data.passingScore ?? 60,
-          isPublished: data.isPublished ?? false,
+          ...(data.isPublished !== undefined ? { isPublished: data.isPublished } : {}),
         },
       });
+      await writeAuditLog({
+        actor: verifiedAdminEmail,
+        actorRole: 'admin',
+        action: 'FOCUS_SET_UPDATED',
+        target: updated.id,
+        targetType: 'FocusQuestionSet',
+        details: {
+          title: updated.title,
+          difficulty: updated.difficulty,
+          setNumber: updated.setNumber,
+          isPublished: updated.isPublished,
+        },
+      });
+      return updated;
     }
 
-    return prisma.focusQuestionSet.upsert({
+    if (data.isPublished) {
+      const existing = await prisma.focusQuestionSet.findUnique({
+        where: { difficulty_setNumber: { difficulty: data.difficulty, setNumber: data.setNumber } },
+      });
+      if (!existing) {
+        const err: Error & { status?: number; code?: string } = new Error(
+          `Cannot publish a newly created set with 0 questions. Save as Draft first and add ${TARGET_QUESTIONS_PER_SET} approved questions.`
+        );
+        err.status = 400;
+        err.code = 'INCOMPLETE_SET';
+        throw err;
+      }
+      await this.assertSetPublishReady(existing.id);
+    }
+
+    const upserted = await prisma.focusQuestionSet.upsert({
       where: { difficulty_setNumber: { difficulty: data.difficulty, setNumber: data.setNumber } },
       update: {
+        category,
         title: data.title,
         description: data.description ?? '',
         durationSeconds: data.durationSeconds ?? defaultDuration,
         passingScore: data.passingScore ?? 60,
-        isPublished: data.isPublished ?? false,
+        ...(data.isPublished !== undefined ? { isPublished: data.isPublished } : {}),
         isActive: true,
       },
       create: {
         slug,
         setNumber: data.setNumber,
         difficulty: data.difficulty,
+        category,
         title: data.title,
         description: data.description ?? '',
         durationSeconds: data.durationSeconds ?? defaultDuration,
         passingScore: data.passingScore ?? 60,
         sortOrder: data.setNumber,
-        isPublished: data.isPublished ?? false,
+        isPublished: false,
         isActive: true,
-        createdBy: adminEmail,
+        createdBy: verifiedAdminEmail,
       },
     });
+    await writeAuditLog({
+      actor: verifiedAdminEmail,
+      actorRole: 'admin',
+      action: 'FOCUS_SET_UPSERTED',
+      target: upserted.id,
+      targetType: 'FocusQuestionSet',
+      details: {
+        title: upserted.title,
+        difficulty: upserted.difficulty,
+        setNumber: upserted.setNumber,
+        isPublished: upserted.isPublished,
+      },
+    });
+    return upserted;
   }
 
-  public static async adminTogglePublishSet(setId: string, isPublished: boolean) {
-    return prisma.focusQuestionSet.update({
+  public static async adminTogglePublishSet(
+    setId: string,
+    isPublished: boolean,
+    adminEmail: string
+  ) {
+    const verifiedAdminEmail = requireAdminEmail(adminEmail);
+    if (isPublished) {
+      await this.assertSetPublishReady(setId);
+    }
+    const updated = await prisma.focusQuestionSet.update({
       where: { id: setId },
       data: { isPublished },
     });
+    await writeAuditLog({
+      actor: verifiedAdminEmail,
+      actorRole: 'admin',
+      action: isPublished ? 'FOCUS_SET_PUBLISHED' : 'FOCUS_SET_UNPUBLISHED',
+      target: updated.id,
+      targetType: 'FocusQuestionSet',
+      details: { title: updated.title, difficulty: updated.difficulty, isPublished },
+    });
+    return updated;
   }
 
   public static async adminPreviewSet(setId: string) {
-    return prisma.focusQuestionSet.findUnique({
-      where: { id: setId },
+    return prisma.focusQuestionSet.findFirst({
+      where: { id: setId, deletedAt: null },
       include: {
         questions: {
-          where: { isActive: true },
+          where: { isActive: true, deletedAt: null },
           orderBy: { sortOrder: 'asc' },
+          include: {
+            question: {
+              select: {
+                questionId: true,
+                topic: true,
+                level: true,
+                status: true,
+              },
+            },
+          },
         },
       },
     });
@@ -1156,6 +1338,9 @@ export class FocusSetService {
       id?: string;
       questionId?: string | null;
       questionType: 'PROMPT' | 'MCQ';
+      difficulty?: 'Easy' | 'Medium' | 'Hard';
+      domain?: string;
+      status?: 'APPROVED' | 'DRAFT' | 'PENDING' | 'REJECTED';
       title: string;
       promptText: string;
       instructions?: string;
@@ -1167,12 +1352,225 @@ export class FocusSetService {
       scoringRubric?: Array<{ criterion: string; maxScore: number; description: string }>;
       maxScore?: number;
       sortOrder?: number;
-    }
+    },
+    adminEmail: string
   ) {
-    if (data.id) {
-      return prisma.focusSetQuestion.update({
-        where: { id: data.id },
+    const verifiedAdminEmail = requireAdminEmail(adminEmail);
+
+    const parentSet = await prisma.focusQuestionSet.findUnique({ where: { id: setId } });
+    if (!parentSet || parentSet.deletedAt) {
+      const err: Error & { status?: number; code?: string } = new Error('Focus set not found.');
+      err.status = 404;
+      err.code = 'SET_NOT_FOUND';
+      throw err;
+    }
+
+    const existingItem = data.id
+      ? await prisma.focusSetQuestion.findUnique({
+          where: { id: data.id },
+          include: { question: { select: { status: true } } },
+        })
+      : null;
+    if (data.id && (!existingItem || existingItem.setId !== setId)) {
+      const err: Error & { status?: number; code?: string } = new Error(
+        'Focus set question not found.'
+      );
+      err.status = 404;
+      err.code = 'QUESTION_NOT_FOUND';
+      throw err;
+    }
+
+    const targetStatus: 'APPROVED' | 'DRAFT' | 'PENDING' | 'REJECTED' =
+      data.status ||
+      (existingItem?.question?.status as 'APPROVED' | 'DRAFT' | 'PENDING' | 'REJECTED') ||
+      'DRAFT';
+
+    if (parentSet.isPublished && targetStatus !== 'APPROVED') {
+      const err: Error & { status?: number; code?: string } = new Error(
+        'Questions in a published Focus set must remain APPROVED. Unpublish the set before downgrading a question.'
+      );
+      err.status = 400;
+      err.code = 'PUBLISHED_SET_REQUIRES_APPROVED_QUESTION';
+      throw err;
+    }
+
+    const topic = (data.domain || parentSet.category || 'Prompt Engineering').trim();
+    const level = data.difficulty || (parentSet.difficulty as 'Easy' | 'Medium' | 'Hard');
+
+    const validationErrors = validateQuestionFields(
+      {
+        title: data.title,
+        description: data.promptText,
+        instructions: data.instructions,
+        difficulty: level,
+        domain: topic,
+        questionType: data.questionType,
+        options: data.options,
+        correctOptionId: data.correctOptionId,
+        explanation: data.explanation,
+        expectedCriteria: data.expectedCriteria,
+        scoringRubric: data.scoringRubric,
+        status: targetStatus,
+      },
+      targetStatus === 'APPROVED'
+    );
+    if (validationErrors.length > 0) {
+      const err: Error & { status?: number; code?: string; details?: string[] } = new Error(
+        validationErrors.join(' ')
+      );
+      err.status = 400;
+      err.code = 'VALIDATION_FAILED';
+      err.details = validationErrors;
+      throw err;
+    }
+
+    const activeInSet = await prisma.focusSetQuestion.findMany({
+      where: { setId, isActive: true },
+      select: { id: true, questionId: true, title: true },
+    });
+
+    if (!data.id && activeInSet.length >= TARGET_QUESTIONS_PER_SET) {
+      const err: Error & { status?: number; code?: string } = new Error(
+        `Focus set "${parentSet.title}" already has ${TARGET_QUESTIONS_PER_SET} active questions.`
+      );
+      err.status = 400;
+      err.code = 'SET_CAPACITY_EXCEEDED';
+      throw err;
+    }
+
+    if (!data.id && data.questionId) {
+      const linkedQb = await prisma.questionBank.findUnique({
+        where: { questionId: data.questionId },
+        include: { clarityLevelLinks: { select: { id: true } } },
+      });
+      if (!linkedQb) {
+        const err: Error & { status?: number; code?: string } = new Error(
+          `Linked QuestionBank item "${data.questionId}" was not found.`
+        );
+        err.status = 404;
+        err.code = 'QUESTION_NOT_FOUND';
+        throw err;
+      }
+      if (
+        (linkedQb.clarityLevelLinks?.length ?? 0) > 0 ||
+        linkedQb.questionId.startsWith('clarity-')
+      ) {
+        const err: Error & { status?: number; code?: string } = new Error(
+          'Clarity questions cannot be linked into Focus sets.'
+        );
+        err.status = 400;
+        err.code = 'CLARITY_QUESTION_PROTECTED';
+        throw err;
+      }
+      if (parentSet.isPublished && linkedQb.status !== 'APPROVED') {
+        const err: Error & { status?: number; code?: string } = new Error(
+          `Cannot add "${linkedQb.title}" (${linkedQb.status}) to published set "${parentSet.title}".`
+        );
+        err.status = 400;
+        err.code = 'UNAPPROVED_QUESTION';
+        throw err;
+      }
+    }
+
+    const normTitle = data.title.trim().toLowerCase();
+    const dup = activeInSet.find(
+      (q) =>
+        q.id !== data.id &&
+        ((data.questionId && q.questionId === data.questionId) ||
+          q.title.trim().toLowerCase() === normTitle)
+    );
+    if (dup) {
+      const err: Error & { status?: number; code?: string } = new Error(
+        `Duplicate question in set: "${data.title}" is already present in this set.`
+      );
+      err.status = 409;
+      err.code = 'DUPLICATE_SET_MAPPING';
+      throw err;
+    }
+
+    const saved = await prisma.$transaction(async (tx) => {
+      if (data.id && existingItem) {
+        if (existingItem.questionId) {
+          await tx.questionBank.update({
+            where: { questionId: existingItem.questionId },
+            data: {
+              title: data.title,
+              promptText: data.promptText,
+              testScenario: data.instructions ?? '',
+              hint: data.hint ?? null,
+              topic,
+              level,
+              questionType: data.questionType,
+              options: toJsonInput(data.options || []),
+              correctOptionId: data.correctOptionId ?? null,
+              explanation: data.explanation ?? '',
+              expectedCriteria: data.expectedCriteria || [],
+              scoringRubric: toJsonInput(data.scoringRubric || []),
+              status: targetStatus,
+              ...(targetStatus === 'APPROVED' && data.status === 'APPROVED'
+                ? { reviewedBy: verifiedAdminEmail, reviewedAt: new Date() }
+                : {}),
+            },
+          });
+        }
+
+        return tx.focusSetQuestion.update({
+          where: { id: data.id },
+          data: {
+            questionType: data.questionType,
+            title: data.title,
+            promptText: data.promptText,
+            instructions: data.instructions ?? '',
+            hint: data.hint ?? null,
+            options: toJsonInput(data.options || []),
+            correctOptionId: data.correctOptionId ?? null,
+            explanation: data.explanation ?? '',
+            expectedCriteria: data.expectedCriteria || [],
+            scoringRubric: toJsonInput(data.scoringRubric || []),
+            maxScore: data.maxScore ?? 100,
+            sortOrder: data.sortOrder ?? existingItem.sortOrder ?? 1,
+          },
+        });
+      }
+
+      let linkedQuestionId = data.questionId || null;
+      if (!linkedQuestionId) {
+        linkedQuestionId = `focus-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        await tx.questionBank.create({
+          data: {
+            questionId: linkedQuestionId,
+            topic,
+            level,
+            track: 'General',
+            title: data.title,
+            promptText: data.promptText,
+            hint: data.hint ?? null,
+            testScenario: data.instructions ?? '',
+            expectedCriteria:
+              data.expectedCriteria && data.expectedCriteria.length > 0
+                ? data.expectedCriteria
+                : data.questionType === 'PROMPT'
+                  ? ['Addresses task prompt clearly and follows all instructions']
+                  : [],
+            scoringRubric: toJsonInput(data.scoringRubric || []),
+            questionType: data.questionType,
+            options: toJsonInput(data.options || []),
+            correctOptionId: data.correctOptionId ?? null,
+            explanation: data.explanation ?? '',
+            source: 'Human',
+            status: targetStatus,
+            createdBy: verifiedAdminEmail,
+            reviewedBy: targetStatus === 'APPROVED' ? verifiedAdminEmail : null,
+            reviewedAt: targetStatus === 'APPROVED' ? new Date() : null,
+            aiMetadata: toJsonInput({ module: 'FOCUS' }),
+          },
+        });
+      }
+
+      return tx.focusSetQuestion.create({
         data: {
+          setId,
+          questionId: linkedQuestionId,
           questionType: data.questionType,
           title: data.title,
           promptText: data.promptText,
@@ -1184,38 +1582,87 @@ export class FocusSetService {
           expectedCriteria: data.expectedCriteria || [],
           scoringRubric: toJsonInput(data.scoringRubric || []),
           maxScore: data.maxScore ?? 100,
-          sortOrder: data.sortOrder ?? 1,
+          sortOrder: data.sortOrder ?? activeInSet.length + 1,
+          isActive: true,
         },
       });
-    }
-
-    const existingCount = await prisma.focusSetQuestion.count({ where: { setId, isActive: true } });
-    return prisma.focusSetQuestion.create({
-      data: {
-        setId,
-        questionId: data.questionId ?? null,
-        questionType: data.questionType,
-        title: data.title,
-        promptText: data.promptText,
-        instructions: data.instructions ?? '',
-        hint: data.hint ?? null,
-        options: toJsonInput(data.options || []),
-        correctOptionId: data.correctOptionId ?? null,
-        explanation: data.explanation ?? '',
-        expectedCriteria: data.expectedCriteria || [],
-        scoringRubric: toJsonInput(data.scoringRubric || []),
-        maxScore: data.maxScore ?? 100,
-        sortOrder: data.sortOrder ?? existingCount + 1,
-        isActive: true,
-      },
     });
+
+    await writeAuditLog({
+      actor: verifiedAdminEmail,
+      actorRole: 'admin',
+      action: data.id ? 'FOCUS_SET_QUESTION_UPDATED' : 'FOCUS_SET_QUESTION_CREATED',
+      target: saved.id,
+      targetType: 'FocusSetQuestion',
+      details: { setId, questionId: saved.questionId, status: targetStatus, title: saved.title },
+    });
+
+    return saved;
   }
 
-  public static async adminDeactivateSetQuestion(itemId: string) {
-    // Soft deactivate so historical FocusSetAttempt questionResults stay preserved
-    return prisma.focusSetQuestion.update({
-      where: { id: itemId },
-      data: { isActive: false },
+  public static async adminDeactivateSetQuestion(itemId: string, adminEmail: string) {
+    const verifiedAdminEmail = requireAdminEmail(adminEmail);
+    // Soft deactivate so historical FocusSetAttempt questionResults stay preserved,
+    // and renumber remaining active questions cleanly inside a transaction.
+    const target = await prisma.$transaction(async (tx) => {
+      const existing = await tx.focusSetQuestion.findUnique({
+        where: { id: itemId },
+        include: { set: { select: { id: true, title: true, isPublished: true } } },
+      });
+      if (!existing) {
+        const err: Error & { status?: number; code?: string } = new Error(
+          'Focus set question not found.'
+        );
+        err.status = 404;
+        err.code = 'QUESTION_NOT_FOUND';
+        throw err;
+      }
+      if (existing.set?.isPublished) {
+        const err: Error & { status?: number; code?: string } = new Error(
+          `Cannot remove question from published Focus set "${existing.set.title}". Unpublish the set first.`
+        );
+        err.status = 400;
+        err.code = 'PUBLISHED_SET_LOCKED';
+        throw err;
+      }
+
+      const deactivated = await tx.focusSetQuestion.update({
+        where: { id: itemId },
+        data: {
+          isActive: false,
+          deletedAt: new Date(),
+          deletedBy: verifiedAdminEmail,
+          deletionReason: 'Removed from Focus practice set',
+          originalStatus: 'ACTIVE',
+          originalParentId: existing.setId,
+        },
+      });
+
+      const remaining = await tx.focusSetQuestion.findMany({
+        where: { setId: deactivated.setId, isActive: true, deletedAt: null },
+        orderBy: { sortOrder: 'asc' },
+        select: { id: true },
+      });
+
+      for (let i = 0; i < remaining.length; i++) {
+        await tx.focusSetQuestion.update({
+          where: { id: remaining[i].id },
+          data: { sortOrder: i + 1 },
+        });
+      }
+
+      return deactivated;
     });
+
+    await writeAuditLog({
+      actor: verifiedAdminEmail,
+      actorRole: 'admin',
+      action: 'FOCUS_SET_QUESTION_DEACTIVATED',
+      target: target.id,
+      targetType: 'FocusSetQuestion',
+      details: { setId: target.setId, questionId: target.questionId, title: target.title },
+    });
+
+    return target;
   }
 }

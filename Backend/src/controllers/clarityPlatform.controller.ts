@@ -1,8 +1,12 @@
+import crypto from 'crypto';
 import { Response } from 'express';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
 import { prisma, isDatabaseConnected } from '../config/prisma';
 import { FreeQuestionsService } from '../services/freeQuestions.service';
-import { toArray, toRecord } from '../utils/id';
+import { ClarityMaterialStorageService } from '../services/clarityMaterialStorage.service';
+import { RecycleBinService } from '../services/recycleBin.service';
+import { writeAuditLog } from '../services/auditLog.service';
+import { isValidId, toArray, toRecord } from '../utils/id';
 import {
   clarityRecordProgressSchema,
   clarityQuizAttemptSchema,
@@ -10,7 +14,10 @@ import {
   clarityAdminUpsertStreamSchema,
   clarityAdminUpsertCourseSchema,
   clarityAdminCreateMaterialSchema,
+  clarityAdminUpdateMaterialSchema,
   clarityAdminLinkCourseToolSchema,
+  clarityAdminUpdateCourseToolSchema,
+  clarityAdminCompleteStreamSchema,
   clarityAdminCreateQuizSchema,
   clarityAdminCreateAssignmentSchema,
   clarityAdminMapLevelQuestionsSchema,
@@ -44,6 +51,7 @@ export const listClarityStreams = async (req: AuthenticatedRequest, res: Respons
     const where = {
       isPublished: true,
       isActive: true,
+      deletedAt: null,
       ...(category && category.toLowerCase() !== 'all' ? { category } : {}),
       ...(search
         ? {
@@ -59,7 +67,7 @@ export const listClarityStreams = async (req: AuthenticatedRequest, res: Respons
 
     const [allCategoryRows, total, streamRows, learnerAttempts, progressRows] = await Promise.all([
       prisma.clarityStream.findMany({
-        where: { isPublished: true, isActive: true },
+        where: { isPublished: true, isActive: true, deletedAt: null },
         select: { category: true },
         distinct: ['category'],
         orderBy: { category: 'asc' },
@@ -72,7 +80,7 @@ export const listClarityStreams = async (req: AuthenticatedRequest, res: Respons
         take: limit,
         include: {
           courses: {
-            where: { isPublished: true, isActive: true },
+            where: { isPublished: true, isActive: true, deletedAt: null },
             orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
             include: {
               levels: {
@@ -80,17 +88,24 @@ export const listClarityStreams = async (req: AuthenticatedRequest, res: Respons
                 orderBy: [{ sortOrder: 'asc' }, { levelNumber: 'asc' }],
                 include: {
                   questionLinks: {
-                    where: { question: { status: { in: APPROVED_QUESTION_STATUSES } } },
+                    where: {
+                      question: { status: { in: APPROVED_QUESTION_STATUSES }, deletedAt: null },
+                    },
                     select: { questionId: true },
                   },
                 },
               },
               materials: {
-                where: { isPublished: true, isActive: true },
+                where: { isPublished: true, isActive: true, deletedAt: null },
                 select: { id: true, materialType: true },
               },
               aiToolLinks: {
-                where: { isPublished: true, tool: { activeStatus: true } },
+                where: {
+                  isPublished: true,
+                  isActive: true,
+                  deletedAt: null,
+                  OR: [{ toolId: null }, { tool: { activeStatus: true } }],
+                },
                 select: { id: true },
               },
               quizzes: {
@@ -98,7 +113,7 @@ export const listClarityStreams = async (req: AuthenticatedRequest, res: Respons
                 select: { id: true },
               },
               assignments: {
-                where: { isPublished: true, isActive: true },
+                where: { isPublished: true, isActive: true, deletedAt: null },
                 select: { id: true },
               },
             },
@@ -111,7 +126,11 @@ export const listClarityStreams = async (req: AuthenticatedRequest, res: Respons
         orderBy: { submittedAt: 'desc' },
       }),
       prisma.clarityLearnerProgress.findMany({
-        where: { learnerId },
+        where: {
+          learnerId,
+          stream: { isPublished: true, isActive: true, deletedAt: null },
+          course: { isPublished: true, isActive: true, deletedAt: null },
+        },
         orderBy: { lastAccessedAt: 'desc' },
         include: {
           stream: { select: { id: true, slug: true, title: true } },
@@ -226,17 +245,18 @@ export const listClarityStreams = async (req: AuthenticatedRequest, res: Respons
     });
 
     const latestProgress = progressRows[0] || null;
-    const continueLearning = latestProgress
-      ? {
-          streamSlug: latestProgress.stream.slug,
-          streamTitle: latestProgress.stream.title,
-          courseId: latestProgress.course.id,
-          courseTitle: latestProgress.course.title,
-          levelId: latestProgress.level?.id || null,
-          levelTitle: latestProgress.level?.title || null,
-          lastAccessedAt: latestProgress.lastAccessedAt,
-        }
-      : null;
+    const continueLearning =
+      latestProgress && latestProgress.stream && latestProgress.course
+        ? {
+            streamSlug: latestProgress.stream.slug,
+            streamTitle: latestProgress.stream.title,
+            courseId: latestProgress.course.id,
+            courseTitle: latestProgress.course.title,
+            levelId: latestProgress.level?.id || null,
+            levelTitle: latestProgress.level?.title || null,
+            lastAccessedAt: latestProgress.lastAccessedAt,
+          }
+        : null;
 
     return res.status(200).json({
       success: true,
@@ -292,11 +312,12 @@ export const getClarityStreamDetail = async (req: AuthenticatedRequest, res: Res
       where: {
         isPublished: true,
         isActive: true,
+        deletedAt: null,
         OR: [{ slug: slugOrId }, { id: slugOrId }],
       },
       include: {
         courses: {
-          where: { isPublished: true, isActive: true },
+          where: { isPublished: true, isActive: true, deletedAt: null },
           orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
           include: {
             levels: {
@@ -304,18 +325,25 @@ export const getClarityStreamDetail = async (req: AuthenticatedRequest, res: Res
               orderBy: [{ sortOrder: 'asc' }, { levelNumber: 'asc' }],
               include: {
                 questionLinks: {
-                  where: { question: { status: { in: APPROVED_QUESTION_STATUSES } } },
+                  where: {
+                    question: { status: { in: APPROVED_QUESTION_STATUSES }, deletedAt: null },
+                  },
                   orderBy: { sortOrder: 'asc' },
                   select: { questionId: true },
                 },
               },
             },
             materials: {
-              where: { isPublished: true, isActive: true },
+              where: { isPublished: true, isActive: true, deletedAt: null },
               orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
             },
             aiToolLinks: {
-              where: { isPublished: true, tool: { activeStatus: true } },
+              where: {
+                isPublished: true,
+                isActive: true,
+                deletedAt: null,
+                OR: [{ toolId: null }, { tool: { activeStatus: true } }],
+              },
               orderBy: { sortOrder: 'asc' },
               include: {
                 tool: {
@@ -357,7 +385,7 @@ export const getClarityStreamDetail = async (req: AuthenticatedRequest, res: Res
               },
             },
             assignments: {
-              where: { isPublished: true, isActive: true },
+              where: { isPublished: true, isActive: true, deletedAt: null },
               orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
               include: {
                 submissions: {
@@ -457,7 +485,11 @@ export const getClarityStreamDetail = async (req: AuthenticatedRequest, res: Res
             title: m.title,
             description: m.description,
             fileFormat: m.fileFormat,
-            fileUrl: m.fileUrl,
+            fileUrl: m.storageKey ? `/api/clarity/materials/${m.id}/file` : m.fileUrl,
+            originalFileName: m.originalFileName ?? null,
+            mimeType: m.mimeType ?? null,
+            fileSizeBytes: m.fileSizeBytes ?? null,
+            uploadedAt: m.uploadedAt ? m.uploadedAt.toISOString() : null,
             externalUrl: m.externalUrl,
             contentBody: m.contentBody,
             durationLabel: m.durationLabel,
@@ -465,15 +497,17 @@ export const getClarityStreamDetail = async (req: AuthenticatedRequest, res: Res
           })),
           aiTools: course.aiToolLinks.map((link) => ({
             linkId: link.id,
-            toolId: link.tool.id,
-            name: link.tool.name,
-            provider: link.tool.provider,
-            category: link.tool.category,
-            shortDescription: link.tool.shortDescription || link.tool.description,
-            pricing: link.tool.pricing,
-            officialWebsite: link.tool.officialWebsite || link.tool.websiteUrl,
-            tags: link.tool.tags,
-            skillLevel: link.tool.skillLevel,
+            toolId: link.toolId || link.id,
+            name: link.toolName || link.tool?.name || 'AI Tool',
+            provider: link.tool?.provider || 'External Resource',
+            category: link.tool?.category || 'Course Tool',
+            shortDescription:
+              link.tool?.shortDescription || link.tool?.description || link.usageNotes || '',
+            pricing: link.tool?.pricing || 'External Link',
+            officialWebsite:
+              link.toolUrl || link.tool?.officialWebsite || link.tool?.websiteUrl || null,
+            tags: link.tool?.tags || [],
+            skillLevel: link.tool?.skillLevel || null,
             roleInCourse: link.roleInCourse,
             usageNotes: link.usageNotes,
           })),
@@ -577,13 +611,14 @@ export const getCourseLevelQuestions = async (req: AuthenticatedRequest, res: Re
       include: {
         course: { include: { stream: true } },
         questionLinks: {
+          where: { question: { deletedAt: null } },
           orderBy: { sortOrder: 'asc' },
           include: { question: true },
         },
       },
     });
 
-    if (!level) {
+    if (!level || level.course?.deletedAt || level.course?.stream?.deletedAt) {
       return res.status(404).json({ error: 'Clarity learning level not found' });
     }
 
@@ -878,7 +913,7 @@ export const submitClarityAssignment = async (req: AuthenticatedRequest, res: Re
     const assignmentId = String(req.params.assignmentId || '').trim();
 
     const assignment = await prisma.clarityAssignment.findFirst({
-      where: { id: assignmentId, isPublished: true, isActive: true },
+      where: { id: assignmentId, isPublished: true, isActive: true, deletedAt: null },
     });
     if (!assignment) {
       return res.status(404).json({ error: 'Clarity assignment not found' });
@@ -916,15 +951,18 @@ export const adminListClarityStreams = async (req: AuthenticatedRequest, res: Re
       return res.status(403).json({ error: 'Administrator access required' });
     }
     const streams = await prisma.clarityStream.findMany({
+      where: { deletedAt: null },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
       include: {
         courses: {
+          where: { deletedAt: null },
           orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
           include: {
             levels: {
               orderBy: [{ sortOrder: 'asc' }, { levelNumber: 'asc' }],
               include: {
                 questionLinks: {
+                  where: { question: { deletedAt: null } },
                   orderBy: { sortOrder: 'asc' },
                   include: {
                     question: {
@@ -940,18 +978,34 @@ export const adminListClarityStreams = async (req: AuthenticatedRequest, res: Re
                 },
               },
             },
-            materials: { orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }] },
+            materials: {
+              where: { deletedAt: null },
+              orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
+            },
             aiToolLinks: {
+              where: { deletedAt: null },
               orderBy: { sortOrder: 'asc' },
               include: {
-                tool: { select: { id: true, name: true, category: true, pricing: true } },
+                tool: {
+                  select: {
+                    id: true,
+                    name: true,
+                    category: true,
+                    pricing: true,
+                    officialWebsite: true,
+                    websiteUrl: true,
+                  },
+                },
               },
             },
             quizzes: {
               orderBy: { sortOrder: 'asc' },
               include: { questions: { select: { id: true } } },
             },
-            assignments: { orderBy: { sortOrder: 'asc' } },
+            assignments: {
+              where: { deletedAt: null },
+              orderBy: { sortOrder: 'asc' },
+            },
           },
         },
       },
@@ -964,6 +1018,45 @@ export const adminListClarityStreams = async (req: AuthenticatedRequest, res: Re
     });
   }
 };
+
+function normalizeHttpUrl(rawUrl: string): { valid: boolean; normalized?: string; error?: string } {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) {
+    return { valid: false, error: 'Tool Hyperlink URL is required.' };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      return {
+        valid: false,
+        error: 'Only safe http:// or https:// hyperlinks are allowed.',
+      };
+    }
+    if (!parsed.hostname) {
+      return { valid: false, error: 'Please enter a valid URL with a hostname.' };
+    }
+    return { valid: true, normalized: parsed.toString() };
+  } catch {
+    return {
+      valid: false,
+      error: 'Please enter a valid complete URL (e.g., https://example.com).',
+    };
+  }
+}
+
+function getDefaultClarityLevels() {
+  return [
+    { slug: 'beginner', levelNumber: 1, title: 'Beginner', difficulty: 'Easy', sortOrder: 1 },
+    {
+      slug: 'intermediate',
+      levelNumber: 2,
+      title: 'Intermediate',
+      difficulty: 'Medium',
+      sortOrder: 2,
+    },
+    { slug: 'advanced', levelNumber: 3, title: 'Advanced', difficulty: 'Hard', sortOrder: 3 },
+  ];
+}
 
 export const adminUpsertClarityStream = async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -978,6 +1071,13 @@ export const adminUpsertClarityStream = async (req: AuthenticatedRequest, res: R
       });
     }
     const d = parsed.data;
+    const existing = await prisma.clarityStream.findUnique({ where: { slug: d.slug } });
+    if (existing?.deletedAt) {
+      return res.status(409).json({
+        error: `A Clarity stream with slug "${d.slug}" is currently in the Recycle Bin. Restore it or use a unique slug.`,
+        code: 'SLUG_IN_RECYCLE_BIN',
+      });
+    }
     const stream = await prisma.clarityStream.upsert({
       where: { slug: d.slug },
       update: {
@@ -993,10 +1093,649 @@ export const adminUpsertClarityStream = async (req: AuthenticatedRequest, res: R
       },
       create: d,
     });
+
+    const existingCourse = await prisma.clarityCourse.findFirst({
+      where: { streamId: stream.id, deletedAt: null },
+      select: { id: true },
+    });
+    if (!existingCourse) {
+      const course = await prisma.clarityCourse.create({
+        data: {
+          streamId: stream.id,
+          slug: 'core-track',
+          title: stream.title,
+          subtitle: stream.tagline || stream.title,
+          description: stream.description || stream.tagline || stream.title,
+          estimatedHours: 4,
+          sortOrder: 1,
+          isPublished: stream.isPublished,
+          isActive: true,
+          createdBy: String(req.user.email || req.user.id || req.user._id),
+        },
+      });
+      for (const lvl of getDefaultClarityLevels()) {
+        await prisma.clarityLearningLevel.upsert({
+          where: { courseId_slug: { courseId: course.id, slug: lvl.slug } },
+          update: {},
+          create: {
+            courseId: course.id,
+            slug: lvl.slug,
+            levelNumber: lvl.levelNumber,
+            title: lvl.title,
+            difficulty: lvl.difficulty,
+            sortOrder: lvl.sortOrder,
+            isPublished: true,
+            isActive: true,
+          },
+        });
+      }
+    }
+
+    const actor = String(req.user.email || req.user.id || req.user._id);
+    const wasPublished = Boolean(existing?.isPublished);
+    const action = !existing
+      ? 'CLARITY_STREAM_CREATED'
+      : !wasPublished && stream.isPublished
+        ? 'CLARITY_STREAM_PUBLISHED'
+        : wasPublished && !stream.isPublished
+          ? 'CLARITY_STREAM_UNPUBLISHED'
+          : 'CLARITY_STREAM_UPDATED';
+    await writeAuditLog({
+      actor,
+      actorName: req.user.name,
+      actorRole: 'admin',
+      action,
+      target: stream.id,
+      targetType: 'ClarityStream',
+      details: { slug: stream.slug, title: stream.title, isPublished: stream.isPublished },
+    });
+
     return res.status(200).json({ success: true, stream });
   } catch (err: unknown) {
     return res.status(500).json({
       error: err instanceof Error ? err.message : 'Failed to save Clarity stream',
+    });
+  }
+};
+
+export const adminCheckClarityStreamSlug = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!req.user || req.user.role !== 'admin') {
+      return res
+        .status(403)
+        .json({ error: 'Administrator access required', code: 'ADMIN_REQUIRED' });
+    }
+    const slug = String(req.query.slug || '')
+      .trim()
+      .toLowerCase();
+    const excludeStreamId = String(req.query.excludeStreamId || '').trim();
+    if (!slug || slug.length < 2 || !/^[a-z0-9-]+$/.test(slug)) {
+      return res.status(200).json({
+        available: false,
+        valid: false,
+        reason:
+          'Slug must be at least 2 characters and contain lowercase letters, numbers, and hyphens only.',
+      });
+    }
+    const conflict = await prisma.clarityStream.findFirst({
+      where: {
+        slug,
+        ...(excludeStreamId ? { id: { not: excludeStreamId } } : {}),
+      },
+      select: { id: true, title: true, deletedAt: true },
+    });
+    if (conflict) {
+      return res.status(200).json({
+        available: false,
+        valid: true,
+        inRecycleBin: Boolean(conflict.deletedAt),
+        reason: conflict.deletedAt
+          ? `Slug "${slug}" belongs to "${conflict.title}" in the Recycle Bin. Restore it or pick another slug.`
+          : `Slug "${slug}" is already used by stream "${conflict.title}".`,
+      });
+    }
+    return res.status(200).json({ available: true, valid: true });
+  } catch (err: unknown) {
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to validate stream slug.',
+    });
+  }
+};
+
+export const adminSaveCompleteClarityStream = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!req.user || req.user.role !== 'admin') {
+      return res
+        .status(403)
+        .json({ error: 'Administrator access required', code: 'ADMIN_REQUIRED' });
+    }
+    const bodyWithParamId = {
+      ...req.body,
+      ...(req.params.id ? { streamId: String(req.params.id).trim() } : {}),
+    };
+    const parsed = clarityAdminCompleteStreamSchema.safeParse(bodyWithParamId);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Invalid Clarity stream workflow payload.',
+        details: parsed.error.issues.map((i) => i.message),
+      });
+    }
+
+    const d = parsed.data;
+    const adminId = String(req.user.email || req.user.id || req.user._id);
+    const targetStreamId = d.streamId ? d.streamId.trim() : null;
+
+    let existingStream: {
+      id: string;
+      slug: string;
+      isPublished: boolean;
+      deletedAt: Date | null;
+    } | null = null;
+    if (targetStreamId) {
+      existingStream = await prisma.clarityStream.findUnique({
+        where: { id: targetStreamId },
+        select: { id: true, slug: true, isPublished: true, deletedAt: true },
+      });
+      if (!existingStream || existingStream.deletedAt) {
+        return res.status(404).json({
+          error: 'Target Clarity stream not found or is in the Recycle Bin.',
+          code: 'STREAM_NOT_FOUND',
+        });
+      }
+    }
+
+    const slugConflict = await prisma.clarityStream.findFirst({
+      where: {
+        slug: d.slug,
+        ...(existingStream ? { id: { not: existingStream.id } } : {}),
+      },
+      select: { id: true, title: true, deletedAt: true },
+    });
+    if (slugConflict) {
+      return res.status(409).json({
+        error: slugConflict.deletedAt
+          ? `Stream slug "${d.slug}" is currently reserved by "${slugConflict.title}" in the Recycle Bin. Restore it or use another unique slug.`
+          : `Stream slug "${d.slug}" is already in use by "${slugConflict.title}".`,
+        code: 'DUPLICATE_STREAM_SLUG',
+      });
+    }
+
+    // Pre-validate materials outside DB write
+    const validatedMaterials: Array<{
+      id?: string | null;
+      materialType: 'VIDEO' | 'PPT' | 'PDF' | 'DOC' | 'NOTES' | 'SUMMARY' | 'LINK';
+      title: string;
+      description: string;
+      fileFormat: string;
+      fileUrl: string | null;
+      storageKey: string | null;
+      originalFileName: string | null;
+      mimeType: string | null;
+      fileSizeBytes: number | null;
+      uploadedAt: Date | null;
+      externalUrl: string | null;
+      contentBody: string | null;
+      durationLabel: string | null;
+      isPublished: boolean;
+    }> = [];
+
+    if (d.materials) {
+      for (const m of d.materials) {
+        const storageKey = m.storageKey ? m.storageKey.trim() : null;
+        if (storageKey) {
+          const onDisk = ClarityMaterialStorageService.getExistingFilePath(storageKey);
+          if (!onDisk) {
+            return res.status(400).json({
+              error: `Uploaded file for material "${m.title}" could not be found in storage. Please re-upload it.`,
+              code: 'UPLOAD_FILE_MISSING',
+            });
+          }
+        }
+        let cleanExternalUrl: string | null = null;
+        if (m.externalUrl && m.externalUrl.trim()) {
+          const check = normalizeHttpUrl(m.externalUrl);
+          if (!check.valid || !check.normalized) {
+            return res.status(400).json({
+              error: `Material "${m.title}": ${check.error}`,
+              code: 'INVALID_EXTERNAL_URL',
+            });
+          }
+          cleanExternalUrl = check.normalized;
+        }
+        if (!storageKey && !cleanExternalUrl && !m.fileUrl && !m.contentBody?.trim()) {
+          return res.status(400).json({
+            error: `Material "${m.title}" requires an uploaded document, an external resource URL, or inline summary content.`,
+            code: 'MATERIAL_CONTENT_REQUIRED',
+          });
+        }
+        validatedMaterials.push({
+          id: m.id || null,
+          materialType: m.materialType,
+          title: m.title.trim(),
+          description: (m.description || '').trim(),
+          fileFormat: (m.fileFormat || 'PDF').trim().toUpperCase(),
+          fileUrl: m.fileUrl || null,
+          storageKey,
+          originalFileName: m.originalFileName || null,
+          mimeType: m.mimeType || null,
+          fileSizeBytes: m.fileSizeBytes ?? null,
+          uploadedAt: storageKey ? (m.uploadedAt ? new Date(m.uploadedAt) : new Date()) : null,
+          externalUrl: cleanExternalUrl,
+          contentBody: m.contentBody?.trim() || null,
+          durationLabel: m.durationLabel || null,
+          isPublished: m.isPublished ?? true,
+        });
+      }
+    }
+
+    // Pre-validate AI tools outside DB write
+    const validatedTools: Array<{
+      id?: string | null;
+      toolName: string;
+      toolUrl: string;
+      roleInCourse: string;
+      usageNotes: string;
+      isPublished: boolean;
+    }> = [];
+
+    if (d.aiTools) {
+      const seenNames = new Set<string>();
+      const seenUrls = new Set<string>();
+      for (const tool of d.aiTools) {
+        const cleanName = tool.toolName.trim();
+        const urlCheck = normalizeHttpUrl(tool.toolUrl);
+        if (!urlCheck.valid || !urlCheck.normalized) {
+          return res.status(400).json({
+            error: `AI Tool "${cleanName || 'Untitled'}": ${urlCheck.error}`,
+            code: 'INVALID_TOOL_URL',
+          });
+        }
+        const cmpName = cleanName.toLowerCase();
+        const cmpUrl = urlCheck.normalized.replace(/\/+$/, '').toLowerCase();
+        if (seenNames.has(cmpName) || seenUrls.has(cmpUrl)) {
+          return res.status(409).json({
+            error: `Duplicate AI tool entry detected for "${cleanName}" or its URL (${urlCheck.normalized}).`,
+            code: 'DUPLICATE_COURSE_TOOL',
+          });
+        }
+        seenNames.add(cmpName);
+        seenUrls.add(cmpUrl);
+        validatedTools.push({
+          id: tool.id || null,
+          toolName: cleanName,
+          toolUrl: urlCheck.normalized,
+          roleInCourse: (tool.roleInCourse || 'Recommended Tool').trim(),
+          usageNotes: (tool.usageNotes || '').trim(),
+          isPublished: tool.isPublished ?? true,
+        });
+      }
+    }
+
+    const txResult = await prisma.$transaction(async (tx) => {
+      const stream = existingStream
+        ? await tx.clarityStream.update({
+            where: { id: existingStream.id },
+            data: {
+              slug: d.slug,
+              title: d.title,
+              tagline: d.tagline,
+              description: d.description,
+              category: d.category,
+              iconKey: d.iconKey,
+              accentColor: d.accentColor,
+              sortOrder: d.sortOrder,
+              isPublished: d.isPublished,
+              isActive: true,
+            },
+          })
+        : await tx.clarityStream.create({
+            data: {
+              slug: d.slug,
+              title: d.title,
+              tagline: d.tagline,
+              description: d.description,
+              category: d.category,
+              iconKey: d.iconKey,
+              accentColor: d.accentColor,
+              sortOrder: d.sortOrder,
+              isPublished: d.isPublished,
+              isActive: true,
+            },
+          });
+
+      let course = await tx.clarityCourse.findFirst({
+        where: { streamId: stream.id, deletedAt: null },
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+      });
+
+      if (course) {
+        course = await tx.clarityCourse.update({
+          where: { id: course.id },
+          data: {
+            title: d.title,
+            subtitle: d.tagline || d.title,
+            description: d.description || d.tagline || d.title,
+            estimatedHours: d.estimatedHours,
+            isPublished: d.isPublished,
+            isActive: true,
+          },
+        });
+      } else {
+        course = await tx.clarityCourse.create({
+          data: {
+            streamId: stream.id,
+            slug: 'core-track',
+            title: d.title,
+            subtitle: d.tagline || d.title,
+            description: d.description || d.tagline || d.title,
+            estimatedHours: d.estimatedHours,
+            sortOrder: 1,
+            isPublished: d.isPublished,
+            isActive: true,
+            createdBy: adminId,
+          },
+        });
+      }
+
+      for (const lvl of getDefaultClarityLevels()) {
+        await tx.clarityLearningLevel.upsert({
+          where: { courseId_slug: { courseId: course.id, slug: lvl.slug } },
+          update: {},
+          create: {
+            courseId: course.id,
+            slug: lvl.slug,
+            levelNumber: lvl.levelNumber,
+            title: lvl.title,
+            difficulty: lvl.difficulty,
+            sortOrder: lvl.sortOrder,
+            isPublished: true,
+            isActive: true,
+          },
+        });
+      }
+
+      let removedMaterialCount = 0;
+      if (d.materials !== undefined) {
+        const activeMaterials = await tx.clarityCourseMaterial.findMany({
+          where: { courseId: course.id, deletedAt: null },
+          select: { id: true, isPublished: true },
+        });
+        const keptIds = new Set(validatedMaterials.map((m) => m.id).filter(Boolean) as string[]);
+        const now = new Date();
+        for (const existingMat of activeMaterials) {
+          if (!keptIds.has(existingMat.id)) {
+            await tx.clarityCourseMaterial.update({
+              where: { id: existingMat.id },
+              data: {
+                deletedAt: now,
+                deletedBy: adminId,
+                deletionReason: 'Removed during Clarity stream edit',
+                originalStatus: existingMat.isPublished ? 'PUBLISHED' : 'DRAFT',
+                originalParentId: course.id,
+                isActive: false,
+                isPublished: false,
+              },
+            });
+            removedMaterialCount++;
+          }
+        }
+
+        for (let idx = 0; idx < validatedMaterials.length; idx++) {
+          const mat = validatedMaterials[idx];
+          if (mat.id && activeMaterials.some((a) => a.id === mat.id)) {
+            const resolvedUrl = mat.storageKey
+              ? `/api/clarity/materials/${mat.id}/file`
+              : mat.fileUrl;
+            await tx.clarityCourseMaterial.update({
+              where: { id: mat.id },
+              data: {
+                materialType: mat.materialType,
+                title: mat.title,
+                description: mat.description,
+                fileFormat: mat.fileFormat,
+                fileUrl: resolvedUrl,
+                storageKey: mat.storageKey,
+                originalFileName: mat.originalFileName,
+                mimeType: mat.mimeType,
+                fileSizeBytes: mat.fileSizeBytes,
+                uploadedAt: mat.uploadedAt,
+                externalUrl: mat.externalUrl,
+                contentBody: mat.contentBody,
+                durationLabel: mat.durationLabel,
+                sortOrder: idx + 1,
+                isPublished: mat.isPublished,
+                isActive: true,
+              },
+            });
+          } else {
+            const materialId = crypto.randomUUID();
+            const resolvedUrl = mat.storageKey
+              ? `/api/clarity/materials/${materialId}/file`
+              : mat.fileUrl;
+            await tx.clarityCourseMaterial.create({
+              data: {
+                id: materialId,
+                courseId: course.id,
+                levelId: null,
+                materialType: mat.materialType,
+                title: mat.title,
+                description: mat.description,
+                fileFormat: mat.fileFormat,
+                fileUrl: resolvedUrl,
+                storageKey: mat.storageKey,
+                originalFileName: mat.originalFileName,
+                mimeType: mat.mimeType,
+                fileSizeBytes: mat.fileSizeBytes,
+                uploadedAt: mat.uploadedAt,
+                externalUrl: mat.externalUrl,
+                contentBody: mat.contentBody,
+                durationLabel: mat.durationLabel,
+                sortOrder: idx + 1,
+                isPublished: mat.isPublished,
+                isActive: true,
+                createdBy: adminId,
+              },
+            });
+          }
+        }
+      }
+
+      let removedToolCount = 0;
+      if (d.aiTools !== undefined) {
+        const allCourseTools = await tx.clarityCourseAiTool.findMany({
+          where: { courseId: course.id },
+          select: { id: true, toolId: true, isPublished: true, deletedAt: true },
+        });
+        const activeTools = allCourseTools.filter((t) => !t.deletedAt);
+        const keptToolIds = new Set(validatedTools.map((t) => t.id).filter(Boolean) as string[]);
+        const now = new Date();
+        const takenFkToolIds = new Set(
+          allCourseTools.map((t) => t.toolId).filter((v): v is string => Boolean(v))
+        );
+
+        for (const existingTool of activeTools) {
+          if (!keptToolIds.has(existingTool.id)) {
+            await tx.clarityCourseAiTool.update({
+              where: { id: existingTool.id },
+              data: {
+                deletedAt: now,
+                deletedBy: adminId,
+                deletionReason: 'Unlinked during Clarity stream edit',
+                originalStatus: existingTool.isPublished ? 'PUBLISHED' : 'DRAFT',
+                originalParentId: course.id,
+                isActive: false,
+                isPublished: false,
+              },
+            });
+            removedToolCount++;
+          }
+        }
+
+        for (let idx = 0; idx < validatedTools.length; idx++) {
+          const t = validatedTools[idx];
+          if (t.id && activeTools.some((a) => a.id === t.id)) {
+            await tx.clarityCourseAiTool.update({
+              where: { id: t.id },
+              data: {
+                toolName: t.toolName,
+                toolUrl: t.toolUrl,
+                roleInCourse: t.roleInCourse,
+                usageNotes: t.usageNotes,
+                sortOrder: idx + 1,
+                isPublished: t.isPublished,
+                isActive: true,
+              },
+            });
+          } else {
+            const catalogMatch = await tx.aiTool.findFirst({
+              where: {
+                activeStatus: true,
+                name: { equals: t.toolName, mode: 'insensitive' },
+              },
+              select: { id: true },
+            });
+            const fkToolId =
+              catalogMatch && !takenFkToolIds.has(catalogMatch.id) ? catalogMatch.id : null;
+            if (fkToolId) takenFkToolIds.add(fkToolId);
+
+            await tx.clarityCourseAiTool.create({
+              data: {
+                courseId: course.id,
+                toolId: fkToolId,
+                toolName: t.toolName,
+                toolUrl: t.toolUrl,
+                roleInCourse: t.roleInCourse,
+                usageNotes: t.usageNotes,
+                sortOrder: idx + 1,
+                isPublished: t.isPublished,
+                isActive: true,
+              },
+            });
+          }
+        }
+      }
+
+      return { stream, course, removedMaterialCount, removedToolCount };
+    });
+
+    const fullStream = await prisma.clarityStream.findUnique({
+      where: { id: txResult.stream.id },
+      include: {
+        courses: {
+          where: { deletedAt: null },
+          orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+          include: {
+            levels: { orderBy: [{ sortOrder: 'asc' }, { levelNumber: 'asc' }] },
+            materials: {
+              where: { deletedAt: null },
+              orderBy: [{ sortOrder: 'asc' }, { createdAt: 'desc' }],
+            },
+            aiToolLinks: {
+              where: { deletedAt: null },
+              orderBy: { sortOrder: 'asc' },
+              include: {
+                tool: {
+                  select: {
+                    id: true,
+                    name: true,
+                    category: true,
+                    pricing: true,
+                    officialWebsite: true,
+                    websiteUrl: true,
+                  },
+                },
+              },
+            },
+            quizzes: {
+              orderBy: { sortOrder: 'asc' },
+              include: { questions: { select: { id: true } } },
+            },
+            assignments: {
+              where: { deletedAt: null },
+              orderBy: { sortOrder: 'asc' },
+            },
+          },
+        },
+      },
+    });
+
+    const mainAction = existingStream ? 'CLARITY_STREAM_UPDATED' : 'CLARITY_STREAM_CREATED';
+    await writeAuditLog({
+      actor: adminId,
+      actorName: req.user.name,
+      actorRole: 'admin',
+      action: mainAction,
+      target: txResult.stream.id,
+      targetType: 'ClarityStream',
+      details: {
+        slug: txResult.stream.slug,
+        title: txResult.stream.title,
+        isPublished: txResult.stream.isPublished,
+        materialCount: validatedMaterials.length,
+        aiToolCount: validatedTools.length,
+        removedMaterialCount: txResult.removedMaterialCount,
+        removedToolCount: txResult.removedToolCount,
+      },
+    });
+
+    if (
+      (!existingStream && txResult.stream.isPublished) ||
+      (existingStream && existingStream.isPublished !== txResult.stream.isPublished)
+    ) {
+      await writeAuditLog({
+        actor: adminId,
+        actorName: req.user.name,
+        actorRole: 'admin',
+        action: txResult.stream.isPublished
+          ? 'CLARITY_STREAM_PUBLISHED'
+          : 'CLARITY_STREAM_UNPUBLISHED',
+        target: txResult.stream.id,
+        targetType: 'ClarityStream',
+        details: { slug: txResult.stream.slug, title: txResult.stream.title },
+      });
+    }
+
+    return res.status(existingStream ? 200 : 201).json({
+      success: true,
+      stream: fullStream || txResult.stream,
+      course: txResult.course,
+    });
+  } catch (err: unknown) {
+    const e = err as Error & { status?: number; code?: string };
+    return res.status(typeof e.status === 'number' ? e.status : 500).json({
+      error: e.message || 'Failed to save complete Clarity stream.',
+      code: e.code || 'STREAM_WORKFLOW_FAILED',
+    });
+  }
+};
+
+export const adminDeleteClarityStream = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!req.user || req.user.role !== 'admin') {
+      return res
+        .status(403)
+        .json({ error: 'Administrator access required', code: 'ADMIN_REQUIRED' });
+    }
+    const streamId = String(req.params.id || '').trim();
+    const reason =
+      typeof req.body?.reason === 'string' && req.body.reason.trim()
+        ? req.body.reason.trim()
+        : undefined;
+    const result = await RecycleBinService.softDeleteClarityStream({
+      streamId,
+      adminEmail: String(req.user.email || req.user.id || req.user._id),
+      adminName: req.user.name,
+      reason,
+    });
+    return res.status(200).json({
+      ...result,
+      movedToRecycleBin: true,
+    });
+  } catch (err: unknown) {
+    const e = err as Error & { status?: number; code?: string };
+    return res.status(typeof e.status === 'number' ? e.status : 500).json({
+      error: e.message || 'Failed to move Clarity stream to Recycle Bin.',
+      code: e.code,
     });
   }
 };
@@ -1070,10 +1809,149 @@ export const adminUpsertClarityCourse = async (req: AuthenticatedRequest, res: R
   }
 };
 
+export const adminUploadClarityMaterialFile = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!req.user || req.user.role !== 'admin') {
+      return res
+        .status(403)
+        .json({ error: 'Administrator access required', code: 'ADMIN_REQUIRED' });
+    }
+
+    const contentType = String(req.headers['content-type'] || '');
+    let originalFileName = '';
+    let mimeType = '';
+    let fileBuffer: Buffer;
+    let courseId = String(req.query.courseId || req.headers['x-course-id'] || '').trim();
+
+    if (contentType.toLowerCase().includes('multipart/form-data')) {
+      if (!Buffer.isBuffer(req.body)) {
+        return res.status(400).json({
+          error: 'Invalid multipart upload body.',
+          code: 'INVALID_UPLOAD_BODY',
+        });
+      }
+      const parsed = ClarityMaterialStorageService.parseMultipartSingleFile(req.body, contentType);
+      originalFileName = parsed.file.originalFileName;
+      mimeType = parsed.file.mimeType;
+      fileBuffer = parsed.file.buffer;
+      if (parsed.fields.courseId) {
+        courseId = parsed.fields.courseId.trim();
+      }
+    } else if (Buffer.isBuffer(req.body)) {
+      const rawHeaderName = String(req.headers['x-file-name'] || req.query.fileName || '').trim();
+      try {
+        originalFileName = decodeURIComponent(rawHeaderName);
+      } catch {
+        originalFileName = rawHeaderName;
+      }
+      mimeType = String(req.headers['x-mime-type'] || contentType).trim();
+      fileBuffer = req.body;
+    } else {
+      return res.status(400).json({
+        error: 'No file payload provided.',
+        code: 'FILE_REQUIRED',
+      });
+    }
+
+    if (courseId) {
+      if (!isValidId(courseId) || !isDatabaseConnected()) {
+        if (!isValidId(courseId)) {
+          return res.status(400).json({ error: 'Invalid courseId.', code: 'INVALID_COURSE_ID' });
+        }
+      } else {
+        const courseExists = await prisma.clarityCourse.findUnique({
+          where: { id: courseId },
+          select: { id: true },
+        });
+        if (!courseExists) {
+          return res
+            .status(404)
+            .json({ error: 'Target Clarity course not found.', code: 'COURSE_NOT_FOUND' });
+        }
+      }
+    }
+
+    const upload = await ClarityMaterialStorageService.saveUploadedFile({
+      courseId: courseId || undefined,
+      originalFileName,
+      mimeType,
+      buffer: fileBuffer,
+    });
+
+    await writeAuditLog({
+      actor: String(req.user.email || req.user.id || req.user._id),
+      actorName: req.user.name,
+      actorRole: 'admin',
+      action: 'CLARITY_MATERIAL_FILE_UPLOADED',
+      target: upload.storageKey,
+      targetType: 'ClarityCourseMaterial',
+      details: {
+        courseId: courseId || null,
+        originalFileName: upload.originalFileName,
+        mimeType: upload.mimeType,
+        fileSizeBytes: upload.fileSizeBytes,
+      },
+    });
+
+    return res.status(201).json({
+      success: true,
+      upload,
+      maxUploadMb: ClarityMaterialStorageService.getMaxUploadMb(),
+    });
+  } catch (err: unknown) {
+    const e = err as Error & { status?: number; code?: string };
+    const status = typeof e.status === 'number' ? e.status : 500;
+    return res.status(status).json({
+      error: e.message || 'Failed to upload course material file.',
+      code: e.code || 'UPLOAD_FAILED',
+    });
+  }
+};
+
+export const adminDeleteUploadedClarityFile = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!req.user || req.user.role !== 'admin') {
+      return res
+        .status(403)
+        .json({ error: 'Administrator access required', code: 'ADMIN_REQUIRED' });
+    }
+    const storageKey = String(req.body?.storageKey || req.query.storageKey || '').trim();
+    if (!storageKey) {
+      return res
+        .status(400)
+        .json({ error: 'storageKey is required.', code: 'STORAGE_KEY_REQUIRED' });
+    }
+    if (!ClarityMaterialStorageService.resolveStoragePath(storageKey)) {
+      return res.status(400).json({ error: 'Invalid storageKey.', code: 'INVALID_STORAGE_KEY' });
+    }
+    if (isDatabaseConnected()) {
+      const attached = await prisma.clarityCourseMaterial.findFirst({
+        where: { storageKey },
+        select: { id: true },
+      });
+      if (attached) {
+        return res.status(409).json({
+          error:
+            'Cannot remove file linked to a saved material directly; delete the material instead.',
+          code: 'FILE_IN_USE',
+        });
+      }
+    }
+    await ClarityMaterialStorageService.deleteByStorageKey(storageKey);
+    return res.status(200).json({ success: true });
+  } catch (err: unknown) {
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to remove uploaded file.',
+    });
+  }
+};
+
 export const adminCreateClarityMaterial = async (req: AuthenticatedRequest, res: Response) => {
   try {
     if (!req.user || req.user.role !== 'admin') {
-      return res.status(403).json({ error: 'Administrator access required' });
+      return res
+        .status(403)
+        .json({ error: 'Administrator access required', code: 'ADMIN_REQUIRED' });
     }
     const parsed = clarityAdminCreateMaterialSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -1082,14 +1960,103 @@ export const adminCreateClarityMaterial = async (req: AuthenticatedRequest, res:
         details: parsed.error.issues.map((i) => i.message),
       });
     }
-    const adminId = String(req.user.id || req.user._id);
+    const d = parsed.data;
+    const course = await prisma.clarityCourse.findUnique({
+      where: { id: d.courseId },
+      select: { id: true, deletedAt: true },
+    });
+    if (!course || course.deletedAt) {
+      return res.status(404).json({ error: 'Clarity course not found', code: 'COURSE_NOT_FOUND' });
+    }
+
+    const storageKey = d.storageKey ? d.storageKey.trim() : null;
+    if (storageKey) {
+      const existingPath = ClarityMaterialStorageService.getExistingFilePath(storageKey);
+      if (!existingPath) {
+        return res.status(400).json({
+          error: 'Uploaded file could not be verified on storage. Please re-upload the file.',
+          code: 'UPLOAD_FILE_MISSING',
+        });
+      }
+      const allowedPrefixA = `${ClarityMaterialStorageService.sanitizeScopeId(d.courseId)}/`;
+      const allowedPrefixB = 'staging/';
+      if (!storageKey.startsWith(allowedPrefixA) && !storageKey.startsWith(allowedPrefixB)) {
+        return res.status(400).json({
+          error: 'Uploaded file does not belong to the target course.',
+          code: 'UPLOAD_COURSE_MISMATCH',
+        });
+      }
+    } else if (!d.fileUrl && !d.externalUrl && !d.contentBody) {
+      return res.status(400).json({
+        error: 'Provide an uploaded file, an external resource URL, or inline Markdown content.',
+        code: 'MATERIAL_CONTENT_REQUIRED',
+      });
+    }
+
+    if (d.externalUrl) {
+      try {
+        const parsedUrl = new URL(d.externalUrl);
+        if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+          return res.status(400).json({
+            error: 'External URL must use http:// or https://.',
+            code: 'INVALID_EXTERNAL_URL',
+          });
+        }
+      } catch {
+        return res.status(400).json({
+          error: 'External URL must be a valid http:// or https:// link.',
+          code: 'INVALID_EXTERNAL_URL',
+        });
+      }
+    }
+
+    const adminId = String(req.user.email || req.user.id || req.user._id);
+    const materialId = crypto.randomUUID();
+    const resolvedFileUrl = storageKey
+      ? `/api/clarity/materials/${materialId}/file`
+      : d.fileUrl || null;
+
     const material = await prisma.clarityCourseMaterial.create({
       data: {
-        ...parsed.data,
-        levelId: parsed.data.levelId || null,
+        id: materialId,
+        courseId: d.courseId,
+        levelId: d.levelId || null,
+        materialType: d.materialType,
+        title: d.title,
+        description: d.description,
+        fileFormat: d.fileFormat,
+        fileUrl: resolvedFileUrl,
+        storageKey,
+        originalFileName: d.originalFileName || null,
+        mimeType: d.mimeType || null,
+        fileSizeBytes: d.fileSizeBytes ?? null,
+        uploadedAt: storageKey ? (d.uploadedAt ? new Date(d.uploadedAt) : new Date()) : null,
+        externalUrl: d.externalUrl || null,
+        contentBody: d.contentBody || null,
+        durationLabel: d.durationLabel || null,
+        sortOrder: d.sortOrder,
+        isPublished: d.isPublished,
         createdBy: adminId,
       },
     });
+
+    await writeAuditLog({
+      actor: adminId,
+      actorName: req.user.name,
+      actorRole: 'admin',
+      action: 'CLARITY_MATERIAL_CREATED',
+      target: material.id,
+      targetType: 'ClarityCourseMaterial',
+      details: {
+        courseId: material.courseId,
+        title: material.title,
+        materialType: material.materialType,
+        fileFormat: material.fileFormat,
+        hasUploadedFile: Boolean(material.storageKey),
+        isPublished: material.isPublished,
+      },
+    });
+
     return res.status(201).json({ success: true, material });
   } catch (err: unknown) {
     return res.status(500).json({
@@ -1098,17 +2065,233 @@ export const adminCreateClarityMaterial = async (req: AuthenticatedRequest, res:
   }
 };
 
+export const adminUpdateClarityMaterial = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!req.user || req.user.role !== 'admin') {
+      return res
+        .status(403)
+        .json({ error: 'Administrator access required', code: 'ADMIN_REQUIRED' });
+    }
+    const id = String(req.params.id || '').trim();
+    const parsed = clarityAdminUpdateMaterialSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'Invalid material update payload',
+        details: parsed.error.issues.map((i) => i.message),
+      });
+    }
+    const existing = await prisma.clarityCourseMaterial.findUnique({ where: { id } });
+    if (!existing || existing.deletedAt) {
+      return res.status(404).json({ error: 'Course material not found', code: 'NOT_FOUND' });
+    }
+
+    const d = parsed.data;
+    if (d.externalUrl) {
+      const check = normalizeHttpUrl(d.externalUrl);
+      if (!check.valid) {
+        return res.status(400).json({ error: check.error, code: 'INVALID_EXTERNAL_URL' });
+      }
+    }
+
+    const nextStorageKey =
+      d.storageKey !== undefined
+        ? d.storageKey
+          ? d.storageKey.trim()
+          : null
+        : existing.storageKey;
+    if (d.storageKey && d.storageKey !== existing.storageKey) {
+      const existingPath = ClarityMaterialStorageService.getExistingFilePath(d.storageKey.trim());
+      if (!existingPath) {
+        return res.status(400).json({
+          error: 'Replacement file could not be verified in storage. Please re-upload.',
+          code: 'UPLOAD_FILE_MISSING',
+        });
+      }
+    }
+
+    const updateData: Record<string, unknown> = {
+      ...(d.materialType !== undefined ? { materialType: d.materialType } : {}),
+      ...(d.title !== undefined ? { title: d.title } : {}),
+      ...(d.description !== undefined ? { description: d.description } : {}),
+      ...(d.fileFormat !== undefined ? { fileFormat: d.fileFormat } : {}),
+      ...(d.externalUrl !== undefined ? { externalUrl: d.externalUrl || null } : {}),
+      ...(d.contentBody !== undefined ? { contentBody: d.contentBody || null } : {}),
+      ...(d.durationLabel !== undefined ? { durationLabel: d.durationLabel || null } : {}),
+      ...(d.sortOrder !== undefined ? { sortOrder: d.sortOrder } : {}),
+      ...(d.isPublished !== undefined ? { isPublished: d.isPublished } : {}),
+      ...(d.storageKey !== undefined
+        ? {
+            storageKey: nextStorageKey,
+            fileUrl: nextStorageKey ? `/api/clarity/materials/${id}/file` : null,
+            originalFileName: d.originalFileName ?? null,
+            mimeType: d.mimeType ?? null,
+            fileSizeBytes: d.fileSizeBytes ?? null,
+            uploadedAt: nextStorageKey
+              ? d.uploadedAt
+                ? new Date(d.uploadedAt)
+                : new Date()
+              : null,
+          }
+        : {}),
+    };
+
+    const material = await prisma.clarityCourseMaterial.update({
+      where: { id },
+      data: updateData,
+    });
+
+    await writeAuditLog({
+      actor: String(req.user.email || req.user.id || req.user._id),
+      actorName: req.user.name,
+      actorRole: 'admin',
+      action: 'CLARITY_MATERIAL_UPDATED',
+      target: material.id,
+      targetType: 'ClarityCourseMaterial',
+      details: {
+        title: material.title,
+        isPublished: material.isPublished,
+        replacedFile: Boolean(d.storageKey && d.storageKey !== existing.storageKey),
+      },
+    });
+
+    return res.status(200).json({ success: true, material });
+  } catch (err: unknown) {
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to update course material',
+    });
+  }
+};
+
 export const adminDeleteClarityMaterial = async (req: AuthenticatedRequest, res: Response) => {
   try {
     if (!req.user || req.user.role !== 'admin') {
-      return res.status(403).json({ error: 'Administrator access required' });
+      return res
+        .status(403)
+        .json({ error: 'Administrator access required', code: 'ADMIN_REQUIRED' });
     }
     const id = String(req.params.id || '').trim();
-    await prisma.clarityCourseMaterial.delete({ where: { id } });
-    return res.status(200).json({ success: true });
+    const reason =
+      typeof req.body?.reason === 'string' && req.body.reason.trim()
+        ? req.body.reason.trim()
+        : undefined;
+    const result = await RecycleBinService.softDeleteClarityMaterial({
+      materialId: id,
+      adminEmail: String(req.user.email || req.user.id || req.user._id),
+      adminName: req.user.name,
+      reason,
+    });
+    return res.status(200).json({ ...result, movedToRecycleBin: true });
+  } catch (err: unknown) {
+    const e = err as Error & { status?: number; code?: string };
+    return res.status(typeof e.status === 'number' ? e.status : 500).json({
+      error: e.message || 'Failed to move course material to Recycle Bin',
+      code: e.code,
+    });
+  }
+};
+
+/**
+ * GET /clarity/materials/:id/file
+ * Serves an uploaded Clarity course material securely (inline for PDF, download for DOC/DOCX/PPT/PPTX).
+ * Enforces published status & Clarity access for learners while allowing Admins to preview drafts.
+ */
+export const getClarityMaterialFile = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ error: 'Authentication required', code: 'UNAUTHORIZED' });
+    }
+    if (!isDatabaseConnected()) {
+      return res.status(503).json({
+        error: 'Database service unavailable. PostgreSQL connection is required.',
+        code: 'DATABASE_UNAVAILABLE',
+      });
+    }
+
+    const id = String(req.params.id || '').trim();
+    if (!id) {
+      return res.status(400).json({ error: 'Material ID is required.' });
+    }
+
+    const material = await prisma.clarityCourseMaterial.findUnique({
+      where: { id },
+      include: {
+        course: {
+          select: {
+            id: true,
+            isPublished: true,
+            isActive: true,
+            deletedAt: true,
+            stream: {
+              select: {
+                id: true,
+                isPublished: true,
+                isActive: true,
+                deletedAt: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (!material || material.deletedAt || !material.storageKey) {
+      return res
+        .status(404)
+        .json({ error: 'Uploaded material file not found.', code: 'NOT_FOUND' });
+    }
+
+    const isAdmin = req.user.role === 'admin';
+    if (!isAdmin) {
+      const isAccessible =
+        material.isPublished &&
+        material.isActive &&
+        !material.deletedAt &&
+        material.course.isPublished &&
+        material.course.isActive &&
+        !material.course.deletedAt &&
+        material.course.stream.isPublished &&
+        material.course.stream.isActive &&
+        !material.course.stream.deletedAt;
+      if (!isAccessible) {
+        return res.status(403).json({
+          error: 'This course material is not published or is unavailable.',
+          code: 'MATERIAL_NOT_PUBLISHED',
+        });
+      }
+    }
+
+    const filePath = ClarityMaterialStorageService.getExistingFilePath(material.storageKey);
+    if (!filePath) {
+      return res.status(404).json({
+        error: 'Stored file not found on disk.',
+        code: 'FILE_NOT_FOUND',
+      });
+    }
+
+    const downloadQuery = String(req.query.download || '').toLowerCase();
+    const forceDownload = downloadQuery === '1' || downloadQuery === 'true';
+    const mimeType = material.mimeType || 'application/octet-stream';
+    const isPdf = mimeType.toLowerCase() === 'application/pdf';
+    const disposition = isPdf && !forceDownload ? 'inline' : 'attachment';
+
+    const displayName = ClarityMaterialStorageService.sanitizeDisplayFileName(
+      material.originalFileName || `${material.title}.${material.fileFormat.toLowerCase()}`
+    );
+    const asciiFallback = displayName.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, '');
+    const encodedUtf8 = encodeURIComponent(displayName);
+
+    res.setHeader('Content-Type', mimeType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader(
+      'Content-Disposition',
+      `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodedUtf8}`
+    );
+
+    return res.sendFile(filePath);
   } catch (err: unknown) {
     return res.status(500).json({
-      error: err instanceof Error ? err.message : 'Failed to remove course material',
+      error: err instanceof Error ? err.message : 'Failed to stream course material file.',
     });
   }
 };
@@ -1116,27 +2299,141 @@ export const adminDeleteClarityMaterial = async (req: AuthenticatedRequest, res:
 export const adminLinkCourseAiTool = async (req: AuthenticatedRequest, res: Response) => {
   try {
     if (!req.user || req.user.role !== 'admin') {
-      return res.status(403).json({ error: 'Administrator access required' });
+      return res
+        .status(403)
+        .json({ error: 'Administrator access required', code: 'ADMIN_REQUIRED' });
     }
     const courseId = String(req.params.courseId || '').trim();
+    if (!courseId) {
+      return res.status(400).json({ error: 'Course ID is required.', code: 'COURSE_ID_REQUIRED' });
+    }
     const parsed = clarityAdminLinkCourseToolSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ error: 'Invalid AI tool link payload' });
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Invalid AI tool link payload.',
+        details: parsed.error.issues.map((i) => i.message),
+      });
     }
+
+    const courseExists = await prisma.clarityCourse.findUnique({
+      where: { id: courseId },
+      select: { id: true },
+    });
+    if (!courseExists) {
+      return res.status(404).json({ error: 'Clarity course not found.', code: 'COURSE_NOT_FOUND' });
+    }
+
+    const d = parsed.data;
+    if (d.toolName !== undefined || d.toolUrl !== undefined) {
+      const cleanName = String(d.toolName || '').trim();
+      if (!cleanName) {
+        return res
+          .status(400)
+          .json({ error: 'Tool Name is required.', code: 'TOOL_NAME_REQUIRED' });
+      }
+      const urlCheck = normalizeHttpUrl(String(d.toolUrl || ''));
+      if (!urlCheck.valid || !urlCheck.normalized) {
+        return res.status(400).json({ error: urlCheck.error, code: 'INVALID_TOOL_URL' });
+      }
+      const cleanUrl = urlCheck.normalized;
+      const cmpUrl = cleanUrl.replace(/\/+$/, '').toLowerCase();
+      const cmpName = cleanName.toLowerCase();
+
+      const allCourseLinks = await prisma.clarityCourseAiTool.findMany({
+        where: { courseId },
+        include: {
+          tool: {
+            select: { name: true, officialWebsite: true, websiteUrl: true },
+          },
+        },
+      });
+      const existingLinks = allCourseLinks.filter((l) => !l.deletedAt);
+
+      const duplicate = existingLinks.find((existing) => {
+        const existingName = String(existing.toolName || existing.tool?.name || '')
+          .trim()
+          .toLowerCase();
+        const existingUrl = String(
+          existing.toolUrl || existing.tool?.officialWebsite || existing.tool?.websiteUrl || ''
+        )
+          .trim()
+          .replace(/\/+$/, '')
+          .toLowerCase();
+        return existingName === cmpName || (Boolean(existingUrl) && existingUrl === cmpUrl);
+      });
+
+      if (duplicate) {
+        return res.status(409).json({
+          error: `Tool "${cleanName}" or its hyperlink URL is already linked to this course.`,
+          code: 'DUPLICATE_COURSE_TOOL',
+        });
+      }
+
+      const matchingCatalogTool = await prisma.aiTool.findFirst({
+        where: {
+          activeStatus: true,
+          name: { equals: cleanName, mode: 'insensitive' },
+        },
+        select: { id: true },
+      });
+
+      const canAttachCatalogFk =
+        matchingCatalogTool &&
+        !allCourseLinks.some((existing) => existing.toolId === matchingCatalogTool.id);
+
+      const link = await prisma.clarityCourseAiTool.create({
+        data: {
+          courseId,
+          toolId: canAttachCatalogFk ? matchingCatalogTool.id : null,
+          toolName: cleanName,
+          toolUrl: cleanUrl,
+          roleInCourse: d.roleInCourse,
+          usageNotes: d.usageNotes,
+          sortOrder: d.sortOrder,
+          isPublished: true,
+        },
+        include: {
+          tool: {
+            select: {
+              id: true,
+              name: true,
+              category: true,
+              pricing: true,
+              officialWebsite: true,
+              websiteUrl: true,
+            },
+          },
+        },
+      });
+
+      await writeAuditLog({
+        actor: String(req.user.email || req.user.id || req.user._id),
+        actorName: req.user.name,
+        actorRole: 'admin',
+        action: 'CLARITY_COURSE_TOOL_LINKED',
+        target: link.id,
+        targetType: 'ClarityCourseAiTool',
+        details: { courseId, toolName: cleanName, toolUrl: cleanUrl },
+      });
+
+      return res.status(200).json({ success: true, link });
+    }
+
+    const legacyToolId = String(d.toolId || '').trim();
     const link = await prisma.clarityCourseAiTool.upsert({
-      where: { courseId_toolId: { courseId, toolId: parsed.data.toolId } },
+      where: { courseId_toolId: { courseId, toolId: legacyToolId } },
       update: {
-        roleInCourse: parsed.data.roleInCourse,
-        usageNotes: parsed.data.usageNotes,
-        sortOrder: parsed.data.sortOrder,
+        roleInCourse: d.roleInCourse,
+        usageNotes: d.usageNotes,
+        sortOrder: d.sortOrder,
         isPublished: true,
       },
       create: {
         courseId,
-        toolId: parsed.data.toolId,
-        roleInCourse: parsed.data.roleInCourse,
-        usageNotes: parsed.data.usageNotes,
-        sortOrder: parsed.data.sortOrder,
+        toolId: legacyToolId,
+        roleInCourse: d.roleInCourse,
+        usageNotes: d.usageNotes,
+        sortOrder: d.sortOrder,
         isPublished: true,
       },
     });
@@ -1148,20 +2445,145 @@ export const adminLinkCourseAiTool = async (req: AuthenticatedRequest, res: Resp
   }
 };
 
+export const adminUpdateCourseAiTool = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!req.user || req.user.role !== 'admin') {
+      return res
+        .status(403)
+        .json({ error: 'Administrator access required', code: 'ADMIN_REQUIRED' });
+    }
+    const courseId = String(req.params.courseId || '').trim();
+    const linkId = String(req.params.toolLinkId || req.params.toolId || '').trim();
+    const parsed = clarityAdminUpdateCourseToolSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Invalid AI tool update payload.',
+        details: parsed.error.issues.map((i) => i.message),
+      });
+    }
+
+    const existing = await prisma.clarityCourseAiTool.findFirst({
+      where: {
+        courseId,
+        deletedAt: null,
+        OR: [{ id: linkId }, { toolId: linkId }],
+      },
+    });
+    if (!existing) {
+      return res
+        .status(404)
+        .json({ error: 'Linked AI tool not found for this course.', code: 'NOT_FOUND' });
+    }
+
+    const d = parsed.data;
+    let normalizedUrl: string | undefined;
+    if (d.toolUrl !== undefined) {
+      const urlCheck = normalizeHttpUrl(d.toolUrl);
+      if (!urlCheck.valid || !urlCheck.normalized) {
+        return res.status(400).json({ error: urlCheck.error, code: 'INVALID_TOOL_URL' });
+      }
+      normalizedUrl = urlCheck.normalized;
+    }
+
+    const nextName = d.toolName !== undefined ? d.toolName.trim() : existing.toolName || '';
+    const nextUrl = normalizedUrl ?? existing.toolUrl ?? '';
+    if (nextName || nextUrl) {
+      const siblingLinks = await prisma.clarityCourseAiTool.findMany({
+        where: { courseId, deletedAt: null, id: { not: existing.id } },
+        include: { tool: { select: { name: true, officialWebsite: true, websiteUrl: true } } },
+      });
+      const cmpName = nextName.toLowerCase();
+      const cmpUrl = nextUrl.replace(/\/+$/, '').toLowerCase();
+      const dup = siblingLinks.find((sib) => {
+        const sName = String(sib.toolName || sib.tool?.name || '')
+          .trim()
+          .toLowerCase();
+        const sUrl = String(sib.toolUrl || sib.tool?.officialWebsite || sib.tool?.websiteUrl || '')
+          .trim()
+          .replace(/\/+$/, '')
+          .toLowerCase();
+        return (Boolean(cmpName) && sName === cmpName) || (Boolean(cmpUrl) && sUrl === cmpUrl);
+      });
+      if (dup) {
+        return res.status(409).json({
+          error: `Another AI tool with name "${nextName}" or URL "${nextUrl}" is already linked to this course.`,
+          code: 'DUPLICATE_COURSE_TOOL',
+        });
+      }
+    }
+
+    const updated = await prisma.clarityCourseAiTool.update({
+      where: { id: existing.id },
+      data: {
+        ...(d.toolName !== undefined ? { toolName: d.toolName.trim() } : {}),
+        ...(normalizedUrl !== undefined ? { toolUrl: normalizedUrl } : {}),
+        ...(d.roleInCourse !== undefined ? { roleInCourse: d.roleInCourse } : {}),
+        ...(d.usageNotes !== undefined ? { usageNotes: d.usageNotes } : {}),
+        ...(d.sortOrder !== undefined ? { sortOrder: d.sortOrder } : {}),
+        ...(d.isPublished !== undefined ? { isPublished: d.isPublished } : {}),
+      },
+      include: {
+        tool: {
+          select: {
+            id: true,
+            name: true,
+            category: true,
+            pricing: true,
+            officialWebsite: true,
+            websiteUrl: true,
+          },
+        },
+      },
+    });
+
+    await writeAuditLog({
+      actor: String(req.user.email || req.user.id || req.user._id),
+      actorName: req.user.name,
+      actorRole: 'admin',
+      action: 'CLARITY_COURSE_TOOL_UPDATED',
+      target: updated.id,
+      targetType: 'ClarityCourseAiTool',
+      details: {
+        courseId,
+        toolName: updated.toolName,
+        toolUrl: updated.toolUrl,
+      },
+    });
+
+    return res.status(200).json({ success: true, link: updated });
+  } catch (err: unknown) {
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to update AI tool link',
+    });
+  }
+};
+
 export const adminUnlinkCourseAiTool = async (req: AuthenticatedRequest, res: Response) => {
   try {
     if (!req.user || req.user.role !== 'admin') {
-      return res.status(403).json({ error: 'Administrator access required' });
+      return res
+        .status(403)
+        .json({ error: 'Administrator access required', code: 'ADMIN_REQUIRED' });
     }
     const courseId = String(req.params.courseId || '').trim();
-    const toolId = String(req.params.toolId || '').trim();
-    await prisma.clarityCourseAiTool.delete({
-      where: { courseId_toolId: { courseId, toolId } },
+    const toolOrLinkId = String(req.params.toolId || '').trim();
+    const reason =
+      typeof req.body?.reason === 'string' && req.body.reason.trim()
+        ? req.body.reason.trim()
+        : undefined;
+    const result = await RecycleBinService.softDeleteCourseAiTool({
+      courseId,
+      toolOrLinkId,
+      adminEmail: String(req.user.email || req.user.id || req.user._id),
+      adminName: req.user.name,
+      reason,
     });
-    return res.status(200).json({ success: true });
+    return res.status(200).json({ ...result, movedToRecycleBin: true });
   } catch (err: unknown) {
-    return res.status(500).json({
-      error: err instanceof Error ? err.message : 'Failed to unlink AI tool',
+    const e = err as Error & { status?: number; code?: string };
+    return res.status(typeof e.status === 'number' ? e.status : 500).json({
+      error: e.message || 'Failed to move linked AI tool to Recycle Bin',
+      code: e.code,
     });
   }
 };
@@ -1234,6 +2656,34 @@ export const adminCreateClarityAssignment = async (req: AuthenticatedRequest, re
   } catch (err: unknown) {
     return res.status(500).json({
       error: err instanceof Error ? err.message : 'Failed to create Clarity assignment',
+    });
+  }
+};
+
+export const adminDeleteClarityAssignment = async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!req.user || req.user.role !== 'admin') {
+      return res
+        .status(403)
+        .json({ error: 'Administrator access required', code: 'ADMIN_REQUIRED' });
+    }
+    const assignmentId = String(req.params.id || '').trim();
+    const reason =
+      typeof req.body?.reason === 'string' && req.body.reason.trim()
+        ? req.body.reason.trim()
+        : undefined;
+    const result = await RecycleBinService.softDeleteClarityAssignment({
+      assignmentId,
+      adminEmail: String(req.user.email || req.user.id || req.user._id),
+      adminName: req.user.name,
+      reason,
+    });
+    return res.status(200).json({ ...result, movedToRecycleBin: true });
+  } catch (err: unknown) {
+    const e = err as Error & { status?: number; code?: string };
+    return res.status(typeof e.status === 'number' ? e.status : 500).json({
+      error: e.message || 'Failed to move Clarity assignment to Recycle Bin',
+      code: e.code,
     });
   }
 };

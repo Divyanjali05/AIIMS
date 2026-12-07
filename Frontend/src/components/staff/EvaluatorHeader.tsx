@@ -1,5 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Bell, Sun, Moon, LogOut, RefreshCw, ArrowRight, CheckCircle, ChevronRight } from 'lucide-react';
+import {
+  Bell,
+  Sun,
+  Moon,
+  LogOut,
+  RefreshCw,
+  ArrowRight,
+  CheckCircle,
+  ChevronRight,
+} from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { useLearner } from '../../context/LearnerContext';
 import { apiClient } from '../../api/client';
@@ -72,12 +81,15 @@ export const EvaluatorHeader: React.FC<EvaluatorHeaderProps> = ({ currentPath, o
   let sectionLabel = 'Evaluator Dashboard';
   if (lower.startsWith('/staff/review/')) sectionLabel = 'Submission Evaluation';
   else if (lower.startsWith('/staff/learner/')) sectionLabel = 'Student Submission History';
-  else if (tabParam === 'users' || lower.startsWith('/staff/users')) sectionLabel = 'Students Directory';
-  else if (tabParam === 'history' || lower.startsWith('/staff/history')) sectionLabel = 'Review History';
+  else if (tabParam === 'users' || lower.startsWith('/staff/users'))
+    sectionLabel = 'Students Directory';
+  else if (tabParam === 'history' || lower.startsWith('/staff/history'))
+    sectionLabel = 'Review History';
   else if (tabParam === 'notifications') sectionLabel = 'Notifications';
   else if (tabParam === 'prompts' && modParam === 'CLARITY') sectionLabel = 'Clarity Reviews';
   else if (tabParam === 'prompts' && modParam === 'FOCUS') sectionLabel = 'Focus Reviews';
-  else if (tabParam === 'prompts' || lower.startsWith('/staff/prompts')) sectionLabel = 'Pending Reviews';
+  else if (tabParam === 'prompts' || lower.startsWith('/staff/prompts'))
+    sectionLabel = 'Pending Reviews';
 
   const handleLogout = async () => {
     await logout();
@@ -213,7 +225,14 @@ export const EvaluatorHeader: React.FC<EvaluatorHeaderProps> = ({ currentPath, o
                   <RefreshCw size={13} className={pendingLoading ? 'aiims-spin' : ''} />
                 </button>
               </div>
-              <div style={{ display: 'flex', gap: 8, padding: '10px 16px', borderBottom: '1px solid var(--aiims-border-subtle, #f1f5f9)' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  gap: 8,
+                  padding: '10px 16px',
+                  borderBottom: '1px solid var(--aiims-border-subtle, #f1f5f9)',
+                }}
+              >
                 <button
                   type="button"
                   onClick={() => {
@@ -253,9 +272,85 @@ export const EvaluatorHeader: React.FC<EvaluatorHeaderProps> = ({ currentPath, o
                   Focus: {pendingSummary.focusPending}
                 </button>
               </div>
-              <div style={{ maxHeight: 280, overflowY: 'auto' }}>
+              <div style={{ maxHeight: 320, overflowY: 'auto' }}>
+                {pendingSummary.learnersWithPending &&
+                  pendingSummary.learnersWithPending.length > 0 && (
+                    <div
+                      style={{
+                        padding: '8px 16px',
+                        borderBottom: '1px solid var(--aiims-border-subtle, #f1f5f9)',
+                        backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                      }}
+                    >
+                      <div
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: 800,
+                          textTransform: 'uppercase',
+                          color: '#64748b',
+                          marginBottom: 6,
+                        }}
+                      >
+                        Student-Wise Pending
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        {pendingSummary.learnersWithPending.slice(0, 5).map((lr) => (
+                          <button
+                            key={lr.learnerId}
+                            type="button"
+                            onClick={() => {
+                              setShowPendingDropdown(false);
+                              onNavigate(
+                                lr.latestPendingSubmissionId
+                                  ? `/staff/review/${lr.latestPendingSubmissionId}`
+                                  : `/staff/learner/${lr.learnerId}`
+                              );
+                            }}
+                            style={{
+                              width: '100%',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              padding: '5px 8px',
+                              borderRadius: 6,
+                              border: '1px solid var(--aiims-border-subtle, #e2e8f0)',
+                              backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                              fontSize: 11.5,
+                            }}
+                          >
+                            <span
+                              style={{
+                                fontWeight: 700,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {lr.learnerName}
+                            </span>
+                            <span
+                              style={{
+                                fontWeight: 800,
+                                color: '#d97706',
+                                flexShrink: 0,
+                                marginLeft: 8,
+                              }}
+                            >
+                              {lr.pendingCount} pending (C:{lr.clarityPending} · F:{lr.focusPending}
+                              )
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                 {pendingSummary.totalPending === 0 ? (
-                  <div style={{ padding: 20, textAlign: 'center', fontSize: 12.5, color: '#64748b' }}>
+                  <div
+                    style={{ padding: 20, textAlign: 'center', fontSize: 12.5, color: '#64748b' }}
+                  >
                     <CheckCircle size={20} color="#10b981" style={{ margin: '0 auto 6px' }} />
                     No pending evaluations!
                   </div>
@@ -282,7 +377,15 @@ export const EvaluatorHeader: React.FC<EvaluatorHeaderProps> = ({ currentPath, o
                       }}
                     >
                       <div style={{ minWidth: 0, marginRight: 8 }}>
-                        <div style={{ fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        <div
+                          style={{
+                            fontSize: 12.5,
+                            fontWeight: 700,
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
                           {sub.taskTitle || sub.taskId}
                         </div>
                         <div style={{ fontSize: 11, color: '#64748b' }}>
@@ -294,14 +397,27 @@ export const EvaluatorHeader: React.FC<EvaluatorHeaderProps> = ({ currentPath, o
                   ))
                 )}
               </div>
-              <div style={{ padding: '8px 16px', borderTop: '1px solid var(--aiims-border-subtle, #e2e8f0)', textAlign: 'center' }}>
+              <div
+                style={{
+                  padding: '8px 16px',
+                  borderTop: '1px solid var(--aiims-border-subtle, #e2e8f0)',
+                  textAlign: 'center',
+                }}
+              >
                 <button
                   type="button"
                   onClick={() => {
                     setShowPendingDropdown(false);
                     onNavigate('/staff/queue?tab=notifications');
                   }}
-                  style={{ background: 'none', border: 'none', color: '#0284c7', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#0284c7',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
                 >
                   Open All Notifications →
                 </button>

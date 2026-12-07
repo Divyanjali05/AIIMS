@@ -9,6 +9,7 @@ import { creditsLedgerService } from '../services/creditsLedger.service';
 import { claudeService } from '../services/anthropic/claude.service';
 import { questionLookupService } from '../services/questionLookup.service';
 import { isValidId, toArray, toRecord, withLegacyId } from '../utils/id';
+import { adminCorrectSubmissionSchema } from '../schemas/submission.schema';
 import { toJsonInput } from '../utils/userMapper';
 import { CREDIT_ECONOMY_CONFIG } from '../config/creditEconomy.config';
 
@@ -47,9 +48,10 @@ const SUBMISSION_SAFE_SELECT = {
 
 function getSubmissionNumericScore(row: any): number | null {
   const meta = toRecord(row?.rubricScores);
-  if (typeof row?.score === 'number') return row.score;
-  if (typeof meta.score === 'number') return meta.score;
-  if (typeof meta.percentage === 'number') return meta.percentage;
+  if (typeof row?.score === 'number' && Number.isFinite(row.score)) return row.score;
+  if (typeof meta.score === 'number' && Number.isFinite(meta.score)) return meta.score;
+  if (typeof meta.percentage === 'number' && Number.isFinite(meta.percentage))
+    return meta.percentage;
   return null;
 }
 
@@ -83,11 +85,13 @@ async function getStudentScopedSubmissionWhere(
   };
 }
 
-function resolveEffectiveModule(row: {
+export type EffectiveModule = 'CLARITY' | 'FOCUS' | 'ASSESSMENT' | 'OTHER';
+
+export function resolveEffectiveModule(row: {
   module?: string | null;
   taskId?: string | null;
   rubricScores?: unknown;
-}): 'CLARITY' | 'FOCUS' {
+}): EffectiveModule {
   const meta = toRecord(row.rubricScores);
   const metaMod = String(meta.module || '')
     .trim()
@@ -101,15 +105,51 @@ function resolveEffectiveModule(row: {
   if (metaMod === 'FOCUS' || taskId.startsWith('focus-') || colMod === 'FOCUS') {
     return 'FOCUS';
   }
-  return 'CLARITY';
+  if (
+    metaMod.includes('ASSESSMENT') ||
+    colMod.includes('ASSESSMENT') ||
+    taskId.includes('assessment')
+  ) {
+    return 'ASSESSMENT';
+  }
+  if (metaMod === 'CLARITY' || taskId.startsWith('clarity-') || colMod === 'CLARITY') {
+    return 'CLARITY';
+  }
+  return 'OTHER';
 }
 
-function submissionToDTO(row: any, dbLevel?: string | null) {
+export interface DbQuestionMeta {
+  level?: string | null;
+  title?: string | null;
+  promptText?: string | null;
+  testScenario?: string | null;
+  expectedCriteria?: string[] | null;
+  scoringRubric?: unknown;
+}
+
+function submissionToDTO(row: any, dbLevelOrMeta?: string | null | DbQuestionMeta) {
   const effModule = resolveEffectiveModule(row);
-  const qDetails = questionLookupService.resolveQuestion(row.taskId, effModule);
+  const lookupModule = effModule === 'FOCUS' ? 'FOCUS' : 'CLARITY';
+  const qDetails = questionLookupService.resolveQuestion(row.taskId, lookupModule);
   const meta = toRecord(row.rubricScores);
   const numericScore = getSubmissionNumericScore(row);
   const rewardFlag = getSubmissionRewardAwarded(row);
+
+  const dbMeta: DbQuestionMeta | null =
+    typeof dbLevelOrMeta === 'string'
+      ? { level: dbLevelOrMeta }
+      : dbLevelOrMeta && typeof dbLevelOrMeta === 'object'
+        ? dbLevelOrMeta
+        : null;
+  const dbLevel = dbMeta?.level || null;
+  const dbRubric = toArray<{ criterion: string; maxScore: number; description: string }>(
+    dbMeta?.scoringRubric
+  );
+  const effectiveScoringRubric = dbRubric.length > 0 ? dbRubric : qDetails.scoringRubric;
+  const dbDeliverables =
+    Array.isArray(dbMeta?.expectedCriteria) && dbMeta.expectedCriteria.length > 0
+      ? dbMeta.expectedCriteria.map((c, idx) => `${idx + 1}. ${c}`).join('\n')
+      : '';
 
   return withLegacyId({
     ...row,
@@ -118,9 +158,15 @@ function submissionToDTO(row: any, dbLevel?: string | null) {
     evaluator: row.evaluatorId ?? null,
     rubricScores: meta,
     score: numericScore,
-    rawScore: typeof row.rawScore === 'number' ? row.rawScore : typeof meta.rawScore === 'number' ? meta.rawScore : null,
+    rawScore:
+      typeof row.rawScore === 'number'
+        ? row.rawScore
+        : typeof meta.rawScore === 'number'
+          ? meta.rawScore
+          : null,
     strengths: row.strengths || (typeof meta.strengths === 'string' ? meta.strengths : ''),
-    improvements: row.improvements || (typeof meta.improvements === 'string' ? meta.improvements : ''),
+    improvements:
+      row.improvements || (typeof meta.improvements === 'string' ? meta.improvements : ''),
     rewardAwarded: rewardFlag,
     rewardTxId: row.rewardTxId || (typeof meta.rewardTxId === 'string' ? meta.rewardTxId : null),
     claimedAt: row.claimedAt || meta.claimedAt || null,
@@ -136,23 +182,32 @@ function submissionToDTO(row: any, dbLevel?: string | null) {
     sectionName: row.sectionName || qDetails.sectionName,
     questionNumber: row.questionNumber || qDetails.questionNumber,
     formattedQuestionNumber: qDetails.formattedQuestionNumber,
-    taskTitle: row.taskTitle || qDetails.title,
-    questionText: row.questionText || (typeof meta.questionText === 'string' ? meta.questionText : '') || qDetails.questionText,
-    instructions: row.instructions || (typeof meta.instructions === 'string' ? meta.instructions : '') || qDetails.instructions,
-    expectedDeliverables: row.expectedDeliverables || (typeof meta.expectedDeliverables === 'string' ? meta.expectedDeliverables : '') || qDetails.expectedDeliverables,
+    taskTitle: row.taskTitle || dbMeta?.title || qDetails.title,
+    questionText:
+      row.questionText ||
+      (typeof meta.questionText === 'string' ? meta.questionText : '') ||
+      dbMeta?.promptText ||
+      qDetails.questionText,
+    instructions:
+      row.instructions ||
+      (typeof meta.instructions === 'string' ? meta.instructions : '') ||
+      dbMeta?.testScenario ||
+      qDetails.instructions,
+    expectedDeliverables:
+      row.expectedDeliverables ||
+      (typeof meta.expectedDeliverables === 'string' ? meta.expectedDeliverables : '') ||
+      dbDeliverables ||
+      qDetails.expectedDeliverables,
     userPrompt: typeof meta.userPrompt === 'string' ? meta.userPrompt : '',
     aiOutput: typeof meta.aiOutput === 'string' ? meta.aiOutput : '',
     generatedOutput: typeof meta.aiOutput === 'string' ? meta.aiOutput : '',
     percentage: numericScore,
-    rewardAmount:
-      typeof meta.rewardAmount === 'number'
-        ? meta.rewardAmount
-        : undefined,
+    rewardAmount: typeof meta.rewardAmount === 'number' ? meta.rewardAmount : undefined,
     evaluatedAt: row.reviewedAt || row.evaluatedAt || undefined,
     focusSection: row.sectionName || qDetails.sectionName || undefined,
     inputRequirements: qDetails.inputRequirements,
     outputRequirements: qDetails.outputRequirements,
-    scoringRubric: qDetails.scoringRubric,
+    scoringRubric: effectiveScoringRubric,
     evaluationGuidance: qDetails.evaluationGuidance,
     suggestedTool: qDetails.suggestedTool,
     suggestedToolUrl: qDetails.suggestedToolUrl,
@@ -264,7 +319,8 @@ export const getEvaluationQueue = async (req: AuthenticatedRequest, res: Respons
       }),
     ]);
 
-    const moduleUpper = moduleFilter && moduleFilter !== 'all' ? moduleFilter.trim().toUpperCase() : '';
+    const moduleUpper =
+      moduleFilter && moduleFilter !== 'all' ? moduleFilter.trim().toUpperCase() : '';
     let filteredQueueItems = moduleUpper
       ? rawQueueItems.filter((item) => resolveEffectiveModule(item) === moduleUpper)
       : rawQueueItems;
@@ -322,23 +378,21 @@ export const getEvaluationQueue = async (req: AuthenticatedRequest, res: Respons
     ).length;
 
     const scoredValues = allSubmissions
+      .filter((s) => REVIEWED_STATUSES.includes(String(s.status || '').toLowerCase()))
       .map((s) => getSubmissionNumericScore(s))
-      .filter((n): n is number => typeof n === 'number' && n > 0);
+      .filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0);
     const averageScore =
       scoredValues.length > 0
-        ? Math.round(
-            (scoredValues.reduce((acc, s) => acc + s, 0) / scoredValues.length) * 10
-          ) / 10
+        ? Math.round((scoredValues.reduce((acc, s) => acc + s, 0) / scoredValues.length) * 10) / 10
         : 0;
 
     const myScoredValues = myReviewed
       .map((s) => getSubmissionNumericScore(s))
-      .filter((n): n is number => typeof n === 'number' && n > 0);
+      .filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0);
     const averageScoreByMe =
       myScoredValues.length > 0
-        ? Math.round(
-            (myScoredValues.reduce((acc, s) => acc + s, 0) / myScoredValues.length) * 10
-          ) / 10
+        ? Math.round((myScoredValues.reduce((acc, s) => acc + s, 0) / myScoredValues.length) * 10) /
+          10
         : 0;
 
     const enriched = queueItems.map((item) => {
@@ -808,6 +862,7 @@ export const getLearnerSubmissions = async (req: AuthenticatedRequest, res: Resp
     module: moduleFilter = 'all',
     status: statusFilter = 'all',
     difficulty: difficultyFilter = 'all',
+    section: sectionFilter = 'all',
     page = '1',
     limit = '50',
   } = req.query as Record<string, string>;
@@ -854,20 +909,26 @@ export const getLearnerSubmissions = async (req: AuthenticatedRequest, res: Resp
       });
     }
 
-    // Batch-resolve QuestionBank difficulty levels for this learner's taskIds (1 indexed query)
+    // Batch-resolve QuestionBank metadata (level + scoringRubric) for this learner's taskIds
     const taskIds = Array.from(new Set(submissions.map((s) => s.taskId).filter(Boolean)));
-    const qbLevels = taskIds.length
+    const qbRows = taskIds.length
       ? await prisma.questionBank.findMany({
           where: { questionId: { in: taskIds } },
-          select: { questionId: true, level: true },
+          select: {
+            questionId: true,
+            level: true,
+            title: true,
+            promptText: true,
+            testScenario: true,
+            expectedCriteria: true,
+            scoringRubric: true,
+          },
         })
       : [];
-    const levelMap = new Map(qbLevels.map((q) => [q.questionId, q.level]));
+    const qbMap = new Map(qbRows.map((q) => [q.questionId, q]));
 
     // Enrich submissions cleanly
-    const enriched = submissions.map((sub) =>
-      submissionToDTO(sub, levelMap.get(sub.taskId) || null)
-    );
+    const enriched = submissions.map((sub) => submissionToDTO(sub, qbMap.get(sub.taskId) || null));
 
     const totalSubmissions = enriched.length;
     const pendingReviews = enriched.filter((s) =>
@@ -887,6 +948,7 @@ export const getLearnerSubmissions = async (req: AuthenticatedRequest, res: Resp
     const cleanMod = (moduleFilter || 'all').trim().toUpperCase();
     const cleanSt = (statusFilter || 'all').trim().toLowerCase();
     const cleanDiff = (difficultyFilter || 'all').trim().toLowerCase();
+    const cleanSection = (sectionFilter || 'all').trim().toLowerCase();
 
     let filtered = enriched;
     if (cleanMod === 'CLARITY' || cleanMod === 'FOCUS') {
@@ -899,6 +961,12 @@ export const getLearnerSubmissions = async (req: AuthenticatedRequest, res: Resp
     }
     if (cleanDiff && cleanDiff !== 'all') {
       filtered = filtered.filter((s) => (s.difficulty || '').toLowerCase() === cleanDiff);
+    }
+    if (cleanSection && cleanSection !== 'all') {
+      filtered = filtered.filter(
+        (s) =>
+          String(s.focusSection || s.sectionName || 'Focus Practice').toLowerCase() === cleanSection
+      );
     }
 
     // Sort pending first, then newest submitted date
@@ -1073,6 +1141,7 @@ export const getPendingSummary = async (req: AuthenticatedRequest, res: Response
         pendingCount: number;
         clarityPending: number;
         focusPending: number;
+        latestPendingSubmissionId: string | null;
         latestSubmittedAt: string | null;
         latestTimestamp: number;
       }
@@ -1091,6 +1160,7 @@ export const getPendingSummary = async (req: AuthenticatedRequest, res: Response
           pendingCount: 0,
           clarityPending: 0,
           focusPending: 0,
+          latestPendingSubmissionId: s.id,
           latestSubmittedAt: null,
           latestTimestamp: 0,
         };
@@ -1108,6 +1178,7 @@ export const getPendingSummary = async (req: AuthenticatedRequest, res: Response
         if (time > l.latestTimestamp) {
           l.latestTimestamp = time;
           l.latestSubmittedAt = new Date(date).toISOString();
+          l.latestPendingSubmissionId = s.id;
         }
       }
     }
@@ -1192,12 +1263,19 @@ export const getSubmissionById = async (req: AuthenticatedRequest, res: Response
 
     const qbRow = await prisma.questionBank.findUnique({
       where: { questionId: submission.taskId },
-      select: { level: true },
+      select: {
+        level: true,
+        title: true,
+        promptText: true,
+        testScenario: true,
+        expectedCriteria: true,
+        scoringRubric: true,
+      },
     });
 
     return res.json({
       success: true,
-      submission: submissionToDTO(submission, qbRow?.level || null),
+      submission: submissionToDTO(submission, qbRow || null),
     });
   } catch (err: any) {
     return res
@@ -1260,7 +1338,9 @@ export const claimSubmission = async (req: AuthenticatedRequest, res: Response) 
 
     // 3. LOCK CHECK: Check if currently locked by a DIFFERENT evaluator
     const existingMeta = toRecord(existingSub.rubricScores);
-    const existingLock = existingMeta.lockExpiresAt ? new Date(String(existingMeta.lockExpiresAt)) : null;
+    const existingLock = existingMeta.lockExpiresAt
+      ? new Date(String(existingMeta.lockExpiresAt))
+      : null;
     const isLockedByOther =
       existingSub.evaluatorId &&
       existingSub.evaluatorId !== evaluatorId &&
@@ -1604,10 +1684,22 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
   }
 
   let rubricScores = req.body.rubricScores || req.body.scores;
-  if (!rubricScores && (typeof req.body.score === 'number' || req.body.score !== undefined)) {
-    const numericScore = Number(req.body.score);
-    const validNumeric = isNaN(numericScore) ? 80 : Math.min(100, Math.max(0, numericScore));
-    const scaled = Math.min(5, Math.max(1, Math.round((validNumeric / 100) * 5)));
+  const hasExplicitRubric = Boolean(rubricScores);
+  let explicitNumericScore: number | null = null;
+  if (!hasExplicitRubric && req.body.score !== undefined) {
+    if (
+      typeof req.body.score !== 'number' ||
+      !Number.isFinite(req.body.score) ||
+      req.body.score < 0 ||
+      req.body.score > 100
+    ) {
+      return res.status(400).json({
+        error: 'Score must be a finite number between 0 and 100.',
+        code: 'INVALID_SCORE',
+      });
+    }
+    explicitNumericScore = Math.round(req.body.score);
+    const scaled = Math.min(5, Math.max(1, Math.round((explicitNumericScore / 100) * 5)));
     rubricScores = {
       clarity: scaled,
       logical_structure: scaled,
@@ -1619,14 +1711,9 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
   const writtenFeedback = req.body.writtenFeedback ?? req.body.feedback ?? '';
   const strengths = req.body.strengths || '';
   const improvements = req.body.improvements || '';
-  const isCorrection = Boolean(req.body.isCorrection);
   const rawAdditionalCredits = req.body.additionalCredits ?? 0;
   const additionalCredits = Number(rawAdditionalCredits);
-  if (
-    !Number.isInteger(additionalCredits) ||
-    additionalCredits < 0 ||
-    additionalCredits > 100
-  ) {
+  if (!Number.isInteger(additionalCredits) || additionalCredits < 0 || additionalCredits > 100) {
     return res.status(400).json({
       error: 'Additional credit award must be an integer between 0 and 100 AC.',
       code: 'INVALID_ADDITIONAL_CREDITS',
@@ -1638,7 +1725,8 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
       : '';
   if (additionalCredits > 0 && additionalCreditsReason.length < 3) {
     return res.status(400).json({
-      error: 'A descriptive reason (at least 3 characters) is required when awarding additional credits.',
+      error:
+        'A descriptive reason (at least 3 characters) is required when awarding additional credits.',
       code: 'MISSING_ADDITIONAL_CREDITS_REASON',
     });
   }
@@ -1670,11 +1758,13 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
       });
     }
 
-    // 2. STATUS CHECK & FREEZE GUARD
+    // 2. STATUS CHECK & STRICT IMMUTABILITY GUARD
+    // Finalized/accepted evaluations are permanently immutable in the Evaluator Portal.
+    // Only Super Admin may correct finalized evaluations via POST /admin/submissions/:id/correct.
     const isAlreadyFinalized =
       submission.status === 'finalized' || submission.status === 'accepted';
 
-    if (isAlreadyFinalized && !isCorrection) {
+    if (isAlreadyFinalized) {
       return res.status(409).json({
         error:
           'Conflict: This submission has already been finalized and cannot be evaluated again.',
@@ -1684,7 +1774,7 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
 
     // 3. ASSIGNED EVALUATOR CHECK
     const assignedEvaluatorStr = String(submission.evaluatorId || '');
-    if (user.role !== 'admin' && assignedEvaluatorStr && assignedEvaluatorStr !== evaluatorIdStr) {
+    if (assignedEvaluatorStr && assignedEvaluatorStr !== evaluatorIdStr) {
       return res.status(403).json({
         error: 'Forbidden: this submission is claimed by a different evaluator.',
         code: 'NOT_ASSIGNED_EVALUATOR',
@@ -1693,7 +1783,7 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
 
     // Allow submission if in_review, OR if submitted/resubmitted/claimed (seamlessly claims for this evaluator)
     const canReviewStatus = ['in_review', 'claimed', 'submitted', 'resubmitted'];
-    if (!isAlreadyFinalized && !canReviewStatus.includes(submission.status)) {
+    if (!canReviewStatus.includes(submission.status)) {
       return res.status(400).json({
         error: `Invalid status transition: reviews can only be submitted for active submissions (current status: '${submission.status}').`,
         code: 'INVALID_STATUS_TRANSITION',
@@ -1721,41 +1811,39 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
     }
 
     // 6. CALCULATE AUTHORITATIVE 5-DIMENSION SCORE
-    // Sum of 5 criteria (max 25) -> Percentage = (sum / 25) * 100
+    // Sum of 5 criteria (max 25) -> Percentage = (sum / 25) * 100.
+    // Authoritative server-side rubric math cannot be bypassed by client score overrides.
     const rawScoreSum = RUBRIC_CRITERIA.reduce(
       (acc, crit) => acc + (Number(rubricScores[crit.id]) || 0),
       0
     );
     const calculatedPercentage = Math.round((rawScoreSum / (RUBRIC_CRITERIA.length * 5)) * 100);
-
-    let finalScore = calculatedPercentage;
-    if (typeof req.body.score === 'number' && !isNaN(req.body.score)) {
-      finalScore = Math.min(100, Math.max(0, Math.round(Number(req.body.score))));
-    }
+    const finalScore =
+      !hasExplicitRubric && explicitNumericScore !== null
+        ? explicitNumericScore
+        : calculatedPercentage;
 
     // 6.5 ATOMIC CONCURRENCY GUARD:
     // Prevent double-click race conditions by atomically securing the status transition.
-    if (!isCorrection) {
-      const lockUpdate = await prisma.submission.updateMany({
-        where: {
-          id,
-          status: { in: ['in_review', 'claimed', 'submitted', 'resubmitted'] },
-          OR: [{ evaluatorId: null }, { evaluatorId: evaluatorIdStr }],
-        },
-        data: {
-          status: finalDecision,
-          evaluatorId: evaluatorIdStr,
-          evaluatorName: user.name,
-        },
-      });
+    const lockUpdate = await prisma.submission.updateMany({
+      where: {
+        id,
+        status: { in: ['in_review', 'claimed', 'submitted', 'resubmitted'] },
+        OR: [{ evaluatorId: null }, { evaluatorId: evaluatorIdStr }],
+      },
+      data: {
+        status: finalDecision,
+        evaluatorId: evaluatorIdStr,
+        evaluatorName: user.name,
+      },
+    });
 
-      if (lockUpdate.count === 0) {
-        return res.status(409).json({
-          error:
-            'Conflict: This submission has already been finalized and cannot be evaluated again.',
-          code: 'ALREADY_FINALIZED',
-        });
-      }
+    if (lockUpdate.count === 0) {
+      return res.status(409).json({
+        error:
+          'Conflict: This submission has already been finalized and cannot be evaluated again.',
+        code: 'ALREADY_FINALIZED',
+      });
     }
 
     // 7. AUTHORITATIVE CREDIT RULE:
@@ -1788,14 +1876,16 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
     const isApprovedFinal = finalDecision === 'finalized' || finalDecision === 'accepted';
     if (!isApprovedFinal && additionalCredits > 0) {
       return res.status(400).json({
-        error: 'Additional credit award can only be granted when approving/finalizing a submission.',
+        error:
+          'Additional credit award can only be granted when approving/finalizing a submission.',
         code: 'INVALID_REWARD_DECISION',
       });
     }
     const actorRoleLower = String(user.role || '').toLowerCase();
     if (additionalCredits > 0 && actorRoleLower !== 'evaluator' && actorRoleLower !== 'admin') {
       return res.status(403).json({
-        error: 'Forbidden: Only authorized evaluators or administrators can grant additional credits.',
+        error:
+          'Forbidden: Only authorized evaluators or administrators can grant additional credits.',
         code: 'ADDITIONAL_CREDITS_FORBIDDEN',
       });
     }
@@ -1810,229 +1900,221 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
     );
     const additionalCreditsPreviouslyAwarded = Boolean(
       existingMeta.additionalCreditsAwarded ||
-        existingMeta.additionalCreditsTxId ||
-        Number(existingMeta.additionalCredits ?? 0) > 0
+      existingMeta.additionalCreditsTxId ||
+      Number(existingMeta.additionalCredits ?? 0) > 0
     );
     const rewardIdempotencyKey = `admin-reward-${submission.id}`;
     const additionalCreditsIdempotencyKey = `eval-additional-credits-${submission.id}`;
 
-    // 8. ARCHIVE PREVIOUS VERSION IF AUTHORIZED CORRECTION
-    let evaluationVersions = toArray(existingMeta.evaluationVersions);
-    if (isCorrection && isAlreadyFinalized) {
-      evaluationVersions = [
-        ...evaluationVersions,
-        {
-          versionNumber: evaluationVersions.length + 1,
-          archivedAt: now.toISOString(),
-          archivedBy: evaluatorIdStr,
-          archivedByName: user.name,
-          previousScore: getSubmissionNumericScore(submission),
-          previousRubricScores: submission.rubricScores,
-          previousFeedback: submission.writtenFeedback,
-          previousStatus: submission.status,
-        },
-      ];
-    }
+    // 8. VERSION HISTORY BASELINE
+    const evaluationVersions = toArray(existingMeta.evaluationVersions);
 
-    const { updated, rewardGrantedNow, grantedAmountNow } = await prisma.$transaction(async (tx) => {
-      let txRewardResult: any = null;
-      if (autoBonusAmount > 0 && !autoRewardPreviouslyAwarded) {
-        txRewardResult = await creditsLedgerService.executeTransactionWithClient(tx, {
-          userId: submission.learnerId,
-          type: 'EARN',
-          category: 'REWARD',
-          amount: autoBonusAmount,
-          reason: `${moduleLabel} Evaluation Bonus (Score: ${finalScore} > 95)`,
-          source: 'ADMIN_EVALUATION',
-          sourceId: submission.id,
-          idempotencyKey: rewardIdempotencyKey,
-          relatedTaskId: submission.taskId,
-          metadata: {
-            submissionId: submission.id,
-            score: finalScore,
-            rawScore: rawScoreSum,
-            autoBonusAmount,
-            module: moduleLabel.toUpperCase(),
-            evaluatorId: evaluatorIdStr,
-            evaluatorName: user.name,
-            evaluatorRole: user.role || 'evaluator',
-          },
-        });
-      }
-
-      let txAdditionalResult: any = null;
-      if (manualBonusAmount > 0 && !additionalCreditsPreviouslyAwarded) {
-        txAdditionalResult = await creditsLedgerService.executeTransactionWithClient(tx, {
-          userId: submission.learnerId,
-          type: 'EARN',
-          category: 'ADMIN',
-          amount: manualBonusAmount,
-          reason: `${moduleLabel} Evaluator Additional Credit Award: ${additionalCreditsReason}`,
-          source: 'EVALUATOR_ADDITIONAL_CREDIT',
-          sourceId: `additional-${submission.id}`,
-          idempotencyKey: additionalCreditsIdempotencyKey,
-          relatedTaskId: submission.taskId,
-          metadata: {
-            submissionId: submission.id,
-            score: finalScore,
-            rawScore: rawScoreSum,
-            additionalCredits: manualBonusAmount,
-            additionalCreditsReason,
-            module: moduleLabel.toUpperCase(),
-            authorizedById: evaluatorIdStr,
-            authorizedByName: user.name,
-            authorizedByRole: user.role || 'evaluator',
-          },
-        });
-      }
-
-      const autoGrantedNow = Boolean(
-        autoBonusAmount > 0 &&
-        !autoRewardPreviouslyAwarded &&
-        txRewardResult?.success &&
-        !txRewardResult?.duplicate
-      );
-      const manualGrantedNow = Boolean(
-        manualBonusAmount > 0 &&
-        !additionalCreditsPreviouslyAwarded &&
-        txAdditionalResult?.success &&
-        !txAdditionalResult?.duplicate
-      );
-      const grantedNow = autoGrantedNow || manualGrantedNow;
-      const grantedSumNow =
-        (autoGrantedNow ? autoBonusAmount : 0) + (manualGrantedNow ? manualBonusAmount : 0);
-      const prevTotalReward =
-        (autoRewardPreviouslyAwarded
-          ? Number(existingMeta.autoBonusAmount ?? rewardAmountConfig)
-          : 0) +
-        (additionalCreditsPreviouslyAwarded ? Number(existingMeta.additionalCredits ?? 0) : 0);
-      const effectiveRewarded =
-        autoRewardPreviouslyAwarded ||
-        additionalCreditsPreviouslyAwarded ||
-        autoGrantedNow ||
-        manualGrantedNow;
-      const effectiveRewardAmount = grantedNow ? prevTotalReward + grantedSumNow : prevTotalReward;
-
-      // 9. STATUS HISTORY TRANSITION
-      const historyEntries: any[] = [
-        {
-          changedBy: evaluatorIdStr,
-          changedByName: user.name,
-          changedAt: now,
-          fromStatus: submission.status,
-          toStatus: finalDecision,
-          note: `Evaluation finalized by ${user.name} · Score: ${finalScore}% (${rawScoreSum}/25)${
-            effectiveRewarded
-              ? ` · +${effectiveRewardAmount} AC reward granted`
-              : ' · 0 AC reward'
-          }`,
-        },
-      ];
-
-      const enrichedRubricScores = {
-        ...existingMeta,
-        ...(rubricScores && typeof rubricScores === 'object' ? rubricScores : {}),
-        score: finalScore,
-        rawScore: rawScoreSum,
-        maxScore: 25,
-        percentage: finalScore,
-        strengths: strengths.trim(),
-        improvements: improvements.trim(),
-        rewardAwarded: effectiveRewarded,
-        rewardTxId:
-          txRewardResult?.transaction?.id ||
-          (typeof existingMeta.rewardTxId === 'string' ? existingMeta.rewardTxId : null) ||
-          txAdditionalResult?.transaction?.id ||
-          null,
-        rewardAmount: effectiveRewardAmount,
-        autoBonusAmount: autoGrantedNow
-          ? autoBonusAmount
-          : Number(existingMeta.autoBonusAmount ?? (autoRewardPreviouslyAwarded ? rewardAmountConfig : 0)),
-        additionalCredits: manualGrantedNow
-          ? manualBonusAmount
-          : Number(existingMeta.additionalCredits ?? 0),
-        additionalCreditsAwarded: additionalCreditsPreviouslyAwarded || manualGrantedNow,
-        additionalCreditsReason: manualGrantedNow
-          ? additionalCreditsReason
-          : existingMeta.additionalCreditsReason || undefined,
-        additionalCreditsTxId:
-          txAdditionalResult?.transaction?.id || existingMeta.additionalCreditsTxId || undefined,
-        evaluationVersions,
-      };
-
-      const persistedSub = await tx.submission.update({
-        where: { id },
-        data: {
-          rubricScores: toJsonInput(enrichedRubricScores),
-          writtenFeedback: writtenFeedback.trim(),
-          status: finalDecision,
-          reviewedAt: now,
-          statusHistory: toJsonInput([...toArray(submission.statusHistory), ...historyEntries]),
-        },
-        select: SUBMISSION_SAFE_SELECT,
-      });
-
-      // Sync QuestionAttempt if one exists for this learner + questionId so student Clarity/Focus views align
-      try {
-        await tx.questionAttempt.updateMany({
-          where: {
-            learnerId: submission.learnerId,
-            questionId: submission.taskId,
-          },
-          data: {
-            score: Math.round(finalScore),
-            overallFeedback: writtenFeedback.trim(),
-            evaluationStatus: isApprovedFinal ? 'EVALUATED' : 'REVISION_REQUESTED',
-          },
-        });
-      } catch {
-        // Non-blocking if submission came from standalone Task catalog without QuestionAttempt
-      }
-
-      // Send idempotent in-app notification to the Student's notification center
-      try {
-        const targetLearner = await tx.user.findUnique({
-          where: { id: submission.learnerId },
-          select: { id: true, notificationsData: true },
-        });
-        if (targetLearner) {
-          const existingNotifs = toArray(targetLearner.notificationsData) as Array<
-            Record<string, any>
-          >;
-          const notifId = `eval-notif-${submission.id}`;
-          const filteredNotifs = existingNotifs.filter((n) => n?.id !== notifId);
-          const newNotif = {
-            id: notifId,
-            title: isApprovedFinal
-              ? `Evaluation Finalized: ${submission.taskTitle || submission.taskId}`
-              : `Revision Requested: ${submission.taskTitle || submission.taskId}`,
-            message: `Your ${moduleLabel} submission was ${
-              isApprovedFinal
-                ? `reviewed by ${user.name} with a score of ${finalScore}%`
-                : `reviewed by ${user.name} (revision requested)`
-            }.${effectiveRewardAmount > 0 ? ` +${effectiveRewardAmount} AC credited to your AI Wallet.` : ''}`,
-            timestamp: now.toISOString(),
-            targetTab: moduleLabel === 'Focus' ? 'focus' : 'clarity',
-            read: false,
-          };
-          await tx.user.update({
-            where: { id: submission.learnerId },
-            data: {
-              notificationsData: toJsonInput([newNotif, ...filteredNotifs].slice(0, 50)),
+    const { updated, rewardGrantedNow, grantedAmountNow } = await prisma.$transaction(
+      async (tx) => {
+        let txRewardResult: any = null;
+        if (autoBonusAmount > 0 && !autoRewardPreviouslyAwarded) {
+          txRewardResult = await creditsLedgerService.executeTransactionWithClient(tx, {
+            userId: submission.learnerId,
+            type: 'EARN',
+            category: 'REWARD',
+            amount: autoBonusAmount,
+            reason: `${moduleLabel} Evaluation Bonus (Score: ${finalScore} > 95)`,
+            source: 'ADMIN_EVALUATION',
+            sourceId: submission.id,
+            idempotencyKey: rewardIdempotencyKey,
+            relatedTaskId: submission.taskId,
+            metadata: {
+              submissionId: submission.id,
+              score: finalScore,
+              rawScore: rawScoreSum,
+              autoBonusAmount,
+              module: moduleLabel.toUpperCase(),
+              evaluatorId: evaluatorIdStr,
+              evaluatorName: user.name,
+              evaluatorRole: user.role || 'evaluator',
             },
           });
         }
-      } catch {
-        // Non-blocking safeguard
-      }
 
-      return {
-        updated: persistedSub,
-        rewardResult: txRewardResult,
-        rewardGrantedNow: grantedNow,
-        grantedAmountNow: effectiveRewardAmount,
-      };
-    });
+        let txAdditionalResult: any = null;
+        if (manualBonusAmount > 0 && !additionalCreditsPreviouslyAwarded) {
+          txAdditionalResult = await creditsLedgerService.executeTransactionWithClient(tx, {
+            userId: submission.learnerId,
+            type: 'EARN',
+            category: 'ADMIN',
+            amount: manualBonusAmount,
+            reason: `${moduleLabel} Evaluator Additional Credit Award: ${additionalCreditsReason}`,
+            source: 'EVALUATOR_ADDITIONAL_CREDIT',
+            sourceId: `additional-${submission.id}`,
+            idempotencyKey: additionalCreditsIdempotencyKey,
+            relatedTaskId: submission.taskId,
+            metadata: {
+              submissionId: submission.id,
+              score: finalScore,
+              rawScore: rawScoreSum,
+              additionalCredits: manualBonusAmount,
+              additionalCreditsReason,
+              module: moduleLabel.toUpperCase(),
+              authorizedById: evaluatorIdStr,
+              authorizedByName: user.name,
+              authorizedByRole: user.role || 'evaluator',
+            },
+          });
+        }
+
+        const autoGrantedNow = Boolean(
+          autoBonusAmount > 0 &&
+          !autoRewardPreviouslyAwarded &&
+          txRewardResult?.success &&
+          !txRewardResult?.duplicate
+        );
+        const manualGrantedNow = Boolean(
+          manualBonusAmount > 0 &&
+          !additionalCreditsPreviouslyAwarded &&
+          txAdditionalResult?.success &&
+          !txAdditionalResult?.duplicate
+        );
+        const grantedNow = autoGrantedNow || manualGrantedNow;
+        const grantedSumNow =
+          (autoGrantedNow ? autoBonusAmount : 0) + (manualGrantedNow ? manualBonusAmount : 0);
+        const prevTotalReward =
+          (autoRewardPreviouslyAwarded
+            ? Number(existingMeta.autoBonusAmount ?? rewardAmountConfig)
+            : 0) +
+          (additionalCreditsPreviouslyAwarded ? Number(existingMeta.additionalCredits ?? 0) : 0);
+        const effectiveRewarded =
+          autoRewardPreviouslyAwarded ||
+          additionalCreditsPreviouslyAwarded ||
+          autoGrantedNow ||
+          manualGrantedNow;
+        const effectiveRewardAmount = grantedNow
+          ? prevTotalReward + grantedSumNow
+          : prevTotalReward;
+
+        // 9. STATUS HISTORY TRANSITION
+        const historyEntries: any[] = [
+          {
+            changedBy: evaluatorIdStr,
+            changedByName: user.name,
+            changedAt: now,
+            fromStatus: submission.status,
+            toStatus: finalDecision,
+            note: `Evaluation finalized by ${user.name} · Score: ${finalScore}% (${rawScoreSum}/25)${
+              effectiveRewarded
+                ? ` · +${effectiveRewardAmount} AC reward granted`
+                : ' · 0 AC reward'
+            }`,
+          },
+        ];
+
+        const enrichedRubricScores = {
+          ...existingMeta,
+          ...(rubricScores && typeof rubricScores === 'object' ? rubricScores : {}),
+          score: finalScore,
+          rawScore: rawScoreSum,
+          maxScore: 25,
+          percentage: finalScore,
+          strengths: strengths.trim(),
+          improvements: improvements.trim(),
+          rewardAwarded: effectiveRewarded,
+          rewardTxId:
+            txRewardResult?.transaction?.id ||
+            (typeof existingMeta.rewardTxId === 'string' ? existingMeta.rewardTxId : null) ||
+            txAdditionalResult?.transaction?.id ||
+            null,
+          rewardAmount: effectiveRewardAmount,
+          autoBonusAmount: autoGrantedNow
+            ? autoBonusAmount
+            : Number(
+                existingMeta.autoBonusAmount ??
+                  (autoRewardPreviouslyAwarded ? rewardAmountConfig : 0)
+              ),
+          additionalCredits: manualGrantedNow
+            ? manualBonusAmount
+            : Number(existingMeta.additionalCredits ?? 0),
+          additionalCreditsAwarded: additionalCreditsPreviouslyAwarded || manualGrantedNow,
+          additionalCreditsReason: manualGrantedNow
+            ? additionalCreditsReason
+            : existingMeta.additionalCreditsReason || undefined,
+          additionalCreditsTxId:
+            txAdditionalResult?.transaction?.id || existingMeta.additionalCreditsTxId || undefined,
+          evaluationVersions,
+        };
+
+        const persistedSub = await tx.submission.update({
+          where: { id },
+          data: {
+            rubricScores: toJsonInput(enrichedRubricScores),
+            writtenFeedback: writtenFeedback.trim(),
+            status: finalDecision,
+            reviewedAt: now,
+            statusHistory: toJsonInput([...toArray(submission.statusHistory), ...historyEntries]),
+          },
+          select: SUBMISSION_SAFE_SELECT,
+        });
+
+        // Sync QuestionAttempt if one exists for this learner + questionId so student Clarity/Focus views align
+        try {
+          await tx.questionAttempt.updateMany({
+            where: {
+              learnerId: submission.learnerId,
+              questionId: submission.taskId,
+            },
+            data: {
+              score: Math.round(finalScore),
+              overallFeedback: writtenFeedback.trim(),
+              evaluationStatus: isApprovedFinal ? 'EVALUATED' : 'REVISION_REQUESTED',
+            },
+          });
+        } catch {
+          // Non-blocking if submission came from standalone Task catalog without QuestionAttempt
+        }
+
+        // Send idempotent in-app notification to the Student's notification center
+        try {
+          const targetLearner = await tx.user.findUnique({
+            where: { id: submission.learnerId },
+            select: { id: true, notificationsData: true },
+          });
+          if (targetLearner) {
+            const existingNotifs = toArray(targetLearner.notificationsData) as Array<
+              Record<string, any>
+            >;
+            const notifId = `eval-notif-${submission.id}`;
+            const filteredNotifs = existingNotifs.filter((n) => n?.id !== notifId);
+            const newNotif = {
+              id: notifId,
+              title: isApprovedFinal
+                ? `Evaluation Finalized: ${submission.taskTitle || submission.taskId}`
+                : `Revision Requested: ${submission.taskTitle || submission.taskId}`,
+              message: `Your ${moduleLabel} submission was ${
+                isApprovedFinal
+                  ? `reviewed by ${user.name} with a score of ${finalScore}%`
+                  : `reviewed by ${user.name} (revision requested)`
+              }.${effectiveRewardAmount > 0 ? ` +${effectiveRewardAmount} AC credited to your AI Wallet.` : ''}`,
+              timestamp: now.toISOString(),
+              targetTab: moduleLabel === 'Focus' ? 'focus' : 'clarity',
+              read: false,
+            };
+            await tx.user.update({
+              where: { id: submission.learnerId },
+              data: {
+                notificationsData: toJsonInput([newNotif, ...filteredNotifs].slice(0, 50)),
+              },
+            });
+          }
+        } catch {
+          // Non-blocking safeguard
+        }
+
+        return {
+          updated: persistedSub,
+          rewardResult: txRewardResult,
+          rewardGrantedNow: grantedNow,
+          grantedAmountNow: effectiveRewardAmount,
+        };
+      }
+    );
 
     const totalRewardAwardedFlag =
       autoRewardPreviouslyAwarded || additionalCreditsPreviouslyAwarded || rewardGrantedNow;
@@ -2052,7 +2134,6 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
         writtenFeedbackLength: writtenFeedback.trim().length,
         rewardAwarded: rewardGrantedNow,
         rewardAmount: totalRewardAmountValue,
-        isCorrection,
       },
     });
 
@@ -2063,6 +2144,334 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
     });
   } catch (err: any) {
     return res.status(500).json({ error: 'Failed to submit review.', details: err.message });
+  }
+};
+
+/**
+ * POST /admin/submissions/:id/correct
+ * Admin-Only Evaluation Correction Workflow:
+ * - Strictly requires authenticated 'admin' role (evaluators & learners get 403).
+ * - Applies only to already finalized/reviewed submissions.
+ * - Archives the prior evaluation snapshot in rubricScores.evaluationVersions before updating.
+ * - Uses atomic compare-and-swap (status, revisionCount, updatedAt) + optional expectedVersion
+ *   inside a transaction to prevent concurrent corrections from overwriting each other.
+ * - Records admin identity, correction reason, previous score, new score, and timestamp.
+ */
+export const adminCorrectSubmission = async (req: AuthenticatedRequest, res: Response) => {
+  if (!isDatabaseConnected()) {
+    return res.status(503).json({
+      error: 'Database service unavailable. PostgreSQL connection is required.',
+      code: 'DATABASE_UNAVAILABLE',
+    });
+  }
+
+  const user = req.user;
+  if (!user || user.role !== 'admin') {
+    return res.status(403).json({
+      error: 'Forbidden: Only authenticated administrators can correct finalized evaluations.',
+      code: 'ADMIN_REQUIRED',
+    });
+  }
+
+  const { id } = req.params;
+  if (!isValidId(id)) {
+    return res.status(404).json({ error: 'Submission not found.', code: 'NOT_FOUND' });
+  }
+
+  const parsed = adminCorrectSubmissionSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: parsed.error.issues[0]?.message || 'Invalid correction payload.',
+      code: 'INVALID_CORRECTION_PAYLOAD',
+      details: parsed.error.issues.map((i) => i.message),
+    });
+  }
+
+  const data = parsed.data;
+  const writtenFeedback = (data.writtenFeedback ?? data.feedback ?? '').trim();
+  const explicitRubric = data.rubricScores || data.scores;
+  let rubricScoresToSave: Record<string, number>;
+  let rawScoreSum: number;
+  let finalScore: number;
+
+  if (explicitRubric) {
+    const rubricCheck = validateRubricEvaluation(explicitRubric, writtenFeedback);
+    if (!rubricCheck.valid) {
+      return res.status(400).json({
+        error: rubricCheck.error,
+        code: 'INVALID_RUBRIC_EVALUATION',
+        rubricCriteria: RUBRIC_CRITERIA,
+      });
+    }
+    rubricScoresToSave = { ...explicitRubric };
+    rawScoreSum = RUBRIC_CRITERIA.reduce(
+      (acc, crit) => acc + (Number(rubricScoresToSave[crit.id]) || 0),
+      0
+    );
+    finalScore = Math.round((rawScoreSum / (RUBRIC_CRITERIA.length * 5)) * 100);
+  } else {
+    finalScore = Math.round(Number(data.score));
+    const scaled = Math.min(5, Math.max(1, Math.round((finalScore / 100) * 5)));
+    rubricScoresToSave = {
+      clarity: scaled,
+      logical_structure: scaled,
+      constraint_handling: scaled,
+      practical_ai: scaled,
+      output_quality: scaled,
+    };
+    rawScoreSum = Math.round((finalScore / 100) * (RUBRIC_CRITERIA.length * 5));
+  }
+
+  const rawDecision = (data.decision || 'finalized').toLowerCase();
+  const finalDecision =
+    rawDecision === 'accepted' || rawDecision === 'reviewed' ? 'finalized' : rawDecision;
+  const adminIdStr = String(user.id || user._id || '').trim();
+  const adminEmail = String(user.email || '').trim();
+  if (!adminIdStr || !adminEmail) {
+    return res.status(403).json({
+      error: 'Forbidden: Authenticated administrator identity is incomplete.',
+      code: 'ADMIN_IDENTITY_REQUIRED',
+    });
+  }
+
+  const now = new Date();
+  const correctionReason = data.correctionReason.trim();
+  const strengths = (data.strengths || '').trim();
+  const improvements = (data.improvements || '').trim();
+
+  try {
+    const { updated, correctionVersion, previousScore, previousStatus, qbRow } =
+      await prisma.$transaction(async (tx) => {
+        const submission = await tx.submission.findUnique({
+          where: { id },
+          select: SUBMISSION_SAFE_SELECT,
+        });
+        if (!submission) {
+          const err: Error & { status?: number; code?: string } = new Error(
+            'Submission not found.'
+          );
+          err.status = 404;
+          err.code = 'NOT_FOUND';
+          throw err;
+        }
+
+        if (!REVIEWED_STATUSES.includes(String(submission.status || '').toLowerCase())) {
+          const err: Error & { status?: number; code?: string } = new Error(
+            `Correction is only permitted for finalized evaluations (current status: '${submission.status}').`
+          );
+          err.status = 409;
+          err.code = 'SUBMISSION_NOT_FINALIZED';
+          throw err;
+        }
+
+        const existingMeta = toRecord(submission.rubricScores);
+        const existingVersions = toArray(existingMeta.evaluationVersions);
+        if (
+          data.expectedVersion !== undefined &&
+          existingVersions.length !== data.expectedVersion
+        ) {
+          const err: Error & { status?: number; code?: string } = new Error(
+            `Correction version conflict: expected version ${data.expectedVersion}, found ${existingVersions.length}.`
+          );
+          err.status = 409;
+          err.code = 'CORRECTION_VERSION_CONFLICT';
+          throw err;
+        }
+
+        const prevScore = getSubmissionNumericScore(submission);
+        const archivedRubricSnapshot = { ...existingMeta };
+        delete archivedRubricSnapshot.evaluationVersions;
+
+        const versionEntry = {
+          versionNumber: existingVersions.length + 1,
+          archivedAt: now.toISOString(),
+          archivedBy: adminIdStr,
+          archivedByEmail: adminEmail,
+          archivedByName: user.name,
+          archivedByRole: 'admin',
+          correctionReason,
+          previousScore: prevScore,
+          newScore: finalScore,
+          previousRubricScores: archivedRubricSnapshot,
+          previousFeedback: submission.writtenFeedback,
+          previousStrengths:
+            typeof existingMeta.strengths === 'string' ? existingMeta.strengths : '',
+          previousImprovements:
+            typeof existingMeta.improvements === 'string' ? existingMeta.improvements : '',
+          previousStatus: submission.status,
+          previousEvaluatorId: submission.evaluatorId ?? null,
+          previousEvaluatorName: submission.evaluatorName ?? null,
+          previousReviewedAt: submission.reviewedAt
+            ? new Date(submission.reviewedAt).toISOString()
+            : null,
+        };
+
+        const nextVersions = [...existingVersions, versionEntry];
+        const nextRubricMeta = {
+          ...existingMeta,
+          ...rubricScoresToSave,
+          score: finalScore,
+          rawScore: rawScoreSum,
+          maxScore: 25,
+          percentage: finalScore,
+          strengths:
+            strengths || (typeof existingMeta.strengths === 'string' ? existingMeta.strengths : ''),
+          improvements:
+            improvements ||
+            (typeof existingMeta.improvements === 'string' ? existingMeta.improvements : ''),
+          lastCorrectedBy: adminIdStr,
+          lastCorrectedByEmail: adminEmail,
+          lastCorrectedByName: user.name,
+          lastCorrectedAt: now.toISOString(),
+          lastCorrectionReason: correctionReason,
+          evaluationVersions: nextVersions,
+        };
+
+        const historyEntry = {
+          changedBy: adminIdStr,
+          changedByName: user.name,
+          changedByRole: 'admin',
+          changedAt: now,
+          fromStatus: submission.status,
+          toStatus: finalDecision,
+          note: `Admin evaluation correction by ${user.name} (${adminEmail}): ${correctionReason} · Score: ${
+            prevScore ?? 'N/A'
+          }% -> ${finalScore}%`,
+        };
+
+        const cas = await tx.submission.updateMany({
+          where: {
+            id,
+            status: submission.status,
+            revisionCount: submission.revisionCount,
+            updatedAt: submission.updatedAt,
+          },
+          data: {
+            status: finalDecision,
+            writtenFeedback,
+            rubricScores: toJsonInput(nextRubricMeta),
+            reviewedAt: submission.reviewedAt ?? now,
+            revisionCount: { increment: 1 },
+            statusHistory: toJsonInput([...toArray(submission.statusHistory), historyEntry]),
+          },
+        });
+
+        if (cas.count === 0) {
+          const err: Error & { status?: number; code?: string } = new Error(
+            'Conflict: Concurrent evaluation correction detected. Please reload and retry.'
+          );
+          err.status = 409;
+          err.code = 'CONCURRENT_CORRECTION_CONFLICT';
+          throw err;
+        }
+
+        const persistedSub = await tx.submission.findUnique({
+          where: { id },
+          select: SUBMISSION_SAFE_SELECT,
+        });
+        if (!persistedSub) {
+          const err: Error & { status?: number; code?: string } = new Error(
+            'Submission not found after update.'
+          );
+          err.status = 404;
+          err.code = 'NOT_FOUND';
+          throw err;
+        }
+
+        await tx.questionAttempt.updateMany({
+          where: {
+            learnerId: submission.learnerId,
+            questionId: submission.taskId,
+          },
+          data: {
+            score: Math.round(finalScore),
+            overallFeedback: writtenFeedback,
+            evaluationStatus: finalDecision === 'finalized' ? 'EVALUATED' : 'REVISION_REQUESTED',
+          },
+        });
+
+        const effModule = resolveEffectiveModule(submission);
+        const modLabel = effModule === 'FOCUS' ? 'Focus' : 'Clarity';
+        const targetLearner = await tx.user.findUnique({
+          where: { id: submission.learnerId },
+          select: { id: true, notificationsData: true },
+        });
+        if (targetLearner) {
+          const existingNotifs = toArray(targetLearner.notificationsData) as Array<
+            Record<string, any>
+          >;
+          const newNotif = {
+            id: `admin-correct-notif-${submission.id}-v${versionEntry.versionNumber}`,
+            title: `Evaluation Updated: ${submission.taskTitle || submission.taskId}`,
+            message: `Your ${modLabel} evaluation was updated by Admin (${finalScore}%). Reason: ${correctionReason}`,
+            timestamp: now.toISOString(),
+            targetTab: modLabel === 'Focus' ? 'focus' : 'clarity',
+            read: false,
+          };
+          await tx.user.update({
+            where: { id: submission.learnerId },
+            data: {
+              notificationsData: toJsonInput([newNotif, ...existingNotifs].slice(0, 50)),
+            },
+          });
+        }
+
+        await tx.auditLog.create({
+          data: {
+            actor: adminIdStr,
+            actorName: user.name ?? null,
+            actorRole: 'admin',
+            action: 'ADMIN_EVALUATION_CORRECTED',
+            target: String(persistedSub.id),
+            targetType: 'Submission',
+            time: now,
+            details: toJsonInput({
+              adminEmail,
+              correctionReason,
+              versionNumber: versionEntry.versionNumber,
+              previousScore: prevScore,
+              newScore: finalScore,
+              previousStatus: submission.status,
+              newStatus: finalDecision,
+            }),
+          },
+        });
+
+        const qbMeta = await tx.questionBank.findUnique({
+          where: { questionId: submission.taskId },
+          select: {
+            level: true,
+            title: true,
+            promptText: true,
+            testScenario: true,
+            expectedCriteria: true,
+            scoringRubric: true,
+          },
+        });
+
+        return {
+          updated: persistedSub,
+          correctionVersion: versionEntry,
+          previousScore: prevScore,
+          previousStatus: submission.status,
+          qbRow: qbMeta,
+        };
+      });
+
+    return res.status(200).json({
+      success: true,
+      message: `Evaluation corrected cleanly (Version #${correctionVersion.versionNumber} archived).`,
+      submission: submissionToDTO(updated, qbRow || null),
+      correctionVersion,
+    });
+  } catch (err: any) {
+    if (err && typeof err.status === 'number') {
+      return res.status(err.status).json({
+        error: err.message || 'Correction failed.',
+        code: err.code || 'CORRECTION_ERROR',
+      });
+    }
+    return res.status(500).json({ error: 'Failed to correct evaluation.', details: err?.message });
   }
 };
 
@@ -2090,7 +2499,7 @@ export const getEvaluatorDashboardSummary = async (req: AuthenticatedRequest, re
       awaitingReviewCount,
       inProgressEvaluations,
       reviewedPromptsCount,
-      allScoredRows,
+      allSubmissionsForBreakdown,
       recentRows,
       pendingQueueRows,
       recentlyEvaluatedRows,
@@ -2118,10 +2527,8 @@ export const getEvaluatorDashboardSummary = async (req: AuthenticatedRequest, re
         },
       }),
       prisma.submission.findMany({
-        where: {
-          AND: [accessWhere, { status: { in: REVIEWED_STATUSES } }],
-        },
-        select: { rubricScores: true },
+        where: accessWhere,
+        select: { taskId: true, status: true, rubricScores: true },
       }),
       prisma.submission.findMany({
         where: accessWhere,
@@ -2180,15 +2587,41 @@ export const getEvaluatorDashboardSummary = async (req: AuthenticatedRequest, re
     ]);
 
     const pendingReviewsCount = awaitingReviewCount + inProgressEvaluations;
-    const scoredValuesDash = allScoredRows
+    const reviewedRowsForAvg = allSubmissionsForBreakdown.filter((r) =>
+      REVIEWED_STATUSES.includes(String(r.status || '').toLowerCase())
+    );
+    const scoredValuesDash = reviewedRowsForAvg
       .map((r) => getSubmissionNumericScore(r))
-      .filter((n): n is number => typeof n === 'number' && n > 0);
+      .filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0);
     const averageEvaluationScore =
       scoredValuesDash.length > 0
         ? Math.round(
             (scoredValuesDash.reduce((sum, s) => sum + s, 0) / scoredValuesDash.length) * 10
           ) / 10
         : 0;
+
+    let clarityTotal = 0;
+    let clarityPending = 0;
+    let clarityCompleted = 0;
+    let focusTotal = 0;
+    let focusPending = 0;
+    let focusCompleted = 0;
+
+    for (const row of allSubmissionsForBreakdown) {
+      const effMod = resolveEffectiveModule(row);
+      const stLower = String(row.status || '').toLowerCase();
+      const isPend = PENDING_STATUSES.includes(stLower);
+      const isDone = REVIEWED_STATUSES.includes(stLower);
+      if (effMod === 'FOCUS') {
+        focusTotal += 1;
+        if (isPend) focusPending += 1;
+        if (isDone) focusCompleted += 1;
+      } else if (effMod === 'CLARITY') {
+        clarityTotal += 1;
+        if (isPend) clarityPending += 1;
+        if (isDone) clarityCompleted += 1;
+      }
+    }
 
     const mapCompactRow = (row: any) => ({
       id: row.id,
@@ -2211,9 +2644,16 @@ export const getEvaluatorDashboardSummary = async (req: AuthenticatedRequest, re
       success: true,
       stats: {
         totalUsers,
+        totalStudents: totalUsers,
         totalSubmissions: totalSubmittedPrompts,
         pendingReviews: pendingReviewsCount,
         completedReviews: reviewedPromptsCount,
+        clarityTotal,
+        clarityPending,
+        clarityCompleted,
+        focusTotal,
+        focusPending,
+        focusCompleted,
         totalAssignedSubmissions: totalSubmittedPrompts,
         pendingEvaluations: awaitingReviewCount,
         inProgressEvaluations,
@@ -2340,10 +2780,17 @@ export const getSubmittedPromptsList = async (req: AuthenticatedRequest, res: Re
           taskTitle: p.taskTitle || qInfo.title || p.taskId,
           questionText:
             (typeof meta.questionText === 'string' && meta.questionText) || qInfo.questionText,
+          instructions:
+            (typeof meta.instructions === 'string' && meta.instructions) || qInfo.instructions,
+          expectedDeliverables:
+            (typeof meta.expectedDeliverables === 'string' && meta.expectedDeliverables) ||
+            qInfo.expectedDeliverables,
           module: effMod,
           difficulty: levelMap.get(p.taskId) || qInfo.difficulty,
           submissionDate: p.submittedAt,
-          status: REVIEWED_STATUSES.includes((p.status || '').toLowerCase()) ? 'Reviewed' : 'Pending',
+          status: REVIEWED_STATUSES.includes((p.status || '').toLowerCase())
+            ? 'Reviewed'
+            : 'Pending',
           rawStatus: p.status,
           score: getSubmissionNumericScore(p),
           rewardAwarded: getSubmissionRewardAwarded(p),
@@ -2396,7 +2843,11 @@ export const getReviewHistoryList = async (req: AuthenticatedRequest, res: Respo
     const cleanStatus = (statusFilter || 'completed').trim().toLowerCase();
     const statusClause: Prisma.SubmissionWhereInput =
       cleanStatus === 'all'
-        ? { status: { in: ['finalized', 'accepted', 'reviewed', 'evaluated', 'revision_requested'] } }
+        ? {
+            status: {
+              in: ['finalized', 'accepted', 'reviewed', 'evaluated', 'revision_requested'],
+            },
+          }
         : cleanStatus === 'revision_requested'
           ? { status: 'revision_requested' }
           : { status: { in: ['finalized', 'accepted', 'reviewed', 'evaluated'] } };

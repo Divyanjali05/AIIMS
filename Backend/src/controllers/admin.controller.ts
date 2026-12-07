@@ -31,6 +31,7 @@ import { getSeedToolCatalog } from '../data/aiimsCatalog';
 import { updateToolReportStatusSchema } from '../schemas/wallet.schema';
 import { rewardApprovalService } from '../services/rewardApproval.service';
 import { creditsLedgerService } from '../services/creditsLedger.service';
+import { RecycleBinService } from '../services/recycleBin.service';
 import { CREDIT_ECONOMY_CONFIG, FREE_QUESTIONS_DEFINITIONS } from '../config/creditEconomy.config';
 
 const ADMIN_SUBMISSION_SAFE_SELECT = {
@@ -71,13 +72,19 @@ function resolveAdminSubModule(row: {
   return 'Clarity';
 }
 
-function resolveAdminSubScore(row: { score?: number | null; rubricScores?: unknown }): number | null {
+function resolveAdminSubScore(row: {
+  score?: number | null;
+  rubricScores?: unknown;
+}): number | null {
   const meta = toRecord(row?.rubricScores);
-  if (typeof row?.score === 'number' && row.score > 0) return row.score;
-  if (typeof meta.score === 'number') return meta.score;
-  if (typeof meta.percentage === 'number') return meta.percentage;
-  if (typeof meta.overallScore === 'number') return meta.overallScore;
-  return typeof row?.score === 'number' ? row.score : null;
+  if (typeof row?.score === 'number' && Number.isFinite(row.score)) return row.score;
+  if (typeof meta.score === 'number' && Number.isFinite(meta.score)) return meta.score;
+  if (typeof meta.percentage === 'number' && Number.isFinite(meta.percentage))
+    return meta.percentage;
+  if (typeof meta.overallScore === 'number' && Number.isFinite(meta.overallScore)) {
+    return meta.overallScore;
+  }
+  return null;
 }
 
 function hashInviteToken(rawToken: string): string {
@@ -488,6 +495,7 @@ export const listTasks = async (_req: AuthenticatedRequest, res: Response) => {
 
   try {
     const tasks = await prisma.task.findMany({
+      where: { deletedAt: null },
       orderBy: [{ level: 'asc' }, { createdAt: 'asc' }],
     });
 
@@ -591,7 +599,7 @@ export const updateTask = async (req: AuthenticatedRequest, res: Response) => {
       },
     });
 
-    if (!existing) {
+    if (!existing || existing.deletedAt) {
       return res.status(404).json({ error: 'Task not found.' });
     }
 
@@ -643,31 +651,28 @@ export const deleteTask = async (req: AuthenticatedRequest, res: Response) => {
   }
 
   try {
-    const existing = await prisma.task.findFirst({
-      where: {
-        OR: [...(isValidId(id) ? [{ id }] : []), { taskId: id }],
-      },
+    const reason =
+      typeof req.body?.reason === 'string' && req.body.reason.trim()
+        ? req.body.reason.trim()
+        : undefined;
+    const result = await RecycleBinService.softDeleteTask({
+      idOrTaskId: id,
+      adminEmail: String(admin.email || admin.id || admin._id),
+      adminName: admin.name,
+      reason,
     });
 
-    if (!existing) {
-      return res.status(404).json({ error: 'Task not found.' });
-    }
-
-    const deleted = await prisma.task.delete({ where: { id: existing.id } });
-
-    await writeAuditLog({
-      actor: String(admin.id || admin._id),
-      actorName: admin.name,
-      actorRole: admin.role || 'admin',
-      action: 'DELETE_TASK',
-      target: deleted.taskId,
-      targetType: 'Task',
+    return res.json({
+      ...result,
+      movedToRecycleBin: true,
+      message: 'Task moved to Recycle Bin.',
     });
-
-    return res.json({ success: true, message: 'Task deleted successfully.' });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return res.status(500).json({ error: 'Failed to delete task.', details: msg });
+    const e = err as Error & { status?: number; code?: string };
+    return res.status(typeof e.status === 'number' ? e.status : 500).json({
+      error: e.message || 'Failed to move task to Recycle Bin.',
+      code: e.code,
+    });
   }
 };
 
@@ -2302,7 +2307,7 @@ export const adminAdjustLearnerBalance = async (req: AuthenticatedRequest, res: 
       amount: Math.abs(amount),
       reason: reason.trim(),
       source: 'ADMIN_PANEL',
-      sourceId: admin.id,
+      sourceId: idempotencyKey,
       idempotencyKey,
       metadata: {
         adminId: admin.id,
@@ -4004,7 +4009,7 @@ export const adminGetEvaluatorMonitoring = async (_req: AuthenticatedRequest, re
         questionId: s.taskId || s.id.slice(0, 8),
         topic: s.taskTitle || mod,
         level: mod,
-        score: resolveAdminSubScore(s) || 0,
+        score: resolveAdminSubScore(s) ?? 0,
         evaluationStatus: s.status,
         timeTakenSeconds: 0,
         submittedAt: s.submittedAt ? s.submittedAt.toISOString() : new Date().toISOString(),

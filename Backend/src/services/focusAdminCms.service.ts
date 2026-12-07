@@ -1,11 +1,29 @@
+import crypto from 'crypto';
 import { Prisma } from '@prisma/client';
 import { prisma, isDatabaseConnected } from '../config/prisma';
 import { toArray } from '../utils/id';
 import { toJsonInput } from '../utils/userMapper';
+import {
+  FocusDocumentExtractorService,
+  ExtractedDocumentQuestionCandidate,
+} from './focusDocumentExtractor.service';
+import { writeAuditLog } from './auditLog.service';
+
+export function requireAdminEmail(adminEmail?: string): string {
+  const clean = String(adminEmail || '').trim();
+  if (!clean) {
+    const err: Error & { status?: number; code?: string } = new Error(
+      'Authenticated administrator email is required.'
+    );
+    err.status = 401;
+    err.code = 'ADMIN_IDENTITY_REQUIRED';
+    throw err;
+  }
+  return clean;
+}
 
 const FOCUS_CORE_TOPICS = ['Prompt Engineering', 'Evaluation & Auditing', 'Agentic Systems'];
 const CLARITY_TOPICS = ['Understanding', 'Workflow', 'AI Agents'];
-const TARGET_SETS_PER_DIFFICULTY = 30;
 const TARGET_QUESTIONS_PER_SET = 10;
 
 export interface FocusQuestionOption {
@@ -42,11 +60,19 @@ export interface BulkImportPreviewRow {
   rowNumber: number;
   status: 'VALID' | 'INVALID' | 'DUPLICATE';
   title: string;
+  description: string;
+  instructions: string;
   difficulty: string;
   domain: string;
   questionType: string;
+  options: FocusQuestionOption[];
+  correctOptionId: string | null;
+  explanation: string;
+  expectedCriteria: string[];
   targetStatus: string;
   errors: string[];
+  warnings: string[];
+  needsReview: boolean;
   duplicateOf?: string;
   normalized?: SaveFocusQuestionInput;
 }
@@ -54,12 +80,17 @@ export interface BulkImportPreviewRow {
 function buildFocusQuestionWhere(): Prisma.QuestionBankWhereInput {
   return {
     AND: [
-      { topic: { notIn: CLARITY_TOPICS } },
+      { deletedAt: null },
+      { status: { not: 'DELETED' } },
+      { clarityLevelLinks: { none: {} } },
+      { NOT: { questionId: { startsWith: 'clarity-' } } },
       {
         OR: [
           { questionId: { startsWith: 'focus-' } },
-          { topic: { in: FOCUS_CORE_TOPICS } },
           { focusSetLinks: { some: {} } },
+          {
+            AND: [{ topic: { in: FOCUS_CORE_TOPICS } }, { topic: { notIn: CLARITY_TOPICS } }],
+          },
         ],
       },
     ],
@@ -99,7 +130,7 @@ export function validateQuestionFields(
 
   if (questionType === 'MCQ') {
     const opts = (input.options || []).filter((o) => o.id.trim() && o.label.trim());
-    const uniqueIds = new Set(opts.map((o) => o.id.trim()));
+    const uniqueIds = new Set(opts.map((o) => o.id.trim().toUpperCase()));
     if (opts.length < 2) {
       errors.push('MCQ requires at least 2 non-empty options.');
     } else if (uniqueIds.size !== opts.length) {
@@ -112,14 +143,26 @@ export function validateQuestionFields(
     if (strictForApproval && (input.explanation || '').trim().length < 3) {
       errors.push('Answer explanation is required before publishing/approving an MCQ question.');
     }
-  } else if (questionType === 'PROMPT' && strictForApproval) {
-    if (instructions.length < 5) {
-      errors.push('Instructions / scenario must be at least 5 characters for Prompt tasks.');
-    }
-    const criteria = (input.expectedCriteria || []).filter((c) => c.trim().length > 0);
+  } else if (questionType === 'PROMPT') {
     const rubric = input.scoringRubric || [];
-    if (criteria.length === 0 && rubric.length === 0) {
-      errors.push('Prompt tasks require expected criteria or a scoring rubric before approval.');
+    for (const r of rubric) {
+      if (!r || !String(r.criterion || '').trim() || !String(r.description || '').trim()) {
+        errors.push('Every rubric criterion must include a non-empty name and description.');
+        break;
+      }
+      if (!Number.isInteger(r.maxScore) || r.maxScore < 1) {
+        errors.push('Every rubric criterion maxScore must be a positive integer.');
+        break;
+      }
+    }
+    if (strictForApproval) {
+      if (instructions.length < 5) {
+        errors.push('Instructions / scenario must be at least 5 characters for Prompt tasks.');
+      }
+      const criteria = (input.expectedCriteria || []).filter((c) => c.trim().length > 0);
+      if (criteria.length === 0 && rubric.length === 0) {
+        errors.push('Prompt tasks require expected criteria or a scoring rubric before approval.');
+      }
     }
   }
 
@@ -150,7 +193,7 @@ function parseCsvMatrix(raw: string): string[][] {
       } else {
         field += ch;
       }
-    } else if (ch === '"') {
+    } else if (ch === '"' && field.length === 0) {
       inQuotes = true;
     } else if (ch === ',') {
       currentRow.push(field.trim());
@@ -325,8 +368,8 @@ function normalizeRawImportObject(raw: Record<string, unknown>): Partial<SaveFoc
 
 export class FocusAdminCmsService {
   /**
-   * Phase 2 & Phase 6: Super Admin Question Bank Dashboard with real PostgreSQL stats,
-   * difficulty capacity breakdown (30 sets × 10 = 300 per tier / 900 total), and server-side pagination.
+   * Phase 2 & Phase 6: Super Admin Question Bank Dashboard with dynamic PostgreSQL stats,
+   * unlimited difficulty & set growth metrics, and server-side pagination.
    */
   public static async getDashboard(params: {
     page?: number;
@@ -339,7 +382,7 @@ export class FocusAdminCmsService {
     assertDb();
 
     const page = Math.max(1, params.page || 1);
-    const limit = Math.min(50, Math.max(5, params.limit || 10));
+    const limit = Math.min(100, Math.max(5, params.limit || 10));
     const focusBaseWhere = buildFocusQuestionWhere();
 
     const filterClauses: Prisma.QuestionBankWhereInput[] = [focusBaseWhere];
@@ -376,16 +419,16 @@ export class FocusAdminCmsService {
           level: true,
           status: true,
           focusSetLinks: {
-            where: { isActive: true },
+            where: { isActive: true, deletedAt: null },
             select: { id: true, setId: true },
           },
         },
       }),
       prisma.focusQuestionSet.findMany({
-        where: { isActive: true },
+        where: { isActive: true, deletedAt: null },
         include: {
           questions: {
-            where: { isActive: true },
+            where: { isActive: true, deletedAt: null },
             select: { id: true, questionId: true },
           },
         },
@@ -398,7 +441,7 @@ export class FocusAdminCmsService {
         take: limit,
         include: {
           focusSetLinks: {
-            where: { isActive: true },
+            where: { isActive: true, deletedAt: null },
             include: {
               set: {
                 select: {
@@ -419,6 +462,12 @@ export class FocusAdminCmsService {
     const draftQuestions = allFocusQuestions.filter((q) => q.status === 'DRAFT').length;
     const pendingQuestions = allFocusQuestions.filter((q) => q.status === 'PENDING').length;
     const rejectedQuestions = allFocusQuestions.filter((q) => q.status === 'REJECTED').length;
+    const easyQuestions = allFocusQuestions.filter((q) => q.level === 'Easy').length;
+    const mediumQuestions = allFocusQuestions.filter((q) => q.level === 'Medium').length;
+    const hardQuestions = allFocusQuestions.filter((q) => q.level === 'Hard').length;
+    const assignedQuestionsCount = allFocusQuestions.filter(
+      (q) => q.focusSetLinks.length > 0
+    ).length;
     const unmappedQuestions = allFocusQuestions.filter((q) => q.focusSetLinks.length === 0).length;
 
     const publishedSets = allSets.filter((s) => s.isPublished).length;
@@ -428,6 +477,8 @@ export class FocusAdminCmsService {
     const distribution = tiers.map((tier) => {
       const tierQuestions = allFocusQuestions.filter((q) => q.level === tier);
       const tierApproved = tierQuestions.filter((q) => q.status === 'APPROVED').length;
+      const tierDraft = tierQuestions.filter((q) => q.status === 'DRAFT').length;
+      const tierUnmapped = tierQuestions.filter((q) => q.focusSetLinks.length === 0).length;
       const tierSets = allSets.filter((s) => s.difficulty === tier);
       const tierPublishedSets = tierSets.filter((s) => s.isPublished).length;
       const tierDraftSets = tierSets.filter((s) => !s.isPublished).length;
@@ -435,25 +486,21 @@ export class FocusAdminCmsService {
         (s) => s.questions.length >= TARGET_QUESTIONS_PER_SET
       ).length;
       const mappedSlotsInTier = tierSets.reduce((acc, s) => acc + s.questions.length, 0);
-      const targetQuestions = TARGET_SETS_PER_DIFFICULTY * TARGET_QUESTIONS_PER_SET;
 
       return {
         difficulty: tier,
         totalQuestions: tierQuestions.length,
         approvedQuestions: tierApproved,
+        draftQuestions: tierDraft,
+        unmappedQuestions: tierUnmapped,
         publishedSets: tierPublishedSets,
         draftSets: tierDraftSets,
+        totalSets: tierSets.length,
         completeSetsCount,
         mappedSlots: mappedSlotsInTier,
-        targetSets: TARGET_SETS_PER_DIFFICULTY,
-        targetQuestions,
-        remainingSetCapacity: Math.max(0, TARGET_SETS_PER_DIFFICULTY - tierPublishedSets),
-        missingQuestions: Math.max(0, targetQuestions - tierApproved),
       };
     });
 
-    const totalTargetSets = TARGET_SETS_PER_DIFFICULTY * 3;
-    const totalTargetSlots = totalTargetSets * TARGET_QUESTIONS_PER_SET;
     const activeMappedSlots = allSets.reduce((acc, s) => acc + s.questions.length, 0);
 
     const domainSet = new Set<string>(FOCUS_CORE_TOPICS);
@@ -471,21 +518,24 @@ export class FocusAdminCmsService {
         draftQuestions,
         pendingQuestions,
         rejectedQuestions,
+        easyQuestions,
+        mediumQuestions,
+        hardQuestions,
         publishedSets,
         draftSets,
         totalSets: allSets.length,
+        assignedQuestionsCount,
         unmappedQuestions,
+        unassignedQuestionsCount: unmappedQuestions,
+        activeMappedSlots,
       },
       capacity: {
-        targetSetsPerDifficulty: TARGET_SETS_PER_DIFFICULTY,
         targetQuestionsPerSet: TARGET_QUESTIONS_PER_SET,
-        targetTotalSets: totalTargetSets,
-        targetTotalSlots: totalTargetSlots,
+        isUnlimited: true,
         publishedSets,
         draftSets,
+        totalSets: allSets.length,
         activeMappedSlots,
-        remainingSetCapacity: Math.max(0, totalTargetSets - publishedSets),
-        missingQuestionCount: Math.max(0, totalTargetSlots - approvedQuestions),
       },
       distribution,
       domains: Array.from(domainSet).sort(),
@@ -524,8 +574,51 @@ export class FocusAdminCmsService {
    */
   public static async saveQuestionBankItem(data: SaveFocusQuestionInput, adminEmail: string) {
     assertDb();
+    const verifiedAdminEmail = requireAdminEmail(adminEmail);
 
-    const targetStatus = data.status || 'DRAFT';
+    let existingStatus: 'APPROVED' | 'DRAFT' | 'PENDING' | 'REJECTED' | undefined;
+    if (data.id) {
+      const existingById = await prisma.questionBank.findUnique({
+        where: { id: data.id },
+        include: {
+          clarityLevelLinks: { select: { id: true } },
+          focusSetLinks: {
+            where: { isActive: true },
+            include: { set: { select: { id: true, title: true, isPublished: true } } },
+          },
+        },
+      });
+      if (!existingById) {
+        const err: Error & { status?: number; code?: string } = new Error('Question not found.');
+        err.status = 404;
+        err.code = 'QUESTION_NOT_FOUND';
+        throw err;
+      }
+      if (
+        (existingById.clarityLevelLinks?.length ?? 0) > 0 ||
+        existingById.questionId.startsWith('clarity-')
+      ) {
+        const err: Error & { status?: number; code?: string } = new Error(
+          'Clarity questions cannot be modified through Focus Question Bank CMS.'
+        );
+        err.status = 400;
+        err.code = 'CLARITY_QUESTION_PROTECTED';
+        throw err;
+      }
+      existingStatus = existingById.status as 'APPROVED' | 'DRAFT' | 'PENDING' | 'REJECTED';
+      const effectiveTargetStatus = data.status || existingStatus || 'DRAFT';
+      const inPublishedSet = (existingById.focusSetLinks || []).some((l) => l.set?.isPublished);
+      if (inPublishedSet && effectiveTargetStatus !== 'APPROVED') {
+        const err: Error & { status?: number; code?: string } = new Error(
+          'This question belongs to a published Focus set and must remain APPROVED. Unpublish the set first to downgrade status.'
+        );
+        err.status = 400;
+        err.code = 'PUBLISHED_SET_REQUIRES_APPROVED_QUESTION';
+        throw err;
+      }
+    }
+
+    const targetStatus = data.status || existingStatus || 'DRAFT';
     const errors = validateQuestionFields(data, targetStatus === 'APPROVED');
     if (errors.length > 0) {
       const err: Error & { status?: number; code?: string; details?: string[] } = new Error(
@@ -567,7 +660,7 @@ export class FocusAdminCmsService {
           ? ['Follows prompt task instructions and constraints accurately']
           : [];
 
-    return prisma.$transaction(async (tx) => {
+    const saved = await prisma.$transaction(async (tx) => {
       let savedQb;
       if (data.id) {
         savedQb = await tx.questionBank.update({
@@ -586,7 +679,7 @@ export class FocusAdminCmsService {
             expectedCriteria: defaultCriteria,
             scoringRubric: toJsonInput(data.scoringRubric || []),
             status: targetStatus,
-            reviewedBy: targetStatus === 'APPROVED' ? adminEmail : undefined,
+            reviewedBy: targetStatus === 'APPROVED' ? verifiedAdminEmail : undefined,
             reviewedAt: targetStatus === 'APPROVED' ? new Date() : undefined,
           },
         });
@@ -608,8 +701,7 @@ export class FocusAdminCmsService {
         });
       } else {
         const questionId =
-          data.questionId?.trim() ||
-          `focus-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+          data.questionId?.trim() || `focus-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
 
         savedQb = await tx.questionBank.create({
           data: {
@@ -629,17 +721,59 @@ export class FocusAdminCmsService {
             scoringRubric: toJsonInput(data.scoringRubric || []),
             source: 'Human',
             status: targetStatus,
-            createdBy: adminEmail,
-            reviewedBy: targetStatus === 'APPROVED' ? adminEmail : null,
+            createdBy: verifiedAdminEmail,
+            reviewedBy: targetStatus === 'APPROVED' ? verifiedAdminEmail : null,
             reviewedAt: targetStatus === 'APPROVED' ? new Date() : null,
             aiMetadata: toJsonInput({ module: 'FOCUS' }),
           },
         });
 
         if (data.setId) {
-          const existingCount = await tx.focusSetQuestion.count({
-            where: { setId: data.setId, isActive: true },
+          const targetSet = await tx.focusQuestionSet.findUnique({
+            where: { id: data.setId },
+            include: {
+              questions: {
+                where: { isActive: true },
+                select: { id: true, title: true, sortOrder: true },
+              },
+            },
           });
+          if (!targetSet) {
+            const err: Error & { status?: number; code?: string } = new Error(
+              'Target Focus set not found.'
+            );
+            err.status = 404;
+            err.code = 'SET_NOT_FOUND';
+            throw err;
+          }
+          if (targetSet.isPublished && targetStatus !== 'APPROVED') {
+            const err: Error & { status?: number; code?: string } = new Error(
+              `Cannot add a ${targetStatus} question directly to published set "${targetSet.title}". Approve the question first or target a Draft set.`
+            );
+            err.status = 400;
+            err.code = 'PUBLISHED_SET_REQUIRES_APPROVED_QUESTION';
+            throw err;
+          }
+          if (targetSet.questions.some((q) => q.title.trim().toLowerCase() === normTitle)) {
+            const err: Error & { status?: number; code?: string } = new Error(
+              `Duplicate mapping prevented: "${savedQb.title}" is already in "${targetSet.title}".`
+            );
+            err.status = 409;
+            err.code = 'DUPLICATE_SET_MAPPING';
+            throw err;
+          }
+          if (targetSet.questions.length >= TARGET_QUESTIONS_PER_SET) {
+            const err: Error & { status?: number; code?: string } = new Error(
+              `Focus set "${targetSet.title}" already has ${TARGET_QUESTIONS_PER_SET} active questions.`
+            );
+            err.status = 400;
+            err.code = 'SET_CAPACITY_EXCEEDED';
+            throw err;
+          }
+          const maxSort =
+            targetSet.questions.length > 0
+              ? Math.max(...targetSet.questions.map((q) => q.sortOrder))
+              : 0;
           await tx.focusSetQuestion.create({
             data: {
               setId: data.setId,
@@ -655,7 +789,7 @@ export class FocusAdminCmsService {
               expectedCriteria: savedQb.expectedCriteria,
               scoringRubric: toJsonInput(data.scoringRubric || []),
               maxScore: 100,
-              sortOrder: existingCount + 1,
+              sortOrder: maxSort + 1,
               isActive: true,
             },
           });
@@ -664,16 +798,39 @@ export class FocusAdminCmsService {
 
       return savedQb;
     });
+
+    await writeAuditLog({
+      actor: verifiedAdminEmail,
+      actorRole: 'admin',
+      action: data.id ? 'FOCUS_QUESTION_BANK_UPDATED' : 'FOCUS_QUESTION_BANK_CREATED',
+      target: saved.questionId,
+      targetType: 'QuestionBank',
+      details: {
+        id: saved.id,
+        title: saved.title,
+        difficulty: saved.level,
+        domain: saved.topic,
+        questionType: saved.questionType,
+        status: saved.status,
+      },
+    });
+
+    return saved;
   }
 
   /**
    * Phase 3: Attach existing QuestionBank items to a Focus set cleanly,
    * rejecting duplicate mappings within the same set.
    */
-  public static async attachQuestionsToSet(setId: string, questionIds: string[]) {
+  public static async attachQuestionsToSet(
+    setId: string,
+    questionIds: string[],
+    adminEmail: string
+  ) {
     assertDb();
+    const verifiedAdminEmail = requireAdminEmail(adminEmail);
 
-    return prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       const setRow = await tx.focusQuestionSet.findUnique({
         where: { id: setId },
         include: {
@@ -699,16 +856,52 @@ export class FocusAdminCmsService {
       const uniqueInputIds = Array.from(
         new Set(questionIds.map((id) => id.trim()).filter(Boolean))
       );
-      const qbRows = await tx.questionBank.findMany({
-        where: { OR: [{ questionId: { in: uniqueInputIds } }, { id: { in: uniqueInputIds } }] },
-      });
-
-      if (qbRows.length === 0) {
+      if (uniqueInputIds.length === 0) {
         const err: Error & { status?: number; code?: string } = new Error(
-          'No matching QuestionBank items were found.'
+          'At least one QuestionBank ID is required.'
+        );
+        err.status = 400;
+        err.code = 'QUESTIONS_NOT_FOUND';
+        throw err;
+      }
+
+      const matchedAll = await tx.questionBank.findMany({
+        where: { OR: [{ questionId: { in: uniqueInputIds } }, { id: { in: uniqueInputIds } }] },
+        include: { clarityLevelLinks: { select: { id: true } } },
+      });
+      const matchedIdSet = new Set<string>();
+      for (const r of matchedAll) {
+        matchedIdSet.add(r.id);
+        matchedIdSet.add(r.questionId);
+      }
+      const missingIds = uniqueInputIds.filter((reqId) => !matchedIdSet.has(reqId));
+      if (missingIds.length > 0) {
+        const err: Error & { status?: number; code?: string } = new Error(
+          `Matching QuestionBank items were not found: ${missingIds.join(', ')}.`
         );
         err.status = 404;
         err.code = 'QUESTIONS_NOT_FOUND';
+        throw err;
+      }
+      const clarityBlocked = matchedAll.find(
+        (r) => (r.clarityLevelLinks?.length ?? 0) > 0 || r.questionId.startsWith('clarity-')
+      );
+      if (clarityBlocked) {
+        const err: Error & { status?: number; code?: string } = new Error(
+          `Clarity question "${clarityBlocked.questionId}" cannot be attached to a Focus set.`
+        );
+        err.status = 400;
+        err.code = 'CLARITY_QUESTION_PROTECTED';
+        throw err;
+      }
+      const qbRows = matchedAll;
+
+      if (setRow.questions.length + qbRows.length > TARGET_QUESTIONS_PER_SET) {
+        const err: Error & { status?: number; code?: string } = new Error(
+          `Cannot attach ${qbRows.length} question(s): set "${setRow.title}" already has ${setRow.questions.length}/${TARGET_QUESTIONS_PER_SET} active questions.`
+        );
+        err.status = 400;
+        err.code = 'SET_CAPACITY_EXCEEDED';
         throw err;
       }
 
@@ -717,6 +910,41 @@ export class FocusAdminCmsService {
 
       const attached: unknown[] = [];
       for (const qb of qbRows) {
+        if (setRow.isPublished && qb.status !== 'APPROVED') {
+          const err: Error & { status?: number; code?: string } = new Error(
+            `Cannot attach "${qb.title}" (${qb.status}) to published set "${setRow.title}". Only APPROVED questions can be attached to a published set.`
+          );
+          err.status = 400;
+          err.code = 'UNAPPROVED_QUESTION';
+          throw err;
+        }
+        if (setRow.isPublished) {
+          const readinessErrors = validateQuestionFields(
+            {
+              title: qb.title,
+              description: qb.promptText,
+              instructions: qb.testScenario,
+              difficulty: qb.level as 'Easy' | 'Medium' | 'Hard',
+              domain: qb.topic,
+              questionType: qb.questionType === 'PROMPT' ? 'PROMPT' : 'MCQ',
+              options: toArray<FocusQuestionOption>(qb.options),
+              correctOptionId: qb.correctOptionId,
+              explanation: qb.explanation || '',
+              expectedCriteria: qb.expectedCriteria || [],
+              scoringRubric: toArray<FocusRubricItem>(qb.scoringRubric),
+            },
+            true
+          );
+          if (readinessErrors.length > 0) {
+            const err: Error & { status?: number; code?: string; details?: string[] } = new Error(
+              `Cannot attach incomplete question "${qb.title}" to published set: ${readinessErrors.join(' ')}`
+            );
+            err.status = 400;
+            err.code = 'VALIDATION_FAILED';
+            err.details = readinessErrors;
+            throw err;
+          }
+        }
         if (activeQbIds.has(qb.questionId) || activeTitles.has(qb.title.trim().toLowerCase())) {
           const err: Error & { status?: number; code?: string } = new Error(
             `Duplicate mapping prevented: "${qb.title}" (${qb.questionId}) is already in "${setRow.title}".`
@@ -750,24 +978,52 @@ export class FocusAdminCmsService {
         attached.push(created);
       }
 
-      return { attachedCount: attached.length, attached };
+      return { attachedCount: attached.length, attached, setTitle: setRow.title };
     });
+
+    await writeAuditLog({
+      actor: verifiedAdminEmail,
+      actorRole: 'admin',
+      action: 'FOCUS_SET_QUESTIONS_ATTACHED',
+      target: setId,
+      targetType: 'FocusQuestionSet',
+      details: { setTitle: result.setTitle, attachedCount: result.attachedCount, questionIds },
+    });
+
+    return { attachedCount: result.attachedCount, attached: result.attached };
   }
 
   /**
    * Phase 3: Transaction-safe question reordering inside a Focus set.
    */
-  public static async reorderSetQuestions(setId: string, orderedItemIds: string[]) {
+  public static async reorderSetQuestions(
+    setId: string,
+    orderedItemIds: string[],
+    adminEmail: string
+  ) {
     assertDb();
+    const verifiedAdminEmail = requireAdminEmail(adminEmail);
 
-    return prisma.$transaction(async (tx) => {
+    const reordered = await prisma.$transaction(async (tx) => {
+      const setExists = await tx.focusQuestionSet.findUnique({
+        where: { id: setId },
+        select: { id: true },
+      });
+      if (!setExists) {
+        const err: Error & { status?: number; code?: string } = new Error('Focus set not found.');
+        err.status = 404;
+        err.code = 'SET_NOT_FOUND';
+        throw err;
+      }
+
       const activeItems = await tx.focusSetQuestion.findMany({
         where: { setId, isActive: true },
         select: { id: true },
       });
 
       const activeIdSet = new Set(activeItems.map((i) => i.id));
-      const cleanOrder = orderedItemIds.filter((id) => activeIdSet.has(id));
+      const dedupedOrder = Array.from(new Set(orderedItemIds));
+      const cleanOrder = dedupedOrder.filter((id) => activeIdSet.has(id));
       const remaining = activeItems.map((i) => i.id).filter((id) => !cleanOrder.includes(id));
       const finalOrder = [...cleanOrder, ...remaining];
 
@@ -783,6 +1039,17 @@ export class FocusAdminCmsService {
         orderBy: { sortOrder: 'asc' },
       });
     });
+
+    await writeAuditLog({
+      actor: verifiedAdminEmail,
+      actorRole: 'admin',
+      action: 'FOCUS_SET_QUESTIONS_REORDERED',
+      target: setId,
+      targetType: 'FocusQuestionSet',
+      details: { orderedItemIds: Array.from(new Set(orderedItemIds)), count: reordered.length },
+    });
+
+    return reordered;
   }
 
   /**
@@ -851,6 +1118,133 @@ export class FocusAdminCmsService {
   }
 
   /**
+   * Shared validation + intra-batch/database duplicate evaluator used by CSV, JSON,
+   * document-extracted, and admin-edited import preview/confirm pipelines.
+   */
+  public static async evaluateImportCandidates(
+    candidates: Array<{
+      input: Partial<SaveFocusQuestionInput>;
+      warnings?: string[];
+    }>
+  ) {
+    assertDb();
+
+    const existingFocus = await prisma.questionBank.findMany({
+      where: buildFocusQuestionWhere(),
+      select: { questionId: true, title: true, promptText: true },
+    });
+
+    const dbTitleMap = new Map<string, string>();
+    const dbPromptMap = new Map<string, string>();
+    existingFocus.forEach((q) => {
+      dbTitleMap.set(q.title.trim().toLowerCase(), q.questionId);
+      dbPromptMap.set(q.promptText.trim().toLowerCase(), q.questionId);
+    });
+
+    const batchTitles = new Set<string>();
+    const batchPrompts = new Set<string>();
+
+    const rows: BulkImportPreviewRow[] = candidates.map((entry, idx) => {
+      const rowNumber = idx + 1;
+      const norm = entry.input;
+      const strictApproval = norm.status === 'APPROVED';
+      const errors = validateQuestionFields(norm, strictApproval);
+      const warnings = [...(entry.warnings || [])];
+
+      const cleanType = (norm.questionType || 'MCQ').toUpperCase();
+      if (cleanType === 'MCQ' && !strictApproval && !(norm.explanation || '').trim()) {
+        const msg = 'Explanation is empty (optional for DRAFT, required before Approval).';
+        if (!warnings.some((w) => w.toLowerCase().includes('explanation'))) {
+          warnings.push(msg);
+        }
+      }
+
+      const titleKey = (norm.title || '').trim().toLowerCase();
+      const descKey = (norm.description || '').trim().toLowerCase();
+
+      let duplicateOf: string | undefined;
+      if (titleKey && dbTitleMap.has(titleKey)) {
+        duplicateOf = `Existing DB question (${dbTitleMap.get(titleKey)})`;
+      } else if (descKey && dbPromptMap.has(descKey)) {
+        duplicateOf = `Existing DB description (${dbPromptMap.get(descKey)})`;
+      } else if (titleKey && batchTitles.has(titleKey)) {
+        duplicateOf = 'Duplicate title inside uploaded batch';
+      } else if (descKey && batchPrompts.has(descKey)) {
+        duplicateOf = 'Duplicate description inside uploaded batch';
+      }
+
+      const baseRow = {
+        rowNumber,
+        title: norm.title || `(Row ${rowNumber})`,
+        description: norm.description || '',
+        instructions: norm.instructions || '',
+        difficulty: String(norm.difficulty || ''),
+        domain: norm.domain || '',
+        questionType: String(norm.questionType || 'MCQ'),
+        options: Array.isArray(norm.options) ? norm.options : [],
+        correctOptionId: norm.correctOptionId ?? null,
+        explanation: norm.explanation || '',
+        expectedCriteria: Array.isArray(norm.expectedCriteria) ? norm.expectedCriteria : [],
+        targetStatus: String(norm.status || 'DRAFT'),
+        warnings,
+      };
+
+      if (errors.length > 0) {
+        return {
+          ...baseRow,
+          status: 'INVALID' as const,
+          errors,
+          needsReview: true,
+        };
+      }
+
+      if (duplicateOf) {
+        return {
+          ...baseRow,
+          status: 'DUPLICATE' as const,
+          errors: [duplicateOf],
+          needsReview: true,
+          duplicateOf,
+        };
+      }
+
+      if (titleKey) batchTitles.add(titleKey);
+      if (descKey) batchPrompts.add(descKey);
+
+      return {
+        ...baseRow,
+        status: 'VALID' as const,
+        errors: [],
+        needsReview: warnings.length > 0,
+        normalized: {
+          title: norm.title!,
+          description: norm.description!,
+          instructions: norm.instructions || '',
+          difficulty: norm.difficulty!,
+          domain: norm.domain!,
+          questionType: (norm.questionType === 'PROMPT' ? 'PROMPT' : 'MCQ') as 'MCQ' | 'PROMPT',
+          options: Array.isArray(norm.options) ? norm.options : [],
+          correctOptionId: norm.correctOptionId ?? null,
+          explanation: norm.explanation || '',
+          expectedCriteria: Array.isArray(norm.expectedCriteria) ? norm.expectedCriteria : [],
+          scoringRubric: Array.isArray(norm.scoringRubric) ? norm.scoringRubric : [],
+          hint: norm.hint ?? null,
+          status: norm.status || 'DRAFT',
+        },
+      };
+    });
+
+    return {
+      totalRows: rows.length,
+      validCount: rows.filter((r) => r.status === 'VALID').length,
+      invalidCount: rows.filter((r) => r.status === 'INVALID').length,
+      duplicateCount: rows.filter((r) => r.status === 'DUPLICATE').length,
+      reviewFlaggedCount: rows.filter((r) => r.needsReview).length,
+      rows,
+    };
+  }
+
+  /**
    * Parse raw CSV or JSON text into structured normalized rows + detailed error/duplicate analysis.
    */
   public static async previewBulkImport(format: 'csv' | 'json', content: string) {
@@ -907,104 +1301,64 @@ export class FocusAdminCmsService {
       });
     }
 
-    const existingFocus = await prisma.questionBank.findMany({
-      where: buildFocusQuestionWhere(),
-      select: { questionId: true, title: true, promptText: true },
-    });
-
-    const dbTitleMap = new Map<string, string>();
-    const dbPromptMap = new Map<string, string>();
-    existingFocus.forEach((q) => {
-      dbTitleMap.set(q.title.trim().toLowerCase(), q.questionId);
-      dbPromptMap.set(q.promptText.trim().toLowerCase(), q.questionId);
-    });
-
-    const batchTitles = new Set<string>();
-    const batchPrompts = new Set<string>();
-
-    const rows: BulkImportPreviewRow[] = rawItems.map((raw, idx) => {
-      const rowNumber = idx + 1;
-      const norm = normalizeRawImportObject(raw);
-      const strictApproval = norm.status === 'APPROVED';
-      const errors = validateQuestionFields(norm, strictApproval);
-
-      const titleKey = (norm.title || '').trim().toLowerCase();
-      const descKey = (norm.description || '').trim().toLowerCase();
-
-      let duplicateOf: string | undefined;
-      if (titleKey && dbTitleMap.has(titleKey)) {
-        duplicateOf = `Existing DB question (${dbTitleMap.get(titleKey)})`;
-      } else if (descKey && dbPromptMap.has(descKey)) {
-        duplicateOf = `Existing DB description (${dbPromptMap.get(descKey)})`;
-      } else if (titleKey && batchTitles.has(titleKey)) {
-        duplicateOf = 'Duplicate title inside uploaded file';
-      } else if (descKey && batchPrompts.has(descKey)) {
-        duplicateOf = 'Duplicate description inside uploaded file';
-      }
-
-      if (errors.length > 0) {
-        return {
-          rowNumber,
-          status: 'INVALID',
-          title: norm.title || `(Row ${rowNumber})`,
-          difficulty: String(norm.difficulty || 'Unknown'),
-          domain: norm.domain || 'Unspecified',
-          questionType: String(norm.questionType || 'Unknown'),
-          targetStatus: String(norm.status || 'DRAFT'),
-          errors,
-        };
-      }
-
-      if (duplicateOf) {
-        return {
-          rowNumber,
-          status: 'DUPLICATE',
-          title: norm.title || '',
-          difficulty: String(norm.difficulty || ''),
-          domain: norm.domain || '',
-          questionType: String(norm.questionType || 'MCQ'),
-          targetStatus: String(norm.status || 'DRAFT'),
-          errors: [duplicateOf],
-          duplicateOf,
-        };
-      }
-
-      if (titleKey) batchTitles.add(titleKey);
-      if (descKey) batchPrompts.add(descKey);
-
-      return {
-        rowNumber,
-        status: 'VALID',
-        title: norm.title!,
-        difficulty: norm.difficulty!,
-        domain: norm.domain!,
-        questionType: norm.questionType!,
-        targetStatus: norm.status || 'DRAFT',
-        errors: [],
-        normalized: norm as SaveFocusQuestionInput,
-      };
-    });
-
-    return {
-      totalRows: rows.length,
-      validCount: rows.filter((r) => r.status === 'VALID').length,
-      invalidCount: rows.filter((r) => r.status === 'INVALID').length,
-      duplicateCount: rows.filter((r) => r.status === 'DUPLICATE').length,
-      rows,
-    };
+    return this.evaluateImportCandidates(
+      rawItems.map((raw) => ({ input: normalizeRawImportObject(raw) }))
+    );
   }
 
   /**
-   * Phase 5: Transaction-safe bulk database insertion after Admin confirmation.
-   * Invalid & duplicate rows are explicitly reported and never silently inserted.
+   * Extracts questions from an uploaded PDF, Word (.doc/.docx), or PowerPoint (.ppt/.pptx)
+   * document and evaluates validation + duplicate checks without persisting anything yet.
    */
-  public static async confirmBulkImport(
-    format: 'csv' | 'json',
-    content: string,
-    targetSetId: string | null | undefined,
-    adminEmail: string
-  ) {
-    const preview = await this.previewBulkImport(format, content);
+  public static async previewDocumentImport(params: {
+    originalFileName: string;
+    mimeType: string;
+    buffer: Buffer;
+  }) {
+    assertDb();
+    const extracted = await FocusDocumentExtractorService.extractQuestionsFromUploadedFile(params);
+    const evaluated = await this.evaluateImportCandidates(
+      extracted.candidates.map((c: ExtractedDocumentQuestionCandidate) => ({
+        input: {
+          title: c.title,
+          description: c.description,
+          instructions: c.instructions,
+          difficulty: (c.difficulty || undefined) as 'Easy' | 'Medium' | 'Hard' | undefined,
+          domain: c.domain,
+          questionType: c.questionType,
+          options: c.options,
+          correctOptionId: c.correctOptionId,
+          explanation: c.explanation,
+          expectedCriteria: c.expectedCriteria,
+          status: c.status,
+        },
+        warnings: c.warnings,
+      }))
+    );
+
+    return {
+      fileName: extracted.fileName,
+      fileFormat: extracted.fileFormat,
+      fileSizeBytes: extracted.fileSizeBytes,
+      extractionMethod: extracted.extractionMethod,
+      usedOcr: extracted.usedOcr,
+      isLikelyScannedPdf: extracted.isLikelyScannedPdf,
+      documentWarnings: extracted.documentWarnings,
+      extractedCharCount: extracted.extractedCharCount,
+      extractedTextSample: extracted.extractedTextSample,
+      ...evaluated,
+    };
+  }
+
+  private static async persistValidatedBulkImport(params: {
+    preview: Awaited<ReturnType<typeof FocusAdminCmsService.evaluateImportCandidates>>;
+    importFormatLabel: string;
+    fileName?: string;
+    targetSetId: string | null | undefined;
+    adminEmail: string;
+  }) {
+    const { preview, importFormatLabel, fileName, targetSetId, adminEmail } = params;
+    const verifiedAdminEmail = requireAdminEmail(adminEmail);
     const validRows = preview.rows.filter((r) => r.status === 'VALID' && r.normalized);
 
     if (validRows.length === 0) {
@@ -1027,21 +1381,66 @@ export class FocusAdminCmsService {
       const existingSetTitles = new Set<string>();
 
       if (targetSetId) {
-        const setItems = await tx.focusSetQuestion.findMany({
-          where: { setId: targetSetId, isActive: true },
-          select: { title: true, sortOrder: true },
+        const targetSet = await tx.focusQuestionSet.findUnique({
+          where: { id: targetSetId },
+          include: {
+            questions: {
+              where: { isActive: true },
+              select: { title: true, sortOrder: true },
+            },
+          },
         });
-        setItems.forEach((i) => existingSetTitles.add(i.title.trim().toLowerCase()));
-        if (setItems.length > 0) {
-          nextSortOrder = Math.max(...setItems.map((i) => i.sortOrder)) + 1;
+        if (!targetSet) {
+          const err: Error & { status?: number; code?: string } = new Error(
+            'Target Focus set not found.'
+          );
+          err.status = 404;
+          err.code = 'SET_NOT_FOUND';
+          throw err;
+        }
+        if (targetSet.isPublished) {
+          const err: Error & { status?: number; code?: string } = new Error(
+            `Cannot bulk-import directly into published set "${targetSet.title}". Target a Draft set or unpublish first.`
+          );
+          err.status = 400;
+          err.code = 'CANNOT_BULK_IMPORT_INTO_PUBLISHED_SET';
+          throw err;
+        }
+        const mismatchedRows = validRows.filter(
+          (r) => r.normalized!.difficulty !== targetSet.difficulty
+        );
+        if (mismatchedRows.length > 0) {
+          const err: Error & { status?: number; code?: string } = new Error(
+            `Difficulty mismatch: ${mismatchedRows.length} row(s) do not match target set difficulty "${targetSet.difficulty}".`
+          );
+          err.status = 400;
+          err.code = 'TARGET_SET_DIFFICULTY_MISMATCH';
+          throw err;
+        }
+
+        targetSet.questions.forEach((i) => existingSetTitles.add(i.title.trim().toLowerCase()));
+        const toAttachCount = validRows.filter(
+          (r) => !existingSetTitles.has(r.normalized!.title.trim().toLowerCase())
+        ).length;
+        if (targetSet.questions.length + toAttachCount > TARGET_QUESTIONS_PER_SET) {
+          const err: Error & { status?: number; code?: string } = new Error(
+            `Set capacity exceeded: "${targetSet.title}" currently has ${targetSet.questions.length}/${TARGET_QUESTIONS_PER_SET} questions and cannot accept ${toAttachCount} additional imported questions.`
+          );
+          err.status = 400;
+          err.code = 'SET_CAPACITY_EXCEEDED';
+          throw err;
+        }
+        if (targetSet.questions.length > 0) {
+          nextSortOrder = Math.max(...targetSet.questions.map((i) => i.sortOrder)) + 1;
         }
       }
 
       let attachedToSetCount = 0;
-
-      for (const row of validRows) {
+      const nowMs = Date.now();
+      const nowDate = new Date();
+      const questionPayloads = validRows.map((row) => {
         const q = row.normalized!;
-        const questionId = `focus-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const questionId = `focus-${nowMs}-${row.rowNumber}-${crypto.randomBytes(3).toString('hex')}`;
         const targetStatus = q.status || 'DRAFT';
         const criteria =
           q.expectedCriteria && q.expectedCriteria.length > 0
@@ -1049,8 +1448,10 @@ export class FocusAdminCmsService {
             : q.questionType === 'PROMPT'
               ? ['Follows prompt task instructions and constraints accurately']
               : [];
-
-        const created = await tx.questionBank.create({
+        return {
+          row,
+          questionId,
+          targetStatus,
           data: {
             questionId,
             topic: q.domain.trim(),
@@ -1068,46 +1469,97 @@ export class FocusAdminCmsService {
             scoringRubric: toJsonInput(q.scoringRubric || []),
             source: 'Human',
             status: targetStatus,
-            createdBy: adminEmail,
-            reviewedBy: targetStatus === 'APPROVED' ? adminEmail : null,
-            reviewedAt: targetStatus === 'APPROVED' ? new Date() : null,
-            aiMetadata: toJsonInput({ module: 'FOCUS', importFormat: format }),
+            createdBy: verifiedAdminEmail,
+            reviewedBy: targetStatus === 'APPROVED' ? verifiedAdminEmail : null,
+            reviewedAt: targetStatus === 'APPROVED' ? nowDate : null,
+            aiMetadata: toJsonInput({
+              module: 'FOCUS',
+              importFormat: importFormatLabel,
+              ...(fileName ? { fileName } : {}),
+            }),
           },
-        });
+        };
+      });
 
-        insertedQuestions.push({
-          id: created.id,
-          questionId: created.questionId,
-          title: created.title,
-          status: created.status,
-        });
-
-        if (targetSetId && !existingSetTitles.has(created.title.trim().toLowerCase())) {
-          await tx.focusSetQuestion.create({
-            data: {
-              setId: targetSetId,
-              questionId: created.questionId,
-              questionType: created.questionType,
-              title: created.title,
-              promptText: created.promptText,
-              instructions: created.testScenario,
-              hint: created.hint,
-              options: toJsonInput(q.questionType === 'MCQ' ? q.options || [] : []),
-              correctOptionId: created.correctOptionId,
-              explanation: created.explanation,
-              expectedCriteria: created.expectedCriteria,
-              scoringRubric: toJsonInput(q.scoringRubric || []),
-              maxScore: 100,
-              sortOrder: nextSortOrder++,
-              isActive: true,
-            },
+      if (questionPayloads.length > 25 && typeof tx.questionBank.createMany === 'function') {
+        const CHUNK_SIZE = 250;
+        for (let offset = 0; offset < questionPayloads.length; offset += CHUNK_SIZE) {
+          const chunk = questionPayloads.slice(offset, offset + CHUNK_SIZE);
+          await tx.questionBank.createMany({
+            data: chunk.map((item) => item.data),
           });
-          existingSetTitles.add(created.title.trim().toLowerCase());
-          attachedToSetCount++;
+        }
+        const createdRows = await tx.questionBank.findMany({
+          where: { questionId: { in: questionPayloads.map((p) => p.questionId) } },
+          select: { id: true, questionId: true, title: true, status: true },
+        });
+        const byQid = new Map(createdRows.map((r) => [r.questionId, r]));
+        for (const p of questionPayloads) {
+          const rec = byQid.get(p.questionId);
+          insertedQuestions.push(
+            rec || {
+              id: p.questionId,
+              questionId: p.questionId,
+              title: p.data.title,
+              status: p.targetStatus,
+            }
+          );
+        }
+      } else {
+        for (const p of questionPayloads) {
+          const q = p.row.normalized!;
+          const created = await tx.questionBank.create({ data: p.data });
+          insertedQuestions.push({
+            id: created.id,
+            questionId: created.questionId,
+            title: created.title,
+            status: created.status,
+          });
+
+          if (targetSetId && !existingSetTitles.has(created.title.trim().toLowerCase())) {
+            await tx.focusSetQuestion.create({
+              data: {
+                setId: targetSetId,
+                questionId: created.questionId,
+                questionType: created.questionType,
+                title: created.title,
+                promptText: created.promptText,
+                instructions: created.testScenario,
+                hint: created.hint,
+                options: toJsonInput(q.questionType === 'MCQ' ? q.options || [] : []),
+                correctOptionId: created.correctOptionId,
+                explanation: created.explanation,
+                expectedCriteria: created.expectedCriteria,
+                scoringRubric: toJsonInput(q.scoringRubric || []),
+                maxScore: 100,
+                sortOrder: nextSortOrder++,
+                isActive: true,
+              },
+            });
+            existingSetTitles.add(created.title.trim().toLowerCase());
+            attachedToSetCount++;
+          }
         }
       }
 
       return { insertedQuestions, attachedToSetCount };
+    });
+
+    await writeAuditLog({
+      actor: verifiedAdminEmail,
+      actorRole: 'admin',
+      action: 'FOCUS_BULK_IMPORT_EXECUTED',
+      target: targetSetId || 'QUESTION_BANK',
+      targetType: targetSetId ? 'FocusQuestionSet' : 'QuestionBank',
+      details: {
+        format: importFormatLabel,
+        fileName: fileName || null,
+        totalRows: preview.totalRows,
+        insertedCount: result.insertedQuestions.length,
+        skippedInvalidCount: preview.invalidCount,
+        skippedDuplicateCount: preview.duplicateCount,
+        attachedToSetCount: result.attachedToSetCount,
+      },
     });
 
     return {
@@ -1120,5 +1572,67 @@ export class FocusAdminCmsService {
       insertedQuestions: result.insertedQuestions,
       rejectedRows: preview.rows.filter((r) => r.status !== 'VALID'),
     };
+  }
+
+  /**
+   * Phase 5: Transaction-safe bulk database insertion from CSV/JSON after Admin confirmation.
+   * Invalid & duplicate rows are explicitly reported and never silently inserted.
+   */
+  public static async confirmBulkImport(
+    format: 'csv' | 'json',
+    content: string,
+    targetSetId: string | null | undefined,
+    adminEmail: string
+  ) {
+    requireAdminEmail(adminEmail);
+    const preview = await this.previewBulkImport(format, content);
+    return this.persistValidatedBulkImport({
+      preview,
+      importFormatLabel: format,
+      targetSetId,
+      adminEmail,
+    });
+  }
+
+  /**
+   * Transaction-safe bulk database insertion for administrator-reviewed/edited question rows
+   * (originating from PDF, DOCX, PPTX, DOC, PPT, or interactive CSV/JSON edits).
+   */
+  public static async confirmStructuredBulkImport(params: {
+    questions: Array<Partial<SaveFocusQuestionInput> & { warnings?: string[] }>;
+    sourceFormat?: string;
+    fileName?: string;
+    targetSetId?: string | null;
+    adminEmail: string;
+  }) {
+    requireAdminEmail(params.adminEmail);
+    const preview = await this.evaluateImportCandidates(
+      params.questions.map((q) => ({
+        input: {
+          title: (q.title || '').trim(),
+          description: (q.description || '').trim(),
+          instructions: (q.instructions || '').trim(),
+          difficulty: q.difficulty,
+          domain: (q.domain || '').trim(),
+          questionType: q.questionType || 'MCQ',
+          options: q.options || [],
+          correctOptionId: q.correctOptionId ?? null,
+          explanation: (q.explanation || '').trim(),
+          expectedCriteria: q.expectedCriteria || [],
+          scoringRubric: q.scoringRubric || [],
+          hint: q.hint ?? null,
+          status: q.status || 'DRAFT',
+        },
+        warnings: q.warnings || [],
+      }))
+    );
+
+    return this.persistValidatedBulkImport({
+      preview,
+      importFormatLabel: params.sourceFormat || 'document',
+      fileName: params.fileName,
+      targetSetId: params.targetSetId,
+      adminEmail: params.adminEmail,
+    });
   }
 }

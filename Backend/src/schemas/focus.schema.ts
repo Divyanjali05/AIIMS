@@ -145,19 +145,27 @@ export const adminUpsertFocusSetSchema = z.object({
     .max(100)
     .regex(/^[a-z0-9-]+$/)
     .optional(),
-  setNumber: z.number().int().min(1).max(30),
+  setNumber: z.number().int().min(1),
   difficulty: focusLevelEnum,
+  category: z.string().trim().min(2).max(120).optional().default('General Practice'),
   title: z.string().trim().min(3).max(160),
   description: z.string().trim().max(2000).optional().default(''),
   durationSeconds: z.number().int().min(60).max(7200).optional(),
   passingScore: z.number().int().min(1).max(100).optional().default(60),
-  isPublished: z.boolean().optional().default(false),
+  isPublished: z.boolean().optional(),
+});
+
+export const adminToggleFocusSetPublishSchema = z.object({
+  isPublished: z.boolean(),
 });
 
 export const adminUpsertFocusSetQuestionSchema = z.object({
   id: z.string().trim().optional(),
   questionId: z.string().trim().optional().nullable(),
   questionType: z.enum(['PROMPT', 'MCQ']).default('MCQ'),
+  difficulty: focusLevelEnum.optional(),
+  domain: z.string().trim().max(120).optional(),
+  status: z.enum(['APPROVED', 'DRAFT', 'PENDING', 'REJECTED']).optional(),
   title: z.string().trim().min(3).max(200),
   promptText: z.string().trim().min(5).max(8000),
   instructions: z.string().trim().max(8000).optional().default(''),
@@ -182,3 +190,106 @@ export const adminUpsertFocusSetQuestionSchema = z.object({
   maxScore: z.number().int().min(1).max(1000).optional().default(100),
   sortOrder: z.number().int().min(1).max(100).optional().default(1),
 });
+
+export const adminSaveFocusQuestionBankSchema = z.object({
+  id: z.string().trim().optional(),
+  questionId: z.string().trim().optional(),
+  title: z.string().trim().min(3).max(200),
+  description: z.string().trim().min(5).max(8000),
+  instructions: z.string().trim().max(8000).optional().default(''),
+  difficulty: focusLevelEnum,
+  domain: z.string().trim().min(2).max(120),
+  questionType: z.enum(['PROMPT', 'MCQ']).default('MCQ'),
+  options: z
+    .array(z.object({ id: z.string().trim().min(1), label: z.string().trim().min(1) }))
+    .optional()
+    .default([]),
+  correctOptionId: z.string().trim().optional().nullable(),
+  explanation: z.string().trim().max(4000).optional().default(''),
+  expectedCriteria: z.array(z.string().trim()).optional().default([]),
+  scoringRubric: z
+    .array(
+      z.object({
+        criterion: z.string().trim().min(1),
+        maxScore: z.number().int().min(1),
+        description: z.string().trim().min(1),
+      })
+    )
+    .optional()
+    .default([]),
+  hint: z.string().trim().max(2000).optional().nullable(),
+  status: z.enum(['APPROVED', 'DRAFT', 'PENDING', 'REJECTED']).optional(),
+  setId: z.string().trim().optional().nullable(),
+});
+
+export const adminAttachQuestionsToSetSchema = z.object({
+  questionIds: z.array(z.string().trim().min(1)).min(1).max(20),
+});
+
+export const adminReorderFocusSetSchema = z.object({
+  orderedItemIds: z.array(z.string().trim().min(1)).min(1).max(50),
+});
+
+export const adminStructuredImportCandidateSchema = z.object({
+  title: z.string().trim().max(240).optional().default(''),
+  description: z.string().trim().max(8000).optional().default(''),
+  instructions: z.string().trim().max(8000).optional().default(''),
+  difficulty: z
+    .union([focusLevelEnum, z.literal('')])
+    .optional()
+    .default(''),
+  domain: z.string().trim().max(120).optional().default(''),
+  questionType: z.enum(['PROMPT', 'MCQ']).optional().default('MCQ'),
+  options: z
+    .array(
+      z.object({
+        id: z.string().trim().max(16),
+        label: z.string().trim().max(1000),
+      })
+    )
+    .optional()
+    .default([]),
+  correctOptionId: z.string().trim().max(16).optional().nullable().default(null),
+  explanation: z.string().trim().max(4000).optional().default(''),
+  expectedCriteria: z.array(z.string().trim().max(1000)).optional().default([]),
+  scoringRubric: z
+    .array(
+      z.object({
+        criterion: z.string().trim().min(1),
+        maxScore: z.number().int().min(1),
+        description: z.string().trim().min(1),
+      })
+    )
+    .optional()
+    .default([]),
+  hint: z.string().trim().max(2000).optional().nullable(),
+  status: z.enum(['APPROVED', 'DRAFT', 'PENDING', 'REJECTED']).optional().default('DRAFT'),
+  warnings: z.array(z.string().trim()).optional().default([]),
+});
+
+export const adminBulkImportSchema = z.union([
+  z.object({
+    format: z.enum(['csv', 'json']),
+    content: z.string().min(1).max(5_000_000),
+    targetSetId: z.string().trim().optional().nullable(),
+  }),
+  z.object({
+    format: z.literal('structured'),
+    questions: z.array(adminStructuredImportCandidateSchema).min(1).max(5000),
+    targetSetId: z.string().trim().optional().nullable(),
+  }),
+]);
+
+export const adminBulkImportConfirmSchema = z.union([
+  z.object({
+    format: z.enum(['csv', 'json']),
+    content: z.string().min(1).max(5_000_000),
+    targetSetId: z.string().trim().optional().nullable(),
+  }),
+  z.object({
+    questions: z.array(adminStructuredImportCandidateSchema).min(1).max(5000),
+    sourceFormat: z.string().trim().max(40).optional(),
+    fileName: z.string().trim().max(240).optional(),
+    targetSetId: z.string().trim().optional().nullable(),
+  }),
+]);

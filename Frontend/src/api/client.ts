@@ -274,6 +274,74 @@ export const apiFetch = async (input: string, init: ApiFetchOptions = {}): Promi
   }
 };
 
+function uploadMultipartWithProgress<T = unknown>(
+  url: string,
+  formData: FormData,
+  options?: { onProgress?: (percent: number) => void; signal?: AbortSignal }
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    xhr.withCredentials = true;
+
+    const deviceHeaders = getDeviceHeaders();
+    Object.entries(deviceHeaders).forEach(([k, v]) => xhr.setRequestHeader(k, v));
+
+    const token = getAuthToken();
+    if (token) {
+      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    }
+    if (isMobileClient()) {
+      xhr.setRequestHeader('X-Client', 'mobile');
+    } else {
+      const csrfToken = getCookie('aiims_csrf');
+      if (csrfToken) {
+        xhr.setRequestHeader('X-CSRF-Token', csrfToken);
+      }
+    }
+
+    if (options?.signal) {
+      if (options.signal.aborted) {
+        reject(new Error('Upload cancelled.'));
+        return;
+      }
+      options.signal.addEventListener('abort', () => xhr.abort(), { once: true });
+    }
+
+    xhr.upload.onprogress = (evt) => {
+      if (evt.lengthComputable && options?.onProgress) {
+        const pct = Math.min(100, Math.max(0, Math.round((evt.loaded / evt.total) * 100)));
+        options.onProgress(pct);
+      }
+    };
+
+    xhr.onload = () => {
+      let parsed: { error?: string } & Record<string, unknown> = {};
+      try {
+        parsed = JSON.parse(xhr.responseText || '{}');
+      } catch {
+        parsed = {};
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        if (options?.onProgress) options.onProgress(100);
+        resolve(parsed as T);
+      } else {
+        reject(new Error(parsed.error || `Upload failed (HTTP ${xhr.status}).`));
+      }
+    };
+
+    xhr.onerror = () => {
+      reject(new Error('Network error while uploading file. Please try again.'));
+    };
+
+    xhr.onabort = () => {
+      reject(new Error('Upload cancelled.'));
+    };
+
+    xhr.send(formData);
+  });
+}
+
 export const apiClient = {
   // Session & Authentication
   async getMe() {
@@ -1304,6 +1372,76 @@ export const apiClient = {
     return res.json();
   },
 
+  async adminCheckClarityStreamSlug(slug: string, excludeStreamId?: string) {
+    const query = new URLSearchParams({ slug });
+    if (excludeStreamId) query.set('excludeStreamId', excludeStreamId);
+    const res = await apiFetch(`${API_BASE}/clarity/admin/streams/check-slug?${query.toString()}`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async adminSaveCompleteClarityStream(payload: {
+    streamId?: string | null;
+    slug: string;
+    title: string;
+    tagline?: string;
+    description?: string;
+    category: string;
+    iconKey?: string;
+    accentColor?: string;
+    estimatedHours?: number;
+    sortOrder?: number;
+    isPublished: boolean;
+    materials?: Array<{
+      id?: string | null;
+      materialType: string;
+      title: string;
+      description?: string;
+      fileFormat?: string;
+      fileUrl?: string | null;
+      storageKey?: string | null;
+      originalFileName?: string | null;
+      mimeType?: string | null;
+      fileSizeBytes?: number | null;
+      uploadedAt?: string | null;
+      externalUrl?: string | null;
+      contentBody?: string | null;
+      durationLabel?: string | null;
+      isPublished?: boolean;
+    }>;
+    aiTools?: Array<{
+      id?: string | null;
+      toolName: string;
+      toolUrl: string;
+      roleInCourse?: string;
+      usageNotes?: string;
+      isPublished?: boolean;
+    }>;
+  }) {
+    const url = payload.streamId
+      ? `${API_BASE}/clarity/admin/streams/${encodeURIComponent(payload.streamId)}/complete`
+      : `${API_BASE}/clarity/admin/streams/complete`;
+    const res = await apiFetch(url, {
+      method: payload.streamId ? 'PUT' : 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  async adminDeleteClarityStream(streamId: string, reason?: string) {
+    const res = await apiFetch(
+      `${API_BASE}/clarity/admin/streams/${encodeURIComponent(streamId)}`,
+      {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(reason ? { reason } : {}),
+      }
+    );
+    return res.json();
+  },
+
   async adminUpsertClarityStream(payload: {
     slug: string;
     title: string;
@@ -1340,6 +1478,43 @@ export const apiClient = {
     return res.json();
   },
 
+  async adminUploadClarityMaterialFile(
+    file: File,
+    courseId?: string,
+    options?: { onProgress?: (percent: number) => void; signal?: AbortSignal }
+  ): Promise<{
+    success: boolean;
+    upload: {
+      storageKey: string;
+      originalFileName: string;
+      fileFormat: string;
+      mimeType: string;
+      fileSizeBytes: number;
+      uploadedAt: string;
+    };
+    maxUploadMb?: number;
+  }> {
+    const formData = new FormData();
+    if (courseId) {
+      formData.append('courseId', courseId);
+    }
+    formData.append('file', file);
+    return uploadMultipartWithProgress(
+      `${getApiBaseUrl()}/clarity/admin/materials/upload`,
+      formData,
+      options
+    );
+  },
+
+  async adminDeleteUploadedClarityFile(storageKey: string) {
+    const res = await apiFetch(`${API_BASE}/clarity/admin/materials/upload`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ storageKey }),
+    });
+    return res.json();
+  },
+
   async adminCreateClarityMaterial(payload: {
     courseId: string;
     levelId?: string | null;
@@ -1348,9 +1523,15 @@ export const apiClient = {
     description?: string;
     fileFormat?: string;
     fileUrl?: string | null;
+    storageKey?: string | null;
+    originalFileName?: string | null;
+    mimeType?: string | null;
+    fileSizeBytes?: number | null;
+    uploadedAt?: string | null;
     externalUrl?: string | null;
     contentBody?: string | null;
     durationLabel?: string | null;
+    isPublished?: boolean;
   }) {
     const res = await apiFetch(`${API_BASE}/clarity/admin/materials`, {
       method: 'POST',
@@ -1358,6 +1539,55 @@ export const apiClient = {
       body: JSON.stringify(payload),
     });
     return res.json();
+  },
+
+  async adminUpdateClarityMaterial(
+    id: string,
+    payload: {
+      materialType?: 'PPT' | 'PDF' | 'DOC' | 'VIDEO' | 'NOTES' | 'SUMMARY' | 'LINK';
+      title?: string;
+      description?: string;
+      fileFormat?: string;
+      storageKey?: string | null;
+      originalFileName?: string | null;
+      mimeType?: string | null;
+      fileSizeBytes?: number | null;
+      uploadedAt?: string | null;
+      externalUrl?: string | null;
+      contentBody?: string | null;
+      isPublished?: boolean;
+    }
+  ) {
+    const res = await apiFetch(`${API_BASE}/clarity/admin/materials/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  getClarityMaterialFileUrl(materialId: string, download: boolean = false): string {
+    const base = getApiBaseUrl();
+    return `${base}/clarity/materials/${encodeURIComponent(materialId)}/file${download ? '?download=1' : ''}`;
+  },
+
+  async fetchClarityMaterialBlob(materialId: string, download: boolean = false): Promise<Blob> {
+    const url = this.getClarityMaterialFileUrl(materialId, download);
+    const res = await apiFetch(url, {
+      method: 'GET',
+      timeoutMs: 60000,
+    });
+    if (!res.ok) {
+      let msg = `Failed to load file (HTTP ${res.status})`;
+      try {
+        const data = await res.json();
+        if (data?.error) msg = data.error;
+      } catch {
+        // Non-JSON error
+      }
+      throw new Error(msg);
+    }
+    return res.blob();
   },
 
   async adminDeleteClarityMaterial(id: string) {
@@ -1370,12 +1600,40 @@ export const apiClient = {
 
   async adminLinkCourseAiTool(
     courseId: string,
-    payload: { toolId: string; roleInCourse?: string; usageNotes?: string }
+    payload: {
+      toolName?: string;
+      toolUrl?: string;
+      toolId?: string;
+      roleInCourse?: string;
+      usageNotes?: string;
+    }
   ) {
     const res = await apiFetch(
       `${API_BASE}/clarity/admin/courses/${encodeURIComponent(courseId)}/tools`,
       {
         method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(payload),
+      }
+    );
+    return res.json();
+  },
+
+  async adminUpdateCourseAiTool(
+    courseId: string,
+    toolLinkId: string,
+    payload: {
+      toolName?: string;
+      toolUrl?: string;
+      roleInCourse?: string;
+      usageNotes?: string;
+      isPublished?: boolean;
+    }
+  ) {
+    const res = await apiFetch(
+      `${API_BASE}/clarity/admin/courses/${encodeURIComponent(courseId)}/tools/${encodeURIComponent(toolLinkId)}`,
+      {
+        method: 'PATCH',
         headers: getAuthHeaders(),
         body: JSON.stringify(payload),
       }
@@ -1429,6 +1687,15 @@ export const apiClient = {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  async adminDeleteClarityAssignment(id: string, reason?: string) {
+    const res = await apiFetch(`${API_BASE}/clarity/admin/assignments/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(reason ? { reason } : {}),
     });
     return res.json();
   },
@@ -1581,6 +1848,7 @@ export const apiClient = {
       module?: string;
       status?: string;
       difficulty?: string;
+      section?: string;
       page?: number;
       limit?: number;
     }
@@ -2057,6 +2325,16 @@ export const apiClient = {
     return res.json();
   },
 
+  /** Admin: soft-deletes a QuestionBank item into the permanent Recycle Bin. */
+  async adminDeleteQuestionBankItem(id: string, reason?: string) {
+    const res = await apiFetch(`${API_BASE}/admin/questions/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(reason ? { reason } : {}),
+    });
+    return res.json();
+  },
+
   /** Admin: retrieves institution exclusion configuration. */
   async getAdminExclusionConfig() {
     const res = await apiFetch(`${API_BASE}/admin/questions/exclusion-config`, {
@@ -2375,6 +2653,7 @@ export const apiClient = {
     id?: string;
     setNumber: number;
     difficulty: 'Easy' | 'Medium' | 'Hard';
+    category?: string;
     title: string;
     description?: string;
     durationSeconds?: number;
@@ -2398,6 +2677,15 @@ export const apiClient = {
         body: JSON.stringify({ isPublished }),
       }
     );
+    return res.json();
+  },
+
+  async adminDeleteFocusSet(setId: string, reason?: string) {
+    const res = await apiFetch(`${API_BASE}/focus/admin/sets/${encodeURIComponent(setId)}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(reason ? { reason } : {}),
+    });
     return res.json();
   },
 
@@ -2447,6 +2735,181 @@ export const apiClient = {
         headers: getAuthHeaders(),
       }
     );
+    return res.json();
+  },
+
+  async adminGetFocusDashboard(params?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    difficulty?: string;
+    domain?: string;
+    status?: string;
+  }) {
+    const query = new URLSearchParams();
+    if (params?.page) query.set('page', String(params.page));
+    if (params?.limit) query.set('limit', String(params.limit));
+    if (params?.search) query.set('search', params.search);
+    if (params?.difficulty && params.difficulty !== 'ALL')
+      query.set('difficulty', params.difficulty);
+    if (params?.domain && params.domain !== 'ALL') query.set('domain', params.domain);
+    if (params?.status && params.status !== 'ALL') query.set('status', params.status);
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    const res = await apiFetch(`${API_BASE}/focus/admin/dashboard${qs}`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async adminSaveFocusQuestionBank(payload: {
+    id?: string;
+    title: string;
+    description: string;
+    instructions?: string;
+    difficulty: 'Easy' | 'Medium' | 'Hard';
+    domain: string;
+    questionType: 'MCQ' | 'PROMPT';
+    options?: Array<{ id: string; label: string }>;
+    correctOptionId?: string | null;
+    explanation?: string;
+    expectedCriteria?: string[];
+    scoringRubric?: Array<{ criterion: string; maxScore: number; description: string }>;
+    hint?: string | null;
+    status?: 'APPROVED' | 'DRAFT' | 'PENDING' | 'REJECTED';
+    setId?: string | null;
+  }) {
+    const url = payload.id
+      ? `${API_BASE}/focus/admin/question-bank/${encodeURIComponent(payload.id)}`
+      : `${API_BASE}/focus/admin/question-bank`;
+    const res = await apiFetch(url, {
+      method: payload.id ? 'PUT' : 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  async adminAttachQuestionsToSet(setId: string, questionIds: string[]) {
+    const res = await apiFetch(
+      `${API_BASE}/focus/admin/sets/${encodeURIComponent(setId)}/attach-questions`,
+      {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ questionIds }),
+      }
+    );
+    return res.json();
+  },
+
+  async adminReorderFocusSet(setId: string, orderedItemIds: string[]) {
+    const res = await apiFetch(
+      `${API_BASE}/focus/admin/sets/${encodeURIComponent(setId)}/reorder`,
+      {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ orderedItemIds }),
+      }
+    );
+    return res.json();
+  },
+
+  async adminGetFocusImportTemplate(format: 'csv' | 'json') {
+    const res = await apiFetch(
+      `${API_BASE}/focus/admin/import/template?format=${encodeURIComponent(format)}`,
+      {
+        headers: getAuthHeaders(),
+      }
+    );
+    return res.text();
+  },
+
+  async adminPreviewFocusImport(
+    payload:
+      | { format: 'csv' | 'json'; content: string }
+      | { format: 'structured'; questions: Array<Record<string, unknown>> }
+  ) {
+    const res = await apiFetch(`${API_BASE}/focus/admin/import/preview`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  },
+
+  async adminPreviewFocusDocumentImport(
+    file: File,
+    options?: { onProgress?: (percent: number) => void; signal?: AbortSignal }
+  ) {
+    const formData = new FormData();
+    formData.append('file', file);
+    return uploadMultipartWithProgress<any>(
+      `${getApiBaseUrl()}/focus/admin/import/document`,
+      formData,
+      options
+    );
+  },
+
+  async adminConfirmFocusImport(
+    payload:
+      | { format: 'csv' | 'json'; content: string; targetSetId?: string | null }
+      | {
+          questions: Array<Record<string, unknown>>;
+          sourceFormat?: string;
+          fileName?: string;
+          targetSetId?: string | null;
+        }
+  ) {
+    // Keep each HTTP JSON body comfortably below Express's 1MB limit on huge >200-question imports
+    if ('questions' in payload && payload.questions.length > 200 && !payload.targetSetId) {
+      const CHUNK_SIZE = 200;
+      let totalInserted = 0;
+      let totalSkippedInvalid = 0;
+      let totalSkippedDuplicate = 0;
+      const insertedQuestions: unknown[] = [];
+      const rejectedRows: unknown[] = [];
+
+      for (let i = 0; i < payload.questions.length; i += CHUNK_SIZE) {
+        const slice = payload.questions.slice(i, i + CHUNK_SIZE);
+        const res = await apiFetch(`${API_BASE}/focus/admin/import/confirm`, {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify({
+            ...payload,
+            questions: slice,
+          }),
+        });
+        const chunkData = await res.json();
+        if (!res.ok || !chunkData?.success) {
+          return chunkData;
+        }
+        totalInserted += chunkData.insertedCount || 0;
+        totalSkippedInvalid += chunkData.skippedInvalidCount || 0;
+        totalSkippedDuplicate += chunkData.skippedDuplicateCount || 0;
+        if (Array.isArray(chunkData.insertedQuestions)) {
+          insertedQuestions.push(...chunkData.insertedQuestions);
+        }
+        if (Array.isArray(chunkData.rejectedRows)) {
+          rejectedRows.push(...chunkData.rejectedRows);
+        }
+      }
+
+      return {
+        success: true,
+        totalRows: payload.questions.length,
+        insertedCount: totalInserted,
+        skippedInvalidCount: totalSkippedInvalid,
+        skippedDuplicateCount: totalSkippedDuplicate,
+        attachedToSetCount: 0,
+        insertedQuestions,
+        rejectedRows,
+      };
+    }
+
+    const res = await apiFetch(`${API_BASE}/focus/admin/import/confirm`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
     return res.json();
   },
 
@@ -2870,6 +3333,32 @@ export const apiClient = {
   async adminGetDomainRules() {
     const res = await apiFetch(`${API_BASE}/admin/tools/domains-overview`, {
       headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  // 29. Permanent Recycle Bin (Soft-Deleted Records & Restore)
+  async adminListRecycleBin(params?: {
+    search?: string;
+    itemType?: string;
+    sortOrder?: 'asc' | 'desc';
+  }) {
+    const query = new URLSearchParams();
+    if (params?.search) query.set('search', params.search);
+    if (params?.itemType && params.itemType !== 'ALL') query.set('itemType', params.itemType);
+    if (params?.sortOrder) query.set('sortOrder', params.sortOrder);
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    const res = await apiFetch(`${API_BASE}/admin/recycle-bin${qs}`, {
+      headers: getAuthHeaders(),
+    });
+    return res.json();
+  },
+
+  async adminRestoreRecycleBinItem(payload: { itemType: string; id: string }) {
+    const res = await apiFetch(`${API_BASE}/admin/recycle-bin/restore`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
     });
     return res.json();
   },

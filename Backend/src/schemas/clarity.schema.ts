@@ -151,6 +151,11 @@ export const clarityAdminCreateMaterialSchema = z.object({
   description: z.string().trim().max(2000).optional().default(''),
   fileFormat: z.string().trim().min(1).max(30).optional().default('PDF'),
   fileUrl: z.string().trim().max(1000).optional().nullable(),
+  storageKey: z.string().trim().max(300).optional().nullable(),
+  originalFileName: z.string().trim().max(240).optional().nullable(),
+  mimeType: z.string().trim().max(200).optional().nullable(),
+  fileSizeBytes: z.number().int().positive().optional().nullable(),
+  uploadedAt: z.string().trim().max(60).optional().nullable(),
   externalUrl: z.string().trim().max(1000).optional().nullable(),
   contentBody: z.string().trim().max(25000).optional().nullable(),
   durationLabel: z.string().trim().max(60).optional().nullable(),
@@ -158,12 +163,95 @@ export const clarityAdminCreateMaterialSchema = z.object({
   isPublished: z.boolean().optional().default(true),
 });
 
-export const clarityAdminLinkCourseToolSchema = z.object({
-  toolId: z.string().trim().min(1),
+export const clarityAdminUpdateMaterialSchema = z.object({
+  materialType: z.enum(['VIDEO', 'PPT', 'PDF', 'DOC', 'NOTES', 'SUMMARY', 'LINK']).optional(),
+  title: z.string().trim().min(2).max(200).optional(),
+  description: z.string().trim().max(2000).optional(),
+  fileFormat: z.string().trim().max(20).optional(),
+  storageKey: z.string().trim().max(500).optional().nullable(),
+  originalFileName: z.string().trim().max(240).optional().nullable(),
+  mimeType: z.string().trim().max(200).optional().nullable(),
+  fileSizeBytes: z.number().int().positive().optional().nullable(),
+  uploadedAt: z.string().trim().max(60).optional().nullable(),
+  externalUrl: z.string().trim().max(1000).optional().nullable(),
+  contentBody: z.string().trim().max(25000).optional().nullable(),
+  durationLabel: z.string().trim().max(60).optional().nullable(),
+  sortOrder: z.number().int().min(1).max(999).optional(),
+  isPublished: z.boolean().optional(),
+});
+
+export const clarityAdminUpdateCourseToolSchema = z.object({
+  toolName: z.string().trim().min(1, 'Tool Name is required').max(120).optional(),
+  toolUrl: z.string().trim().min(1, 'Tool Hyperlink URL is required').max(1000).optional(),
+  roleInCourse: z.string().trim().max(120).optional(),
+  usageNotes: z.string().trim().max(500).optional(),
+  sortOrder: z.number().int().min(1).max(999).optional(),
+  isPublished: z.boolean().optional(),
+});
+
+export const clarityAdminCompleteMaterialItemSchema = z.object({
+  id: z.string().trim().optional().nullable(),
+  materialType: z
+    .enum(['VIDEO', 'PPT', 'PDF', 'DOC', 'NOTES', 'SUMMARY', 'LINK'])
+    .optional()
+    .default('PDF'),
+  title: z.string().trim().min(2, 'Material Title must be at least 2 characters').max(200),
+  description: z.string().trim().max(2000).optional().default(''),
+  fileFormat: z.string().trim().max(20).optional().default('PDF'),
+  fileUrl: z.string().trim().max(1000).optional().nullable(),
+  storageKey: z.string().trim().max(500).optional().nullable(),
+  originalFileName: z.string().trim().max(240).optional().nullable(),
+  mimeType: z.string().trim().max(200).optional().nullable(),
+  fileSizeBytes: z.number().int().positive().optional().nullable(),
+  uploadedAt: z.string().trim().max(60).optional().nullable(),
+  externalUrl: z.string().trim().max(1000).optional().nullable(),
+  contentBody: z.string().trim().max(25000).optional().nullable(),
+  durationLabel: z.string().trim().max(60).optional().nullable(),
+  isPublished: z.boolean().optional(),
+});
+
+export const clarityAdminCompleteToolItemSchema = z.object({
+  id: z.string().trim().optional().nullable(),
+  toolName: z.string().trim().min(1, 'Tool Name is required').max(120),
+  toolUrl: z.string().trim().min(1, 'Tool Hyperlink URL is required').max(1000),
   roleInCourse: z.string().trim().max(120).optional().default('Recommended Tool'),
   usageNotes: z.string().trim().max(500).optional().default(''),
-  sortOrder: z.number().int().min(1).max(999).optional().default(1),
+  isPublished: z.boolean().optional(),
 });
+
+export const clarityAdminCompleteStreamSchema = z.object({
+  streamId: z.string().trim().optional().nullable(),
+  slug: z
+    .string()
+    .trim()
+    .min(2, 'Stream slug must be at least 2 characters')
+    .max(120)
+    .regex(/^[a-z0-9-]+$/, 'Stream slug must contain lowercase letters, numbers, and hyphens only'),
+  title: z.string().trim().min(2, 'Stream name must be at least 2 characters').max(160),
+  tagline: z.string().trim().max(240).optional().default(''),
+  description: z.string().trim().max(4000).optional().default(''),
+  category: z.string().trim().min(2, 'Category / Domain is required').max(100),
+  iconKey: z.string().trim().max(60).optional().default('Layers'),
+  accentColor: z.string().trim().max(40).optional().default('#6366f1'),
+  estimatedHours: z.number().int().min(1).max(200).optional().default(4),
+  sortOrder: z.number().int().min(1).max(999).optional().default(1),
+  isPublished: z.boolean().optional().default(false),
+  materials: z.array(clarityAdminCompleteMaterialItemSchema).optional(),
+  aiTools: z.array(clarityAdminCompleteToolItemSchema).optional(),
+});
+
+export const clarityAdminLinkCourseToolSchema = z
+  .object({
+    toolName: z.string().trim().min(1, 'Tool Name is required').max(120).optional(),
+    toolUrl: z.string().trim().min(1, 'Tool Hyperlink URL is required').max(1000).optional(),
+    toolId: z.string().trim().min(1).optional(),
+    roleInCourse: z.string().trim().max(120).optional().default('Recommended Tool'),
+    usageNotes: z.string().trim().max(500).optional().default(''),
+    sortOrder: z.number().int().min(1).max(999).optional().default(1),
+  })
+  .refine((data) => Boolean((data.toolName && data.toolUrl) || data.toolId), {
+    message: 'Tool Name and Tool Hyperlink URL are required.',
+  });
 
 export const clarityAdminCreateQuizSchema = z.object({
   courseId: z.string().trim().min(1),

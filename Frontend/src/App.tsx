@@ -53,7 +53,6 @@ import { SUPPORT_EMAIL } from './config/appConfig';
 import { LegalScreen } from './screens/legal/LegalScreen';
 
 import { ThemeProvider, useTheme } from './context/ThemeContext';
-import { DiscoverScreen } from './screens/discover/DiscoverScreen';
 import { LoginScreen } from './screens/auth/LoginScreen';
 import { PublicHeroScreen } from './screens/home/PublicHeroScreen';
 import { AIWalletScreen } from './screens/wallet/AIWalletScreen';
@@ -108,6 +107,7 @@ const mapPathToTab = (path: string): string => {
   if (cleanPath === 'investigation' || cleanPath === 'signal-investigation') return 'investigation';
   if (cleanPath === 'insights' || cleanPath === 'growth-insights') return 'insights';
   if (cleanPath === 'hero' || cleanPath === 'preview-hero') return 'hero';
+  if (cleanPath === 'discover') return 'home';
   return cleanPath;
 };
 
@@ -756,8 +756,6 @@ const AppContent: React.FC = () => {
 
                   {activeTab === 'wallet' && <AIWalletScreen setActiveTab={setActiveTab} />}
 
-                  {activeTab === 'discover' && <DiscoverScreen setActiveTab={setActiveTab} />}
-
                   {activeTab === 'journey' && <JourneyScreen setActiveTab={setActiveTab} />}
 
                   {activeTab === 'assessment' && (
@@ -874,7 +872,6 @@ const AppContent: React.FC = () => {
                   {![
                     'home',
                     'wallet',
-                    'discover',
                     'journey',
                     'assessment',
                     'analysis',

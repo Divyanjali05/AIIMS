@@ -106,7 +106,6 @@ export const Header: React.FC<HeaderProps> = ({
     radar: { section: 'Discover', title: 'AI Radar' },
     relevance: { section: 'Discover', title: 'AI Relevance' },
     investigation: { section: 'Discover', title: 'Investigation Lab' },
-    discover: { section: 'Discover', title: 'Discover' },
     solver: { section: 'Build', title: 'Problem Solver' },
     build: { section: 'Build', title: 'Projects' },
     mentor: { section: 'Support', title: 'Improve' },
@@ -483,11 +482,6 @@ export const Header: React.FC<HeaderProps> = ({
               id: 'wallet',
               label: 'Develop',
               isMatch: ['wallet', 'clarity', 'focus'].includes(activeTab),
-            },
-            {
-              id: 'discover',
-              label: 'Discover',
-              isMatch: ['discover', 'radar', 'relevance', 'investigation'].includes(activeTab),
             },
           ].map((item) => (
             <button

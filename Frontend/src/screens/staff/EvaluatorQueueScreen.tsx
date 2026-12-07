@@ -54,6 +54,7 @@ export interface SubmittedPromptRow {
   taskId: string;
   taskTitle: string;
   questionText?: string;
+  instructions?: string;
   submittedPrompt: string;
   module: 'CLARITY' | 'FOCUS' | string;
   difficulty?: string;
@@ -129,13 +130,13 @@ function parseLocationState(): {
 
   return {
     tab,
-    promptStatus:
-      statusParam === 'pending' || statusParam === 'reviewed' ? statusParam : 'all',
+    promptStatus: statusParam === 'pending' || statusParam === 'reviewed' ? statusParam : 'all',
     promptModule: modParam === 'CLARITY' || modParam === 'FOCUS' ? modParam : 'all',
     promptSearch: tab === 'prompts' ? qParam : '',
     promptPage: tab === 'prompts' ? pageParam : 1,
     userSearch: tab === 'users' ? qParam : '',
-    userModule: tab === 'users' && (modParam === 'CLARITY' || modParam === 'FOCUS') ? modParam : 'all',
+    userModule:
+      tab === 'users' && (modParam === 'CLARITY' || modParam === 'FOCUS') ? modParam : 'all',
     userSubStatus:
       tab === 'users' && (statusParam === 'pending' || statusParam === 'reviewed')
         ? statusParam
@@ -234,8 +235,12 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
     totalSubmissions: 0,
     pendingReviews: 0,
     completedReviews: 0,
+    clarityTotal: 0,
     clarityPending: 0,
+    clarityCompleted: 0,
+    focusTotal: 0,
     focusPending: 0,
+    focusCompleted: 0,
   });
   const [recentActivity, setRecentActivity] = useState<any[]>([]);
   const [pendingNotifications, setPendingNotifications] = useState<{
@@ -301,6 +306,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
   const [promptsLimit, setPromptsLimit] = useState<25 | 50 | 100>(25);
   const [promptsTotal, setPromptsTotal] = useState<number>(0);
   const [promptsTotalPages, setPromptsTotalPages] = useState<number>(1);
+  const [groupByStudent, setGroupByStudent] = useState<boolean>(false);
 
   // =========================================================================
   // 4. Review History State
@@ -419,7 +425,8 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
     } else if (tab === 'prompts') {
       const nextStatus = opts?.promptStatus ?? promptStatusFilter;
       const nextMod = opts?.promptModule ?? promptModuleFilter;
-      const nextPage = opts?.promptStatus !== undefined || opts?.promptModule !== undefined ? 1 : promptsPage;
+      const nextPage =
+        opts?.promptStatus !== undefined || opts?.promptModule !== undefined ? 1 : promptsPage;
       if (opts?.promptStatus !== undefined) setPromptStatusFilter(opts.promptStatus);
       if (opts?.promptModule !== undefined) setPromptModuleFilter(opts.promptModule);
       if (nextPage !== promptsPage) setPromptsPage(nextPage);
@@ -543,17 +550,20 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
       }
       if (res && res.success) {
         setDashboardStats({
-          totalUsers: res.stats?.totalUsers ?? 0,
-          totalSubmissions:
-            res.stats?.totalSubmissions ?? res.stats?.totalSubmittedPrompts ?? 0,
+          totalUsers: res.stats?.totalStudents ?? res.stats?.totalUsers ?? 0,
+          totalSubmissions: res.stats?.totalSubmissions ?? res.stats?.totalSubmittedPrompts ?? 0,
           pendingReviews: res.stats?.pendingReviews ?? res.stats?.pendingEvaluations ?? 0,
           completedReviews:
             res.stats?.completedReviews ??
             res.stats?.completedEvaluations ??
             res.stats?.reviewedPrompts ??
             0,
-          clarityPending: pendingRes?.clarityPending ?? res.stats?.clarityPending ?? 0,
-          focusPending: pendingRes?.focusPending ?? res.stats?.focusPending ?? 0,
+          clarityTotal: res.stats?.clarityTotal ?? 0,
+          clarityPending: res.stats?.clarityPending ?? pendingRes?.clarityPending ?? 0,
+          clarityCompleted: res.stats?.clarityCompleted ?? 0,
+          focusTotal: res.stats?.focusTotal ?? 0,
+          focusPending: res.stats?.focusPending ?? pendingRes?.focusPending ?? 0,
+          focusCompleted: res.stats?.focusCompleted ?? 0,
         });
         setRecentActivity(res.recentSubmissions || res.recentActivity || []);
       } else {
@@ -858,7 +868,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
             }}
           >
             <Users size={15} />
-            Users
+            Students
           </button>
 
           <button
@@ -992,7 +1002,9 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               <Button
                 variant="primary"
                 size="sm"
-                onClick={() => switchTab('prompts', { promptStatus: 'pending', promptModule: 'all' })}
+                onClick={() =>
+                  switchTab('prompts', { promptStatus: 'pending', promptModule: 'all' })
+                }
                 icon={<ArrowRight size={14} />}
               >
                 Open Pending Queue
@@ -1029,12 +1041,22 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               }}
               onMouseLeave={(e) => {
                 e.currentTarget.style.transform = 'none';
-                e.currentTarget.style.boxShadow = 'var(--aiims-shadow-sm, 0 1px 3px rgba(0,0,0,0.04))';
+                e.currentTarget.style.boxShadow =
+                  'var(--aiims-shadow-sm, 0 1px 3px rgba(0,0,0,0.04))';
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#6366f1', textTransform: 'uppercase' }}>
-                  Total Users
+              <div
+                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+              >
+                <span
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 800,
+                    color: '#6366f1',
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  Total Students
                 </span>
                 <Users size={16} color="#6366f1" />
               </div>
@@ -1084,11 +1106,21 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               }}
               onMouseLeave={(e) => {
                 e.currentTarget.style.transform = 'none';
-                e.currentTarget.style.boxShadow = 'var(--aiims-shadow-sm, 0 1px 3px rgba(0,0,0,0.04))';
+                e.currentTarget.style.boxShadow =
+                  'var(--aiims-shadow-sm, 0 1px 3px rgba(0,0,0,0.04))';
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#0284c7', textTransform: 'uppercase' }}>
+              <div
+                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+              >
+                <span
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 800,
+                    color: '#0284c7',
+                    textTransform: 'uppercase',
+                  }}
+                >
                   Total Submissions
                 </span>
                 <FileText size={16} color="#0284c7" />
@@ -1139,11 +1171,21 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               }}
               onMouseLeave={(e) => {
                 e.currentTarget.style.transform = 'none';
-                e.currentTarget.style.boxShadow = 'var(--aiims-shadow-sm, 0 1px 3px rgba(0,0,0,0.04))';
+                e.currentTarget.style.boxShadow =
+                  'var(--aiims-shadow-sm, 0 1px 3px rgba(0,0,0,0.04))';
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#d97706', textTransform: 'uppercase' }}>
+              <div
+                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+              >
+                <span
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 800,
+                    color: '#d97706',
+                    textTransform: 'uppercase',
+                  }}
+                >
                   Pending Reviews
                 </span>
                 <Clock size={16} color="#d97706" />
@@ -1194,11 +1236,21 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               }}
               onMouseLeave={(e) => {
                 e.currentTarget.style.transform = 'none';
-                e.currentTarget.style.boxShadow = 'var(--aiims-shadow-sm, 0 1px 3px rgba(0,0,0,0.04))';
+                e.currentTarget.style.boxShadow =
+                  'var(--aiims-shadow-sm, 0 1px 3px rgba(0,0,0,0.04))';
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#059669', textTransform: 'uppercase' }}>
+              <div
+                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+              >
+                <span
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 800,
+                    color: '#059669',
+                    textTransform: 'uppercase',
+                  }}
+                >
                   Completed Reviews
                 </span>
                 <CheckCircle size={16} color="#059669" />
@@ -1231,7 +1283,9 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
             {/* Card 5: Clarity Pending -> Clarity Queue */}
             <button
               type="button"
-              onClick={() => switchTab('prompts', { promptStatus: 'pending', promptModule: 'CLARITY' })}
+              onClick={() =>
+                switchTab('prompts', { promptStatus: 'pending', promptModule: 'CLARITY' })
+              }
               style={{
                 textAlign: 'left',
                 padding: '16px 18px',
@@ -1244,8 +1298,17 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 transition: 'transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease',
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#2563eb', textTransform: 'uppercase' }}>
+              <div
+                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+              >
+                <span
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 800,
+                    color: '#2563eb',
+                    textTransform: 'uppercase',
+                  }}
+                >
                   Clarity Pending
                 </span>
                 <Compass size={16} color="#2563eb" />
@@ -1278,7 +1341,9 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
             {/* Card 6: Focus Pending -> Focus Queue */}
             <button
               type="button"
-              onClick={() => switchTab('prompts', { promptStatus: 'pending', promptModule: 'FOCUS' })}
+              onClick={() =>
+                switchTab('prompts', { promptStatus: 'pending', promptModule: 'FOCUS' })
+              }
               style={{
                 textAlign: 'left',
                 padding: '16px 18px',
@@ -1291,8 +1356,17 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 transition: 'transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease',
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#7c3aed', textTransform: 'uppercase' }}>
+              <div
+                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+              >
+                <span
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 800,
+                    color: '#7c3aed',
+                    textTransform: 'uppercase',
+                  }}
+                >
                   Focus Pending
                 </span>
                 <Target size={16} color="#7c3aed" />
@@ -1321,6 +1395,223 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 Review Focus prompts <ArrowRight size={12} />
               </div>
             </button>
+          </div>
+
+          {/* Clarity & Focus Submission Breakdown + Pending Review Notifications */}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+              gap: '14px',
+            }}
+          >
+            <Surface
+              style={{
+                padding: '16px',
+                borderRadius: '10px',
+                border: '1px solid var(--aiims-border-card, #e2e8f0)',
+              }}
+            >
+              <div
+                style={{
+                  fontSize: '14px',
+                  fontWeight: 800,
+                  marginBottom: '12px',
+                  color: 'var(--aiims-text-heading, #0f172a)',
+                }}
+              >
+                Clarity &amp; Focus Submission Breakdown
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <button
+                  type="button"
+                  onClick={() =>
+                    switchTab('prompts', { promptStatus: 'all', promptModule: 'CLARITY' })
+                  }
+                  style={{
+                    textAlign: 'left',
+                    padding: '12px',
+                    borderRadius: '10px',
+                    border: '1px solid #bfdbfe',
+                    backgroundColor: 'rgba(37, 99, 235, 0.05)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: '12px',
+                      fontWeight: 800,
+                      color: '#1d4ed8',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                    }}
+                  >
+                    <Compass size={14} /> Clarity Module
+                  </div>
+                  <div
+                    style={{
+                      fontSize: '20px',
+                      fontWeight: 800,
+                      marginTop: '4px',
+                      color: 'var(--aiims-text-heading, #0f172a)',
+                    }}
+                  >
+                    {dashboardStats.clarityTotal} Total
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '4px' }}>
+                    <strong style={{ color: '#d97706' }}>{dashboardStats.clarityPending}</strong>{' '}
+                    pending ·{' '}
+                    <strong style={{ color: '#059669' }}>{dashboardStats.clarityCompleted}</strong>{' '}
+                    completed
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    switchTab('prompts', { promptStatus: 'all', promptModule: 'FOCUS' })
+                  }
+                  style={{
+                    textAlign: 'left',
+                    padding: '12px',
+                    borderRadius: '10px',
+                    border: '1px solid #ddd6fe',
+                    backgroundColor: 'rgba(124, 58, 237, 0.05)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: '12px',
+                      fontWeight: 800,
+                      color: '#6d28d9',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                    }}
+                  >
+                    <Target size={14} /> Focus Module
+                  </div>
+                  <div
+                    style={{
+                      fontSize: '20px',
+                      fontWeight: 800,
+                      marginTop: '4px',
+                      color: 'var(--aiims-text-heading, #0f172a)',
+                    }}
+                  >
+                    {dashboardStats.focusTotal} Total
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '4px' }}>
+                    <strong style={{ color: '#d97706' }}>{dashboardStats.focusPending}</strong>{' '}
+                    pending ·{' '}
+                    <strong style={{ color: '#059669' }}>{dashboardStats.focusCompleted}</strong>{' '}
+                    completed
+                  </div>
+                </button>
+              </div>
+            </Surface>
+
+            <Surface
+              style={{
+                padding: '16px',
+                borderRadius: '10px',
+                border: '1px solid var(--aiims-border-card, #e2e8f0)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  marginBottom: '10px',
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: '14px',
+                    fontWeight: 800,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    color: 'var(--aiims-text-heading, #0f172a)',
+                  }}
+                >
+                  <Bell size={15} color="#d97706" /> Pending Review Notifications (
+                  {pendingNotifications.totalPending})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => switchTab('notifications')}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#0284c7',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  View All →
+                </button>
+              </div>
+              {pendingNotifications.recentPendingSubmissions.length === 0 ? (
+                <div style={{ padding: '14px 8px', fontSize: '12.5px', color: '#64748b' }}>
+                  Zero pending reviews right now. Newly submitted Clarity &amp; Focus prompts appear
+                  here immediately.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {pendingNotifications.recentPendingSubmissions.slice(0, 4).map((sub: any) => (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => handleOpenSubmissionReview(sub.id)}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '8px 10px',
+                        borderRadius: '8px',
+                        border: '1px solid var(--aiims-border-subtle, #e2e8f0)',
+                        backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                      }}
+                    >
+                      <div style={{ minWidth: 0, marginRight: 8 }}>
+                        <div
+                          style={{
+                            fontSize: '12.5px',
+                            fontWeight: 700,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            color: 'var(--aiims-text-heading, #0f172a)',
+                          }}
+                        >
+                          {sub.taskTitle || sub.taskId}
+                        </div>
+                        <div style={{ fontSize: '11px', color: '#64748b' }}>
+                          {sub.learnerName} · {sub.module}
+                        </div>
+                      </div>
+                      <span
+                        style={{
+                          fontSize: '11.5px',
+                          fontWeight: 800,
+                          color: '#d97706',
+                          flexShrink: 0,
+                        }}
+                      >
+                        Review →
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </Surface>
           </div>
 
           {/* Clickable Recent Submissions Table */}
@@ -1421,7 +1712,8 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                             transition: 'background-color 0.12s ease',
                           }}
                           onMouseEnter={(e) => {
-                            e.currentTarget.style.backgroundColor = 'var(--aiims-bg-card-hover, #f8fafc)';
+                            e.currentTarget.style.backgroundColor =
+                              'var(--aiims-bg-card-hover, #f8fafc)';
                           }}
                           onMouseLeave={(e) => {
                             e.currentTarget.style.backgroundColor = 'transparent';
@@ -1436,7 +1728,12 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                               }
                             }}
                           >
-                            <span style={{ color: 'var(--aiims-primary, #4f46e5)', textDecoration: 'underline' }}>
+                            <span
+                              style={{
+                                color: 'var(--aiims-primary, #4f46e5)',
+                                textDecoration: 'underline',
+                              }}
+                            >
                               {item.learnerName || 'Student'}
                             </span>
                           </td>
@@ -1497,11 +1794,27 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
             }}
           >
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '4px' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  fontSize: '12px',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                  marginBottom: '4px',
+                }}
+              >
                 <button
                   type="button"
                   onClick={() => switchTab('dashboard')}
-                  style={{ background: 'none', border: 'none', padding: 0, color: 'var(--aiims-primary, #4f46e5)', cursor: 'pointer', fontWeight: 700 }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    color: 'var(--aiims-primary, #4f46e5)',
+                    cursor: 'pointer',
+                    fontWeight: 700,
+                  }}
                 >
                   Dashboard
                 </button>
@@ -1525,7 +1838,8 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   color: 'var(--aiims-text-secondary, #64748b)',
                 }}
               >
-                Existing Student accounts from PostgreSQL. Click any student row to open their profile and submissions.
+                Existing Student accounts from PostgreSQL. Click any student row to open their
+                profile and submissions.
               </p>
             </div>
 
@@ -1626,7 +1940,12 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   type="button"
                   aria-label="Clear student search"
                   onClick={() => setLearnerSearchInput('')}
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    color: '#94a3b8',
+                  }}
                 >
                   <X size={14} />
                 </button>
@@ -1813,8 +2132,9 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                         Pending Reviews
                       </th>
                       <th style={{ padding: '10px 10px', fontWeight: 700, textAlign: 'right' }}>
-                        Reviewed
+                        Completed Reviews
                       </th>
+                      <th style={{ padding: '10px 12px', fontWeight: 700 }}>Last Submission</th>
                       <th style={{ padding: '10px 12px', fontWeight: 700 }}>Account Status</th>
                       <th style={{ padding: '10px 14px', fontWeight: 700, textAlign: 'right' }}>
                         Action
@@ -1834,7 +2154,8 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                             transition: 'background-color 0.12s ease',
                           }}
                           onMouseEnter={(e) => {
-                            e.currentTarget.style.backgroundColor = 'var(--aiims-bg-card-hover, #f8fafc)';
+                            e.currentTarget.style.backgroundColor =
+                              'var(--aiims-bg-card-hover, #f8fafc)';
                           }}
                           onMouseLeave={(e) => {
                             e.currentTarget.style.backgroundColor = 'transparent';
@@ -1916,6 +2237,16 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                             >
                               {learner.reviewedCount}
                             </span>
+                          </td>
+                          <td
+                            style={{
+                              padding: '10px 12px',
+                              color: 'var(--aiims-text-secondary, #64748b)',
+                              fontSize: '12px',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {formatDateTime(learner.lastSubmissionAt)}
                           </td>
                           <td style={{ padding: '10px 12px' }}>
                             <Badge variant={isActiveAccount ? 'success' : 'neutral'} size="sm">
@@ -2007,16 +2338,34 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
             }}
           >
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '4px' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  fontSize: '12px',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                  marginBottom: '4px',
+                }}
+              >
                 <button
                   type="button"
                   onClick={() => switchTab('dashboard')}
-                  style={{ background: 'none', border: 'none', padding: 0, color: 'var(--aiims-primary, #4f46e5)', cursor: 'pointer', fontWeight: 700 }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    color: 'var(--aiims-primary, #4f46e5)',
+                    cursor: 'pointer',
+                    fontWeight: 700,
+                  }}
                 >
                   Dashboard
                 </button>
                 <span>/</span>
-                <span>{promptStatusFilter === 'pending' ? 'Pending Review Queue' : 'All Submissions'}</span>
+                <span>
+                  {promptStatusFilter === 'pending' ? 'Pending Review Queue' : 'All Submissions'}
+                </span>
               </div>
               <h1
                 style={{
@@ -2064,7 +2413,9 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                     style={{
                       padding: '6px 12px',
                       borderRadius: '8px',
-                      border: active ? '1px solid #4f46e5' : '1px solid var(--aiims-border-card, #cbd5e1)',
+                      border: active
+                        ? '1px solid #4f46e5'
+                        : '1px solid var(--aiims-border-card, #cbd5e1)',
                       backgroundColor: active ? '#4f46e5' : 'var(--aiims-bg-card, #ffffff)',
                       color: active ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
                       fontSize: '12.5px',
@@ -2123,7 +2474,12 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setPromptSearchInput('')}
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    color: '#94a3b8',
+                  }}
                 >
                   <X size={14} />
                 </button>
@@ -2195,6 +2551,25 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               <option value={50}>50 / page</option>
               <option value={100}>100 / page</option>
             </select>
+
+            <button
+              type="button"
+              onClick={() => setGroupByStudent((prev) => !prev)}
+              style={{
+                padding: '7px 12px',
+                borderRadius: '8px',
+                border: groupByStudent
+                  ? '1px solid #4f46e5'
+                  : '1px solid var(--aiims-border-card, #cbd5e1)',
+                backgroundColor: groupByStudent ? '#4f46e5' : 'var(--aiims-bg-card, #ffffff)',
+                color: groupByStudent ? '#ffffff' : 'var(--aiims-text-heading, #0f172a)',
+                fontSize: '12.5px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              {groupByStudent ? 'Grouped by Student & Module' : 'Group by Student & Module'}
+            </button>
           </Surface>
 
           {/* Submissions Table */}
@@ -2235,6 +2610,164 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 >
                   No submissions match your filters
                 </div>
+              </div>
+            ) : groupByStudent ? (
+              <div
+                style={{ display: 'flex', flexDirection: 'column', gap: '14px', padding: '14px' }}
+              >
+                {Object.entries(
+                  promptsList.reduce<
+                    Record<
+                      string,
+                      {
+                        learnerId: string;
+                        learnerName: string;
+                        learnerEmail: string;
+                        CLARITY: SubmittedPromptRow[];
+                        FOCUS: SubmittedPromptRow[];
+                      }
+                    >
+                  >((acc, item) => {
+                    const key = item.learnerId || item.learnerEmail || item.learnerName;
+                    if (!acc[key]) {
+                      acc[key] = {
+                        learnerId: item.learnerId,
+                        learnerName: item.learnerName,
+                        learnerEmail: item.learnerEmail,
+                        CLARITY: [],
+                        FOCUS: [],
+                      };
+                    }
+                    const mod =
+                      (item.module || 'CLARITY').toUpperCase() === 'FOCUS' ? 'FOCUS' : 'CLARITY';
+                    acc[key][mod].push(item);
+                    return acc;
+                  }, {})
+                ).map(([groupKey, group]) => (
+                  <div
+                    key={groupKey}
+                    style={{
+                      border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                      borderRadius: '10px',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '10px 14px',
+                        backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                        borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleOpenLearnerProfile(group.learnerId)}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          padding: 0,
+                          textAlign: 'left',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <div style={{ fontWeight: 800, fontSize: '13.5px', color: '#4f46e5' }}>
+                          {group.learnerName}
+                        </div>
+                        <div style={{ fontSize: '11.5px', color: '#64748b' }}>
+                          {group.learnerEmail}
+                        </div>
+                      </button>
+                      <div style={{ display: 'flex', gap: '8px' }}>
+                        <Badge variant="sky" size="sm">
+                          Clarity: {group.CLARITY.length}
+                        </Badge>
+                        <Badge variant="purple" size="sm">
+                          Focus: {group.FOCUS.length}
+                        </Badge>
+                      </div>
+                    </div>
+                    {(['CLARITY', 'FOCUS'] as const).map(
+                      (modKey) =>
+                        group[modKey].length > 0 && (
+                          <div
+                            key={modKey}
+                            style={{
+                              padding: '8px 14px',
+                              borderTop: '1px solid var(--aiims-border-subtle, #f1f5f9)',
+                            }}
+                          >
+                            <div
+                              style={{
+                                fontSize: '11px',
+                                fontWeight: 800,
+                                color: modKey === 'FOCUS' ? '#7c3aed' : '#0284c7',
+                                marginBottom: '6px',
+                              }}
+                            >
+                              {modKey} MODULE ({group[modKey].length})
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                              {group[modKey].map((sub) => {
+                                const st = formatStatusLabel(sub.rawStatus || sub.status);
+                                return (
+                                  <div
+                                    key={sub.id}
+                                    onClick={() => handleOpenSubmissionReview(sub.id)}
+                                    style={{
+                                      display: 'flex',
+                                      justifyContent: 'space-between',
+                                      alignItems: 'center',
+                                      gap: '12px',
+                                      padding: '8px 10px',
+                                      borderRadius: '8px',
+                                      border: '1px solid var(--aiims-border-subtle, #e2e8f0)',
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    <div style={{ minWidth: 0, flex: 1 }}>
+                                      <div style={{ fontWeight: 700, fontSize: '12.5px' }}>
+                                        {sub.taskTitle}{' '}
+                                        {sub.difficulty ? `· ${sub.difficulty}` : ''}
+                                      </div>
+                                      <div
+                                        style={{
+                                          fontSize: '11.5px',
+                                          color: '#64748b',
+                                          whiteSpace: 'nowrap',
+                                          overflow: 'hidden',
+                                          textOverflow: 'ellipsis',
+                                        }}
+                                      >
+                                        {sub.submittedPrompt}
+                                      </div>
+                                    </div>
+                                    <div
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '8px',
+                                        flexShrink: 0,
+                                      }}
+                                    >
+                                      <Badge variant={st.variant} size="sm">
+                                        {st.label}
+                                      </Badge>
+                                      <span style={{ fontSize: '11px', color: '#64748b' }}>
+                                        {formatDateTime(sub.submissionDate)}
+                                      </span>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )
+                    )}
+                  </div>
+                ))}
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
@@ -2286,7 +2819,8 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                             transition: 'background-color 0.12s ease',
                           }}
                           onMouseEnter={(e) => {
-                            e.currentTarget.style.backgroundColor = 'var(--aiims-bg-card-hover, #f8fafc)';
+                            e.currentTarget.style.backgroundColor =
+                              'var(--aiims-bg-card-hover, #f8fafc)';
                           }}
                           onMouseLeave={(e) => {
                             e.currentTarget.style.backgroundColor = 'transparent';
@@ -2312,7 +2846,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                               {item.learnerEmail}
                             </div>
                           </td>
-                          <td style={{ padding: '10px 14px', maxWidth: '340px' }}>
+                          <td style={{ padding: '10px 14px', maxWidth: '360px' }}>
                             <div
                               style={{
                                 fontWeight: 700,
@@ -2321,6 +2855,20 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                             >
                               {item.taskTitle}
                             </div>
+                            {item.instructions && (
+                              <div
+                                style={{
+                                  fontSize: '11px',
+                                  color: 'var(--aiims-text-secondary, #475569)',
+                                  whiteSpace: 'nowrap',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  marginTop: '1px',
+                                }}
+                              >
+                                {item.instructions}
+                              </div>
+                            )}
                             <div
                               style={{
                                 fontSize: '11.5px',
@@ -2463,11 +3011,27 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
             }}
           >
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '4px' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  fontSize: '12px',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                  marginBottom: '4px',
+                }}
+              >
                 <button
                   type="button"
                   onClick={() => switchTab('dashboard')}
-                  style={{ background: 'none', border: 'none', padding: 0, color: 'var(--aiims-primary, #4f46e5)', cursor: 'pointer', fontWeight: 700 }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    color: 'var(--aiims-primary, #4f46e5)',
+                    cursor: 'pointer',
+                    fontWeight: 700,
+                  }}
                 >
                   Dashboard
                 </button>
@@ -2491,7 +3055,8 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   color: 'var(--aiims-text-secondary, #64748b)',
                 }}
               >
-                Evaluation records from PostgreSQL. Click any row to open the workspace or quick preview.
+                Evaluation records from PostgreSQL. Click any row to open the workspace or quick
+                preview.
               </p>
             </div>
 
@@ -2515,7 +3080,9 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                     style={{
                       padding: '6px 12px',
                       borderRadius: '8px',
-                      border: active ? '1px solid #059669' : '1px solid var(--aiims-border-card, #cbd5e1)',
+                      border: active
+                        ? '1px solid #059669'
+                        : '1px solid var(--aiims-border-card, #cbd5e1)',
                       backgroundColor: active ? '#059669' : 'var(--aiims-bg-card, #ffffff)',
                       color: active ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
                       fontSize: '12.5px',
@@ -2573,7 +3140,12 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setHistorySearchInput('')}
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    color: '#94a3b8',
+                  }}
                 >
                   <X size={14} />
                 </button>
@@ -2709,7 +3281,8 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                             transition: 'background-color 0.12s ease',
                           }}
                           onMouseEnter={(e) => {
-                            e.currentTarget.style.backgroundColor = 'var(--aiims-bg-card-hover, #f8fafc)';
+                            e.currentTarget.style.backgroundColor =
+                              'var(--aiims-bg-card-hover, #f8fafc)';
                           }}
                           onMouseLeave={(e) => {
                             e.currentTarget.style.backgroundColor = 'transparent';
@@ -2944,7 +3517,14 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               </div>
 
               <div>
-                <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#64748b', marginBottom: '4px' }}>
+                <div
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 700,
+                    color: '#64748b',
+                    marginBottom: '4px',
+                  }}
+                >
                   Submitted Prompt / Solution
                 </div>
                 <pre
@@ -2966,7 +3546,14 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               </div>
 
               <div>
-                <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#64748b', marginBottom: '4px' }}>
+                <div
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 700,
+                    color: '#64748b',
+                    marginBottom: '4px',
+                  }}
+                >
                   Written Evaluation Feedback
                 </div>
                 <div
@@ -2983,7 +3570,14 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 </div>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'flex-end',
+                  gap: '8px',
+                  marginTop: '6px',
+                }}
+              >
                 <Button variant="outline" size="sm" onClick={() => setViewingHistoryItem(null)}>
                   Close
                 </Button>
@@ -3009,40 +3603,191 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
       {/* ==================================================================== */}
       {activeTab === 'notifications' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 10,
+            }}
+          >
             <div>
-              <h1 style={{ margin: 0, fontSize: '21px', fontWeight: 800, color: 'var(--aiims-text-heading, #0f172a)' }}>
+              <h1
+                style={{
+                  margin: 0,
+                  fontSize: '21px',
+                  fontWeight: 800,
+                  color: 'var(--aiims-text-heading, #0f172a)',
+                }}
+              >
                 Evaluator Notifications &amp; Review Alerts
               </h1>
-              <p style={{ margin: '2px 0 0', fontSize: '13px', color: 'var(--aiims-text-secondary, #64748b)' }}>
-                Real-time PostgreSQL queue alerts for awaiting student Clarity and Focus evaluations.
+              <p
+                style={{
+                  margin: '2px 0 0',
+                  fontSize: '13px',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                }}
+              >
+                Real-time PostgreSQL queue alerts for awaiting student Clarity and Focus
+                evaluations.
               </p>
             </div>
-            <Button variant="secondary" size="sm" onClick={fetchDashboard} icon={<RefreshCw size={14} />}>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={fetchDashboard}
+              icon={<RefreshCw size={14} />}
+            >
               Refresh Alerts
             </Button>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
-            <Surface style={{ padding: 16, cursor: 'pointer' }} onClick={() => switchTab('prompts', { promptStatus: 'pending', promptModule: 'all' })}>
-              <div style={{ fontSize: 11, fontWeight: 800, color: '#d97706', textTransform: 'uppercase' }}>Total Pending Queue</div>
-              <div style={{ fontSize: 26, fontWeight: 800, marginTop: 4 }}>{pendingNotifications.totalPending}</div>
-              <div style={{ fontSize: 12, color: '#0284c7', fontWeight: 700, marginTop: 6 }}>Open all pending →</div>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+              gap: 12,
+            }}
+          >
+            <Surface
+              style={{ padding: 16, cursor: 'pointer' }}
+              onClick={() => switchTab('prompts', { promptStatus: 'pending', promptModule: 'all' })}
+            >
+              <div
+                style={{
+                  fontSize: 11,
+                  fontWeight: 800,
+                  color: '#d97706',
+                  textTransform: 'uppercase',
+                }}
+              >
+                Total Pending Queue
+              </div>
+              <div style={{ fontSize: 26, fontWeight: 800, marginTop: 4 }}>
+                {pendingNotifications.totalPending}
+              </div>
+              <div style={{ fontSize: 12, color: '#0284c7', fontWeight: 700, marginTop: 6 }}>
+                Open all pending →
+              </div>
             </Surface>
-            <Surface style={{ padding: 16, cursor: 'pointer' }} onClick={() => switchTab('prompts', { promptStatus: 'pending', promptModule: 'CLARITY' })}>
-              <div style={{ fontSize: 11, fontWeight: 800, color: '#2563eb', textTransform: 'uppercase' }}>Clarity Queue</div>
-              <div style={{ fontSize: 26, fontWeight: 800, marginTop: 4 }}>{pendingNotifications.clarityPending}</div>
-              <div style={{ fontSize: 12, color: '#2563eb', fontWeight: 700, marginTop: 6 }}>Open Clarity reviews →</div>
+            <Surface
+              style={{ padding: 16, cursor: 'pointer' }}
+              onClick={() =>
+                switchTab('prompts', { promptStatus: 'pending', promptModule: 'CLARITY' })
+              }
+            >
+              <div
+                style={{
+                  fontSize: 11,
+                  fontWeight: 800,
+                  color: '#2563eb',
+                  textTransform: 'uppercase',
+                }}
+              >
+                Clarity Queue
+              </div>
+              <div style={{ fontSize: 26, fontWeight: 800, marginTop: 4 }}>
+                {pendingNotifications.clarityPending}
+              </div>
+              <div style={{ fontSize: 12, color: '#2563eb', fontWeight: 700, marginTop: 6 }}>
+                Open Clarity reviews →
+              </div>
             </Surface>
-            <Surface style={{ padding: 16, cursor: 'pointer' }} onClick={() => switchTab('prompts', { promptStatus: 'pending', promptModule: 'FOCUS' })}>
-              <div style={{ fontSize: 11, fontWeight: 800, color: '#7c3aed', textTransform: 'uppercase' }}>Focus Queue</div>
-              <div style={{ fontSize: 26, fontWeight: 800, marginTop: 4 }}>{pendingNotifications.focusPending}</div>
-              <div style={{ fontSize: 12, color: '#7c3aed', fontWeight: 700, marginTop: 6 }}>Open Focus reviews →</div>
+            <Surface
+              style={{ padding: 16, cursor: 'pointer' }}
+              onClick={() =>
+                switchTab('prompts', { promptStatus: 'pending', promptModule: 'FOCUS' })
+              }
+            >
+              <div
+                style={{
+                  fontSize: 11,
+                  fontWeight: 800,
+                  color: '#7c3aed',
+                  textTransform: 'uppercase',
+                }}
+              >
+                Focus Queue
+              </div>
+              <div style={{ fontSize: 26, fontWeight: 800, marginTop: 4 }}>
+                {pendingNotifications.focusPending}
+              </div>
+              <div style={{ fontSize: 12, color: '#7c3aed', fontWeight: 700, marginTop: 6 }}>
+                Open Focus reviews →
+              </div>
             </Surface>
           </div>
 
+          {pendingNotifications.learnersWithPending &&
+            pendingNotifications.learnersWithPending.length > 0 && (
+              <Surface style={{ padding: 18 }}>
+                <h2
+                  style={{
+                    fontSize: 15,
+                    fontWeight: 800,
+                    margin: '0 0 12px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                  }}
+                >
+                  <Users size={16} color="#4f46e5" />
+                  Student-Wise Pending Counts
+                </h2>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                    gap: 10,
+                  }}
+                >
+                  {pendingNotifications.learnersWithPending.map((lr: any) => (
+                    <button
+                      key={lr.learnerId}
+                      type="button"
+                      onClick={() =>
+                        handleOpenSubmissionReview(lr.latestPendingSubmissionId || lr.learnerId)
+                      }
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '10px 12px',
+                        borderRadius: 10,
+                        border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                        backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                      }}
+                    >
+                      <div style={{ minWidth: 0, marginRight: 8 }}>
+                        <div style={{ fontWeight: 700, fontSize: 13 }}>{lr.learnerName}</div>
+                        <div style={{ fontSize: 11.5, color: '#64748b' }}>
+                          Clarity: {lr.clarityPending} · Focus: {lr.focusPending}
+                        </div>
+                      </div>
+                      <Badge variant="warning" size="sm">
+                        {lr.pendingCount} pending
+                      </Badge>
+                    </button>
+                  ))}
+                </div>
+              </Surface>
+            )}
+
           <Surface style={{ padding: 18 }}>
-            <h2 style={{ fontSize: 15, fontWeight: 800, margin: '0 0 12px', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <h2
+              style={{
+                fontSize: 15,
+                fontWeight: 800,
+                margin: '0 0 12px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+              }}
+            >
               <Bell size={16} color="#0284c7" />
               Submissions Awaiting Evaluation
             </h2>
@@ -3070,14 +3815,29 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                     }}
                   >
                     <div>
-                      <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--aiims-text-heading, #0f172a)' }}>
+                      <div
+                        style={{
+                          fontSize: 13.5,
+                          fontWeight: 700,
+                          color: 'var(--aiims-text-heading, #0f172a)',
+                        }}
+                      >
                         {sub.taskTitle || sub.taskId}
                       </div>
                       <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
                         {sub.learnerName} ({sub.learnerEmail}) • {sub.module}
                       </div>
                     </div>
-                    <span style={{ fontSize: 12, fontWeight: 700, color: '#0284c7', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <span
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: '#0284c7',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
                       Evaluate Now <ArrowRight size={13} />
                     </span>
                   </button>

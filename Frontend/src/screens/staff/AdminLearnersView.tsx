@@ -97,6 +97,7 @@ export const AdminLearnersView: React.FC = () => {
   const [creditAdjustReason, setCreditAdjustReason] = useState<string>(
     'Admin baseline credit adjustment'
   );
+  const [creditAdjustError, setCreditAdjustError] = useState<string | null>(null);
   const [submittingCreditAdjust, setSubmittingCreditAdjust] = useState<boolean>(false);
 
   // Platform Billing & Wallet Summary State
@@ -275,18 +276,24 @@ export const AdminLearnersView: React.FC = () => {
     setCreditAdjustTarget(target);
     setCreditAdjustAmount('100');
     setCreditAdjustReason('Admin baseline credit adjustment');
+    setCreditAdjustError(null);
   };
 
   const handleCreditAdjust = async () => {
     if (!creditAdjustTarget) return;
+    setCreditAdjustError(null);
     const parsedAmount = Number(creditAdjustAmount);
     if (!Number.isFinite(parsedAmount) || parsedAmount === 0) {
-      setErrorBanner('Enter a non-zero credit adjustment amount (e.g. 100 or -50).');
+      const msg = 'Enter a non-zero credit adjustment amount (e.g. 100 or -50).';
+      setCreditAdjustError(msg);
+      setErrorBanner(msg);
       return;
     }
     const trimmedReason = creditAdjustReason.trim();
     if (!trimmedReason) {
-      setErrorBanner('A clear adjustment reason is required for the audit ledger.');
+      const msg = 'A clear adjustment reason is required for the audit ledger.';
+      setCreditAdjustError(msg);
+      setErrorBanner(msg);
       return;
     }
 
@@ -319,16 +326,21 @@ export const AdminLearnersView: React.FC = () => {
           });
         }
         setCreditAdjustTarget(null);
+        setCreditAdjustError(null);
         fetchLearners();
         fetchBillingSummary();
         if (selectedLearner && selectedLearner.learner.id === creditAdjustTarget.id) {
           handleOpenDetails(creditAdjustTarget.id);
         }
       } else {
-        setErrorBanner(res?.error || 'Failed to adjust learner credits.');
+        const errMsg = res?.error || 'Failed to adjust learner credits.';
+        setCreditAdjustError(errMsg);
+        setErrorBanner(errMsg);
       }
     } catch (err: any) {
-      setErrorBanner(err?.message || 'Error adjusting learner credits.');
+      const errMsg = err?.message || 'Error adjusting learner credits.';
+      setCreditAdjustError(errMsg);
+      setErrorBanner(errMsg);
     } finally {
       setSubmittingCreditAdjust(false);
     }
@@ -1519,129 +1531,164 @@ export const AdminLearnersView: React.FC = () => {
           }}
         >
           <Surface padding="lg" style={{ width: '100%', maxWidth: 440, borderRadius: 16 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-              <Coins size={20} style={{ color: '#6366f1' }} />
-              <h3
-                style={{
-                  margin: 0,
-                  fontSize: 18,
-                  fontWeight: 700,
-                  color: 'var(--text-primary, #0f172a)',
-                }}
-              >
-                Adjust Learner AI Credits
-              </h3>
-            </div>
-            <p
-              style={{
-                margin: '0 0 16px',
-                fontSize: 13,
-                color: 'var(--text-secondary, #475569)',
-                lineHeight: 1.5,
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleCreditAdjust();
               }}
             >
-              Record an auditable wallet adjustment for <strong>{creditAdjustTarget.name}</strong> (
-              {creditAdjustTarget.email}). Current balance:{' '}
-              <strong>{creditAdjustTarget.aiimsCredits} AC</strong>.
-            </p>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 18 }}>
-              <div>
-                <label
-                  htmlFor="admin-credit-amount"
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+                <Coins size={20} style={{ color: '#6366f1' }} />
+                <h3
                   style={{
-                    display: 'block',
-                    fontSize: 12,
-                    fontWeight: 600,
-                    marginBottom: 6,
-                    color: 'var(--text-secondary, #475569)',
+                    margin: 0,
+                    fontSize: 18,
+                    fontWeight: 700,
+                    color: 'var(--text-primary, #0f172a)',
                   }}
                 >
-                  Credit Delta (AC) — positive adds, negative deducts
-                </label>
-                <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-                  {[100, 50, -15].map((preset) => (
-                    <Button
-                      key={preset}
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => setCreditAdjustAmount(String(preset))}
-                    >
-                      {preset > 0 ? `+${preset} AC` : `${preset} AC`}
-                    </Button>
-                  ))}
+                  Adjust Learner AI Credits
+                </h3>
+              </div>
+              <p
+                style={{
+                  margin: '0 0 16px',
+                  fontSize: 13,
+                  color: 'var(--text-secondary, #475569)',
+                  lineHeight: 1.5,
+                }}
+              >
+                Record an auditable wallet adjustment for <strong>{creditAdjustTarget.name}</strong>{' '}
+                ({creditAdjustTarget.email}). Current balance:{' '}
+                <strong>{creditAdjustTarget.aiimsCredits} AC</strong>.
+              </p>
+
+              {creditAdjustError && (
+                <div
+                  style={{
+                    marginBottom: 12,
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    background: '#fee2e2',
+                    border: '1px solid #fecaca',
+                    color: '#991b1b',
+                    fontSize: 12.5,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                  }}
+                >
+                  <AlertTriangle size={15} />
+                  <span>{creditAdjustError}</span>
                 </div>
-                <input
-                  id="admin-credit-amount"
-                  type="number"
-                  step={1}
-                  value={creditAdjustAmount}
-                  onChange={(e) => setCreditAdjustAmount(e.target.value)}
-                  style={{
-                    width: '100%',
-                    boxSizing: 'border-box',
-                    padding: '9px 12px',
-                    borderRadius: 8,
-                    border: '1px solid var(--border-color, #cbd5e1)',
-                    backgroundColor: 'var(--surface-primary, #ffffff)',
-                    color: 'var(--text-primary, #0f172a)',
-                    fontSize: 14,
-                  }}
-                />
+              )}
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 18 }}>
+                <div>
+                  <label
+                    htmlFor="admin-credit-amount"
+                    style={{
+                      display: 'block',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      marginBottom: 6,
+                      color: 'var(--text-secondary, #475569)',
+                    }}
+                  >
+                    Credit Delta (AC) — positive adds, negative deducts
+                  </label>
+                  <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                    {[100, 50, -15].map((preset) => (
+                      <Button
+                        key={preset}
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setCreditAdjustError(null);
+                          setCreditAdjustAmount(String(preset));
+                        }}
+                      >
+                        {preset > 0 ? `+${preset} AC` : `${preset} AC`}
+                      </Button>
+                    ))}
+                  </div>
+                  <input
+                    id="admin-credit-amount"
+                    type="number"
+                    step={1}
+                    value={creditAdjustAmount}
+                    onChange={(e) => {
+                      setCreditAdjustError(null);
+                      setCreditAdjustAmount(e.target.value);
+                    }}
+                    style={{
+                      width: '100%',
+                      boxSizing: 'border-box',
+                      padding: '9px 12px',
+                      borderRadius: 8,
+                      border: '1px solid var(--border-color, #cbd5e1)',
+                      backgroundColor: 'var(--surface-primary, #ffffff)',
+                      color: 'var(--text-primary, #0f172a)',
+                      fontSize: 14,
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="admin-credit-reason"
+                    style={{
+                      display: 'block',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      marginBottom: 6,
+                      color: 'var(--text-secondary, #475569)',
+                    }}
+                  >
+                    Audit Reason
+                  </label>
+                  <input
+                    id="admin-credit-reason"
+                    type="text"
+                    value={creditAdjustReason}
+                    onChange={(e) => {
+                      setCreditAdjustError(null);
+                      setCreditAdjustReason(e.target.value);
+                    }}
+                    placeholder="e.g. Initial baseline grant for pre-fix account"
+                    style={{
+                      width: '100%',
+                      boxSizing: 'border-box',
+                      padding: '9px 12px',
+                      borderRadius: 8,
+                      border: '1px solid var(--border-color, #cbd5e1)',
+                      backgroundColor: 'var(--surface-primary, #ffffff)',
+                      color: 'var(--text-primary, #0f172a)',
+                      fontSize: 14,
+                    }}
+                  />
+                </div>
               </div>
 
-              <div>
-                <label
-                  htmlFor="admin-credit-reason"
-                  style={{
-                    display: 'block',
-                    fontSize: 12,
-                    fontWeight: 600,
-                    marginBottom: 6,
-                    color: 'var(--text-secondary, #475569)',
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setCreditAdjustError(null);
+                    setCreditAdjustTarget(null);
                   }}
+                  disabled={submittingCreditAdjust}
+                  variant="secondary"
+                  size="sm"
                 >
-                  Audit Reason
-                </label>
-                <input
-                  id="admin-credit-reason"
-                  type="text"
-                  value={creditAdjustReason}
-                  onChange={(e) => setCreditAdjustReason(e.target.value)}
-                  placeholder="e.g. Initial baseline grant for pre-fix account"
-                  style={{
-                    width: '100%',
-                    boxSizing: 'border-box',
-                    padding: '9px 12px',
-                    borderRadius: 8,
-                    border: '1px solid var(--border-color, #cbd5e1)',
-                    backgroundColor: 'var(--surface-primary, #ffffff)',
-                    color: 'var(--text-primary, #0f172a)',
-                    fontSize: 14,
-                  }}
-                />
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={submittingCreditAdjust} variant="primary" size="sm">
+                  {submittingCreditAdjust ? 'Applying...' : 'Apply Adjustment'}
+                </Button>
               </div>
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-              <Button
-                onClick={() => setCreditAdjustTarget(null)}
-                disabled={submittingCreditAdjust}
-                variant="secondary"
-                size="sm"
-              >
-                Cancel
-              </Button>
-              <Button
-                onClick={handleCreditAdjust}
-                disabled={submittingCreditAdjust}
-                variant="primary"
-                size="sm"
-              >
-                {submittingCreditAdjust ? 'Applying...' : 'Apply Adjustment'}
-              </Button>
-            </div>
+            </form>
           </Surface>
         </div>
       )}

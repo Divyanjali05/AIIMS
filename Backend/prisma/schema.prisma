@@ -313,11 +313,16 @@ model Task {
   description String
   category    String   @default("General AI")
   level       Int      @default(1)
-  isActive    Boolean  @default(true) @map("is_active")
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  isActive       Boolean   @default(true) @map("is_active")
+  deletedAt      DateTime? @map("deleted_at")
+  deletedBy      String?   @map("deleted_by")
+  deletionReason String?   @map("deletion_reason")
+  originalStatus String?   @map("original_status")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
 
   @@index([isActive, level])
+  @@index([deletedAt])
   @@map("tasks")
 }
 
@@ -417,12 +422,20 @@ model QuestionBank {
   scoringRubric    Json      @default("[]") @map("scoring_rubric")
   source           String    @default("Human") // Human | AI
   status           String    @default("ACTIVE")
+  questionType     String    @default("PROMPT") @map("question_type") // PROMPT | MCQ | PRACTICAL
+  options          Json      @default("[]")
+  correctOptionId  String?   @map("correct_option_id")
+  explanation      String    @default("")
   version          Int       @default(1)
   aiMetadata       Json?     @map("ai_metadata")
   createdBy        String?   @map("created_by")
   reviewedBy       String?   @map("reviewed_by")
   reviewedAt       DateTime? @map("reviewed_at")
   reviewNotes      String?   @map("review_notes")
+  deletedAt        DateTime? @map("deleted_at")
+  deletedBy        String?   @map("deleted_by")
+  deletionReason   String?   @map("deletion_reason")
+  originalStatus   String?   @map("original_status")
   createdAt        DateTime  @default(now()) @map("created_at")
   updatedAt        DateTime  @updatedAt @map("updated_at")
 
@@ -434,6 +447,7 @@ model QuestionBank {
   @@index([topic, level, track, status])
   @@index([source, status])
   @@index([status])
+  @@index([deletedAt])
   @@map("question_bank")
 }
 
@@ -721,16 +735,22 @@ model ClarityStream {
   iconKey     String                   @default("brain") @map("icon_key")
   accentColor String                   @default("#2563eb") @map("accent_color")
   sortOrder   Int                      @default(1) @map("sort_order")
-  isPublished Boolean                  @default(true) @map("is_published")
-  isActive    Boolean                  @default(true) @map("is_active")
-  createdAt   DateTime                 @default(now()) @map("created_at")
-  updatedAt   DateTime                 @updatedAt @map("updated_at")
+  isPublished     Boolean                  @default(true) @map("is_published")
+  isActive        Boolean                  @default(true) @map("is_active")
+  deletedAt       DateTime?                @map("deleted_at")
+  deletedBy       String?                  @map("deleted_by")
+  deletionReason  String?                  @map("deletion_reason")
+  originalStatus  String?                  @map("original_status")
+  deletionBatchId String?                  @map("deletion_batch_id")
+  createdAt       DateTime                 @default(now()) @map("created_at")
+  updatedAt       DateTime                 @updatedAt @map("updated_at")
 
   courses    ClarityCourse[]
   progresses ClarityLearnerProgress[]
 
   @@index([isPublished, isActive, sortOrder])
   @@index([category])
+  @@index([deletedAt])
   @@map("clarity_streams")
 }
 
@@ -744,11 +764,17 @@ model ClarityCourse {
   description    String                   @default("")
   estimatedHours Int                      @default(6) @map("estimated_hours")
   sortOrder      Int                      @default(1) @map("sort_order")
-  isPublished    Boolean                  @default(true) @map("is_published")
-  isActive       Boolean                  @default(true) @map("is_active")
-  createdBy      String?                  @map("created_by")
-  createdAt      DateTime                 @default(now()) @map("created_at")
-  updatedAt      DateTime                 @updatedAt @map("updated_at")
+  isPublished      Boolean                  @default(true) @map("is_published")
+  isActive         Boolean                  @default(true) @map("is_active")
+  createdBy        String?                  @map("created_by")
+  deletedAt        DateTime?                @map("deleted_at")
+  deletedBy        String?                  @map("deleted_by")
+  deletionReason   String?                  @map("deletion_reason")
+  originalStatus   String?                  @map("original_status")
+  originalParentId String?                  @map("original_parent_id")
+  deletionBatchId  String?                  @map("deletion_batch_id")
+  createdAt        DateTime                 @default(now()) @map("created_at")
+  updatedAt        DateTime                 @updatedAt @map("updated_at")
 
   levels      ClarityLearningLevel[]
   materials   ClarityCourseMaterial[]
@@ -759,6 +785,7 @@ model ClarityCourse {
 
   @@unique([streamId, slug])
   @@index([streamId, isPublished, isActive, sortOrder])
+  @@index([deletedAt])
   @@map("clarity_courses")
 }
 
@@ -799,38 +826,60 @@ model ClarityCourseMaterial {
   materialType  String                @map("material_type") // PPT | DOCUMENT | HARDWARE_SPEC | VIDEO
   title         String
   description   String                @default("")
-  fileFormat    String                @default("PDF") @map("file_format") // PPTX | PDF | DOCX | SPEC | MP4
-  fileUrl       String?               @map("file_url")
-  externalUrl   String?               @map("external_url")
-  contentBody   String?               @map("content_body")
+  fileFormat       String                @default("PDF") @map("file_format") // PPTX | PDF | DOCX | SPEC | MP4
+  fileUrl          String?               @map("file_url")
+  originalFileName String?               @map("original_file_name")
+  storageKey       String?               @map("storage_key")
+  mimeType         String?               @map("mime_type")
+  fileSizeBytes    Int?                  @map("file_size_bytes")
+  uploadedAt       DateTime?             @map("uploaded_at")
+  externalUrl      String?               @map("external_url")
+  contentBody      String?               @map("content_body")
   durationLabel String?               @map("duration_label")
-  sortOrder     Int                   @default(1) @map("sort_order")
-  isPublished   Boolean               @default(true) @map("is_published")
-  isActive      Boolean               @default(true) @map("is_active")
-  createdBy     String?               @map("created_by")
-  createdAt     DateTime              @default(now()) @map("created_at")
-  updatedAt     DateTime              @updatedAt @map("updated_at")
+  sortOrder        Int                   @default(1) @map("sort_order")
+  isPublished      Boolean               @default(true) @map("is_published")
+  isActive         Boolean               @default(true) @map("is_active")
+  createdBy        String?               @map("created_by")
+  deletedAt        DateTime?             @map("deleted_at")
+  deletedBy        String?               @map("deleted_by")
+  deletionReason   String?               @map("deletion_reason")
+  originalStatus   String?               @map("original_status")
+  originalParentId String?               @map("original_parent_id")
+  deletionBatchId  String?               @map("deletion_batch_id")
+  createdAt        DateTime              @default(now()) @map("created_at")
+  updatedAt        DateTime              @updatedAt @map("updated_at")
 
   @@index([courseId, materialType, isPublished, isActive, sortOrder])
   @@index([levelId])
+  @@index([deletedAt])
   @@map("clarity_course_materials")
 }
 
 model ClarityCourseAiTool {
-  id           String        @id @default(uuid())
-  courseId     String        @map("course_id")
-  course       ClarityCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  toolId       String        @map("tool_id")
-  tool         AiTool        @relation(fields: [toolId], references: [id], onDelete: Cascade)
-  roleInCourse String        @default("Recommended Tool") @map("role_in_course")
-  usageNotes   String        @default("") @map("usage_notes")
-  sortOrder    Int           @default(1) @map("sort_order")
-  isPublished  Boolean       @default(true) @map("is_published")
-  createdAt    DateTime      @default(now()) @map("created_at")
+  id               String        @id @default(uuid())
+  courseId         String        @map("course_id")
+  course           ClarityCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  toolId           String?       @map("tool_id")
+  tool             AiTool?       @relation(fields: [toolId], references: [id], onDelete: Cascade)
+  toolName         String?       @map("tool_name")
+  toolUrl          String?       @map("tool_url")
+  roleInCourse     String        @default("Recommended Tool") @map("role_in_course")
+  usageNotes       String        @default("") @map("usage_notes")
+  sortOrder        Int           @default(1) @map("sort_order")
+  isPublished      Boolean       @default(true) @map("is_published")
+  isActive         Boolean       @default(true) @map("is_active")
+  deletedAt        DateTime?     @map("deleted_at")
+  deletedBy        String?       @map("deleted_by")
+  deletionReason   String?       @map("deletion_reason")
+  originalStatus   String?       @map("original_status")
+  originalParentId String?       @map("original_parent_id")
+  deletionBatchId  String?       @map("deletion_batch_id")
+  createdAt        DateTime      @default(now()) @map("created_at")
 
   @@unique([courseId, toolId])
   @@index([courseId, sortOrder])
   @@index([toolId])
+  @@index([deletedAt])
   @@map("clarity_course_ai_tools")
 }
 
@@ -927,6 +976,12 @@ model ClarityAssignment {
   isPublished       Boolean               @default(true) @map("is_published")
   isActive          Boolean               @default(true) @map("is_active")
   createdBy         String?               @map("created_by")
+  deletedAt         DateTime?             @map("deleted_at")
+  deletedBy         String?               @map("deleted_by")
+  deletionReason    String?               @map("deletion_reason")
+  originalStatus    String?               @map("original_status")
+  originalParentId  String?               @map("original_parent_id")
+  deletionBatchId   String?               @map("deletion_batch_id")
   createdAt         DateTime              @default(now()) @map("created_at")
   updatedAt         DateTime              @updatedAt @map("updated_at")
 
@@ -934,6 +989,7 @@ model ClarityAssignment {
 
   @@index([courseId, isPublished, isActive, sortOrder])
   @@index([levelId])
+  @@index([deletedAt])
   @@map("clarity_assignments")
 }
 
@@ -988,6 +1044,7 @@ model FocusQuestionSet {
   slug            String             @unique
   setNumber       Int                @map("set_number")
   difficulty      String             // Easy | Medium | Hard
+  category        String             @default("General Practice")
   title           String
   description     String             @default("")
   durationSeconds Int                @default(600) @map("duration_seconds")
@@ -996,6 +1053,11 @@ model FocusQuestionSet {
   isPublished     Boolean            @default(true) @map("is_published")
   isActive        Boolean            @default(true) @map("is_active")
   createdBy       String?            @map("created_by")
+  deletedAt       DateTime?          @map("deleted_at")
+  deletedBy       String?            @map("deleted_by")
+  deletionReason  String?            @map("deletion_reason")
+  originalStatus  String?            @map("original_status")
+  deletionBatchId String?            @map("deletion_batch_id")
   createdAt       DateTime           @default(now()) @map("created_at")
   updatedAt       DateTime           @updatedAt @map("updated_at")
 
@@ -1004,6 +1066,7 @@ model FocusQuestionSet {
 
   @@unique([difficulty, setNumber])
   @@index([difficulty, isPublished, isActive, sortOrder])
+  @@index([deletedAt])
   @@map("focus_question_sets")
 }
 
@@ -1026,11 +1089,18 @@ model FocusSetQuestion {
   maxScore         Int              @default(100) @map("max_score")
   sortOrder        Int              @default(1) @map("sort_order")
   isActive         Boolean          @default(true) @map("is_active")
+  deletedAt        DateTime?        @map("deleted_at")
+  deletedBy        String?          @map("deleted_by")
+  deletionReason   String?          @map("deletion_reason")
+  originalStatus   String?          @map("original_status")
+  originalParentId String?          @map("original_parent_id")
+  deletionBatchId  String?          @map("deletion_batch_id")
   createdAt        DateTime         @default(now()) @map("created_at")
   updatedAt        DateTime         @updatedAt @map("updated_at")
 
   @@index([setId, isActive, sortOrder])
   @@index([questionId])
+  @@index([deletedAt])
   @@map("focus_set_questions")
 }
 

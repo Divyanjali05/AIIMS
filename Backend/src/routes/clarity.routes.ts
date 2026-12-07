@@ -1,7 +1,11 @@
-import { Router } from 'express';
+import express, { Router, Request, Response, NextFunction } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.middleware';
 import { aiExecutionRateLimiter, clarityRateLimiter } from '../middleware/rateLimit.middleware';
-import { requireClarityUnlocked } from '../middleware/featureLock.middleware';
+import {
+  requireClarityUnlocked,
+  requireAdminOrClarityUnlocked,
+} from '../middleware/featureLock.middleware';
+import { ClarityMaterialStorageService } from '../services/clarityMaterialStorage.service';
 import {
   getGaps,
   mentorOverride,
@@ -34,14 +38,23 @@ import {
   submitClarityQuizAttempt,
   submitClarityAssignment,
   adminListClarityStreams,
+  adminCheckClarityStreamSlug,
   adminUpsertClarityStream,
+  adminSaveCompleteClarityStream,
+  adminDeleteClarityStream,
   adminUpsertClarityCourse,
+  adminUploadClarityMaterialFile,
+  adminDeleteUploadedClarityFile,
   adminCreateClarityMaterial,
+  adminUpdateClarityMaterial,
   adminDeleteClarityMaterial,
+  getClarityMaterialFile,
   adminLinkCourseAiTool,
+  adminUpdateCourseAiTool,
   adminUnlinkCourseAiTool,
   adminCreateClarityQuiz,
   adminCreateClarityAssignment,
+  adminDeleteClarityAssignment,
   adminMapLevelQuestions,
   adminUnmapLevelQuestion,
 } from '../controllers/clarityPlatform.controller';
@@ -150,6 +163,12 @@ router.get(
   requireClarityUnlocked,
   getCourseLevelQuestions
 );
+router.get(
+  '/clarity/materials/:id/file',
+  requireAuth,
+  requireAdminOrClarityUnlocked,
+  getClarityMaterialFile
+);
 router.post('/clarity/progress', requireAuth, requireClarityUnlocked, recordClarityProgress);
 router.post(
   '/clarity/quizzes/:quizId/attempt',
@@ -166,13 +185,86 @@ router.post(
 
 // Super Admin Clarity Stream & Course Management
 router.get('/clarity/admin/streams', requireAuth, requireRole('admin'), adminListClarityStreams);
+router.get(
+  '/clarity/admin/streams/check-slug',
+  requireAuth,
+  requireRole('admin'),
+  adminCheckClarityStreamSlug
+);
 router.post('/clarity/admin/streams', requireAuth, requireRole('admin'), adminUpsertClarityStream);
+router.post(
+  '/clarity/admin/streams/complete',
+  requireAuth,
+  requireRole('admin'),
+  adminSaveCompleteClarityStream
+);
+router.put(
+  '/clarity/admin/streams/:id/complete',
+  requireAuth,
+  requireRole('admin'),
+  adminSaveCompleteClarityStream
+);
+router.delete(
+  '/clarity/admin/streams/:id',
+  requireAuth,
+  requireRole('admin'),
+  adminDeleteClarityStream
+);
 router.post('/clarity/admin/courses', requireAuth, requireRole('admin'), adminUpsertClarityCourse);
+router.post(
+  '/clarity/admin/materials/upload',
+  requireAuth,
+  requireRole('admin'),
+  (req: Request, res: Response, next: NextFunction) => {
+    const rawMaxBytes = (ClarityMaterialStorageService.getMaxUploadMb() + 2) * 1024 * 1024;
+    express.raw({
+      type: [
+        'multipart/form-data',
+        'application/octet-stream',
+        'application/pdf',
+        'application/msword',
+        'application/vnd.ms-word',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.ms-powerpoint',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      ],
+      limit: rawMaxBytes,
+    })(req, res, (err: unknown) => {
+      if (err) {
+        const bodyErr = err as { status?: number; type?: string; message?: string };
+        if (bodyErr.status === 413 || bodyErr.type === 'entity.too.large') {
+          return res.status(413).json({
+            error: `Uploaded file exceeds the ${ClarityMaterialStorageService.getMaxUploadMb()} MB maximum upload limit.`,
+            code: 'FILE_TOO_LARGE',
+          });
+        }
+        return res.status(bodyErr.status || 400).json({
+          error: bodyErr.message || 'Invalid file upload request.',
+          code: 'INVALID_UPLOAD_REQUEST',
+        });
+      }
+      return next();
+    });
+  },
+  adminUploadClarityMaterialFile
+);
+router.delete(
+  '/clarity/admin/materials/upload',
+  requireAuth,
+  requireRole('admin'),
+  adminDeleteUploadedClarityFile
+);
 router.post(
   '/clarity/admin/materials',
   requireAuth,
   requireRole('admin'),
   adminCreateClarityMaterial
+);
+router.patch(
+  '/clarity/admin/materials/:id',
+  requireAuth,
+  requireRole('admin'),
+  adminUpdateClarityMaterial
 );
 router.delete(
   '/clarity/admin/materials/:id',
@@ -186,6 +278,12 @@ router.post(
   requireRole('admin'),
   adminLinkCourseAiTool
 );
+router.patch(
+  '/clarity/admin/courses/:courseId/tools/:toolLinkId',
+  requireAuth,
+  requireRole('admin'),
+  adminUpdateCourseAiTool
+);
 router.delete(
   '/clarity/admin/courses/:courseId/tools/:toolId',
   requireAuth,
@@ -198,6 +296,12 @@ router.post(
   requireAuth,
   requireRole('admin'),
   adminCreateClarityAssignment
+);
+router.delete(
+  '/clarity/admin/assignments/:id',
+  requireAuth,
+  requireRole('admin'),
+  adminDeleteClarityAssignment
 );
 router.post(
   '/clarity/admin/levels/:levelId/questions',

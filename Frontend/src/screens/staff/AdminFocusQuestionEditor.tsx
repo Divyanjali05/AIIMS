@@ -118,7 +118,7 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
       setDomain('Prompt Engineering');
       setCustomDomain('');
       setQuestionType('MCQ');
-      setStatus('APPROVED');
+      setStatus('DRAFT');
       setHint('');
       setOptA('');
       setOptB('');
@@ -682,16 +682,26 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
           </Button>
           <Button
             type="submit"
-            variant="primary"
+            variant="outline"
             size="sm"
             disabled={saving}
-            icon={<CheckCircle2 size={14} />}
+            icon={<Save size={14} />}
           >
             {saving
               ? 'Saving...'
               : editingQuestion
-                ? 'Update Question'
-                : 'Validate & Save Question'}
+                ? `Update (${status})`
+                : `Save Question (${status})`}
+          </Button>
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            disabled={saving}
+            onClick={(e) => handleSubmit(e, 'APPROVED')}
+            icon={<CheckCircle2 size={14} />}
+          >
+            Approve &amp; Save
           </Button>
         </div>
       </form>

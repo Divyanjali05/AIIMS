@@ -19,7 +19,6 @@ import {
   PanelLeftClose,
   PanelLeft,
   ArrowRight,
-  Search,
   TrendingUp,
   Award,
   FileText,
@@ -143,7 +142,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       group: 'LEVEL 2: DISCOVER & INVESTIGATE',
       items: [
-        createNavItem('discover', 'Discover', Search),
         createNavItem('radar', 'AI Radar', Radar),
         createNavItem('relevance', 'AI Relevance', Sparkles),
       ],

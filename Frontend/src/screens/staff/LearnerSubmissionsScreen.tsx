@@ -124,14 +124,26 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
     'all' | 'easy' | 'medium' | 'hard'
   >('all');
   const [focusSectionFilter, setFocusSectionFilter] = useState<string>('all');
+  const [page, setPage] = useState<number>(1);
+  const [totalPages, setTotalPages] = useState<number>(1);
+  const [totalFiltered, setTotalFiltered] = useState<number>(0);
 
   const fetchLearnerData = useCallback(async () => {
     setLoading(true);
     setErrorBanner(null);
     try {
-      const res = await apiClient.getLearnerSubmissions(learnerId, { limit: 200 });
+      const res = await apiClient.getLearnerSubmissions(learnerId, {
+        module: moduleFilter === 'ALL' ? 'all' : moduleFilter,
+        status: statusFilter,
+        difficulty: clarityDifficultyFilter,
+        section: focusSectionFilter,
+        page,
+        limit: 25,
+      });
       if (res && res.success) {
         setData(res);
+        setTotalPages(res.pagination?.totalPages ?? 1);
+        setTotalFiltered(res.pagination?.total ?? (res.submissions || []).length);
       } else {
         setErrorBanner(res.error || 'Failed to load student submissions.');
       }
@@ -140,7 +152,7 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
     } finally {
       setLoading(false);
     }
-  }, [learnerId]);
+  }, [learnerId, moduleFilter, statusFilter, clarityDifficultyFilter, focusSectionFilter, page]);
 
   useEffect(() => {
     fetchLearnerData();
@@ -148,7 +160,7 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
 
   const allSubmissions = useMemo<SubmissionItem[]>(() => {
     if (!data) return [];
-    if (Array.isArray(data.submissions) && data.submissions.length > 0) {
+    if (Array.isArray(data.submissions)) {
       return data.submissions;
     }
     return [...(data.clarity || []), ...(data.focus || [])].sort(
@@ -157,14 +169,14 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
   }, [data]);
 
   const focusSections = useMemo(() => {
-    const sections = new Set<string>();
+    const sections = new Set<string>(Object.keys(data?.stats?.focusStats?.sections || {}));
     for (const item of allSubmissions) {
       if ((item.module || 'CLARITY').toUpperCase() === 'FOCUS') {
-        sections.add(item.focusSection || 'Focus Practice');
+        sections.add(item.focusSection || item.sectionName || 'Focus Practice');
       }
     }
     return Array.from(sections);
-  }, [allSubmissions]);
+  }, [data, allSubmissions]);
 
   const filteredSubmissions = useMemo(() => {
     return allSubmissions.filter((sub) => {
@@ -199,7 +211,9 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
       }
 
       if (mod === 'FOCUS' && focusSectionFilter !== 'all') {
-        if ((sub.focusSection || 'Focus Practice') !== focusSectionFilter) return false;
+        if ((sub.focusSection || sub.sectionName || 'Focus Practice') !== focusSectionFilter) {
+          return false;
+        }
       }
 
       return true;
@@ -208,7 +222,13 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
 
   if (loading) {
     return (
-      <div style={{ padding: '48px', textAlign: 'center', color: 'var(--aiims-text-secondary, #64748b)' }}>
+      <div
+        style={{
+          padding: '48px',
+          textAlign: 'center',
+          color: 'var(--aiims-text-secondary, #64748b)',
+        }}
+      >
         Loading student profile and submissions...
       </div>
     );
@@ -259,6 +279,7 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
       accent: 'var(--aiims-primary, #4f46e5)',
       isActiveCard: moduleFilter === 'ALL' && statusFilter === 'all',
       onClick: () => {
+        setPage(1);
         setModuleFilter('ALL');
         setStatusFilter('all');
         setClarityDifficultyFilter('all');
@@ -273,6 +294,7 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
       accent: '#0284c7',
       isActiveCard: moduleFilter === 'CLARITY' && statusFilter === 'all',
       onClick: () => {
+        setPage(1);
         setModuleFilter('CLARITY');
         setStatusFilter('all');
         setFocusSectionFilter('all');
@@ -286,6 +308,7 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
       accent: '#7c3aed',
       isActiveCard: moduleFilter === 'FOCUS' && statusFilter === 'all',
       onClick: () => {
+        setPage(1);
         setModuleFilter('FOCUS');
         setStatusFilter('all');
         setClarityDifficultyFilter('all');
@@ -299,6 +322,7 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
       accent: '#d97706',
       isActiveCard: statusFilter === 'pending',
       onClick: () => {
+        setPage(1);
         setStatusFilter((prev) => (prev === 'pending' ? 'all' : 'pending'));
       },
       helper: 'Filter awaiting evaluation',
@@ -310,6 +334,7 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
       accent: '#059669',
       isActiveCard: statusFilter === 'reviewed',
       onClick: () => {
+        setPage(1);
         setStatusFilter((prev) => (prev === 'reviewed' ? 'all' : 'reviewed'));
       },
       helper: 'Filter evaluated work',
@@ -389,7 +414,12 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
           )}
         </div>
 
-        <Button variant="outline" size="sm" onClick={fetchLearnerData} icon={<RefreshCw size={14} />}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={fetchLearnerData}
+          icon={<RefreshCw size={14} />}
+        >
           Refresh
         </Button>
       </div>
@@ -530,7 +560,13 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
             >
               {card.value}
             </div>
-            <div style={{ fontSize: '11px', color: 'var(--aiims-text-secondary, #64748b)', marginTop: '6px' }}>
+            <div
+              style={{
+                fontSize: '11px',
+                color: 'var(--aiims-text-secondary, #64748b)',
+                marginTop: '6px',
+              }}
+            >
               {card.helper}
             </div>
           </button>
@@ -549,6 +585,7 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
         <button
           type="button"
           onClick={() => {
+            setPage(1);
             setModuleFilter((prev) => (prev === 'CLARITY' ? 'ALL' : 'CLARITY'));
             setFocusSectionFilter('all');
           }}
@@ -569,7 +606,14 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
             transition: 'all 150ms ease',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginBottom: '10px',
+            }}
+          >
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <div
                 style={{
@@ -586,7 +630,13 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
                 <Layers size={20} />
               </div>
               <div>
-                <div style={{ fontSize: '17px', fontWeight: 800, color: 'var(--aiims-text-heading, #0f172a)' }}>
+                <div
+                  style={{
+                    fontSize: '17px',
+                    fontWeight: 800,
+                    color: 'var(--aiims-text-heading, #0f172a)',
+                  }}
+                >
                   Clarity Module
                 </div>
                 <div style={{ fontSize: '12px', color: 'var(--aiims-text-secondary, #64748b)' }}>
@@ -597,15 +647,22 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
             <ChevronRight size={18} color={moduleFilter === 'CLARITY' ? '#0284c7' : '#94a3b8'} />
           </div>
           <div style={{ display: 'flex', gap: '20px', fontSize: '13px', fontWeight: 600 }}>
-            <span>Total: <strong>{stats.clarityStats.total}</strong></span>
-            <span style={{ color: '#d97706' }}>Pending: <strong>{stats.clarityStats.pending}</strong></span>
-            <span style={{ color: '#059669' }}>Reviewed: <strong>{stats.clarityStats.completed}</strong></span>
+            <span>
+              Total: <strong>{stats.clarityStats.total}</strong>
+            </span>
+            <span style={{ color: '#d97706' }}>
+              Pending: <strong>{stats.clarityStats.pending}</strong>
+            </span>
+            <span style={{ color: '#059669' }}>
+              Reviewed: <strong>{stats.clarityStats.completed}</strong>
+            </span>
           </div>
         </button>
 
         <button
           type="button"
           onClick={() => {
+            setPage(1);
             setModuleFilter((prev) => (prev === 'FOCUS' ? 'ALL' : 'FOCUS'));
             setClarityDifficultyFilter('all');
           }}
@@ -626,7 +683,14 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
             transition: 'all 150ms ease',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginBottom: '10px',
+            }}
+          >
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <div
                 style={{
@@ -643,7 +707,13 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
                 <Sparkles size={20} />
               </div>
               <div>
-                <div style={{ fontSize: '17px', fontWeight: 800, color: 'var(--aiims-text-heading, #0f172a)' }}>
+                <div
+                  style={{
+                    fontSize: '17px',
+                    fontWeight: 800,
+                    color: 'var(--aiims-text-heading, #0f172a)',
+                  }}
+                >
                   Focus Module
                 </div>
                 <div style={{ fontSize: '12px', color: 'var(--aiims-text-secondary, #64748b)' }}>
@@ -654,9 +724,15 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
             <ChevronRight size={18} color={moduleFilter === 'FOCUS' ? '#7c3aed' : '#94a3b8'} />
           </div>
           <div style={{ display: 'flex', gap: '20px', fontSize: '13px', fontWeight: 600 }}>
-            <span>Total: <strong>{stats.focusStats.total}</strong></span>
-            <span style={{ color: '#d97706' }}>Pending: <strong>{stats.focusStats.pending}</strong></span>
-            <span style={{ color: '#059669' }}>Reviewed: <strong>{stats.focusStats.completed}</strong></span>
+            <span>
+              Total: <strong>{stats.focusStats.total}</strong>
+            </span>
+            <span style={{ color: '#d97706' }}>
+              Pending: <strong>{stats.focusStats.pending}</strong>
+            </span>
+            <span style={{ color: '#059669' }}>
+              Reviewed: <strong>{stats.focusStats.completed}</strong>
+            </span>
           </div>
         </button>
       </div>
@@ -673,7 +749,14 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          <h2 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: 'var(--aiims-text-heading, #0f172a)' }}>
+          <h2
+            style={{
+              margin: 0,
+              fontSize: '17px',
+              fontWeight: 800,
+              color: 'var(--aiims-text-heading, #0f172a)',
+            }}
+          >
             Submitted Questions ({filteredSubmissions.length})
           </h2>
 
@@ -686,15 +769,22 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
                   <button
                     key={diff}
                     type="button"
-                    onClick={() => setClarityDifficultyFilter(diff)}
+                    onClick={() => {
+                      setPage(1);
+                      setClarityDifficultyFilter(diff);
+                    }}
                     style={{
                       padding: '4px 10px',
                       borderRadius: '999px',
                       fontSize: '12px',
                       fontWeight: 600,
                       cursor: 'pointer',
-                      border: active ? '1px solid var(--aiims-primary, #4f46e5)' : '1px solid var(--aiims-border-card, #cbd5e1)',
-                      backgroundColor: active ? 'var(--aiims-primary, #4f46e5)' : 'var(--aiims-bg-card, #ffffff)',
+                      border: active
+                        ? '1px solid var(--aiims-primary, #4f46e5)'
+                        : '1px solid var(--aiims-border-card, #cbd5e1)',
+                      backgroundColor: active
+                        ? 'var(--aiims-primary, #4f46e5)'
+                        : 'var(--aiims-bg-card, #ffffff)',
                       color: active ? '#ffffff' : 'var(--aiims-text-body, #334155)',
                     }}
                   >
@@ -706,19 +796,29 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
           )}
 
           {moduleFilter === 'FOCUS' && focusSections.length > 0 && (
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+            <div
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}
+            >
               <button
                 type="button"
-                onClick={() => setFocusSectionFilter('all')}
+                onClick={() => {
+                  setPage(1);
+                  setFocusSectionFilter('all');
+                }}
                 style={{
                   padding: '4px 10px',
                   borderRadius: '999px',
                   fontSize: '12px',
                   fontWeight: 600,
                   cursor: 'pointer',
-                  border: focusSectionFilter === 'all' ? '1px solid #7c3aed' : '1px solid var(--aiims-border-card, #cbd5e1)',
-                  backgroundColor: focusSectionFilter === 'all' ? '#7c3aed' : 'var(--aiims-bg-card, #ffffff)',
-                  color: focusSectionFilter === 'all' ? '#ffffff' : 'var(--aiims-text-body, #334155)',
+                  border:
+                    focusSectionFilter === 'all'
+                      ? '1px solid #7c3aed'
+                      : '1px solid var(--aiims-border-card, #cbd5e1)',
+                  backgroundColor:
+                    focusSectionFilter === 'all' ? '#7c3aed' : 'var(--aiims-bg-card, #ffffff)',
+                  color:
+                    focusSectionFilter === 'all' ? '#ffffff' : 'var(--aiims-text-body, #334155)',
                 }}
               >
                 All Sets
@@ -727,16 +827,24 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
                 <button
                   key={sec}
                   type="button"
-                  onClick={() => setFocusSectionFilter(sec)}
+                  onClick={() => {
+                    setPage(1);
+                    setFocusSectionFilter(sec);
+                  }}
                   style={{
                     padding: '4px 10px',
                     borderRadius: '999px',
                     fontSize: '12px',
                     fontWeight: 600,
                     cursor: 'pointer',
-                    border: focusSectionFilter === sec ? '1px solid #7c3aed' : '1px solid var(--aiims-border-card, #cbd5e1)',
-                    backgroundColor: focusSectionFilter === sec ? '#7c3aed' : 'var(--aiims-bg-card, #ffffff)',
-                    color: focusSectionFilter === sec ? '#ffffff' : 'var(--aiims-text-body, #334155)',
+                    border:
+                      focusSectionFilter === sec
+                        ? '1px solid #7c3aed'
+                        : '1px solid var(--aiims-border-card, #cbd5e1)',
+                    backgroundColor:
+                      focusSectionFilter === sec ? '#7c3aed' : 'var(--aiims-bg-card, #ffffff)',
+                    color:
+                      focusSectionFilter === sec ? '#ffffff' : 'var(--aiims-text-body, #334155)',
                   }}
                 >
                   {sec}
@@ -751,6 +859,7 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
             variant="outline"
             size="sm"
             onClick={() => {
+              setPage(1);
               setModuleFilter('ALL');
               setStatusFilter('all');
               setClarityDifficultyFilter('all');
@@ -765,7 +874,13 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
 
       {/* Clickable Submissions List */}
       {filteredSubmissions.length === 0 ? (
-        <Surface style={{ padding: '40px', textAlign: 'center', color: 'var(--aiims-text-secondary, #64748b)' }}>
+        <Surface
+          style={{
+            padding: '40px',
+            textAlign: 'center',
+            color: 'var(--aiims-text-secondary, #64748b)',
+          }}
+        >
           No submissions match the selected filters for {learner.name}.
         </Surface>
       ) : (
@@ -774,7 +889,9 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
             const subId = String(sub.id || sub._id);
             const mod = (sub.module || 'CLARITY').toUpperCase();
             const isEvaluated =
-              sub.status === 'finalized' || sub.status === 'accepted' || sub.status === 'revision_requested';
+              sub.status === 'finalized' ||
+              sub.status === 'accepted' ||
+              sub.status === 'revision_requested';
             const rubricObj =
               sub.rubricScores && typeof sub.rubricScores === 'object'
                 ? (sub.rubricScores as Record<string, any>)
@@ -821,18 +938,41 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
                 }}
               >
                 <div style={{ flex: '1 1 420px', minWidth: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      flexWrap: 'wrap',
+                      marginBottom: '6px',
+                    }}
+                  >
                     <Badge variant={mod === 'FOCUS' ? 'purple' : 'sky'}>{mod}</Badge>
                     {mod === 'CLARITY'
                       ? getDifficultyBadge(sub.difficulty)
                       : sub.focusSection && <Badge variant="neutral">{sub.focusSection}</Badge>}
                     {getStatusBadge(sub.status)}
-                    <span style={{ fontSize: '12px', color: 'var(--aiims-text-secondary, #64748b)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                    <span
+                      style={{
+                        fontSize: '12px',
+                        color: 'var(--aiims-text-secondary, #64748b)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                      }}
+                    >
                       <Clock size={12} /> {formatTimeAgo(sub.submittedAt)}
                     </span>
                   </div>
 
-                  <div style={{ fontSize: '16px', fontWeight: 700, color: 'var(--aiims-text-heading, #0f172a)', marginBottom: '4px' }}>
+                  <div
+                    style={{
+                      fontSize: '16px',
+                      fontWeight: 700,
+                      color: 'var(--aiims-text-heading, #0f172a)',
+                      marginBottom: '4px',
+                    }}
+                  >
                     {sub.taskTitle || 'Submitted Task'}
                   </div>
 
@@ -893,6 +1033,41 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
               </div>
             );
           })}
+        </div>
+      )}
+
+      {totalPages > 1 && (
+        <div
+          style={{
+            marginTop: '14px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            fontSize: '12.5px',
+            color: 'var(--aiims-text-secondary, #64748b)',
+          }}
+        >
+          <span>
+            Page <strong>{page}</strong> of <strong>{totalPages}</strong> ({totalFiltered} records)
+          </span>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            >
+              Previous
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page >= totalPages}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              Next
+            </Button>
+          </div>
         </div>
       )}
     </div>

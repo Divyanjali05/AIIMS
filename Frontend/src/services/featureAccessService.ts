@@ -26,7 +26,6 @@ export type FeatureId =
   | 'insights'
   | 'settings'
   | 'journey'
-  | 'discover'
   | 'submissions'
   | 'results';
 
@@ -108,7 +107,7 @@ export function normalizeFeatureId(tabOrPath: string): FeatureId {
   if (clean === 'projects' || clean === 'build') return 'build';
   if (clean === 'profile' || clean === 'settings') return 'settings';
   if (clean === 'wallet' || clean === 'ai-wallet' || clean === 'aiwallet') return 'wallet';
-  if (clean === 'discover') return 'discover';
+  if (clean === 'discover') return 'home';
   if (clean === 'catalog' || clean === 'market' || clean === 'market-tools' || clean === 'tools')
     return 'catalog';
   if (
@@ -215,15 +214,6 @@ export function getFeatureAccess(rawFeatureId: string, state: LearnerState): Fea
         targetTab: 'home',
       };
     }
-
-    case 'discover':
-      return {
-        featureId: 'discover',
-        name: 'Discover',
-        level: 'Level 1',
-        visible: true,
-        unlocked: true,
-      };
 
     case 'wallet': {
       const unlocked = isWalletUnlocked(state);
@@ -512,7 +502,6 @@ export function getAllFeatureAccess(state: LearnerState): Record<FeatureId, Feat
     'analysis',
     'wallet',
     'catalog',
-    'discover',
     'clarity',
     'focus',
     'radar',

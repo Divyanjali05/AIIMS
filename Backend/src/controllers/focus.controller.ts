@@ -885,7 +885,13 @@ export const adminCreateFocusQuestionHandler = async (req: AuthenticatedRequest,
       });
     }
 
-    const adminEmail = req.user?.email || 'admin@aiims.education';
+    const adminEmail = String(req.user?.email || '').trim();
+    if (!adminEmail) {
+      return res.status(401).json({
+        error: 'Authenticated administrator email is required.',
+        code: 'ADMIN_IDENTITY_REQUIRED',
+      });
+    }
     const question = await FocusTaskService.adminCreateQuestion(parseResult.data, adminEmail);
 
     return res.status(201).json({
@@ -895,7 +901,11 @@ export const adminCreateFocusQuestionHandler = async (req: AuthenticatedRequest,
     });
   } catch (err: any) {
     logger.error('[FocusController] adminCreateFocusQuestion error:', err);
-    return res.status(500).json({ error: 'Failed to create focus question draft' });
+    const status = typeof err?.status === 'number' ? err.status : 500;
+    return res.status(status).json({
+      error: err?.message || 'Failed to create focus question draft',
+      ...(err?.code ? { code: err.code } : {}),
+    });
   }
 };
 
@@ -914,7 +924,13 @@ export const adminUpdateFocusStatusHandler = async (req: AuthenticatedRequest, r
       });
     }
 
-    const adminEmail = req.user?.email || 'admin@aiims.education';
+    const adminEmail = String(req.user?.email || '').trim();
+    if (!adminEmail) {
+      return res.status(401).json({
+        error: 'Authenticated administrator email is required.',
+        code: 'ADMIN_IDENTITY_REQUIRED',
+      });
+    }
     const updated = await FocusTaskService.adminUpdateStatus(
       questionId,
       parseResult.data.status,
@@ -929,6 +945,10 @@ export const adminUpdateFocusStatusHandler = async (req: AuthenticatedRequest, r
     });
   } catch (err: any) {
     logger.error('[FocusController] adminUpdateFocusStatus error:', err);
-    return res.status(500).json({ error: 'Failed to update focus question status' });
+    const status = typeof err?.status === 'number' ? err.status : 500;
+    return res.status(status).json({
+      error: err?.message || 'Failed to update focus question status',
+      ...(err?.code ? { code: err.code } : {}),
+    });
   }
 };

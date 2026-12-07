@@ -4,12 +4,10 @@ import {
   ArrowRight,
   CheckCircle2,
   AlertCircle,
-  Clock,
   User,
   Star,
   Send,
   RotateCcw,
-  ShieldCheck,
   FileText,
   Play,
   Copy,
@@ -21,7 +19,6 @@ import {
   Terminal,
   Sparkles,
   ChevronRight,
-  Award,
   X,
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
@@ -85,10 +82,6 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
   const [strengths, setStrengths] = useState('');
   const [improvements, setImprovements] = useState('');
   const [decision, setDecision] = useState<'accepted' | 'revision_requested'>('accepted');
-  const [additionalCreditsInput, setAdditionalCreditsInput] = useState<string>('');
-  const [additionalCreditsReason, setAdditionalCreditsReason] = useState<string>('');
-  const [isCorrectionMode, setIsCorrectionMode] = useState(false);
-
   const isSubmittingRef = useRef(false);
 
   useEffect(() => {
@@ -127,16 +120,6 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
           setStrengths(sub.strengths || '');
           setImprovements(sub.improvements || '');
           setDecision(sub.status === 'revision_requested' ? 'revision_requested' : 'accepted');
-          setAdditionalCreditsInput(
-            typeof rubricMeta.additionalCredits === 'number' && rubricMeta.additionalCredits > 0
-              ? String(rubricMeta.additionalCredits)
-              : ''
-          );
-          setAdditionalCreditsReason(
-            typeof rubricMeta.additionalCreditsReason === 'string'
-              ? rubricMeta.additionalCreditsReason
-              : ''
-          );
 
           apiClient
             .getNextPendingSubmission({
@@ -207,28 +190,11 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
   });
   const calculatedPercentage = isRubricComplete ? Math.round((rawScore / 25) * 100) : null;
   const isFeedbackComplete = writtenFeedback.trim().length > 0;
-
-  const parsedAdditionalCredits =
-    additionalCreditsInput.trim() === '' ? 0 : Number(additionalCreditsInput);
-  const isAdditionalCreditsValid =
-    Number.isInteger(parsedAdditionalCredits) &&
-    parsedAdditionalCredits >= 0 &&
-    parsedAdditionalCredits <= 100;
-  const requiresAdditionalCreditsReason =
-    decision === 'accepted' && parsedAdditionalCredits > 0;
-  const isAdditionalCreditsReasonValid =
-    !requiresAdditionalCreditsReason || additionalCreditsReason.trim().length >= 3;
-
-  const isFormValid =
-    isRubricComplete &&
-    isFeedbackComplete &&
-    isAdditionalCreditsValid &&
-    isAdditionalCreditsReasonValid;
+  const isFormValid = isRubricComplete && isFeedbackComplete;
   const qualifiesForReward =
     decision === 'accepted' && calculatedPercentage !== null && calculatedPercentage > 95;
 
-  const isFinalized =
-    (submission?.status === 'finalized' || submission?.status === 'accepted') && !isCorrectionMode;
+  const isFinalized = submission?.status === 'finalized' || submission?.status === 'accepted';
 
   const handleScoreChange = (criterionId: string, value: number) => {
     if (isFinalized) return;
@@ -318,7 +284,6 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
     setSuccessBanner(null);
 
     const idempotencyKey = `review-sub-${submissionId}-${Date.now()}`;
-    const bonusToAward = decision === 'accepted' ? parsedAdditionalCredits : 0;
 
     try {
       const payload = {
@@ -328,25 +293,18 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
         improvements: improvements.trim(),
         decision:
           decision === 'accepted' ? ('finalized' as const) : ('revision_requested' as const),
-        score: calculatedPercentage ?? undefined,
-        additionalCredits: bonusToAward,
-        additionalCreditsReason:
-          bonusToAward > 0 ? additionalCreditsReason.trim() : undefined,
-        isCorrection: isCorrectionMode,
         idempotencyKey,
       };
 
       const res = await apiClient.submitReview(submissionId, payload);
       if (res && res.success) {
-        const totalBonus =
-          (qualifiesForReward ? 10 : 0) + (bonusToAward > 0 ? bonusToAward : 0);
+        const totalBonus = qualifiesForReward ? 10 : 0;
         setSuccessBanner(
           `Evaluation finalized! Status: ${
             decision === 'accepted' ? 'Evaluated & Approved' : 'Revision Requested'
-          }.${totalBonus > 0 ? ` Student rewarded +${totalBonus} AC and notified.` : ' Student notified.'}`
+          }.${totalBonus > 0 ? ` Student rewarded +${totalBonus} AC and notified.` : ' Score ≤ 95%: 0 AC reward. Student notified.'}`
         );
         setSubmission(res.submission);
-        setIsCorrectionMode(false);
         notifyPendingUpdated();
 
         const learnerRef = String(
@@ -429,14 +387,18 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
     let content = raw.trim();
     const htmlMatch = content.match(/```html\s*([\s\S]*?)```/i);
     if (htmlMatch && htmlMatch[1]) {
-      return htmlMatch[1].trim();
-    }
-    if (content.startsWith('```html')) {
+      content = htmlMatch[1].trim();
+    } else if (content.startsWith('```html')) {
       content = content.replace(/^```html\s*/i, '').replace(/\s*```$/i, '');
     } else if (content.startsWith('```')) {
       content = content.replace(/^```[a-z]*\s*/i, '').replace(/\s*```$/i, '');
     }
-    return content;
+    const cspMeta =
+      "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:;\">";
+    if (/<head[^>]*>/i.test(content)) {
+      return content.replace(/<head[^>]*>/i, (m) => `${m}${cspMeta}`);
+    }
+    return `<!DOCTYPE html><html><head>${cspMeta}</head><body>${content}</body></html>`;
   };
 
   const isHtmlOutput =
@@ -477,7 +439,12 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-          <Button onClick={onBackToQueue} variant="outline" size="sm" icon={<ArrowLeft size={14} />}>
+          <Button
+            onClick={onBackToQueue}
+            variant="outline"
+            size="sm"
+            icon={<ArrowLeft size={14} />}
+          >
             Back
           </Button>
 
@@ -569,8 +536,8 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
               submission.status === 'evaluated'
                 ? 'success'
                 : submission.status === 'revision_requested'
-                ? 'warning'
-                : 'sky'
+                  ? 'warning'
+                  : 'sky'
             }
           >
             {String(submission.status).replace('_', ' ').toUpperCase()}
@@ -581,19 +548,13 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
             String(submission.status) === 'in_progress' ||
             String(submission.status) === 'in_review' ||
             String(submission.status) === 'claimed') && (
-            <Button onClick={handleRelease} variant="outline" size="sm" icon={<RotateCcw size={14} />}>
-              Release Task
-            </Button>
-          )}
-
-          {(submission.status === 'finalized' || submission.status === 'accepted') && (
             <Button
-              onClick={() => setIsCorrectionMode(!isCorrectionMode)}
-              variant={isCorrectionMode ? 'primary' : 'outline'}
+              onClick={handleRelease}
+              variant="outline"
               size="sm"
-              icon={<ShieldCheck size={14} />}
+              icon={<RotateCcw size={14} />}
             >
-              {isCorrectionMode ? 'Cancel Correction' : 'Edit Finalized Score'}
+              Release Task
             </Button>
           )}
         </div>
@@ -665,8 +626,25 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
       >
         {/* PANEL 1 (LEFT): QUESTION, INSTRUCTIONS & EVALUATION RUBRIC */}
         <Surface style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)', paddingBottom: '12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800, fontSize: '15px', color: 'var(--aiims-text-heading, #0f172a)' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)',
+              paddingBottom: '12px',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                fontWeight: 800,
+                fontSize: '15px',
+                color: 'var(--aiims-text-heading, #0f172a)',
+              }}
+            >
               <FileText size={16} color="var(--aiims-primary, #4f46e5)" />
               1. Question & Rubric
             </div>
@@ -676,10 +654,25 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
           </div>
 
           <div>
-            <div style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '4px' }}>
+            <div
+              style={{
+                fontSize: '12px',
+                fontWeight: 700,
+                textTransform: 'uppercase',
+                color: 'var(--aiims-text-secondary, #64748b)',
+                marginBottom: '4px',
+              }}
+            >
               Assigned Question
             </div>
-            <h2 style={{ margin: '0 0 8px 0', fontSize: '17px', fontWeight: 800, color: 'var(--aiims-text-heading, #0f172a)' }}>
+            <h2
+              style={{
+                margin: '0 0 8px 0',
+                fontSize: '17px',
+                fontWeight: 800,
+                color: 'var(--aiims-text-heading, #0f172a)',
+              }}
+            >
               {submission.taskTitle || submission.taskId}
             </h2>
             <div
@@ -694,11 +687,84 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
                 whiteSpace: 'pre-wrap',
               }}
             >
-              {submission.taskDescription ||
+              {submission.questionText ||
+                submission.taskDescription ||
                 submission.prompt ||
                 'Evaluate the student prompt and generated deliverable against clarity, logical structure, constraints, practical AI usefulness, and output quality.'}
             </div>
           </div>
+
+          {/* Instructions & Expected Output */}
+          {(submission.instructions ||
+            submission.expectedDeliverables ||
+            submission.outputRequirements) && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {submission.instructions && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                    border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                    fontSize: '12.5px',
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 800,
+                      textTransform: 'uppercase',
+                      color: '#475569',
+                      marginBottom: '4px',
+                    }}
+                  >
+                    Instructions
+                  </div>
+                  <div
+                    style={{
+                      whiteSpace: 'pre-wrap',
+                      lineHeight: 1.5,
+                      color: 'var(--aiims-text-body, #334155)',
+                    }}
+                  >
+                    {submission.instructions}
+                  </div>
+                </div>
+              )}
+              {(submission.expectedDeliverables || submission.outputRequirements) && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    backgroundColor: 'rgba(2, 132, 199, 0.05)',
+                    border: '1px solid #bae6fd',
+                    fontSize: '12.5px',
+                  }}
+                >
+                  <div
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 800,
+                      textTransform: 'uppercase',
+                      color: '#0369a1',
+                      marginBottom: '4px',
+                    }}
+                  >
+                    Expected Output / Deliverables
+                  </div>
+                  <div
+                    style={{
+                      whiteSpace: 'pre-wrap',
+                      lineHeight: 1.5,
+                      color: 'var(--aiims-text-body, #334155)',
+                    }}
+                  >
+                    {submission.expectedDeliverables || submission.outputRequirements}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           <div
             style={{
@@ -730,9 +796,79 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
             </div>
           </div>
 
+          {/* Question-Specific CMS Scoring Rubric (if present) */}
+          {Array.isArray(submission.scoringRubric) && submission.scoringRubric.length > 0 && (
+            <div>
+              <div
+                style={{
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  color: '#0369a1',
+                  marginBottom: '8px',
+                }}
+              >
+                Question-Specific Scoring Rubric
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                {submission.scoringRubric.map((item, idx) => (
+                  <div
+                    key={`${item.criterion}-${idx}`}
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      backgroundColor: 'rgba(2, 132, 199, 0.04)',
+                      border: '1px solid var(--aiims-border-card, #bae6fd)',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginBottom: '2px',
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: '12.5px',
+                          fontWeight: 700,
+                          color: 'var(--aiims-text-heading, #0f172a)',
+                        }}
+                      >
+                        {item.criterion}
+                      </span>
+                      <span style={{ fontSize: '11px', fontWeight: 700, color: '#0284c7' }}>
+                        Max {item.maxScore}
+                      </span>
+                    </div>
+                    {item.description && (
+                      <div
+                        style={{
+                          fontSize: '11.5px',
+                          color: 'var(--aiims-text-secondary, #64748b)',
+                        }}
+                      >
+                        {item.description}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* 5-Criteria Reference Rubric */}
           <div>
-            <div style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '8px' }}>
+            <div
+              style={{
+                fontSize: '12px',
+                fontWeight: 700,
+                textTransform: 'uppercase',
+                color: 'var(--aiims-text-secondary, #64748b)',
+                marginBottom: '8px',
+              }}
+            >
               Evaluation Rubric Criteria (5 × 1–5 = 25 Max)
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -746,11 +882,30 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
                     border: '1px solid var(--aiims-border-card, #e2e8f0)',
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
-                    <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--aiims-text-heading, #0f172a)' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: '2px',
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: '13px',
+                        fontWeight: 700,
+                        color: 'var(--aiims-text-heading, #0f172a)',
+                      }}
+                    >
                       {crit.name}
                     </span>
-                    <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--aiims-primary, #4f46e5)' }}>
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        color: 'var(--aiims-primary, #4f46e5)',
+                      }}
+                    >
                       {scores[crit.id] ? `${scores[crit.id]}/5` : '1–5'}
                     </span>
                   </div>
@@ -765,8 +920,27 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
 
         {/* PANEL 2 (MIDDLE): SUBMISSION, RUN PROMPT & ACTUAL GENERATED OUTPUT */}
         <Surface style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)', paddingBottom: '12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800, fontSize: '15px', color: 'var(--aiims-text-heading, #0f172a)' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '8px',
+              borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)',
+              paddingBottom: '12px',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                fontWeight: 800,
+                fontSize: '15px',
+                color: 'var(--aiims-text-heading, #0f172a)',
+              }}
+            >
               <Code2 size={16} color="#0284c7" />
               2. Prompt Execution & Output
             </div>
@@ -781,7 +955,8 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
                   fontWeight: 700,
                   cursor: 'pointer',
                   border: '1px solid var(--aiims-border-card, #cbd5e1)',
-                  backgroundColor: promptMode === 'original' ? '#0f172a' : 'var(--aiims-bg-card, #ffffff)',
+                  backgroundColor:
+                    promptMode === 'original' ? '#0f172a' : 'var(--aiims-bg-card, #ffffff)',
                   color: promptMode === 'original' ? '#ffffff' : 'var(--aiims-text-body, #334155)',
                 }}
               >
@@ -797,7 +972,8 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
                   fontWeight: 700,
                   cursor: 'pointer',
                   border: '1px solid var(--aiims-border-card, #cbd5e1)',
-                  backgroundColor: promptMode === 'test' ? '#4f46e5' : 'var(--aiims-bg-card, #ffffff)',
+                  backgroundColor:
+                    promptMode === 'test' ? '#4f46e5' : 'var(--aiims-bg-card, #ffffff)',
                   color: promptMode === 'test' ? '#ffffff' : 'var(--aiims-text-body, #334155)',
                 }}
               >
@@ -808,8 +984,21 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
 
           {/* Prompt Viewer / Sandbox Editor */}
           <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-              <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--aiims-text-secondary, #64748b)' }}>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: '6px',
+              }}
+            >
+              <span
+                style={{
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                }}
+              >
                 {promptMode === 'original'
                   ? 'Original Learner-Submitted Prompt (Read-Only Preserved)'
                   : 'Evaluator Test Copy (Does Not Modify Student Record)'}
@@ -873,7 +1062,14 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
           {/* Original Submitted Answer / Deliverable (when separate from prompt) */}
           {originalLearnerAnswer && (
             <div>
-              <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '4px' }}>
+              <div
+                style={{
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                  marginBottom: '4px',
+                }}
+              >
                 Original Student Answer / Submission Content
               </div>
               <div
@@ -974,7 +1170,15 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
                 })}
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px', color: 'var(--aiims-text-secondary, #64748b)' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  fontSize: '11px',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                }}
+              >
                 {executionModel && <span>{executionModel}</span>}
                 {executionLatency != null && <span>• {executionLatency}ms</span>}
                 {activeOutput && (
@@ -982,7 +1186,13 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
                     type="button"
                     onClick={() => setIsFullscreenPreview(true)}
                     title="Expand output"
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#4f46e5', display: 'inline-flex' }}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      cursor: 'pointer',
+                      color: '#4f46e5',
+                      display: 'inline-flex',
+                    }}
                   >
                     <Maximize2 size={14} />
                   </button>
@@ -992,25 +1202,55 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
 
             <div style={{ minHeight: '280px', maxHeight: '420px', overflow: 'auto' }}>
               {isExecuting ? (
-                <div style={{ padding: '48px 20px', textAlign: 'center', color: 'var(--aiims-text-secondary, #64748b)', fontSize: '13px' }}>
+                <div
+                  style={{
+                    padding: '48px 20px',
+                    textAlign: 'center',
+                    color: 'var(--aiims-text-secondary, #64748b)',
+                    fontSize: '13px',
+                  }}
+                >
                   Executing prompt against live AI provider...
                 </div>
-              ) : activeOutputTab === 'error' || (executionError && activeOutputTab === 'preview' && !activeOutput) ? (
-                <div style={{ padding: '20px', backgroundColor: '#fef2f2', color: '#991b1b', fontSize: '13px' }}>
-                  <div style={{ fontWeight: 700, marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              ) : activeOutputTab === 'error' ||
+                (executionError && activeOutputTab === 'preview' && !activeOutput) ? (
+                <div
+                  style={{
+                    padding: '20px',
+                    backgroundColor: '#fef2f2',
+                    color: '#991b1b',
+                    fontSize: '13px',
+                  }}
+                >
+                  <div
+                    style={{
+                      fontWeight: 700,
+                      marginBottom: '6px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                    }}
+                  >
                     <AlertCircle size={15} /> Execution Failed
                   </div>
                   <div style={{ whiteSpace: 'pre-wrap', marginBottom: '12px' }}>
                     {executionError || 'No live execution error recorded.'}
                   </div>
-                  <Button variant="outline" size="sm" onClick={handleRunPrompt} icon={<RefreshCw size={13} />}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleRunPrompt}
+                    icon={<RefreshCw size={13} />}
+                  >
                     Retry Run Prompt
                   </Button>
                 </div>
               ) : activeOutputTab === 'logs' ? (
                 <div style={{ padding: '14px', fontSize: '12px', fontFamily: 'monospace' }}>
                   {executionLogs.length === 0 ? (
-                    <span style={{ color: 'var(--aiims-text-secondary, #64748b)' }}>No live runs triggered yet in this session.</span>
+                    <span style={{ color: 'var(--aiims-text-secondary, #64748b)' }}>
+                      No live runs triggered yet in this session.
+                    </span>
                   ) : (
                     executionLogs.map((log, i) => (
                       <div
@@ -1020,8 +1260,9 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
                           borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)',
                         }}
                       >
-                        <strong>Run #{i + 1}</strong> · {log.status || 'SUCCESS'} · Model: {log.model || 'AI'} ·{' '}
-                        {log.latencyMs ?? 0}ms {log.error ? `· Error: ${log.error}` : ''}
+                        <strong>Run #{i + 1}</strong> · {log.status || 'SUCCESS'} · Model:{' '}
+                        {log.model || 'AI'} · {log.latencyMs ?? 0}ms{' '}
+                        {log.error ? `· Error: ${log.error}` : ''}
                       </div>
                     ))
                   )}
@@ -1040,15 +1281,28 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
                   {activeOutput || 'Click "Run Prompt" to view actual AI output.'}
                 </pre>
               ) : !activeOutput ? (
-                <div style={{ padding: '48px 20px', textAlign: 'center', color: 'var(--aiims-text-secondary, #64748b)', fontSize: '13px' }}>
-                  No execution output loaded yet. Click <strong>Run Prompt</strong> to execute this prompt live.
+                <div
+                  style={{
+                    padding: '48px 20px',
+                    textAlign: 'center',
+                    color: 'var(--aiims-text-secondary, #64748b)',
+                    fontSize: '13px',
+                  }}
+                >
+                  No execution output loaded yet. Click <strong>Run Prompt</strong> to execute this
+                  prompt live.
                 </div>
               ) : isHtmlOutput ? (
                 <iframe
                   title="Sandboxed HTML Preview"
                   srcDoc={cleanHtmlForIframe(activeOutput)}
-                  sandbox="allow-scripts allow-modals"
-                  style={{ width: '100%', height: '360px', border: 'none', backgroundColor: '#ffffff' }}
+                  sandbox="allow-scripts"
+                  style={{
+                    width: '100%',
+                    height: '360px',
+                    border: 'none',
+                    backgroundColor: '#ffffff',
+                  }}
                 />
               ) : isCodeOutput ? (
                 <pre
@@ -1082,20 +1336,106 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
           </div>
         </Surface>
 
-        {/* PANEL 3 (RIGHT): SCORING, FEEDBACK, CREDITS & FINALIZE */}
-        <Surface style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)', paddingBottom: '12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800, fontSize: '15px', color: 'var(--aiims-text-heading, #0f172a)' }}>
+        {/* PANEL 3 (RIGHT): OUTPUT PREVIEW, SCORING, FEEDBACK & FINALIZE */}
+        <Surface style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)',
+              paddingBottom: '12px',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                fontWeight: 800,
+                fontSize: '15px',
+                color: 'var(--aiims-text-heading, #0f172a)',
+              }}
+            >
               <Star size={16} color="#eab308" />
-              3. Score & Finalize
+              3. Evaluation &amp; Finalize
             </div>
             <div style={{ textAlign: 'right' }}>
-              <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--aiims-primary, #4f46e5)' }}>
+              <div
+                style={{
+                  fontSize: '18px',
+                  fontWeight: 800,
+                  color: 'var(--aiims-primary, #4f46e5)',
+                }}
+              >
                 {calculatedPercentage !== null ? `${calculatedPercentage}%` : '—'}
               </div>
               <div style={{ fontSize: '11px', color: 'var(--aiims-text-secondary, #64748b)' }}>
                 {rawScore} / 25 pts
               </div>
+            </div>
+          </div>
+
+          {/* Output Preview Summary inside Evaluation Panel */}
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: '8px',
+              backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
+              border: '1px solid var(--aiims-border-card, #e2e8f0)',
+              fontSize: '12px',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: '4px',
+              }}
+            >
+              <span
+                style={{
+                  fontWeight: 800,
+                  textTransform: 'uppercase',
+                  fontSize: '10.5px',
+                  color: '#475569',
+                }}
+              >
+                Output Preview Summary
+              </span>
+              {activeOutput && (
+                <button
+                  type="button"
+                  onClick={() => setIsFullscreenPreview(true)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#4f46e5',
+                    fontWeight: 700,
+                    fontSize: '11px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Open Preview ↗
+                </button>
+              )}
+            </div>
+            <div
+              style={{
+                color: 'var(--aiims-text-body, #334155)',
+                maxHeight: '72px',
+                overflow: 'hidden',
+                whiteSpace: 'pre-wrap',
+              }}
+            >
+              {executionError
+                ? `AI Error: ${executionError}`
+                : activeOutput
+                  ? isHtmlOutput
+                    ? 'HTML interactive output generated — view live isolated sandbox preview.'
+                    : activeOutput.slice(0, 220) + (activeOutput.length > 220 ? '…' : '')
+                  : 'Run Prompt in Panel 2 to preview AI output before finalizing.'}
             </div>
           </div>
 
@@ -1112,7 +1452,10 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
               }}
             >
               Evaluation finalized{' '}
-              {submission.evaluatedAt ? `on ${new Date(submission.evaluatedAt).toLocaleString()}` : ''}.
+              {submission.evaluatedAt
+                ? `on ${new Date(submission.evaluatedAt).toLocaleString()}`
+                : ''}
+              .
               {submission.rewardAwarded && (submission.rewardAmount || 0) > 0
                 ? ` Student awarded +${submission.rewardAmount} AC.`
                 : ''}
@@ -1133,11 +1476,30 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
                     backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                    <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--aiims-text-heading, #0f172a)' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: '6px',
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: '13px',
+                        fontWeight: 700,
+                        color: 'var(--aiims-text-heading, #0f172a)',
+                      }}
+                    >
                       {crit.name}
                     </span>
-                    <span style={{ fontSize: '12px', fontWeight: 700, color: current ? '#4f46e5' : '#94a3b8' }}>
+                    <span
+                      style={{
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        color: current ? '#4f46e5' : '#94a3b8',
+                      }}
+                    >
                       {current ? `${current} / 5` : 'Required'}
                     </span>
                   </div>
@@ -1172,28 +1534,40 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
             })}
           </div>
 
-          {qualifiesForReward && (
-            <div
-              style={{
-                padding: '10px 12px',
-                borderRadius: '8px',
-                backgroundColor: '#fefce8',
-                border: '1px solid #fde047',
-                color: '#854d0e',
-                fontSize: '12.5px',
-                fontWeight: 700,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-              }}
-            >
-              <Sparkles size={14} /> High-score reward applies automatically (+10 AC for &gt;95%).
-            </div>
-          )}
+          <div
+            style={{
+              padding: '9px 12px',
+              borderRadius: '8px',
+              backgroundColor: qualifiesForReward
+                ? '#fefce8'
+                : 'var(--aiims-bg-card-subtle, #f8fafc)',
+              border: qualifiesForReward
+                ? '1px solid #fde047'
+                : '1px solid var(--aiims-border-card, #e2e8f0)',
+              color: qualifiesForReward ? '#854d0e' : 'var(--aiims-text-secondary, #64748b)',
+              fontSize: '12px',
+              fontWeight: 700,
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+            }}
+          >
+            <Sparkles size={14} />
+            {qualifiesForReward
+              ? 'High-score reward applies: +10 AC will be credited (> 95%).'
+              : 'Credit Rule: Score > 95% awards +10 AC · Score ≤ 95% awards 0 AC.'}
+          </div>
 
           {/* Decision */}
           <div>
-            <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '6px' }}>
+            <div
+              style={{
+                fontSize: '12px',
+                fontWeight: 700,
+                color: 'var(--aiims-text-secondary, #64748b)',
+                marginBottom: '6px',
+              }}
+            >
               Evaluation Decision
             </div>
             <div style={{ display: 'flex', gap: '8px' }}>
@@ -1226,7 +1600,8 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
                   fontSize: '13px',
                   fontWeight: 700,
                   cursor: isFinalized ? 'not-allowed' : 'pointer',
-                  border: decision === 'revision_requested' ? '2px solid #d97706' : '1px solid #cbd5e1',
+                  border:
+                    decision === 'revision_requested' ? '2px solid #d97706' : '1px solid #cbd5e1',
                   backgroundColor: decision === 'revision_requested' ? '#fffbeb' : '#ffffff',
                   color: decision === 'revision_requested' ? '#b45309' : '#334155',
                 }}
@@ -1238,7 +1613,15 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
 
           {/* Written Feedback */}
           <div>
-            <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '4px' }}>
+            <label
+              style={{
+                display: 'block',
+                fontSize: '12px',
+                fontWeight: 700,
+                color: 'var(--aiims-text-secondary, #64748b)',
+                marginBottom: '4px',
+              }}
+            >
               Written Feedback (Required for Student)
             </label>
             <textarea
@@ -1261,7 +1644,15 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
             <div>
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '4px' }}>
+              <label
+                style={{
+                  display: 'block',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                  marginBottom: '4px',
+                }}
+              >
                 Key Strengths
               </label>
               <textarea
@@ -1281,7 +1672,15 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
               />
             </div>
             <div>
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '4px' }}>
+              <label
+                style={{
+                  display: 'block',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                  marginBottom: '4px',
+                }}
+              >
                 Improvements
               </label>
               <textarea
@@ -1302,78 +1701,26 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
             </div>
           </div>
 
-          {/* Optional Additional Credit Award */}
-          <div>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: 'var(--aiims-text-secondary, #64748b)', marginBottom: '4px' }}>
-              <Award size={14} color="#b45309" />
-              Optional Additional Credit Award (0–100 AC)
-            </label>
-            <input
-              type="number"
-              min={0}
-              max={100}
-              step={1}
-              value={additionalCreditsInput}
-              onChange={(e) => setAdditionalCreditsInput(e.target.value)}
-              disabled={isFinalized || decision === 'revision_requested'}
-              placeholder="0 (optional bonus AC via ledger)"
-              style={{
-                width: '100%',
-                boxSizing: 'border-box',
-                padding: '9px 12px',
-                borderRadius: '8px',
-                border: isAdditionalCreditsValid
-                  ? '1px solid var(--aiims-border-card, #cbd5e1)'
-                  : '1px solid #ef4444',
-                fontSize: '13px',
-              }}
-            />
-            {requiresAdditionalCreditsReason && (
-              <div style={{ marginTop: '8px' }}>
-                <label
-                  style={{
-                    display: 'block',
-                    fontSize: '11.5px',
-                    fontWeight: 700,
-                    color: 'var(--aiims-text-secondary, #64748b)',
-                    marginBottom: '4px',
-                  }}
-                >
-                  Reason for Additional Credits (Required for Audit Ledger)
-                </label>
-                <input
-                  type="text"
-                  value={additionalCreditsReason}
-                  onChange={(e) => setAdditionalCreditsReason(e.target.value)}
-                  disabled={isFinalized}
-                  placeholder="e.g., Exceptional edge-case coverage & reproducible prompt design"
-                  style={{
-                    width: '100%',
-                    boxSizing: 'border-box',
-                    padding: '8px 10px',
-                    borderRadius: '8px',
-                    border: isAdditionalCreditsReasonValid
-                      ? '1px solid var(--aiims-border-card, #cbd5e1)'
-                      : '1px solid #ef4444',
-                    fontSize: '12.5px',
-                  }}
-                />
-              </div>
-            )}
-          </div>
-
-          {/* Finalize Action */}
+          {/* Finalize Action (Immutable once finalized) */}
           <Button
             variant="primary"
             onClick={handleSubmitReview}
             disabled={!isFormValid || submittingReview || isFinalized}
-            icon={submittingReview ? <RefreshCw size={15} /> : isFinalized ? <CheckCircle2 size={15} /> : <Send size={15} />}
+            icon={
+              submittingReview ? (
+                <RefreshCw size={15} />
+              ) : isFinalized ? (
+                <CheckCircle2 size={15} />
+              ) : (
+                <Send size={15} />
+              )
+            }
           >
             {submittingReview
-              ? 'Finalizing Evaluation...'
+              ? 'Finalizing Review...'
               : isFinalized
-              ? 'Evaluation Finalized'
-              : 'Finalize Evaluation'}
+                ? 'Evaluation Finalized (Immutable)'
+                : 'Finalize Review'}
           </Button>
         </Surface>
       </div>
@@ -1424,7 +1771,7 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
               <iframe
                 title="Fullscreen Sandboxed Output"
                 srcDoc={cleanHtmlForIframe(activeOutput)}
-                sandbox="allow-scripts allow-modals"
+                sandbox="allow-scripts"
                 style={{ width: '100%', height: '100%', border: 'none' }}
               />
             ) : (

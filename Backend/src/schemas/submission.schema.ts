@@ -56,3 +56,45 @@ export const evaluatorReviewSchema = z.object({
   feedback: z.string().trim().min(5, 'Feedback must be at least 5 characters').max(5000),
   status: z.enum(['ACCEPTED', 'REVISION_REQUESTED']),
 });
+
+const rubricScoreCriterionSchema = z.object({
+  clarity: z.number().int().min(1).max(5),
+  logical_structure: z.number().int().min(1).max(5),
+  constraint_handling: z.number().int().min(1).max(5),
+  practical_ai: z.number().int().min(1).max(5),
+  output_quality: z.number().int().min(1).max(5),
+});
+
+export const adminCorrectSubmissionSchema = z
+  .object({
+    rubricScores: rubricScoreCriterionSchema.optional(),
+    scores: rubricScoreCriterionSchema.optional(),
+    score: z.number().finite().min(0).max(100).optional(),
+    writtenFeedback: z.string().trim().min(3).max(8000).optional(),
+    feedback: z.string().trim().min(3).max(8000).optional(),
+    strengths: z.string().trim().max(4000).optional(),
+    improvements: z.string().trim().max(4000).optional(),
+    decision: z
+      .enum(['finalized', 'accepted', 'reviewed', 'revision_requested'])
+      .optional()
+      .default('finalized'),
+    correctionReason: z
+      .string()
+      .trim()
+      .min(5, 'Correction reason must be at least 5 characters.')
+      .max(1000),
+    expectedVersion: z.number().int().min(0).optional(),
+  })
+  .refine((data) => Boolean(data.rubricScores || data.scores || data.score !== undefined), {
+    message: 'Either complete rubricScores or a valid numeric score (0-100) is required.',
+  })
+  .refine(
+    (data) =>
+      Boolean(
+        (data.writtenFeedback && data.writtenFeedback.length >= 3) ||
+        (data.feedback && data.feedback.length >= 3)
+      ),
+    {
+      message: 'Written feedback (at least 3 characters) is required for an evaluation correction.',
+    }
+  );

@@ -116,7 +116,6 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({ setActiveTab }) 
   const { state, selectClarityArea } = useLearner();
   const [signals, setSignals] = useState<RadarSignal[]>([]);
 
-  const isAssessmentCompleted = state.assessment.status === 'completed';
   const growthArea = state.analysis.growthArea || 'AI Workflow Design';
   const activeFocus = state.focus.selectedTrack || growthArea;
 
@@ -166,53 +165,6 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = ({ setActiveTab }) 
         </h2>
 
         <div className="aiims-card-grid">
-          <Surface
-            variant="violet"
-            radius="lg"
-            padding="md"
-            hoverable
-            onClick={() => setActiveTab(isAssessmentCompleted ? 'analysis' : 'assessment')}
-          >
-            <div
-              style={{
-                fontSize: '10px',
-                fontWeight: 800,
-                color: 'var(--aiims-card-violet-text)',
-                textTransform: 'uppercase',
-                marginBottom: '4px',
-              }}
-            >
-              PROFILE REPORT
-            </div>
-            <h3
-              style={{
-                margin: '0 0 6px',
-                fontSize: '15px',
-                fontWeight: 700,
-                color: 'var(--aiims-text-heading)',
-              }}
-            >
-              {isAssessmentCompleted
-                ? `Growth Area: ${growthArea}`
-                : 'Discover Your Baseline Profile'}
-            </h3>
-            <p
-              style={{
-                margin: '0 0 14px',
-                fontSize: '12px',
-                color: 'var(--aiims-text-secondary)',
-                lineHeight: 1.45,
-              }}
-            >
-              {isAssessmentCompleted
-                ? 'Surfaced because your diagnostic indicated this dimension as your primary growth area.'
-                : 'Complete your 25-question baseline assessment.'}
-            </p>
-            <Button variant="violet" size="sm" icon={<ArrowRight size={13} />}>
-              {isAssessmentCompleted ? 'Explore Analysis' : 'Start Assessment'}
-            </Button>
-          </Surface>
-
           <Surface
             variant="cyan"
             radius="lg"

@@ -24,6 +24,8 @@ import {
   Mail,
   LogOut,
   Settings,
+  Archive,
+  Download,
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { EvaluatorItem, TaskItem, AuditLogItem } from '../../types';
@@ -40,6 +42,7 @@ import { AdminQuestionBankView } from './AdminQuestionBankView';
 import { AdminAssignmentsView } from './AdminAssignmentsView';
 import { AdminClarityCoursesView } from './AdminClarityCoursesView';
 import { AdminFocusSetsView } from './AdminFocusSetsView';
+import { AdminRecycleBinView } from './AdminRecycleBinView';
 import { useTheme } from '../../context/ThemeContext';
 import { useLearner } from '../../context/LearnerContext';
 
@@ -57,7 +60,8 @@ export type AdminTab =
   | 'notifications'
   | 'settings'
   | 'staff'
-  | 'audit';
+  | 'audit'
+  | 'recycleBin';
 
 export const AdminDashboardScreen: React.FC = () => {
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
@@ -66,7 +70,6 @@ export const AdminDashboardScreen: React.FC = () => {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [globalSearch, setGlobalSearch] = useState('');
 
   const { theme, toggleTheme, isDarkMode } = useTheme();
   const { state, logout } = useLearner();
@@ -141,8 +144,8 @@ export const AdminDashboardScreen: React.FC = () => {
         setSettingsLoading(true);
         try {
           const [discRes, exRes] = await Promise.all([
-            apiClient.adminGetToolsDiscoveryStatus().catch(() => null),
-            apiClient.getAdminExclusionConfig().catch(() => null),
+            apiClient.adminGetToolsDiscoveryStatus(),
+            apiClient.getAdminExclusionConfig(),
           ]);
           if (discRes?.success) setDiscoveryStatus(discRes);
           if (exRes?.success && exRes.config) setExclusionConfig(exRes.config);
@@ -220,7 +223,11 @@ export const AdminDashboardScreen: React.FC = () => {
         }
       } else {
         const errMsg = res?.emailError || res?.error || 'SMTP delivery failed.';
-        setErrorBanner(`Failed to deliver activation email to ${emailAddress}: ${errMsg}`);
+        setErrorBanner(
+          errMsg.toLowerCase().includes('smtp')
+            ? `Refreshed 48h invite token for ${emailAddress}, but email delivery requires configuring SMTP_HOST, SMTP_USER, and SMTP_PASS on the server.`
+            : `Failed to deliver activation email to ${emailAddress}: ${errMsg}`
+        );
         if (createdInviteInfo?.evaluatorId === evalId) {
           setCreatedInviteInfo({
             ...createdInviteInfo,
@@ -341,19 +348,19 @@ export const AdminDashboardScreen: React.FC = () => {
   };
 
   const handleDeleteTask = async (taskId: string) => {
-    if (!window.confirm(`Are you sure you want to delete task "${taskId}"?`)) return;
+    if (!window.confirm(`Move task "${taskId}" to the Permanent Recycle Bin?`)) return;
     try {
       const res = await apiClient.deleteAdminTask(taskId);
       if (res && res.success) {
-        setSuccessBanner('Task deleted successfully.');
+        setSuccessBanner('Task moved to Permanent Recycle Bin.');
         setTasks((prev) =>
           prev.filter((t) => t.taskId !== taskId && t.id !== taskId && t._id !== taskId)
         );
       } else {
-        setErrorBanner(res?.error || 'Failed to delete task.');
+        setErrorBanner(res?.error || 'Failed to move task to Recycle Bin.');
       }
     } catch (err: any) {
-      setErrorBanner(err.message || 'Failed to delete task.');
+      setErrorBanner(err.message || 'Failed to move task to Recycle Bin.');
     }
   };
 
@@ -398,6 +405,7 @@ export const AdminDashboardScreen: React.FC = () => {
     {
       title: 'Governance & Configuration',
       items: [
+        { id: 'recycleBin', label: 'Recycle Bin', icon: Archive },
         { id: 'notifications', label: 'Notifications', icon: Megaphone },
         { id: 'settings', label: 'Platform Settings', icon: Settings },
       ],
@@ -420,6 +428,7 @@ export const AdminDashboardScreen: React.FC = () => {
     tasks: 'Task Catalogue',
     submissions: 'Submissions Monitoring',
     tools: 'AI Tools Management',
+    recycleBin: 'Permanent Recycle Bin',
     notifications: 'Notifications',
     settings: 'Platform Settings',
     staff: 'Roles & Access',
@@ -900,6 +909,9 @@ export const AdminDashboardScreen: React.FC = () => {
           {/* TAB: FOCUS PRACTICE SETS MANAGEMENT */}
           {activeTab === 'focusSets' && <AdminFocusSetsView />}
 
+          {/* TAB: PERMANENT RECYCLE BIN */}
+          {activeTab === 'recycleBin' && <AdminRecycleBinView />}
+
           {/* TAB: QUESTION BANK */}
           {activeTab === 'questionBank' && <AdminQuestionBankView />}
 
@@ -1185,7 +1197,14 @@ export const AdminDashboardScreen: React.FC = () => {
                           <strong>Protected server-side (never exposed)</strong>
                         </div>
                         <div style={{ marginTop: 6 }}>
-                          <Button size="sm" variant="secondary" onClick={fetchData}>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={async () => {
+                              await fetchData();
+                              setSuccessBanner('Platform settings refreshed.');
+                            }}
+                          >
                             <RefreshCw size={13} style={{ marginRight: 6 }} />
                             Refresh Platform Settings
                           </Button>
@@ -1614,7 +1633,39 @@ export const AdminDashboardScreen: React.FC = () => {
                     security events.
                   </p>
                 </div>
-                <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Button
+                    onClick={() => {
+                      const csvRows = [
+                        ['Time', 'Actor', 'Role', 'Action', 'Target', 'Details'].join(','),
+                        ...filteredAuditLogs.map((l) =>
+                          [
+                            new Date(l.time).toISOString(),
+                            `"${String(l.actorName || l.actor).replace(/"/g, '""')}"`,
+                            `"${String(l.actorRole || '').replace(/"/g, '""')}"`,
+                            `"${String(l.action || '').replace(/"/g, '""')}"`,
+                            `"${String(l.target || '').replace(/"/g, '""')}"`,
+                            `"${JSON.stringify(l.details || {}).replace(/"/g, '""')}"`,
+                          ].join(',')
+                        ),
+                      ];
+                      const blob = new Blob([csvRows.join('\n')], {
+                        type: 'text/csv;charset=utf-8;',
+                      });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `aiims-audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      setSuccessBanner('Exported filtered audit logs to CSV.');
+                    }}
+                    variant="secondary"
+                    size="sm"
+                  >
+                    <Download size={13} style={{ marginRight: 4 }} />
+                    Export CSV
+                  </Button>
                   <Button onClick={fetchData} variant="secondary" size="sm">
                     <RefreshCw
                       size={13}
@@ -1646,6 +1697,14 @@ export const AdminDashboardScreen: React.FC = () => {
                     }}
                   >
                     <option value="ALL">All Actions</option>
+                    <option value="CLARITY_STREAM_CREATED">Clarity Stream Created</option>
+                    <option value="CLARITY_STREAM_UPDATED">Clarity Stream Updated</option>
+                    <option value="CLARITY_STREAM_PUBLISHED">Clarity Stream Published</option>
+                    <option value="CLARITY_STREAM_UNPUBLISHED">Clarity Stream Unpublished</option>
+                    <option value="CLARITY_MATERIAL_CREATED">Clarity Material Added</option>
+                    <option value="CLARITY_COURSE_TOOL_LINKED">Clarity AI Tool Linked</option>
+                    <option value="ITEM_MOVED_TO_RECYCLE_BIN">Moved to Recycle Bin</option>
+                    <option value="RECYCLE_BIN_RESTORED">Restored from Recycle Bin</option>
                     <option value="QUESTION_CREATED">Question Created</option>
                     <option value="QUESTION_UPDATED">Question Updated</option>
                     <option value="QUESTION_PUBLISHED">Question Published</option>

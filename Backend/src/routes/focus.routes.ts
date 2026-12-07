@@ -1,6 +1,7 @@
-import { Router } from 'express';
+import express, { Router, Request, Response, NextFunction } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.middleware';
 import { validateBody } from '../middleware/validate.middleware';
+import { ClarityMaterialStorageService } from '../services/clarityMaterialStorage.service';
 import {
   startFocusSessionSchema,
   pauseFocusSessionSchema,
@@ -51,6 +52,15 @@ import {
   adminPreviewFocusSetHandler,
   adminUpsertFocusSetQuestionHandler,
   adminDeleteFocusSetQuestionHandler,
+  adminGetFocusDashboardHandler,
+  adminSaveFocusQuestionBankHandler,
+  adminAttachQuestionsToSetHandler,
+  adminReorderFocusSetHandler,
+  adminDownloadFocusImportTemplateHandler,
+  adminPreviewFocusImportHandler,
+  adminPreviewFocusDocumentImportHandler,
+  adminConfirmFocusImportHandler,
+  adminDeleteFocusSetHandler,
 } from '../controllers/focusSet.controller';
 import { runTask } from '../controllers/clarity.controller';
 
@@ -126,6 +136,12 @@ router.get('/focus/sets/attempts/:attemptId/results', requireAuth, getFocusSetRe
 // Super Admin Focus Set & Question Management (Strictly Admin Only)
 router.get('/focus/admin/sets', requireAuth, requireRole('admin'), adminListFocusSetsHandler);
 router.post('/focus/admin/sets', requireAuth, requireRole('admin'), adminUpsertFocusSetHandler);
+router.delete(
+  '/focus/admin/sets/:setId',
+  requireAuth,
+  requireRole('admin'),
+  adminDeleteFocusSetHandler
+);
 router.patch(
   '/focus/admin/sets/:setId/publish',
   requireAuth,
@@ -149,6 +165,91 @@ router.delete(
   requireAuth,
   requireRole('admin'),
   adminDeleteFocusSetQuestionHandler
+);
+router.get(
+  '/focus/admin/dashboard',
+  requireAuth,
+  requireRole('admin'),
+  adminGetFocusDashboardHandler
+);
+router.post(
+  '/focus/admin/question-bank',
+  requireAuth,
+  requireRole('admin'),
+  adminSaveFocusQuestionBankHandler
+);
+router.put(
+  '/focus/admin/question-bank/:id',
+  requireAuth,
+  requireRole('admin'),
+  adminSaveFocusQuestionBankHandler
+);
+router.post(
+  '/focus/admin/sets/:setId/attach-questions',
+  requireAuth,
+  requireRole('admin'),
+  adminAttachQuestionsToSetHandler
+);
+router.put(
+  '/focus/admin/sets/:setId/reorder',
+  requireAuth,
+  requireRole('admin'),
+  adminReorderFocusSetHandler
+);
+router.get(
+  '/focus/admin/import/template',
+  requireAuth,
+  requireRole('admin'),
+  adminDownloadFocusImportTemplateHandler
+);
+router.post(
+  '/focus/admin/import/preview',
+  requireAuth,
+  requireRole('admin'),
+  adminPreviewFocusImportHandler
+);
+router.post(
+  '/focus/admin/import/document',
+  requireAuth,
+  requireRole('admin'),
+  (req: Request, res: Response, next: NextFunction) => {
+    const rawMaxBytes = (ClarityMaterialStorageService.getMaxUploadMb() + 2) * 1024 * 1024;
+    express.raw({
+      type: [
+        'multipart/form-data',
+        'application/octet-stream',
+        'application/pdf',
+        'application/msword',
+        'application/vnd.ms-word',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.ms-powerpoint',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      ],
+      limit: rawMaxBytes,
+    })(req, res, (err: unknown) => {
+      if (err) {
+        const bodyErr = err as { status?: number; type?: string; message?: string };
+        if (bodyErr.status === 413 || bodyErr.type === 'entity.too.large') {
+          return res.status(413).json({
+            error: `Uploaded file exceeds the ${ClarityMaterialStorageService.getMaxUploadMb()} MB maximum upload limit.`,
+            code: 'FILE_TOO_LARGE',
+          });
+        }
+        return res.status(bodyErr.status || 400).json({
+          error: bodyErr.message || 'Invalid document upload request.',
+          code: 'INVALID_UPLOAD_REQUEST',
+        });
+      }
+      return next();
+    });
+  },
+  adminPreviewFocusDocumentImportHandler
+);
+router.post(
+  '/focus/admin/import/confirm',
+  requireAuth,
+  requireRole('admin'),
+  adminConfirmFocusImportHandler
 );
 
 // ============================================================================

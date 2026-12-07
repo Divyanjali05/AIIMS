@@ -311,7 +311,10 @@ export const AdminAssignmentsView: React.FC = () => {
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => {
+                setPage(1);
+                setStatusFilter(e.target.value);
+              }}
               style={{
                 padding: '6px 10px',
                 borderRadius: '6px',
@@ -329,7 +332,10 @@ export const AdminAssignmentsView: React.FC = () => {
 
             <select
               value={levelFilter}
-              onChange={(e) => setLevelFilter(e.target.value)}
+              onChange={(e) => {
+                setPage(1);
+                setLevelFilter(e.target.value);
+              }}
               style={{
                 padding: '6px 10px',
                 borderRadius: '6px',
@@ -345,32 +351,49 @@ export const AdminAssignmentsView: React.FC = () => {
             </select>
           </div>
 
-          <div style={{ position: 'relative' }}>
-            <Search
-              size={14}
-              style={{
-                position: 'absolute',
-                left: '10px',
-                top: '50%',
-                transform: 'translateY(-50%)',
-                color: '#94a3b8',
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <div style={{ position: 'relative' }}>
+              <Search
+                size={14}
+                style={{
+                  position: 'absolute',
+                  left: '10px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: '#94a3b8',
+                }}
+              />
+              <input
+                type="text"
+                placeholder="Search learner, email, or question..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    setPage(1);
+                    fetchAssignments();
+                  }
+                }}
+                style={{
+                  padding: '6px 10px 6px 30px',
+                  borderRadius: '6px',
+                  border: '1px solid #cbd5e1',
+                  fontSize: '12px',
+                  outline: 'none',
+                  width: '240px',
+                }}
+              />
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setPage(1);
+                fetchAssignments();
               }}
-            />
-            <input
-              type="text"
-              placeholder="Search learner, email, or question..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && fetchAssignments()}
-              style={{
-                padding: '6px 10px 6px 30px',
-                borderRadius: '6px',
-                border: '1px solid #cbd5e1',
-                fontSize: '12px',
-                outline: 'none',
-                width: '240px',
-              }}
-            />
+            >
+              Search
+            </Button>
           </div>
         </div>
       </Surface>

@@ -21,8 +21,7 @@ export const requireClarityUnlocked = (
 
   // Clarity requires baseline assessment to be completed
   const isAssessmentCompleted =
-    user.assessment?.status === 'completed' ||
-    (user as any).assessmentStatus === 'completed';
+    user.assessment?.status === 'completed' || (user as any).assessmentStatus === 'completed';
   if (!isAssessmentCompleted) {
     return res.status(403).json({
       error: 'Clarity unlocks after your assessment profile is analyzed.',
@@ -50,6 +49,17 @@ export const requireClarityUnlocked = (
   }
 
   next();
+};
+
+export const requireAdminOrClarityUnlocked = (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  if (req.user?.role === 'admin') {
+    return next();
+  }
+  return requireClarityUnlocked(req, res, next);
 };
 
 export const requireInvestigationUnlocked = (

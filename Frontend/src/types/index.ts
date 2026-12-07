@@ -1088,6 +1088,7 @@ export interface PendingSummaryResponse {
     pendingCount: number;
     clarityPending: number;
     focusPending: number;
+    latestPendingSubmissionId?: string | null;
     latestSubmittedAt: string | null;
   }>;
   recentPendingSubmissions?: Array<{
@@ -1345,6 +1346,10 @@ export interface ClarityCourseMaterialItem {
   description: string;
   fileFormat: string;
   fileUrl?: string | null;
+  originalFileName?: string | null;
+  mimeType?: string | null;
+  fileSizeBytes?: number | null;
+  uploadedAt?: string | null;
   externalUrl?: string | null;
   contentBody?: string | null;
   durationLabel?: string | null;
@@ -1617,7 +1622,7 @@ export interface FocusHistoryItem {
 export interface FocusDifficultySummary {
   difficulty: FocusChallengeTier;
   publishedSetCount: number;
-  targetSetCount: number;
+  targetSetCount?: number;
   totalQuestions: number;
   completedQuestions: number;
   completedSets: number;
@@ -1674,6 +1679,7 @@ export interface FocusPracticeSetCard {
   slug: string;
   setNumber: number;
   difficulty: FocusChallengeTier;
+  category?: string;
   title: string;
   description: string;
   durationSeconds: number;
@@ -1699,7 +1705,7 @@ export interface FocusSetQuestionItem {
   hint?: string | null;
   options: Array<{ id: string; label: string }>;
   expectedCriteria: string[];
-  scoringRubric: Array<{ criterion: string; maxScore: number; description: string }>;
+  scoringRubric?: Array<{ criterion: string; maxScore: number; description: string }>;
   maxScore: number;
 }
 
@@ -1793,6 +1799,211 @@ export interface FocusSetResultsResponse {
     creditsCharged: number;
     submittedAt: string | null;
   }>;
+}
+
+export interface FocusAdminMappedSetBadge {
+  id: string;
+  title: string;
+  setNumber: number;
+  difficulty: FocusChallengeTier;
+  isPublished: boolean;
+}
+
+export interface FocusAdminQuestionBankItem {
+  id: string;
+  questionId: string;
+  title: string;
+  description: string;
+  instructions: string;
+  difficulty: FocusChallengeTier;
+  domain: string;
+  questionType: 'MCQ' | 'PROMPT' | string;
+  options: Array<{ id: string; label: string }>;
+  correctOptionId?: string | null;
+  explanation?: string;
+  expectedCriteria: string[];
+  scoringRubric: Array<{ criterion: string; maxScore: number; description: string }>;
+  hint?: string | null;
+  status: 'APPROVED' | 'DRAFT' | 'PENDING' | 'REJECTED' | string;
+  source: string;
+  createdAt: string;
+  mappedSets: FocusAdminMappedSetBadge[];
+}
+
+export interface FocusAdminDifficultyDistribution {
+  difficulty: FocusChallengeTier;
+  totalQuestions: number;
+  approvedQuestions: number;
+  draftQuestions: number;
+  unmappedQuestions: number;
+  publishedSets: number;
+  draftSets: number;
+  totalSets: number;
+  completeSetsCount: number;
+  mappedSlots: number;
+}
+
+export interface FocusAdminDashboardResponse {
+  success: boolean;
+  stats: {
+    totalFocusQuestions: number;
+    approvedQuestions: number;
+    draftQuestions: number;
+    pendingQuestions: number;
+    rejectedQuestions: number;
+    easyQuestions: number;
+    mediumQuestions: number;
+    hardQuestions: number;
+    publishedSets: number;
+    draftSets: number;
+    totalSets: number;
+    assignedQuestionsCount: number;
+    unmappedQuestions: number;
+    unassignedQuestionsCount: number;
+    activeMappedSlots: number;
+  };
+  capacity: {
+    targetQuestionsPerSet: number;
+    isUnlimited: boolean;
+    publishedSets: number;
+    draftSets: number;
+    totalSets: number;
+    activeMappedSlots: number;
+  };
+  distribution: FocusAdminDifficultyDistribution[];
+  domains: string[];
+  questions: {
+    items: FocusAdminQuestionBankItem[];
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+}
+
+export interface FocusBulkImportEditableQuestion {
+  title: string;
+  description: string;
+  instructions: string;
+  difficulty: FocusChallengeTier | '';
+  domain: string;
+  questionType: 'MCQ' | 'PROMPT';
+  options: Array<{ id: string; label: string }>;
+  correctOptionId: string | null;
+  explanation: string;
+  expectedCriteria: string[];
+  status: 'APPROVED' | 'DRAFT' | 'PENDING' | 'REJECTED';
+  warnings?: string[];
+}
+
+export interface FocusBulkImportPreviewRow {
+  rowNumber: number;
+  status: 'VALID' | 'INVALID' | 'DUPLICATE';
+  title: string;
+  description?: string;
+  instructions?: string;
+  difficulty: string;
+  domain: string;
+  questionType: string;
+  options?: Array<{ id: string; label: string }>;
+  correctOptionId?: string | null;
+  explanation?: string;
+  expectedCriteria?: string[];
+  targetStatus: string;
+  errors: string[];
+  warnings?: string[];
+  needsReview?: boolean;
+  duplicateOf?: string;
+  normalized?: FocusBulkImportEditableQuestion;
+}
+
+export interface FocusBulkImportPreviewResponse {
+  success: boolean;
+  fileName?: string;
+  fileFormat?: 'PDF' | 'DOC' | 'DOCX' | 'PPT' | 'PPTX' | string;
+  fileSizeBytes?: number;
+  extractionMethod?: 'ooxml' | 'pdf_text' | 'pdf_ocr' | 'ole2_text' | string;
+  usedOcr?: boolean;
+  isLikelyScannedPdf?: boolean;
+  documentWarnings?: string[];
+  extractedCharCount?: number;
+  extractedTextSample?: string;
+  totalRows: number;
+  validCount: number;
+  invalidCount: number;
+  duplicateCount: number;
+  reviewFlaggedCount?: number;
+  rows: FocusBulkImportPreviewRow[];
+}
+
+export type RecycleBinItemType =
+  | 'CLARITY_STREAM'
+  | 'STUDY_MATERIAL'
+  | 'LINKED_AI_TOOL'
+  | 'CLARITY_ASSIGNMENT'
+  | 'FOCUS_QUESTION_SET'
+  | 'FOCUS_SET_QUESTION'
+  | 'QUESTION_BANK_ITEM'
+  | 'TASK';
+
+export interface RecycleBinEntry {
+  id: string;
+  itemType: RecycleBinItemType;
+  itemTypeLabel: string;
+  itemName: string;
+  originalLocation: string;
+  deletedBy: string;
+  deletedAt: string;
+  deletionReason: string;
+  originalStatus: string;
+  currentStatus: 'IN_RECYCLE_BIN';
+  retentionPolicy: 'LIFETIME_NEVER_EXPIRES';
+  originalParentId: string | null;
+  relatedSummary: string | null;
+  details: Record<string, unknown>;
+}
+
+export interface ClarityCompleteStreamMaterialPayload {
+  id?: string | null;
+  materialType: 'PDF' | 'PPT' | 'DOC' | 'VIDEO' | 'NOTES' | 'SUMMARY' | 'LINK' | string;
+  title: string;
+  description?: string;
+  fileFormat?: string;
+  fileUrl?: string | null;
+  storageKey?: string | null;
+  originalFileName?: string | null;
+  mimeType?: string | null;
+  fileSizeBytes?: number | null;
+  uploadedAt?: string | null;
+  externalUrl?: string | null;
+  contentBody?: string | null;
+  durationLabel?: string | null;
+  isPublished?: boolean;
+}
+
+export interface ClarityCompleteStreamToolPayload {
+  id?: string | null;
+  toolName: string;
+  toolUrl: string;
+  roleInCourse?: string;
+  usageNotes?: string;
+  isPublished?: boolean;
+}
+
+export interface ClarityCompleteStreamPayload {
+  streamId?: string | null;
+  slug: string;
+  title: string;
+  tagline?: string;
+  description?: string;
+  category: string;
+  iconKey?: string;
+  accentColor?: string;
+  estimatedHours?: number;
+  sortOrder?: number;
+  isPublished: boolean;
+  materials?: ClarityCompleteStreamMaterialPayload[];
+  aiTools?: ClarityCompleteStreamToolPayload[];
 }
 
 export type {
