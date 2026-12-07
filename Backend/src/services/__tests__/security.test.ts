@@ -384,12 +384,24 @@ describe('AIIMS Security Test Suite', () => {
       expect(res.body.code).toBe('CSRF_FORBIDDEN');
     });
 
-    it('4C: Cookie-authenticated state-changing POST with allowed Origin passes CSRF guard', async () => {
+    it('4C: Cookie-authenticated state-changing POST with allowed Origin AND valid CSRF token passes CSRF guard', async () => {
+      const tokenRes = await makeRequest('/api/csrf-token', {
+        method: 'GET',
+        headers: {
+          Cookie: `aiims_token=${validCookieToken}`,
+        },
+      });
+      expect(tokenRes.status).toBe(200);
+      const csrfToken = String(tokenRes.body.csrfToken);
+      const setCookie = tokenRes.headers.get('set-cookie') || '';
+      const csrfCookiePair = setCookie.split(';')[0];
+
       const res = await makeRequest('/api/submissions', {
         method: 'POST',
         headers: {
-          Cookie: `aiims_token=${validCookieToken}`,
+          Cookie: `aiims_token=${validCookieToken}; ${csrfCookiePair}`,
           Origin: 'http://localhost:3000',
+          'X-CSRF-Token': csrfToken,
         },
         body: {
           taskId: 'task-prompt-1',
@@ -402,6 +414,41 @@ describe('AIIMS Security Test Suite', () => {
       // Should not be rejected by CSRF guard (status is 201 Created or 200 OK)
       expect(res.status).toBe(201);
       expect(res.body.code).not.toBe('CSRF_FORBIDDEN');
+    });
+
+    it('4D: Cookie-authenticated state-changing POST with allowed Origin ONLY (missing CSRF token) is rejected with HTTP 403', async () => {
+      const res = await makeRequest('/api/submissions', {
+        method: 'POST',
+        headers: {
+          Cookie: `aiims_token=${validCookieToken}`,
+          Origin: 'http://localhost:3000',
+        },
+        body: {
+          taskId: 'task-prompt-1',
+          userPrompt: 'Missing CSRF token request should be blocked.',
+          aiResponse: 'Blocked response.',
+        },
+      });
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('CSRF_FORBIDDEN');
+    });
+
+    it('4E: Cookie-authenticated POST cannot bypass CSRF with forged X-Client: mobile header alone', async () => {
+      const res = await makeRequest('/api/submissions', {
+        method: 'POST',
+        headers: {
+          Cookie: `aiims_token=${validCookieToken}`,
+          Origin: 'http://localhost:3000',
+          'X-Client': 'mobile',
+        },
+        body: {
+          taskId: 'task-prompt-1',
+          userPrompt: 'Spoofed X-Client mobile header attempt.',
+          aiResponse: 'Blocked response.',
+        },
+      });
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('CSRF_FORBIDDEN');
     });
   });
 

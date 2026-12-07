@@ -140,6 +140,37 @@ export const getCookie = (name: string): string | null => {
   return match ? decodeURIComponent(match[1]) : null;
 };
 
+let pendingCsrfFetch: Promise<string | null> | null = null;
+
+/**
+ * Ensures an `aiims_csrf` cookie/token exists before cookie-authenticated web mutations.
+ */
+export const ensureCsrfToken = async (): Promise<string | null> => {
+  if (typeof window === 'undefined' || isMobileClient()) return null;
+  const existing = getCookie('aiims_csrf');
+  if (existing) return existing;
+
+  if (!pendingCsrfFetch) {
+    pendingCsrfFetch = fetch(`${getApiBaseUrl()}/csrf-token`, {
+      method: 'GET',
+      credentials: 'include',
+    })
+      .then(async (res) => {
+        if (!res.ok) return getCookie('aiims_csrf');
+        const data = await res.json().catch(() => ({}));
+        return (
+          getCookie('aiims_csrf') || (typeof data?.csrfToken === 'string' ? data.csrfToken : null)
+        );
+      })
+      .catch(() => getCookie('aiims_csrf'))
+      .finally(() => {
+        pendingCsrfFetch = null;
+      });
+  }
+
+  return pendingCsrfFetch;
+};
+
 /**
  * Test connectivity to an API endpoint (/health check).
  */
@@ -187,7 +218,10 @@ export const apiFetch = async (input: string, init: ApiFetchOptions = {}): Promi
 
   const method = (fetchInit.method || 'GET').toUpperCase();
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !isMobileClient()) {
-    const csrfToken = getCookie('aiims_csrf');
+    let csrfToken = getCookie('aiims_csrf');
+    if (!csrfToken) {
+      csrfToken = await ensureCsrfToken();
+    }
     if (csrfToken && !mergedHeaders['X-CSRF-Token'] && !mergedHeaders['x-csrf-token']) {
       mergedHeaders['X-CSRF-Token'] = csrfToken;
     }
@@ -274,11 +308,12 @@ export const apiFetch = async (input: string, init: ApiFetchOptions = {}): Promi
   }
 };
 
-function uploadMultipartWithProgress<T = unknown>(
+async function uploadMultipartWithProgress<T = unknown>(
   url: string,
   formData: FormData,
   options?: { onProgress?: (percent: number) => void; signal?: AbortSignal }
 ): Promise<T> {
+  const preCsrfToken = !isMobileClient() ? await ensureCsrfToken() : null;
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', url, true);
@@ -294,7 +329,7 @@ function uploadMultipartWithProgress<T = unknown>(
     if (isMobileClient()) {
       xhr.setRequestHeader('X-Client', 'mobile');
     } else {
-      const csrfToken = getCookie('aiims_csrf');
+      const csrfToken = getCookie('aiims_csrf') || preCsrfToken;
       if (csrfToken) {
         xhr.setRequestHeader('X-CSRF-Token', csrfToken);
       }

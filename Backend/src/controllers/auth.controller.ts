@@ -37,6 +37,7 @@ import {
   toJsonInput,
 } from '../utils/userMapper';
 import { isSafeKey, isValidId } from '../utils/id';
+import { getTrustedClientIp } from '../utils/clientIp';
 import {
   generateTotpSecret,
   generateOtpauthUri,
@@ -119,7 +120,7 @@ const setAuthCookie = (res: Response, token: string, req?: Request): void => {
     }
     req.cookies.aiims_token = token;
     try {
-      generateCsrfToken(req, res);
+      generateCsrfToken(req, res, { overwrite: true });
     } catch {}
   }
 };
@@ -319,11 +320,7 @@ export const login = async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Email or password is incorrect.' });
   }
 
-  const forwarded = req.headers['x-forwarded-for'];
-  const clientIp =
-    typeof forwarded === 'string'
-      ? forwarded.split(',')[0].trim()
-      : req.ip || req.socket?.remoteAddress || '127.0.0.1';
+  const clientIp = getTrustedClientIp(req);
 
   // Adaptive per-account brute-force and IP credential-stuffing check
   const securityCheck = loginSecurityService.checkLoginAttempt(normalizedEmail, clientIp);
@@ -1389,11 +1386,15 @@ export const updateProfile = async (req: AuthenticatedRequest, res: Response) =>
 
 /**
  * POST /auth/set-password
- * Allows users with temporary passwords or one-time invite tokens (e.g. invited evaluators)
- * to set their permanent password.
+ * Hardened password setup / change endpoint:
+ *  - Enforces loginSecurityService IP/account rate-limiting and failure recording.
+ *  - Prefers authenticated sessions (`req.user`) for password changes.
+ *  - Preserves legitimate invitation acceptance (`inviteToken` SHA-256 hash) and forced
+ *    first-time password setup (`mustChangePassword === true`).
+ *  - Prevents any TOTP bypass for 2FA-enabled admin/evaluator accounts.
  */
-export const setPassword = async (req: Request, res: Response) => {
-  const { email, inviteToken, currentPassword, newPassword } = req.body;
+export const setPassword = async (req: AuthenticatedRequest, res: Response) => {
+  const { email, inviteToken, currentPassword, newPassword, totpCode } = req.body;
   if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 8) {
     return res.status(400).json({ error: 'New password must be at least 8 characters long.' });
   }
@@ -1403,13 +1404,32 @@ export const setPassword = async (req: Request, res: Response) => {
     });
   }
 
-  const normalizedEmail = (typeof email === 'string' ? email : '').toLowerCase().trim();
+  const rawEmail =
+    typeof email === 'string' && email.trim().length > 0
+      ? email
+      : req.user?.email
+        ? req.user.email
+        : '';
+  const normalizedEmail = rawEmail.toLowerCase().trim();
   if (!normalizedEmail || !isSafeKey(normalizedEmail) || !normalizedEmail.includes('@')) {
     return res.status(400).json({ error: 'Invalid email address.' });
   }
 
   if (inviteToken !== undefined && (typeof inviteToken !== 'string' || !inviteToken.trim())) {
     return res.status(400).json({ error: 'Invalid invite token.' });
+  }
+
+  const clientIp = getTrustedClientIp(req);
+  const securityCheck = loginSecurityService.checkLoginAttempt(normalizedEmail, clientIp);
+  if (!securityCheck.allowed) {
+    const retryAfter = securityCheck.retryAfterSeconds || 300;
+    res.setHeader('Retry-After', retryAfter);
+    return res.status(429).json({
+      error:
+        securityCheck.reason || 'Too many failed authentication attempts. Please try again later.',
+      code: 'RATE_LIMIT_EXCEEDED',
+      retryAfterSeconds: retryAfter,
+    });
   }
 
   if (!isDatabaseConnected()) {
@@ -1419,53 +1439,212 @@ export const setPassword = async (req: Request, res: Response) => {
     });
   }
 
+  const hasInviteToken = typeof inviteToken === 'string' && inviteToken.trim().length > 0;
   let userRow = null;
+  let usedInviteFlow = false;
 
-  if (typeof inviteToken === 'string' && inviteToken.trim()) {
+  if (hasInviteToken) {
     const cleanToken = inviteToken.trim();
     const tokenHash = crypto.createHash('sha256').update(cleanToken).digest('hex');
     userRow = await prisma.user.findFirst({
       where: {
         email: normalizedEmail,
         isActive: true,
-        OR: [{ inviteToken: tokenHash }, { inviteToken: cleanToken }],
+        inviteToken: tokenHash,
         inviteTokenExpires: { gt: new Date() },
       },
     });
-  } else if (currentPassword && typeof currentPassword === 'string') {
+    if (!userRow) {
+      loginSecurityService.recordFailedLogin(normalizedEmail, clientIp);
+      return res
+        .status(400)
+        .json({ error: 'Invalid or expired set-password token / credentials.' });
+    }
+    usedInviteFlow = true;
+  } else {
+    if (req.authError && !req.user) {
+      return res.status(req.authError.status).json({
+        error: req.authError.error,
+        code: req.authError.code,
+      });
+    }
+
+    if (!currentPassword || typeof currentPassword !== 'string') {
+      loginSecurityService.recordFailedLogin(normalizedEmail, clientIp);
+      return res.status(400).json({ error: 'Current password is required.' });
+    }
+
     const candidate = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    if (candidate) {
-      if (candidate.isActive === false) {
+    if (!candidate) {
+      loginSecurityService.recordFailedLogin(normalizedEmail, clientIp);
+      return res.status(401).json({ error: 'Current password is incorrect.' });
+    }
+
+    if (candidate.isActive === false) {
+      return res.status(403).json({
+        error: 'Account has been disabled. Please contact support.',
+        code: 'ACCOUNT_DISABLED',
+      });
+    }
+
+    // If authenticated session exists, ensure it belongs to the target account
+    if (req.user) {
+      const authUserId = String(req.user.id || req.user._id);
+      const authEmail = (req.user.email || '').toLowerCase().trim();
+      if (authUserId !== String(candidate.id) || authEmail !== normalizedEmail) {
+        loginSecurityService.recordFailedLogin(normalizedEmail, clientIp);
         return res.status(403).json({
-          error: 'Account has been disabled. Please contact support.',
-          code: 'ACCOUNT_DISABLED',
+          error: 'You may only update the password for your own authenticated account.',
+          code: 'FORBIDDEN',
         });
       }
-      const { match } = await verifyPassword(candidate.password, currentPassword);
-      if (!match) {
-        return res.status(401).json({ error: 'Current password is incorrect.' });
+    } else if (!candidate.mustChangePassword) {
+      // Standard password changes require an active authenticated session (which enforces TOTP for 2FA staff)
+      loginSecurityService.recordFailedLogin(normalizedEmail, clientIp);
+      return res.status(401).json({
+        error: 'Authentication is required to change your password. Please sign in first.',
+        code: 'AUTHENTICATION_REQUIRED',
+      });
+    }
+
+    const { match } = await verifyPassword(candidate.password, currentPassword);
+    if (!match) {
+      loginSecurityService.recordFailedLogin(normalizedEmail, clientIp);
+      return res.status(401).json({ error: 'Current password is incorrect.' });
+    }
+
+    userRow = candidate;
+  }
+
+  // Enforce 2FA / TOTP for staff accounts with TOTP enabled when not already authenticated in session
+  const isStaffWithTotp =
+    (userRow.role === 'evaluator' || userRow.role === 'admin') && Boolean(userRow.totpEnabled);
+  let consumedBackupHashes: string[] | undefined;
+
+  if (isStaffWithTotp && !req.user) {
+    if (userRow.totpLockedUntil && userRow.totpLockedUntil > new Date()) {
+      const waitSecs = Math.ceil((userRow.totpLockedUntil.getTime() - Date.now()) / 1000);
+      return res.status(429).json({
+        error: `Too many failed 2FA attempts. Account locked for ${waitSecs} more seconds.`,
+        code: 'TOTP_LOCKED',
+        retryAfterSeconds: waitSecs,
+      });
+    }
+
+    const trimmedTotp = typeof totpCode === 'string' ? totpCode.trim() : '';
+    if (!trimmedTotp) {
+      return res.status(403).json({
+        error: '2FA verification code is required before changing password.',
+        code: 'TOTP_REQUIRED',
+        totpRequired: true,
+      });
+    }
+
+    if (!userRow.totpEncryptedSecret) {
+      return res.status(500).json({ error: 'Internal error reading 2FA credentials.' });
+    }
+
+    let plainSecret: string;
+    try {
+      plainSecret = decryptSecret(userRow.totpEncryptedSecret);
+    } catch {
+      return res.status(500).json({ error: 'Internal error reading 2FA credentials.' });
+    }
+
+    let totpVerified = false;
+    const backupHashes = Array.isArray(userRow.totpBackupCodeHashes)
+      ? [...userRow.totpBackupCodeHashes]
+      : [];
+    const backupIdx =
+      backupHashes.length > 0 ? findMatchingBackupCodeIndex(trimmedTotp, backupHashes) : -1;
+
+    if (backupIdx !== -1) {
+      backupHashes.splice(backupIdx, 1);
+      totpVerified = true;
+      consumedBackupHashes = backupHashes;
+    } else if (plainSecret) {
+      totpVerified = await verifyTotpCode(trimmedTotp, plainSecret);
+    }
+
+    if (!totpVerified) {
+      loginSecurityService.recordFailedLogin(normalizedEmail, clientIp);
+      const newFailCount = (userRow.totpFailedAttempts || 0) + 1;
+      const lockout =
+        newFailCount >= TOTP_MAX_ATTEMPTS ? new Date(Date.now() + TOTP_LOCKOUT_MS) : undefined;
+      await prisma.user.update({
+        where: { id: userRow.id },
+        data: {
+          totpFailedAttempts: newFailCount,
+          ...(lockout ? { totpLockedUntil: lockout } : {}),
+        },
+      });
+      if (lockout) {
+        return res.status(429).json({
+          error: `Too many failed 2FA attempts. Account locked for ${TOTP_LOCKOUT_MS / 60000} minutes.`,
+          code: 'TOTP_LOCKED',
+          retryAfterSeconds: TOTP_LOCKOUT_MS / 1000,
+        });
       }
-      userRow = candidate;
+      return res.status(401).json({
+        error: 'Invalid 2FA code.',
+        code: 'INVALID_TOTP',
+        attemptsRemaining: TOTP_MAX_ATTEMPTS - newFailCount,
+      });
     }
   }
 
-  if (!userRow) {
-    return res.status(400).json({ error: 'Invalid or expired set-password token / credentials.' });
-  }
-
+  // All checks passed -> reset failure trackers and persist password change + rotate sessions
+  loginSecurityService.recordSuccessfulLogin(normalizedEmail, clientIp);
   const hashedPassword = await hashPassword(newPassword);
 
-  await prisma.user.update({
+  const updatedRow = await prisma.user.update({
     where: { id: userRow.id },
     data: {
       password: hashedPassword,
       mustChangePassword: false,
       inviteToken: null,
       inviteTokenExpires: null,
+      ...(isStaffWithTotp && !req.user
+        ? {
+            totpFailedAttempts: 0,
+            totpLockedUntil: null,
+            ...(consumedBackupHashes ? { totpBackupCodeHashes: consumedBackupHashes } : {}),
+          }
+        : {}),
     },
   });
 
-  const token = generateAuthToken(String(userRow.id), normalizedEmail, userRow.role);
+  // Revoke prior sessions after password reset/change before issuing a fresh session
+  await sessionService.revokeAllUserSessions(String(updatedRow.id)).catch(() => {});
+
+  const dbUser = userRecordToIUser(updatedRow);
+  const deviceResult = await verifyAndBindDevice(dbUser, req, res);
+  if (!deviceResult.success) {
+    return;
+  }
+
+  await writeAuditLog({
+    actor: String(updatedRow.id),
+    actorName: updatedRow.name,
+    actorRole: updatedRow.role,
+    action: usedInviteFlow ? 'INVITE_PASSWORD_ACTIVATED' : 'PASSWORD_CHANGED',
+    target: String(updatedRow.id),
+    targetType: 'User',
+    details: {
+      email: normalizedEmail,
+      clientIp,
+      authenticatedSession: Boolean(req.user),
+      totpEnforced: isStaffWithTotp,
+    },
+  });
+
+  const token = generateAuthToken(
+    String(updatedRow.id),
+    normalizedEmail,
+    updatedRow.role,
+    deviceResult.sessionId,
+    deviceResult.deviceIdHash
+  );
   setAuthCookie(res, token, req);
 
   return res.json({

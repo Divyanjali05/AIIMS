@@ -445,9 +445,15 @@ async function runSecuritySuite() {
       webLogin.body?.user?.email === 'alex.ai@example.com'
     );
 
-    // Extract cookie value for subsequent requests
+    // Extract cookies for subsequent requests
     const cookieHeader = webLogin.headers['set-cookie']?.find((c) => c.includes('aiims_token='));
     const tokenCookie = cookieHeader ? cookieHeader.split(';')[0] : '';
+    const csrfSetCookie = webLogin.headers['set-cookie']?.find((c) => c.includes('aiims_csrf='));
+    const csrfCookiePair = csrfSetCookie ? csrfSetCookie.split(';')[0] : '';
+    const csrfTokenValue = csrfCookiePair.includes('=')
+      ? decodeURIComponent(csrfCookiePair.slice(csrfCookiePair.indexOf('=') + 1))
+      : '';
+    const webCookieHeader = csrfCookiePair ? `${tokenCookie}; ${csrfCookiePair}` : tokenCookie;
 
     // 6C: Invalid password returns HTTP 401
     const invalidPwRes = await makeRequest(testServer, {
@@ -492,13 +498,14 @@ async function runSecuritySuite() {
       csrfFailRes.status === 403
     );
 
-    // 6G: CSRF protection: cookie-authenticated mutation with allowed Origin succeeds
+    // 6G: CSRF protection: cookie-authenticated mutation with allowed Origin + valid CSRF token succeeds
     const csrfPassRes = await makeRequest(testServer, {
       method: 'PUT',
       path: '/api/users/profile',
       headers: {
-        Cookie: tokenCookie,
+        Cookie: webCookieHeader,
         Origin: 'http://localhost:3000',
+        ...(csrfTokenValue ? { 'X-CSRF-Token': csrfTokenValue } : {}),
       },
       body: { name: 'Alex AI Updated' },
     });
@@ -512,8 +519,9 @@ async function runSecuritySuite() {
       method: 'POST',
       path: '/api/auth/logout',
       headers: {
-        Cookie: tokenCookie,
+        Cookie: webCookieHeader,
         Origin: 'http://localhost:3000',
+        ...(csrfTokenValue ? { 'X-CSRF-Token': csrfTokenValue } : {}),
       },
     });
     assert('Logout returns HTTP 200 OK', logoutRes.status === 200);

@@ -4,8 +4,9 @@ import { prisma, isDatabaseConnected } from '../config/prisma';
 import { CreditTransactionType, CreditTransactionCategory } from '../types/models';
 import { CREDIT_RULES } from '../config/credits.config';
 import { creditsLedgerService } from '../services/creditsLedger.service';
-import { userRecordToIUser } from '../utils/userMapper';
-import { isValidId } from '../utils/id';
+import { toJsonInput, userRecordToIUser } from '../utils/userMapper';
+import { isValidId, toRecord } from '../utils/id';
+import { STORY_STATIONS } from '../data/assessmentQuestions';
 
 /**
  * GET /credits/costs
@@ -190,9 +191,18 @@ export const reconcileBalance = async (req: AuthenticatedRequest, res: Response)
   return res.json(report);
 };
 
+const hasNonEmptyAnswerValue = (val: unknown): boolean => {
+  if (val === undefined || val === null || val === '') return false;
+  if (Array.isArray(val)) return val.length > 0;
+  if (typeof val === 'string') return val.trim().length > 0;
+  return true;
+};
+
 /**
  * POST /credits/award-level
- * Awards quest level completion credits with strict idempotency
+ * Awards quest level completion XP strictly once per verified completed level,
+ * using row-level locking (`FOR UPDATE`) and server-side challenge completion checks.
+ * Never alters AI Credits (`aiimsCredits`) or permits duplicate XP claims.
  */
 export const awardLevel = async (req: AuthenticatedRequest, res: Response) => {
   if (!req.user) {
@@ -207,32 +217,130 @@ export const awardLevel = async (req: AuthenticatedRequest, res: Response) => {
 
   const { levelId } = req.body;
   const numLevel = Number(levelId);
-  if (isNaN(numLevel) || numLevel <= 0) {
+  if (!Number.isInteger(numLevel) || numLevel <= 0) {
     return res.status(400).json({ error: 'Valid positive levelId is required' });
   }
 
-  const rewardAmount = CREDIT_RULES.LEVEL_QUEST_COMPLETION.credits; // 0 AC under strict credit policy
-  const xpAmount = CREDIT_RULES.LEVEL_QUEST_COMPLETION.xp;
-  const userId = String(req.user.id || req.user._id);
-
-  // Quest progression awards 0 credits under strict credit policy (positive credits ONLY via Admin Evaluation > 95)
-  if (xpAmount > 0 && isValidId(userId)) {
-    const updatedRow = await prisma.user.update({
-      where: { id: userId },
-      data: { xpPoints: { increment: xpAmount } },
+  const station = STORY_STATIONS.find((s) => s.id === numLevel);
+  if (!station) {
+    return res.status(400).json({
+      error: `Quest Level ${numLevel} does not exist.`,
+      code: 'INVALID_LEVEL',
     });
-    req.user = userRecordToIUser(updatedRow);
   }
 
-  const currentBal = await creditsLedgerService.getBalance(userId);
-  return res.json({
-    awarded: false,
-    message: `Quest Level 0${numLevel} completed. Quest progression awards 0 AC under strict credit policy.`,
-    amount: 0,
-    previousBalance: currentBal,
-    newBalance: currentBal,
-    xpAwarded: xpAmount,
-  });
+  const xpAmount = CREDIT_RULES.LEVEL_QUEST_COMPLETION.xp;
+  const userId = String(req.user.id || req.user._id);
+  if (!isValidId(userId)) {
+    return res.status(400).json({ error: 'Invalid user identifier', code: 'INVALID_USER_ID' });
+  }
+
+  try {
+    const txOutcome = await prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$executeRaw === 'function') {
+        await tx.$executeRaw`SELECT id FROM "users" WHERE id = ${userId} FOR UPDATE`;
+      }
+
+      const freshRow = await tx.user.findUnique({ where: { id: userId } });
+      if (!freshRow) {
+        return { kind: 'NOT_FOUND' as const };
+      }
+
+      const assessmentData = toRecord(freshRow.assessmentData);
+      const isAssessmentCompleted =
+        freshRow.assessmentStatus === 'completed' || assessmentData.status === 'completed';
+      const answers = toRecord(assessmentData.answers);
+
+      const levelCompleted =
+        isAssessmentCompleted ||
+        station.challengeIds.every((qId) =>
+          hasNonEmptyAnswerValue(answers[qId] ?? answers[String(qId)])
+        );
+
+      if (!levelCompleted) {
+        return {
+          kind: 'NOT_COMPLETED' as const,
+          balance: freshRow.aiimsCredits ?? 0,
+          xpPoints: freshRow.xpPoints ?? 0,
+        };
+      }
+
+      const existingClaimed = Array.isArray(assessmentData.claimedQuestLevels)
+        ? assessmentData.claimedQuestLevels.map((n: unknown) => Number(n)).filter(Number.isInteger)
+        : [];
+
+      if (existingClaimed.includes(numLevel)) {
+        return {
+          kind: 'ALREADY_CLAIMED' as const,
+          balance: freshRow.aiimsCredits ?? 0,
+          xpPoints: freshRow.xpPoints ?? 0,
+        };
+      }
+
+      const nextAssessmentData = {
+        ...assessmentData,
+        claimedQuestLevels: [...existingClaimed, numLevel],
+      };
+
+      const updatedRow = await tx.user.update({
+        where: { id: userId },
+        data: {
+          assessmentData: toJsonInput(nextAssessmentData),
+          ...(xpAmount > 0 ? { xpPoints: { increment: xpAmount } } : {}),
+        },
+      });
+
+      return {
+        kind: 'AWARDED' as const,
+        updatedRow,
+        balance: updatedRow.aiimsCredits ?? 0,
+        xpPoints: updatedRow.xpPoints ?? 0,
+      };
+    });
+
+    if (txOutcome.kind === 'NOT_FOUND') {
+      return res.status(404).json({ error: 'User account not found', code: 'USER_NOT_FOUND' });
+    }
+
+    if (txOutcome.kind === 'NOT_COMPLETED') {
+      return res.status(400).json({
+        error: `Cannot award XP: Quest Level 0${numLevel} has not been completed yet.`,
+        code: 'LEVEL_NOT_COMPLETED',
+      });
+    }
+
+    if (txOutcome.kind === 'ALREADY_CLAIMED') {
+      return res.json({
+        awarded: false,
+        alreadyClaimed: true,
+        message: `Quest Level 0${numLevel} XP has already been claimed.`,
+        amount: 0,
+        previousBalance: txOutcome.balance,
+        newBalance: txOutcome.balance,
+        xpAwarded: 0,
+        xpPoints: txOutcome.xpPoints,
+      });
+    }
+
+    req.user = userRecordToIUser(txOutcome.updatedRow);
+
+    return res.json({
+      awarded: false,
+      alreadyClaimed: false,
+      message: `Quest Level 0${numLevel} completed. Quest progression awards 0 AC under strict credit policy.`,
+      amount: 0,
+      previousBalance: txOutcome.balance,
+      newBalance: txOutcome.balance,
+      xpAwarded: xpAmount,
+      xpPoints: txOutcome.xpPoints,
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return res.status(500).json({
+      error: 'Failed to process quest level completion.',
+      details: msg,
+    });
+  }
 };
 
 /**

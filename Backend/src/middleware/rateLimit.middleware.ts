@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { rateLimit, MemoryStore } from 'express-rate-limit';
 import { config, resolveLoginRateLimitConfig, type LoginRateLimitConfig } from '../config/env';
 import { loginSecurityService } from '../services/loginSecurity.service';
+import { getTrustedClientIp } from '../utils/clientIp';
 
 /**
  * Registry of active in-memory stores for testing teardown and cleanup.
@@ -56,12 +57,7 @@ export const createRateLimiter = (options: RateLimitOptions) => {
     skipSuccessfulRequests,
     skip,
     keyGenerator: (req: Request) => {
-      const forwarded = req.headers['x-forwarded-for'];
-      const ip =
-        typeof forwarded === 'string'
-          ? forwarded.split(',')[0].trim()
-          : req.ip || req.socket.remoteAddress || '127.0.0.1';
-      return `${ip}`;
+      return getTrustedClientIp(req);
     },
     handler: (req: Request, res: Response, _next, opts) => {
       const retryAfter = Math.ceil(opts.windowMs / 1000);

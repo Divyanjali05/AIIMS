@@ -59,18 +59,23 @@ import {
 
 const router = Router();
 
-// Public / Read-only Catalog routes
-router.post('/wallet/search', validateBody(searchToolsSchema), searchTools);
-router.post('/wallet/match', validateBody(matchToolSchema), matchTools);
+// Public / Read-only Catalog & Matching routes (local deterministic catalog only — no paid AI provider calls)
+router.post('/wallet/search', aiExecutionRateLimiter, validateBody(searchToolsSchema), searchTools);
+router.post('/wallet/match', aiExecutionRateLimiter, validateBody(matchToolSchema), matchTools);
 router.get('/wallet/catalog', getCatalog);
 router.get('/wallet/tools/:id', getToolById);
 router.get('/wallet/taxonomy', getTaxonomy);
 router.get('/wallet/domain-cards', getDomainCards);
 router.get('/wallet/domain-explorer', getDomainExplorer);
-router.post('/wallet/compare', validateBody(compareToolsSchema), compareTools);
-router.post('/wallet/analyze-prompt', analyzePromptHandler);
-router.post('/wallet/infer-tool', inferToolHandler);
-router.get('/wallet/gaps', getGaps);
+router.post(
+  '/wallet/compare',
+  aiExecutionRateLimiter,
+  validateBody(compareToolsSchema),
+  compareTools
+);
+router.post('/wallet/analyze-prompt', requireAuth, aiExecutionRateLimiter, analyzePromptHandler);
+router.post('/wallet/infer-tool', requireAuth, aiExecutionRateLimiter, inferToolHandler);
+router.get('/wallet/gaps', requireAuth, getGaps);
 router.get('/wallet/tools/new', getNewTools);
 router.get('/wallet/tools/recently-updated', getRecentlyUpdatedTools);
 router.get('/wallet/tools/:id/evidence', getToolEvidence);

@@ -76,6 +76,13 @@ export function validateStartupConfig(env: NodeJS.ProcessEnv = process.env): voi
       "FATAL: Configuration error for variable ALLOWED_ORIGINS: wildcard '*' is not permitted in production."
     );
   }
+
+  // 4. Test-only deterministic runner guard
+  if (env.ENABLE_TEST_DETERMINISTIC_RUNNER === 'true') {
+    throw new Error(
+      'FATAL: Configuration error for variable ENABLE_TEST_DETERMINISTIC_RUNNER: test runner must never be enabled in production.'
+    );
+  }
 }
 
 /**
@@ -251,6 +258,32 @@ export function resolveAllowedOrigins(env: NodeJS.ProcessEnv = process.env): str
 
   return devDefaults;
 }
+/**
+ * Resolves a safe Express `trust proxy` setting for the deployment topology.
+ * Defaults to `'loopback'` (trusts only local proxy hops such as Nginx/Vite on 127.0.0.1/::1),
+ * ignoring arbitrary `X-Forwarded-For` headers from untrusted clients.
+ * Set `TRUST_PROXY=1` (or `2`, `uniquelocal`, `false`, or explicit proxy IP/CIDR) when behind managed proxies.
+ */
+export function resolveTrustProxy(env: NodeJS.ProcessEnv = process.env): boolean | number | string {
+  const raw = env.TRUST_PROXY?.trim();
+  if (!raw) {
+    return 'loopback';
+  }
+  const lower = raw.toLowerCase();
+  if (lower === 'false' || lower === '0' || lower === 'off') {
+    return false;
+  }
+  // Never trust an unbounded proxy chain ('true') that accepts spoofed X-Forwarded-For from any client
+  if (lower === 'true') {
+    return 1;
+  }
+  if (/^\d+$/.test(raw)) {
+    const hops = parseInt(raw, 10);
+    return Math.min(5, Math.max(1, hops));
+  }
+  return raw;
+}
+
 export const config = {
   port: Number(process.env.PORT) || 5001,
   nodeEnv: process.env.NODE_ENV || 'development',
@@ -274,6 +307,8 @@ export const config = {
     Number(process.env.GENERAL_API_RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,
   /** 64-char hex string → 32-byte AES-256 key for encrypting TOTP secrets at rest. */
   totpEncryptionKey: process.env.TOTP_ENCRYPTION_KEY || '',
+  /** Safe Express trust proxy setting derived from deployment topology (default: 'loopback') */
+  trustProxy: resolveTrustProxy(),
   /** Support contact email (placeholder read from SUPPORT_EMAIL) */
   supportEmail: process.env.SUPPORT_EMAIL || 'support@aiims.education',
   /** Centralized feature flag: locks Entrepreneur mode globally when false. Enabled in test environment or when ENTREPRENEUR_MODE_ENABLED=true */

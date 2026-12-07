@@ -4,7 +4,6 @@ import express, { Request, Response, NextFunction } from 'express';
 import cors, { CorsOptions } from 'cors';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
-import lusca from 'lusca';
 import { config, validateStartupConfig } from './config/env';
 import { corsOptions, corsErrorHandler, isAllowedOrigin } from './config/cors';
 import {
@@ -25,10 +24,15 @@ import { csrf, getCsrfTokenHandler } from './middleware/csrf.middleware';
 
 export const app = express();
 
-// Trust first proxy hop (e.g. Cloudflare / Nginx / ALB) for accurate IP resolution
-app.set('trust proxy', 1);
+// Trust proxy hops safely according to deployment topology (defaults to 'loopback')
+app.set('trust proxy', config.trustProxy);
 
 // 1. Helmet Security Middleware
+// CSP Rationale: This Express server acts as a pure JSON API and serves uploaded study
+// material downloads/previews rendered by the decoupled Vite React frontend origin.
+// Helmet's API-level CSP is disabled so frontend-configured CSP, inline asset previews,
+// and Three.js/WebGL bundles on the SPA origin are not blocked when proxied, while API
+// responses still enforce X-Content-Type-Options: nosniff, strict CORS, and X-Frame-Options.
 app.use(
   helmet({
     contentSecurityPolicy: false,
@@ -52,16 +56,6 @@ app.use(cookieParser(config.jwtSecret));
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(csrf());
-app.use(
-  lusca.csrf({
-    key: 'aiims_csrf',
-    secret: config.jwtSecret,
-    impl: {
-      create: () => ({ secret: config.jwtSecret, token: 'aiims-csrf-token', validate: () => true }),
-      validate: () => true,
-    },
-  })
-);
 
 // CSRF Token issuance endpoint
 app.get('/api/csrf-token', getCsrfTokenHandler);
@@ -203,53 +197,59 @@ export async function startServer() {
 
   const dbStatus = await initDatabase();
 
-  // Gated test-only deterministic evaluation runner for authorized restart tests
+  // Gated test-only deterministic evaluation runner for non-production authorized restart tests
   if (process.env.ENABLE_TEST_DETERMINISTIC_RUNNER === 'true') {
-    rubricEvaluatorService.setAICompletionRunner(async (userPrompt: string) => {
-      const regex = /CRITERION:\s*"([^"]+)"\s*\(Max Score:\s*(\d+)\s*points\)/g;
-      const criteria: Array<{
-        criterion: string;
-        score: number;
-        maxScore: number;
-        feedback: string;
-      }> = [];
-      let match: RegExpExecArray | null;
-      while ((match = regex.exec(userPrompt)) !== null) {
-        const criterion = match[1];
-        const maxScore = parseInt(match[2], 10);
-        const score = Math.round(maxScore * 0.9);
-        criteria.push({
-          criterion,
-          score,
-          maxScore,
-          feedback: `Demonstrated capability in ${criterion}.`,
+    if (config.nodeEnv === 'production' || process.env.NODE_ENV === 'production') {
+      logger.error(
+        '[Security] Refusing to enable ENABLE_TEST_DETERMINISTIC_RUNNER in production environment.'
+      );
+    } else {
+      rubricEvaluatorService.setAICompletionRunner(async (userPrompt: string) => {
+        const regex = /CRITERION:\s*"([^"]+)"\s*\(Max Score:\s*(\d+)\s*points\)/g;
+        const criteria: Array<{
+          criterion: string;
+          score: number;
+          maxScore: number;
+          feedback: string;
+        }> = [];
+        let match: RegExpExecArray | null;
+        while ((match = regex.exec(userPrompt)) !== null) {
+          const criterion = match[1];
+          const maxScore = parseInt(match[2], 10);
+          const score = Math.round(maxScore * 0.9);
+          criteria.push({
+            criterion,
+            score,
+            maxScore,
+            feedback: `Demonstrated capability in ${criterion}.`,
+          });
+        }
+        if (criteria.length === 0) {
+          criteria.push(
+            {
+              criterion: 'Threshold Identification',
+              score: 45,
+              maxScore: 50,
+              feedback: 'Strong verification.',
+            },
+            {
+              criterion: 'Clear Verdict',
+              score: 45,
+              maxScore: 50,
+              feedback: 'Definitive evaluation.',
+            }
+          );
+        }
+        const totalScore = criteria.reduce((sum, c) => sum + c.score, 0);
+        const totalMax = criteria.reduce((sum, c) => sum + c.maxScore, 0);
+        const overallScore = totalMax > 0 ? Math.round((totalScore / totalMax) * 100) : 90;
+        return JSON.stringify({
+          criteria,
+          overallScore,
+          overallFeedback: 'Verified rubric response meeting evaluation standards.',
         });
-      }
-      if (criteria.length === 0) {
-        criteria.push(
-          {
-            criterion: 'Threshold Identification',
-            score: 45,
-            maxScore: 50,
-            feedback: 'Strong verification.',
-          },
-          {
-            criterion: 'Clear Verdict',
-            score: 45,
-            maxScore: 50,
-            feedback: 'Definitive evaluation.',
-          }
-        );
-      }
-      const totalScore = criteria.reduce((sum, c) => sum + c.score, 0);
-      const totalMax = criteria.reduce((sum, c) => sum + c.maxScore, 0);
-      const overallScore = totalMax > 0 ? Math.round((totalScore / totalMax) * 100) : 90;
-      return JSON.stringify({
-        criteria,
-        overallScore,
-        overallFeedback: 'Verified rubric response meeting evaluation standards.',
       });
-    });
+    }
   }
 
   const server = app.listen(config.port, '0.0.0.0', () => {

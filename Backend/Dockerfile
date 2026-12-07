@@ -19,8 +19,8 @@ RUN npm ci
 # Generate Prisma Client
 RUN npx prisma generate
 
-# Copy source code and TypeScript config
-COPY tsconfig.json ./
+# Copy source code and TypeScript configs (including tsconfig.build.json)
+COPY tsconfig*.json ./
 COPY src/ ./src/
 
 # Compile TypeScript into JavaScript (dist/)
