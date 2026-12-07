@@ -2265,31 +2265,67 @@ export const adminUpdateLearnerStatus = async (req: AuthenticatedRequest, res: R
  * Administrative credit allocation or deduction with atomic ledger sync and audit log.
  */
 export const adminAdjustLearnerBalance = async (req: AuthenticatedRequest, res: Response) => {
-  const { userId, amount, reason, category } = req.body;
+  const { userId, amount, reason, category, idempotencyKey: bodyIdempotencyKey } = req.body;
+  const headerIdempotencyKey = req.headers['x-idempotency-key'];
   const admin = req.user!;
 
-  if (!userId || typeof userId !== 'string') {
+  if (!isDatabaseConnected()) {
+    return res.status(503).json({
+      error: 'Database service unavailable. PostgreSQL connection is required.',
+      code: 'DATABASE_UNAVAILABLE',
+    });
+  }
+
+  if (!userId || typeof userId !== 'string' || !userId.trim()) {
     return res.status(400).json({ error: 'Valid userId is required.' });
   }
 
-  if (typeof amount !== 'number' || amount === 0 || isNaN(amount)) {
-    return res.status(400).json({ error: 'amount must be a non-zero number.' });
+  if (
+    typeof amount !== 'number' ||
+    !Number.isFinite(amount) ||
+    !Number.isInteger(amount) ||
+    amount === 0
+  ) {
+    return res.status(400).json({ error: 'amount must be a non-zero integer.' });
   }
 
-  if (!reason || typeof reason !== 'string' || !reason.trim()) {
+  if (Math.abs(amount) > 1000000) {
     return res
       .status(400)
-      .json({ error: 'A documented reason is required for administrative credit adjustments.' });
+      .json({ error: 'amount exceeds maximum allowed single adjustment (1,000,000 AC).' });
+  }
+
+  const trimmedReason = typeof reason === 'string' ? reason.trim() : '';
+  if (trimmedReason.length < 3 || trimmedReason.length > 500) {
+    return res.status(400).json({
+      error:
+        'A documented reason (3–500 characters) is required for administrative credit adjustments.',
+    });
+  }
+
+  const rawClientKey =
+    typeof bodyIdempotencyKey === 'string'
+      ? bodyIdempotencyKey
+      : typeof headerIdempotencyKey === 'string'
+        ? headerIdempotencyKey
+        : undefined;
+  let clientIdempotencyKey: string | undefined;
+  if (rawClientKey !== undefined) {
+    const trimmedKey = rawClientKey.trim();
+    if (!trimmedKey || trimmedKey.length > 128 || /[\s$`]/.test(trimmedKey)) {
+      return res.status(400).json({ error: 'Invalid idempotencyKey format.' });
+    }
+    clientIdempotencyKey = trimmedKey;
   }
 
   try {
-    const user = await prisma.user.findUnique({ where: { id: userId } });
+    const user = await prisma.user.findUnique({ where: { id: userId.trim() } });
     if (!user) {
       return res.status(404).json({ error: 'Learner not found.' });
     }
 
-    // Overdraft protection: cannot reduce balance below 0
-    if (amount < 0 && user.aiimsCredits + amount < 0) {
+    // Overdraft protection: cannot reduce balance below 0 (skip check for idempotent replay handled inside executeTransaction)
+    if (!clientIdempotencyKey && amount < 0 && user.aiimsCredits + amount < 0) {
       return res.status(400).json({
         error: `Adjustment would cause negative balance. Current balance: ${user.aiimsCredits} AC. Requested deduction: ${Math.abs(amount)} AC.`,
         code: 'INSUFFICIENT_CREDITS',
@@ -2298,14 +2334,21 @@ export const adminAdjustLearnerBalance = async (req: AuthenticatedRequest, res: 
 
     const isCredit = amount > 0;
     const txType = isCredit ? 'EARN' : 'SPEND';
-    const idempotencyKey = `admin-adj-${admin.id}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+    const idempotencyKey =
+      clientIdempotencyKey ||
+      `admin-adj-${admin.id}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+    const safeCategory =
+      typeof category === 'string' &&
+      ['ADMIN', 'ADMIN_ADJUSTMENT', 'REWARD', 'REFUND', 'TASK_USAGE'].includes(category.trim())
+        ? category.trim()
+        : 'ADMIN_ADJUSTMENT';
 
     const txResult = await creditsLedgerService.executeTransaction({
       userId: user.id,
       type: txType,
-      category: category || 'ADMIN',
+      category: safeCategory,
       amount: Math.abs(amount),
-      reason: reason.trim(),
+      reason: trimmedReason,
       source: 'ADMIN_PANEL',
       sourceId: idempotencyKey,
       idempotencyKey,
@@ -2318,31 +2361,38 @@ export const adminAdjustLearnerBalance = async (req: AuthenticatedRequest, res: 
     });
 
     if (!txResult.success) {
-      return res.status(400).json({
+      const statusCode = txResult.conflict ? 409 : 400;
+      return res.status(statusCode).json({
         error: txResult.error || 'Failed to execute credit adjustment.',
         code: txResult.code,
       });
     }
 
-    await writeAuditLog({
-      actor: admin.id,
-      actorName: admin.name,
-      actorRole: admin.role,
-      action: 'ADMIN_CREDIT_ADJUSTMENT',
-      target: user.id,
-      targetType: 'CreditLedger',
-      details: {
-        learnerEmail: user.email,
-        amount,
-        previousBalance: txResult.previousBalance,
-        newBalance: txResult.newBalance,
-        reason: reason.trim(),
-      },
-    });
+    if (!txResult.duplicate) {
+      await writeAuditLog({
+        actor: admin.id,
+        actorName: admin.name,
+        actorRole: admin.role,
+        action: 'ADMIN_CREDIT_ADJUSTMENT',
+        target: user.id,
+        targetType: 'CreditLedger',
+        details: {
+          learnerEmail: user.email,
+          amount,
+          previousBalance: txResult.previousBalance,
+          newBalance: txResult.newBalance,
+          reason: trimmedReason,
+          idempotencyKey,
+        },
+      });
+    }
 
     return res.json({
       success: true,
-      message: `Adjusted learner balance by ${amount > 0 ? `+${amount}` : amount} AC.`,
+      duplicate: Boolean(txResult.duplicate),
+      message: txResult.duplicate
+        ? 'Adjustment was already recorded (duplicate submission prevented).'
+        : `Adjusted learner balance by ${amount > 0 ? `+${amount}` : amount} AC.`,
       newBalance: txResult.newBalance,
       transaction: txResult.transaction,
     });

@@ -3076,6 +3076,7 @@ export const apiClient = {
     amount: number;
     reason: string;
     category?: string;
+    idempotencyKey?: string;
   }) {
     const res = await apiFetch(`${API_BASE}/admin/wallet/adjust`, {
       method: 'POST',

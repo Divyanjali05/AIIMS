@@ -1086,6 +1086,159 @@ export class CreditsLedgerService {
   }
 
   /**
+   * Reverses a specific ledger transaction atomically and idempotently without modifying or deleting
+   * the original CreditLedger row, preserving a complete immutable audit trail.
+   */
+  public async reverseCreditTransaction(params: {
+    userId: string;
+    targetTransactionId: string;
+    reason: string;
+    actor?: { id: string; name?: string; email?: string };
+  }): Promise<TransactionResult> {
+    const { userId, targetTransactionId, reason, actor } = params;
+
+    if (!userId || typeof userId !== 'string' || !userId.trim() || !isSafeKey(userId)) {
+      return { success: false, error: 'Valid userId is required' };
+    }
+    if (
+      !targetTransactionId ||
+      typeof targetTransactionId !== 'string' ||
+      !targetTransactionId.trim() ||
+      !isSafeKey(targetTransactionId)
+    ) {
+      return { success: false, error: 'Valid targetTransactionId is required' };
+    }
+    const cleanReason = typeof reason === 'string' ? reason.trim() : '';
+    if (!cleanReason) {
+      return { success: false, error: 'A reversal reason is required for the audit ledger' };
+    }
+    if (!isDatabaseConnected()) {
+      return {
+        success: false,
+        code: 'DATABASE_UNAVAILABLE',
+        error: 'Database is currently unavailable. Reversal requires PostgreSQL persistence.',
+      };
+    }
+
+    const reversalKey = `reversal::${targetTransactionId}`;
+
+    try {
+      return await withRetry(async () => {
+        return await prisma.$transaction(async (tx) => {
+          const user = await this.resolveUser(tx, userId);
+          if (!user) {
+            return {
+              success: false,
+              code: 'USER_NOT_FOUND',
+              error: 'User account not found',
+            };
+          }
+
+          const originalTx = await tx.creditLedger.findUnique({
+            where: { id: targetTransactionId },
+          });
+          if (!originalTx || originalTx.userId !== user.id) {
+            return {
+              success: false,
+              code: 'TRANSACTION_NOT_FOUND',
+              error: 'Target transaction not found for this learner account',
+            };
+          }
+
+          if (
+            originalTx.amount <= 0 ||
+            !['EARN', 'SPEND', 'REFUND', 'ADJUSTMENT'].includes(originalTx.type)
+          ) {
+            return {
+              success: false,
+              code: 'INVALID_REVERSAL_TARGET',
+              error: `Transaction type ${originalTx.type} with amount ${originalTx.amount} cannot be reversed`,
+            };
+          }
+
+          const existingReversal = await tx.creditLedger.findFirst({
+            where: {
+              userId: user.id,
+              OR: [
+                { idempotencyKey: reversalKey },
+                { source: 'ADMIN_REVERSAL', sourceId: originalTx.id },
+              ],
+            },
+          });
+
+          if (existingReversal) {
+            return {
+              success: false,
+              duplicate: true,
+              code: 'ALREADY_REVERSED',
+              error: 'Target transaction has already been reversed',
+              balance: user.aiimsCredits ?? 0,
+              previousBalance: user.aiimsCredits ?? 0,
+              newBalance: user.aiimsCredits ?? 0,
+              transaction: existingReversal as unknown as Record<string, unknown>,
+            };
+          }
+
+          const reversalType: CreditTransactionType =
+            originalTx.type === 'SPEND' ? 'REFUND' : 'SPEND';
+
+          return this.executeTransactionWithClient(tx, {
+            userId: user.id,
+            type: reversalType,
+            category: 'ADMIN_ADJUSTMENT',
+            amount: originalTx.amount,
+            reason: cleanReason,
+            source: 'ADMIN_REVERSAL',
+            sourceId: originalTx.id,
+            idempotencyKey: reversalKey,
+            metadata: {
+              reversedTransactionId: originalTx.id,
+              originalType: originalTx.type,
+              originalAmount: originalTx.amount,
+              originalReason: originalTx.reason,
+              originalSource: originalTx.source,
+              ...(actor
+                ? {
+                    reversedById: actor.id,
+                    reversedByName: actor.name,
+                    reversedByEmail: actor.email,
+                  }
+                : {}),
+            },
+          });
+        });
+      });
+    } catch (err: unknown) {
+      if (isPrismaErrorCode(err, 'P2002')) {
+        const user = await this.resolveUser(prisma, userId);
+        const existingReversal = user
+          ? await prisma.creditLedger.findFirst({
+              where: { userId: user.id, idempotencyKey: reversalKey },
+            })
+          : null;
+        return {
+          success: false,
+          duplicate: true,
+          code: 'ALREADY_REVERSED',
+          error: 'Target transaction has already been reversed',
+          balance: user?.aiimsCredits ?? 0,
+          transaction: existingReversal
+            ? (existingReversal as unknown as Record<string, unknown>)
+            : undefined,
+        };
+      }
+      console.error(
+        '[CreditsLedgerService] Reversal transaction failed and rolled back cleanly:',
+        err instanceof Error ? err.message : err
+      );
+      return {
+        success: false,
+        error: 'Failed to reverse transaction; balance unchanged',
+      };
+    }
+  }
+
+  /**
    * Retained empty no-op stub only for legacy script compatibility; zero mutable memory stores exist.
    */
   public _resetMemoryStoreForTests(): void {
