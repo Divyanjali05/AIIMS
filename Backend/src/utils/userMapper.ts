@@ -196,6 +196,11 @@ export function userRecordToIUser(row: PrismaUser): IUser {
     password: row.password,
     role: normalizeUserRole(row.role),
     isActive: row.isActive,
+    emailVerified:
+      typeof (row as { emailVerified?: unknown }).emailVerified === 'boolean'
+        ? (row as { emailVerified: boolean }).emailVerified
+        : false,
+    emailVerifiedAt: (row as { emailVerifiedAt?: Date | null }).emailVerifiedAt ?? null,
     mustChangePassword: row.mustChangePassword,
     inviteToken: row.inviteToken,
     inviteTokenExpires: row.inviteTokenExpires,
@@ -236,9 +241,7 @@ export function userRecordToIUser(row: PrismaUser): IUser {
     analysis: {
       ...defAnalysis,
       ...analysisRaw,
-      status:
-        analysisRaw.status ||
-        (row.assessmentStatus === 'completed' ? 'unlocked' : 'locked'),
+      status: analysisRaw.status || (row.assessmentStatus === 'completed' ? 'unlocked' : 'locked'),
     },
     clarity: {
       ...defClarity,
@@ -247,11 +250,11 @@ export function userRecordToIUser(row: PrismaUser): IUser {
         Array.isArray(clarityRaw.completedTopics) && clarityRaw.completedTopics.length > 0
           ? 'completed'
           : (!clarityRaw.status || clarityRaw.status === 'locked') &&
-            (row.assessmentStatus === 'completed' ||
-              analysisRaw.status === 'generated' ||
-              Boolean(analysisRaw.aiProfile))
-          ? 'unlocked'
-          : clarityRaw.status || 'locked',
+              (row.assessmentStatus === 'completed' ||
+                analysisRaw.status === 'generated' ||
+                Boolean(analysisRaw.aiProfile))
+            ? 'unlocked'
+            : clarityRaw.status || 'locked',
       selectedAreas: Array.isArray(clarityRaw.selectedAreas) ? clarityRaw.selectedAreas : [],
       completedTopics: Array.isArray(clarityRaw.completedTopics) ? clarityRaw.completedTopics : [],
       reflections: toRecord(clarityRaw.reflections),
@@ -265,11 +268,11 @@ export function userRecordToIUser(row: PrismaUser): IUser {
         clarityRaw.status === 'completed'
           ? 'unlocked'
           : (!focusRaw.status || focusRaw.status === 'locked') &&
-            (row.assessmentStatus === 'completed' ||
-              analysisRaw.status === 'generated' ||
-              Boolean(analysisRaw.aiProfile))
-          ? 'unlocked'
-          : focusRaw.status || 'locked',
+              (row.assessmentStatus === 'completed' ||
+                analysisRaw.status === 'generated' ||
+                Boolean(analysisRaw.aiProfile))
+            ? 'unlocked'
+            : focusRaw.status || 'locked',
       history: Array.isArray(focusRaw.history) ? focusRaw.history : [],
       sessionHistory: Array.isArray(focusRaw.sessionHistory) ? focusRaw.sessionHistory : [],
     },

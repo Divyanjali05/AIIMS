@@ -60,6 +60,8 @@ export interface IUser {
   password?: string;
   role: UserRole;
   isActive?: boolean;
+  emailVerified?: boolean;
+  emailVerifiedAt?: Date | null;
   mustChangePassword?: boolean;
   inviteToken?: string | null;
   inviteTokenExpires?: Date | null;

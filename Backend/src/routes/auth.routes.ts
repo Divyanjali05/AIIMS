@@ -4,6 +4,8 @@ import {
   authRateLimiter,
   loginRateLimiter,
   registrationRateLimiter,
+  otpVerifyRateLimiter,
+  otpResendRateLimiter,
   accountDeletionRateLimiter,
   totpRateLimiter,
   generalApiRateLimiter,
@@ -39,8 +41,8 @@ router.get('/config/public', getPublicConfig);
 
 router.post('/auth/login', loginRateLimiter, validateBody(loginSchema), login);
 router.post('/auth/register', registrationRateLimiter, validateBody(registerSchema), register);
-router.post('/auth/otp/verify', authRateLimiter, verifyEmailOtp);
-router.post('/auth/otp/resend', authRateLimiter, resendEmailOtp);
+router.post('/auth/otp/verify', otpVerifyRateLimiter, verifyEmailOtp);
+router.post('/auth/otp/resend', otpResendRateLimiter, resendEmailOtp);
 router.post('/auth/logout', authenticateStudent, logout);
 router.post('/auth/set-password', authRateLimiter, setPassword);
 

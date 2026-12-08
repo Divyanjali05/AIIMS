@@ -17,6 +17,10 @@ import {
   BookOpen,
   School,
   Building,
+  Mail,
+  ShieldCheck,
+  Clock,
+  CheckCircle2,
 } from 'lucide-react';
 import { useLearner, RegistrationPayload } from '../../context/LearnerContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -97,12 +101,30 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   onNavigateToLogin,
   onNavigateToHome,
 }) => {
-  const { register } = useLearner();
+  const { register, verifyEmailOtp, resendEmailOtp } = useLearner();
   const { isDarkMode, toggleTheme } = useTheme();
   const [step, setStep] = useState<Step>(1);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [errorField, setErrorField] = useState('');
+
+  // Email OTP verification step for new registrations
+  const [isEmailOtpStep, setIsEmailOtpStep] = useState(false);
+  const [otpChallengeId, setOtpChallengeId] = useState('');
+  const [maskedEmail, setMaskedEmail] = useState('');
+  const [emailOtpCode, setEmailOtpCode] = useState('');
+  const [otpExpiresInSeconds, setOtpExpiresInSeconds] = useState(0);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resendSuccessMessage, setResendSuccessMessage] = useState('');
+
+  useEffect(() => {
+    if (!isEmailOtpStep) return;
+    const timer = setInterval(() => {
+      setOtpExpiresInSeconds((prev) => (prev > 0 ? prev - 1 : 0));
+      setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isEmailOtpStep]);
 
   // ── Step 1: Account ──────────────────────────────────────────────────────
   const [track, setTrack] = useState<'Student' | 'Entrepreneur'>('Student');
@@ -406,6 +428,17 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
     setIsLoading(true);
     try {
       const res = await register(payload);
+      if (res.success && res.otpRequired && res.challengeId) {
+        setOtpChallengeId(res.challengeId);
+        setMaskedEmail(res.maskedEmail || email.trim().toLowerCase());
+        setOtpExpiresInSeconds(res.expiresInSeconds || 300);
+        setResendCooldown(res.resendCooldownSeconds || 60);
+        setEmailOtpCode('');
+        setResendSuccessMessage('');
+        setErrorMessage('');
+        setIsEmailOtpStep(true);
+        return;
+      }
       if (res.success) {
         if (onSuccess) onSuccess();
       } else {
@@ -421,6 +454,58 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
       }
     } catch (submitErr: any) {
       setErrorMessage(submitErr?.message || 'A network error occurred. Please try again.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleVerifyRegistrationOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isLoading) return;
+    setErrorMessage('');
+    setResendSuccessMessage('');
+
+    const cleanCode = emailOtpCode.trim();
+    if (cleanCode.length !== 6) {
+      setErrorMessage('Please enter the 6-digit verification code sent to your email.');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const res = await verifyEmailOtp(otpChallengeId, cleanCode);
+      if (res.success) {
+        if (onSuccess) onSuccess();
+      } else {
+        setErrorMessage(res.error || 'Invalid or expired verification code.');
+      }
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Unable to verify email code right now. Please try again.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleResendRegistrationOtp = async () => {
+    if (resendCooldown > 0 || isLoading) return;
+    setErrorMessage('');
+    setResendSuccessMessage('');
+    setIsLoading(true);
+    try {
+      const res = await resendEmailOtp(otpChallengeId);
+      if (res.success) {
+        setOtpExpiresInSeconds(res.expiresInSeconds || 300);
+        setResendCooldown(res.resendCooldownSeconds || 60);
+        setEmailOtpCode('');
+        setResendSuccessMessage('A new 6-digit verification code has been sent to your email.');
+      } else {
+        if (typeof res.retryAfterSeconds === 'number' && res.retryAfterSeconds > 0) {
+          setResendCooldown(res.retryAfterSeconds);
+        }
+        setErrorMessage(res.error || 'Failed to resend verification code.');
+      }
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Network error while resending verification code.');
     } finally {
       setIsLoading(false);
     }
@@ -551,7 +636,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
         <AiimsLogo size="lg" showWordmark={true} />
       </div>
 
-      {/* Step Indicator (Minimal 2 Steps) */}
+      {/* Step Indicator */}
       <div
         style={{
           display: 'flex',
@@ -563,8 +648,8 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
       >
         {stepLabels.map((label, i) => {
           const stepNum = (i + 1) as Step;
-          const isActive = step === stepNum;
-          const isComplete = step > stepNum;
+          const isActive = !isEmailOtpStep && step === stepNum;
+          const isComplete = isEmailOtpStep || step > stepNum;
           const StepIcon = stepIcons[i];
 
           return (
@@ -621,7 +706,12 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                   style={{
                     flex: 1,
                     height: '2px',
-                    background: step > i + 1 ? '#10B981' : isDarkMode ? '#1E293B' : '#E2E8F0',
+                    background:
+                      isEmailOtpStep || step > i + 1
+                        ? '#10B981'
+                        : isDarkMode
+                          ? '#1E293B'
+                          : '#E2E8F0',
                     marginBottom: '20px',
                     transition: 'all 0.3s',
                   }}
@@ -672,8 +762,185 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
           </div>
         )}
 
+        {/* ─── EMAIL OTP VERIFICATION STEP ─────────────────────────────────── */}
+        {isEmailOtpStep && (
+          <div>
+            <div style={{ textAlign: 'center', marginBottom: '22px' }}>
+              <div
+                style={{
+                  width: '48px',
+                  height: '48px',
+                  borderRadius: '14px',
+                  background: isDarkMode ? 'rgba(91, 75, 255, 0.2)' : '#EEF2FF',
+                  color: '#5B4BFF',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  marginBottom: '12px',
+                }}
+              >
+                <ShieldCheck size={24} />
+              </div>
+              <h2
+                style={{
+                  fontSize: '22px',
+                  fontWeight: 800,
+                  margin: '0 0 6px 0',
+                  color: 'var(--aiims-text-heading, #0F172A)',
+                }}
+              >
+                Verify Your Email
+              </h2>
+              <p
+                style={{
+                  fontSize: '13.5px',
+                  color: 'var(--aiims-text-muted, #64748B)',
+                  margin: 0,
+                  lineHeight: 1.5,
+                }}
+              >
+                Enter the 6-digit verification code sent to{' '}
+                <strong style={{ color: 'var(--aiims-text-heading, #0F172A)' }}>
+                  {maskedEmail}
+                </strong>{' '}
+                to activate your account and receive your welcome credits.
+              </p>
+            </div>
+
+            {resendSuccessMessage && (
+              <div
+                style={{
+                  background: isDarkMode ? 'rgba(16, 185, 129, 0.15)' : '#ECFDF5',
+                  border: isDarkMode ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid #A7F3D0',
+                  color: isDarkMode ? '#6EE7B7' : '#065F46',
+                  padding: '11px 14px',
+                  borderRadius: '10px',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  marginBottom: '16px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                }}
+              >
+                <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
+                <span>{resendSuccessMessage}</span>
+              </div>
+            )}
+
+            <form
+              onSubmit={handleVerifyRegistrationOtp}
+              style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}
+            >
+              <div>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: '6px',
+                  }}
+                >
+                  <label style={{ ...labelStyle, marginBottom: 0 }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      <Mail size={14} /> 6-Digit Verification Code
+                    </span>
+                  </label>
+                  <span
+                    style={{
+                      fontSize: '12px',
+                      color:
+                        otpExpiresInSeconds <= 60 ? '#EF4444' : 'var(--aiims-text-muted, #64748B)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      fontWeight: 600,
+                    }}
+                  >
+                    <Clock size={12} />
+                    {otpExpiresInSeconds > 0
+                      ? `Expires in ${Math.floor(otpExpiresInSeconds / 60)}:${(otpExpiresInSeconds % 60).toString().padStart(2, '0')}`
+                      : 'Code expired'}
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  autoFocus
+                  placeholder="123456"
+                  value={emailOtpCode}
+                  onChange={(e) => {
+                    const val = e.target.value.replace(/\D/g, '').slice(0, 6);
+                    setEmailOtpCode(val);
+                    if (errorMessage) setErrorMessage('');
+                  }}
+                  disabled={isLoading || otpExpiresInSeconds <= 0}
+                  maxLength={6}
+                  style={{
+                    ...inputStyle,
+                    textAlign: 'center',
+                    fontSize: '22px',
+                    letterSpacing: '8px',
+                    fontWeight: 800,
+                  }}
+                  required
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="reg-btn-primary"
+                style={{
+                  ...btnPrimary,
+                  width: '100%',
+                  opacity:
+                    isLoading || emailOtpCode.trim().length !== 6 || otpExpiresInSeconds <= 0
+                      ? 0.65
+                      : 1,
+                }}
+                disabled={isLoading || emailOtpCode.trim().length !== 6 || otpExpiresInSeconds <= 0}
+              >
+                {isLoading ? (
+                  <>
+                    <Loader2 size={16} className="animate-spin" />
+                    <span>Verifying Email...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Verify &amp; Activate Account</span>
+                    <Check size={16} />
+                  </>
+                )}
+              </button>
+
+              <div style={{ textAlign: 'center' }}>
+                <button
+                  type="button"
+                  onClick={handleResendRegistrationOtp}
+                  disabled={resendCooldown > 0 || isLoading}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: resendCooldown > 0 ? 'var(--aiims-text-muted, #94A3B8)' : '#5B4BFF',
+                    fontSize: '13px',
+                    fontWeight: 650,
+                    cursor: resendCooldown > 0 ? 'not-allowed' : 'pointer',
+                    padding: '4px',
+                    fontFamily: 'inherit',
+                  }}
+                >
+                  {resendCooldown > 0
+                    ? `Resend code in ${resendCooldown}s`
+                    : "Didn't receive the email? Resend OTP"}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
         {/* ─── STEP 1: ACCOUNT ─────────────────────────────────────────────── */}
-        {step === 1 && (
+        {!isEmailOtpStep && step === 1 && (
           <div className="reg-fade">
             <div style={{ marginBottom: '22px' }}>
               <h2
@@ -994,7 +1261,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
         )}
 
         {/* ─── STEP 2: EDUCATION (STUDENT) ─────────────────────────────────── */}
-        {step === 2 && track === 'Student' && (
+        {!isEmailOtpStep && step === 2 && track === 'Student' && (
           <div className="reg-fade">
             <div style={{ marginBottom: '20px' }}>
               <h2
@@ -1610,7 +1877,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
         )}
 
         {/* ─── STEP 2: VENTURE DETAILS (ENTREPRENEUR) ───────────────────────── */}
-        {step === 2 && track === 'Entrepreneur' && (
+        {!isEmailOtpStep && step === 2 && track === 'Entrepreneur' && (
           <div className="reg-fade">
             <div style={{ marginBottom: '22px' }}>
               <h2

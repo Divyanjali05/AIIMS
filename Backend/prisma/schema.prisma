@@ -18,6 +18,8 @@ model User {
   password           String
   role               String    @default("learner") // learner | evaluator | admin
   isActive           Boolean   @default(true) @map("is_active")
+  emailVerified      Boolean   @default(false) @map("email_verified")
+  emailVerifiedAt    DateTime? @map("email_verified_at")
   mustChangePassword Boolean   @default(false) @map("must_change_password")
   inviteToken        String?   @map("invite_token")
   inviteTokenExpires DateTime? @map("invite_token_expires")
@@ -47,7 +49,7 @@ model User {
   targetGoal   String  @default("Master AI Intelligence & Mentoring") @map("target_goal")
   stage        String  @default("Knowing")
   xpPoints     Int     @default(100) @map("xp_points")
-  aiimsCredits Int     @default(500) @map("aiims_credits")
+  aiimsCredits Int     @default(0) @map("aiims_credits")
 
   // Queryable assessment status mirror + Structured Module States (JSONB)
   assessmentStatus  String @default("not_started") @map("assessment_status")
@@ -84,6 +86,7 @@ model User {
   clarityAssignmentSubmissions ClarityAssignmentSubmission[]
   clarityCourseProgresses      ClarityLearnerProgress[]
   focusSetAttempts             FocusSetAttempt[]
+  emailVerificationChallenges  EmailVerificationChallenge[]
 
   @@index([role, createdAt(sort: Desc)])
   @@index([inviteToken])
@@ -1135,5 +1138,29 @@ model FocusSetAttempt {
   @@index([learnerId, status, startedAt(sort: Desc)])
   @@index([setId, learnerId, attemptNumber])
   @@map("focus_set_attempts")
+}
+
+model EmailVerificationChallenge {
+  id                String    @id @default(uuid())
+  userId            String    @map("user_id")
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  email             String
+  purpose           String    @default("REGISTRATION") // REGISTRATION | UNVERIFIED_LOGIN
+  role              String    @default("learner")
+  track             String    @default("Student")
+  hashedOtp         String    @map("hashed_otp")
+  salt              String
+  expiresAt         DateTime  @map("expires_at")
+  attemptsRemaining Int       @default(5) @map("attempts_remaining")
+  lastSentAt        DateTime  @default(now()) @map("last_sent_at")
+  resendCount       Int       @default(0) @map("resend_count")
+  consumedAt        DateTime? @map("consumed_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  @@index([userId, purpose])
+  @@index([email])
+  @@index([expiresAt])
+  @@map("email_verification_challenges")
 }
 

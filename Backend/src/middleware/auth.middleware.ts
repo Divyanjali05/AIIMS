@@ -128,6 +128,16 @@ export const authenticateStudent = async (
           return next();
         }
 
+        // 4b. Unverified Learner Guard (Email OTP must be completed before accessing protected routes)
+        if (dbUser.role === 'learner' && dbUser.emailVerified === false) {
+          req.authError = {
+            status: 403,
+            error: 'Please verify your email address before accessing AIIMS.',
+            code: 'EMAIL_NOT_VERIFIED',
+          };
+          return next();
+        }
+
         // 5. Active Session Validation
         if (decoded.sessionId) {
           const session = await sessionService.getSession(decoded.sessionId);

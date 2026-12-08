@@ -117,6 +117,20 @@ export const registrationRateLimiter = createRateLimiter({
   message: 'Too many registration attempts. Please try again later.',
 });
 
+// 1c. Email OTP Verify & Resend Rate Limiters (dedicated strict per-IP bounds)
+export const otpVerifyRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 25,
+  message: 'Too many verification code attempts. Please try again later.',
+  skipSuccessfulRequests: true,
+});
+
+export const otpResendRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 12,
+  message: 'Too many verification email resend requests. Please wait before trying again.',
+});
+
 // 2. Account Deletion Rate Limiter: max 5 deletion requests per 15 minutes per IP
 export const accountDeletionRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,

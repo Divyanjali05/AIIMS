@@ -72,6 +72,98 @@ export const isDevConsoleOtpAllowed = (): boolean => {
 };
 
 /**
+ * Determines whether newly registered learner accounts must verify their email via 6-digit OTP
+ * before receiving their welcome credit grant and active session.
+ * - Production: required unless explicitly disabled via EMAIL_OTP_ENABLED=false.
+ * - Development: required whenever email delivery or explicit dev console OTP is enabled.
+ * - Test: enabled when email sender mock or EMAIL_OTP_ENABLED=true / REGISTRATION_EMAIL_OTP_ENABLED=true is active.
+ */
+export const isRegistrationEmailOtpRequired = (): boolean => {
+  if (
+    process.env.EMAIL_OTP_ENABLED === 'false' ||
+    process.env.REGISTRATION_EMAIL_OTP_ENABLED === 'false'
+  ) {
+    return false;
+  }
+  const currentEnv = process.env.NODE_ENV || config.nodeEnv;
+  if (currentEnv === 'production') {
+    return true;
+  }
+  if (currentEnv === 'test') {
+    return (
+      process.env.REGISTRATION_EMAIL_OTP_ENABLED === 'true' ||
+      process.env.EMAIL_OTP_ENABLED === 'true' ||
+      isEmailConfigured()
+    );
+  }
+  return (
+    config.emailOtpEnabled ||
+    isEmailConfigured() ||
+    isDevConsoleOtpAllowed() ||
+    process.env.REGISTRATION_EMAIL_OTP_ENABLED === 'true'
+  );
+};
+
+/**
+ * Shared helper that creates a persistent Email OTP challenge and dispatches it via SMTP
+ * (or dev console fallback when explicitly opted in under development).
+ */
+async function dispatchEmailOtpChallenge(
+  res: Response,
+  user: { id: string; email: string; role?: string; track?: string },
+  purpose: 'REGISTRATION' | 'UNVERIFIED_LOGIN',
+  statusCode: number = 200,
+  extraBody: Record<string, unknown> = {}
+): Promise<{ sent: boolean; challengeId?: string; response: Response }> {
+  if (!isEmailConfigured() && !isDevConsoleOtpAllowed()) {
+    const response = res.status(503).json({
+      error:
+        'Email delivery service is currently not configured on this server. Please contact support.',
+      code: 'EMAIL_SERVICE_UNCONFIGURED',
+    });
+    return { sent: false, response };
+  }
+
+  const challenge = await emailOtpService.createPersistentChallenge({
+    id: String(user.id),
+    email: user.email,
+    role: user.role,
+    track: user.track,
+    purpose,
+  });
+
+  if (!isEmailConfigured()) {
+    logger.info(`[DEV AUTH] Email OTP (${purpose}) for ${user.email}: ${challenge.plainOtp}`);
+    console.log(
+      `\n========================================\n[DEV AUTH] Email OTP (${purpose}) for ${user.email}: ${challenge.plainOtp}\n========================================\n`
+    );
+  } else {
+    try {
+      await sendOtpEmail(user.email, challenge.plainOtp);
+    } catch {
+      await emailOtpService.deletePersistentChallenge(challenge.challengeId);
+      const response = res.status(500).json({
+        error: 'Failed to send OTP verification email. Please try again later.',
+        code: 'EMAIL_DELIVERY_FAILED',
+      });
+      return { sent: false, response };
+    }
+  }
+
+  const response = res.status(statusCode).json({
+    otpRequired: true,
+    verificationRequired: true,
+    purpose,
+    challengeId: challenge.challengeId,
+    maskedEmail: challenge.maskedEmail,
+    expiresInSeconds: challenge.expiresInSeconds,
+    resendCooldownSeconds: challenge.resendCooldownSeconds,
+    ...extraBody,
+  });
+  return { sent: true, challengeId: challenge.challengeId, response };
+}
+
+/**
  * Generates a cryptographically signed JWT token with a 7-day expiration
  */
 export const generateAuthToken = (
@@ -377,61 +469,25 @@ export const login = async (req: Request, res: Response) => {
       });
     }
 
-    // Email OTP Verification: when active, generate OTP challenge and require verification before session issuance
-    if (config.emailOtpEnabled) {
-      if (!isEmailConfigured()) {
-        if (isDevConsoleOtpAllowed()) {
-          // Development safe fallback: log plain OTP to console for local testing without SMTP
-          const challenge = emailOtpService.createChallenge({
-            id: String(dbUser.id),
-            email: dbUser.email,
-            role: dbUser.role,
-            track: dbUser.track,
-          });
-          logger.info(`[DEV AUTH] Email OTP for ${dbUser.email}: ${challenge.plainOtp}`);
-          console.log(
-            `\n========================================\n[DEV AUTH] Email OTP for ${dbUser.email}: ${challenge.plainOtp}\n========================================\n`
-          );
-          return res.status(200).json({
-            otpRequired: true,
-            challengeId: challenge.challengeId,
-            maskedEmail: challenge.maskedEmail,
-            expiresInSeconds: challenge.expiresInSeconds,
-            resendCooldownSeconds: challenge.resendCooldownSeconds,
-          });
+    // Unverified learners must complete Email OTP verification before any session is issued.
+    // Verified learners proceed directly without recurring Email OTP prompts on login.
+    if (dbUser.role === 'learner' && row.emailVerified === false) {
+      const outcome = await dispatchEmailOtpChallenge(
+        res,
+        {
+          id: String(dbUser.id),
+          email: dbUser.email,
+          role: dbUser.role,
+          track: dbUser.track,
+        },
+        'UNVERIFIED_LOGIN',
+        200,
+        {
+          message:
+            'Please verify your email address using the 6-digit code sent to your inbox before signing in.',
         }
-
-        return res.status(503).json({
-          error:
-            'Email delivery service is currently not configured on this server. Please contact support.',
-          code: 'EMAIL_SERVICE_UNCONFIGURED',
-        });
-      }
-
-      const challenge = emailOtpService.createChallenge({
-        id: String(dbUser.id),
-        email: dbUser.email,
-        role: dbUser.role,
-        track: dbUser.track,
-      });
-
-      try {
-        await sendOtpEmail(dbUser.email, challenge.plainOtp);
-      } catch (err: unknown) {
-        emailOtpService.deleteChallenge(challenge.challengeId);
-        return res.status(500).json({
-          error: 'Failed to send OTP verification email. Please try again later.',
-          code: 'EMAIL_DELIVERY_FAILED',
-        });
-      }
-
-      return res.status(200).json({
-        otpRequired: true,
-        challengeId: challenge.challengeId,
-        maskedEmail: challenge.maskedEmail,
-        expiresInSeconds: challenge.expiresInSeconds,
-        resendCooldownSeconds: challenge.resendCooldownSeconds,
-      });
+      );
+      return outcome.response;
     }
 
     const deviceResult = await verifyAndBindDevice(dbUser, req, res);
@@ -834,6 +890,15 @@ export const register = async (req: Request, res: Response) => {
       : finalAdmissionYear + (programId ? getProgramDuration(programId) : 2);
   }
 
+  const requireEmailVerification = isRegistrationEmailOtpRequired();
+  if (requireEmailVerification && !isEmailConfigured() && !isDevConsoleOtpAllowed()) {
+    return res.status(503).json({
+      error:
+        'Email delivery service is currently not configured on this server. Please contact support.',
+      code: 'EMAIL_SERVICE_UNCONFIGURED',
+    });
+  }
+
   try {
     const hashedPassword = await hashPassword(password);
 
@@ -842,6 +907,14 @@ export const register = async (req: Request, res: Response) => {
       // 1. Email uniqueness check inside transaction
       const existingUser = await tx.user.findUnique({ where: { email: normalizedEmail } });
       if (existingUser) {
+        if (existingUser.role === 'learner' && existingUser.emailVerified === false) {
+          const err = new Error(
+            'An unverified account with this email already exists. Please sign in to complete email verification.'
+          );
+          (err as any).code = 'EMAIL_ALREADY_EXISTS';
+          (err as any).field = 'email';
+          throw err;
+        }
         const err = new Error('An account with this email already exists. Please sign in.');
         (err as any).code = 'EMAIL_ALREADY_EXISTS';
         (err as any).field = 'email';
@@ -873,6 +946,8 @@ export const register = async (req: Request, res: Response) => {
           email: normalizedEmail,
           password: hashedPassword,
           role: 'learner',
+          emailVerified: !requireEmailVerification,
+          emailVerifiedAt: requireEmailVerification ? null : new Date(),
           track: normalizedTrack,
           college:
             normalizedTrack === 'Entrepreneur'
@@ -912,8 +987,9 @@ export const register = async (req: Request, res: Response) => {
         },
       });
 
-      // 4. Initial credit ledger: atomically grant 500 AC strictly once to newly registered student/learner accounts
-      if (createdUser.role === 'learner' && STARTING_CREDITS > 0) {
+      // 4. Initial credit ledger: when verification is required, defer the +500 AC welcome grant
+      // until Email OTP verification succeeds so unverified signups never accrue credits.
+      if (!requireEmailVerification && createdUser.role === 'learner' && STARTING_CREDITS > 0) {
         const welcomeGrant = await creditsLedgerService.grantInitialStudentCreditsWithClient(
           tx,
           createdUser.id,
@@ -1036,6 +1112,42 @@ export const register = async (req: Request, res: Response) => {
     });
 
     const finalDbUser = userRecordToIUser(txResult.createdUser);
+
+    if (requireEmailVerification) {
+      const outcome = await dispatchEmailOtpChallenge(
+        res,
+        {
+          id: String(finalDbUser.id),
+          email: finalDbUser.email,
+          role: finalDbUser.role,
+          track: finalDbUser.track,
+        },
+        'REGISTRATION',
+        201,
+        {
+          message:
+            'Account created. Enter the 6-digit verification code sent to your email to activate your account.',
+        }
+      );
+      if (!outcome.sent) {
+        // Roll back the unverified registration if initial OTP email failed to send
+        try {
+          if (txResult.cohortDoc?.id) {
+            await prisma.cohort.update({
+              where: { id: txResult.cohortDoc.id },
+              data: { studentCount: { decrement: 1 } },
+            });
+          }
+          await prisma.user.delete({ where: { id: txResult.createdUser.id } });
+        } catch (cleanupErr) {
+          console.warn(
+            `[Auth] [${requestId}] Rollback warning after OTP send failure:`,
+            cleanupErr
+          );
+        }
+      }
+      return outcome.response;
+    }
 
     const token = generateAuthToken(String(finalDbUser.id), finalDbUser.email, finalDbUser.role);
     setAuthCookie(res, token, req);
@@ -1593,6 +1705,13 @@ export const setPassword = async (req: AuthenticatedRequest, res: Response) => {
     }
   }
 
+  if (!usedInviteFlow && userRow.role === 'learner' && userRow.emailVerified === false) {
+    return res.status(403).json({
+      error: 'Please verify your email address before updating your password.',
+      code: 'EMAIL_NOT_VERIFIED',
+    });
+  }
+
   // All checks passed -> reset failure trackers and persist password change + rotate sessions
   loginSecurityService.recordSuccessfulLogin(normalizedEmail, clientIp);
   const hashedPassword = await hashPassword(newPassword);
@@ -1604,6 +1723,12 @@ export const setPassword = async (req: AuthenticatedRequest, res: Response) => {
       mustChangePassword: false,
       inviteToken: null,
       inviteTokenExpires: null,
+      ...(usedInviteFlow
+        ? {
+            emailVerified: true,
+            emailVerifiedAt: userRow.emailVerifiedAt || new Date(),
+          }
+        : {}),
       ...(isStaffWithTotp && !req.user
         ? {
             totpFailedAttempts: 0,
@@ -2016,6 +2141,8 @@ export const getPublicConfig = (_req: Request, res: Response) => {
     supportEmail: config.supportEmail,
     entrepreneurModeEnabled: config.entrepreneurModeEnabled,
     emailOtpEnabled: config.emailOtpEnabled,
+    registrationEmailOtpEnabled: isRegistrationEmailOtpRequired(),
+    loginEmailOtpEnabled: false,
   });
 };
 
@@ -2040,7 +2167,7 @@ export const verifyEmailOtp = async (req: Request, res: Response) => {
     });
   }
 
-  const verification = emailOtpService.verifyOtp(challengeId, otp.trim());
+  const verification = await emailOtpService.verifyPersistentOtp(challengeId, otp.trim());
 
   if (!verification.success) {
     if (verification.reason === 'EXPIRED') {
@@ -2052,13 +2179,14 @@ export const verifyEmailOtp = async (req: Request, res: Response) => {
     if (verification.reason === 'MAX_ATTEMPTS') {
       return res.status(429).json({
         error:
-          'Too many incorrect attempts. Please sign in again to request a new verification code.',
+          'Too many incorrect attempts. Please sign in or register again to request a new verification code.',
         code: 'OTP_MAX_ATTEMPTS',
       });
     }
     if (verification.reason === 'NOT_FOUND') {
       return res.status(400).json({
-        error: 'Verification session has expired or is invalid. Please sign in again.',
+        error:
+          'Verification session has expired or is invalid. Please request a new verification code.',
         code: 'OTP_INVALID',
       });
     }
@@ -2069,7 +2197,7 @@ export const verifyEmailOtp = async (req: Request, res: Response) => {
     });
   }
 
-  // OTP verified successfully: issue authenticated session
+  // OTP verified successfully: mark email verified, grant initial credits idempotently, and issue authenticated session
   const userId = verification.userId!;
 
   if (!isDatabaseConnected()) {
@@ -2080,7 +2208,39 @@ export const verifyEmailOtp = async (req: Request, res: Response) => {
   }
 
   try {
-    const row = await prisma.user.findUnique({ where: { id: userId } });
+    const row = await prisma.$transaction(async (tx) => {
+      const existing = await tx.user.findUnique({ where: { id: userId } });
+      if (!existing) {
+        return null;
+      }
+      if (existing.isActive === false) {
+        return existing;
+      }
+
+      if (existing.emailVerified === false) {
+        await tx.user.update({
+          where: { id: existing.id },
+          data: {
+            emailVerified: true,
+            emailVerifiedAt: existing.emailVerifiedAt || new Date(),
+          },
+        });
+      }
+
+      if (existing.role === 'learner' && STARTING_CREDITS > 0) {
+        const welcomeGrant = await creditsLedgerService.grantInitialStudentCreditsWithClient(
+          tx,
+          existing.id,
+          STARTING_CREDITS
+        );
+        if (!welcomeGrant.success && !welcomeGrant.duplicate) {
+          throw new Error(welcomeGrant.error || 'Failed to record initial credit allocation.');
+        }
+      }
+
+      return tx.user.findUnique({ where: { id: existing.id } });
+    });
+
     if (!row) {
       return res.status(404).json({ error: 'User account not found.' });
     }
@@ -2155,9 +2315,16 @@ export const resendEmailOtp = async (req: Request, res: Response) => {
     });
   }
 
-  const resendResult = emailOtpService.resendOtp(challengeId);
+  const resendResult = await emailOtpService.resendPersistentOtp(challengeId);
 
   if (!resendResult.success) {
+    if (resendResult.reason === 'RESEND_LIMIT') {
+      return res.status(429).json({
+        error:
+          'Maximum verification resend limit reached for this session. Please restart sign-in or registration.',
+        code: 'OTP_RESEND_LIMIT',
+      });
+    }
     if (resendResult.reason === 'COOLDOWN') {
       res.setHeader('Retry-After', resendResult.retryAfterSeconds || 60);
       return res.status(429).json({

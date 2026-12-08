@@ -108,11 +108,16 @@ export const AdminLearnersView: React.FC = () => {
   // Platform Billing & Wallet Summary State
   const [billingSummary, setBillingSummary] = useState<{
     circulatingCredits: number;
+    learnerCirculatingCredits?: number;
+    allUsersCirculatingCredits?: number;
+    staffNonLedgerCredits?: number;
+    netLedgerBalance?: number;
     totalEarned: number;
     totalSpent: number;
     totalRefunded: number;
     totalLedgerEntries: number;
     totalUsers: number;
+    totalLearners?: number;
   } | null>(null);
   const [billingLoading, setBillingLoading] = useState<boolean>(false);
   const [billingError, setBillingError] = useState<string | null>(null);

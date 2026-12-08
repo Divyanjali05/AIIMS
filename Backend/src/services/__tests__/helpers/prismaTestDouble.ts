@@ -45,6 +45,8 @@ const MODEL_SPECS: ModelSpec[] = [
     defaults: () => ({
       role: 'learner',
       isActive: true,
+      emailVerified: true,
+      emailVerifiedAt: null,
       mustChangePassword: false,
       inviteToken: null,
       inviteTokenExpires: null,
@@ -83,6 +85,21 @@ const MODEL_SPECS: ModelSpec[] = [
       transactionsData: [],
       notificationsData: defaultNotifications(),
       aiWalletData: defaultAiWallet(),
+    }),
+  },
+  {
+    name: 'emailVerificationChallenge',
+    uniqueSingle: ['id'],
+    hasCreatedAt: true,
+    hasUpdatedAt: true,
+    defaults: () => ({
+      purpose: 'REGISTRATION',
+      role: 'learner',
+      track: 'Student',
+      attemptsRemaining: 5,
+      lastSentAt: new Date(),
+      resendCount: 0,
+      consumedAt: null,
     }),
   },
   {

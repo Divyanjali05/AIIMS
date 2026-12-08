@@ -848,7 +848,7 @@ export const getFinancialSummary = async (_req: AuthenticatedRequest, res: Respo
       prisma.user.count(),
       prisma.creditLedger.count(),
       prisma.user.findMany({
-        select: { aiimsCredits: true },
+        select: { role: true, isActive: true, aiimsCredits: true },
       }),
       prisma.creditLedger.findMany({
         select: { type: true, amount: true },
@@ -869,7 +869,29 @@ export const getFinancialSummary = async (_req: AuthenticatedRequest, res: Respo
       }
     }
 
-    const circulatingCredits = users.reduce((sum, u) => sum + (u.aiimsCredits ?? 0), 0);
+    let learnerCirculatingCredits = 0;
+    let staffNonLedgerCredits = 0;
+    let inactiveLearnerCredits = 0;
+    let allUsersCirculatingCredits = 0;
+    let totalLearners = 0;
+
+    for (const u of users) {
+      const bal = u.aiimsCredits ?? 0;
+      allUsersCirculatingCredits += bal;
+      if (u.role === 'learner') {
+        if (u.isActive !== false) {
+          learnerCirculatingCredits += bal;
+          totalLearners += 1;
+        } else {
+          inactiveLearnerCredits += bal;
+        }
+      } else {
+        staffNonLedgerCredits += bal;
+      }
+    }
+
+    const netLedgerBalance = totalEarned + totalRefunded - totalSpent;
+    const circulatingCredits = learnerCirculatingCredits;
 
     return res.json({
       success: true,
@@ -882,12 +904,18 @@ export const getFinancialSummary = async (_req: AuthenticatedRequest, res: Respo
       },
       ledgerMetrics: {
         totalUsers,
+        totalLearners,
         totalLedgerEntries,
         circulatingCredits,
+        learnerCirculatingCredits,
+        allUsersCirculatingCredits,
+        staffNonLedgerCredits,
+        inactiveLearnerCredits,
         totalEarned,
         totalSpent,
         totalRefunded,
-        netLedgerBalance: totalEarned + totalRefunded - totalSpent,
+        netLedgerBalance,
+        unreconciledDelta: circulatingCredits - netLedgerBalance,
       },
     });
   } catch (err: unknown) {

@@ -424,9 +424,19 @@ interface LearnerContextType {
     expiresInSeconds?: number;
     resendCooldownSeconds?: number;
   }>;
-  register: (
-    data: RegistrationPayload
-  ) => Promise<{ success: boolean; error?: string; code?: string; field?: string }>;
+  register: (data: RegistrationPayload) => Promise<{
+    success: boolean;
+    otpRequired?: boolean;
+    verificationRequired?: boolean;
+    challengeId?: string;
+    maskedEmail?: string;
+    expiresInSeconds?: number;
+    resendCooldownSeconds?: number;
+    message?: string;
+    error?: string;
+    code?: string;
+    field?: string;
+  }>;
   logout: () => Promise<void>;
   markNotificationRead: (id: string) => void;
   clearNotifications: () => void;
@@ -2227,7 +2237,19 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const register = async (
     payload: RegistrationPayload
-  ): Promise<{ success: boolean; error?: string; code?: string; field?: string }> => {
+  ): Promise<{
+    success: boolean;
+    otpRequired?: boolean;
+    verificationRequired?: boolean;
+    challengeId?: string;
+    maskedEmail?: string;
+    expiresInSeconds?: number;
+    resendCooldownSeconds?: number;
+    message?: string;
+    error?: string;
+    code?: string;
+    field?: string;
+  }> => {
     try {
       const res = await apiFetch(`${getApiBaseUrl()}/auth/register`, {
         method: 'POST',
@@ -2250,6 +2272,18 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           success: false,
           error: 'Received empty response from server. Please verify backend connection.',
           code: 'EMPTY_RESPONSE',
+        };
+      }
+      if (resData.otpRequired && resData.challengeId) {
+        return {
+          success: true,
+          otpRequired: true,
+          verificationRequired: Boolean(resData.verificationRequired),
+          challengeId: resData.challengeId,
+          maskedEmail: resData.maskedEmail,
+          expiresInSeconds: resData.expiresInSeconds,
+          resendCooldownSeconds: resData.resendCooldownSeconds,
+          message: resData.message,
         };
       }
       if (resData.token) {
