@@ -24,6 +24,7 @@ import { FocusDashboardView } from '../../components/focus/FocusDashboardView';
 import { FocusQuestionListView } from '../../components/focus/FocusQuestionListView';
 import { FocusWorkspaceView } from '../../components/focus/FocusWorkspaceView';
 import { FOCUS_ASSIGNED_30_IDS } from '../../data/focusCurriculumData';
+import { formatDate } from '../../utils/formatDate';
 
 export interface FocusChallengesProps {
   topicName?: string;
@@ -428,7 +429,7 @@ export const FocusChallenges: React.FC<FocusChallengesProps> = ({
                         {h.level}
                       </Badge>
                       <span style={{ fontSize: '12px', color: 'var(--aiims-text-muted)' }}>
-                        {new Date(h.submittedAt).toLocaleDateString()}
+                        {formatDate(h.submittedAt)}
                       </span>
                     </div>
                     <div
@@ -542,8 +543,7 @@ export const FocusChallenges: React.FC<FocusChallengesProps> = ({
                 Focus Question Bank Management (Admin & Evaluator)
               </h3>
               <div style={{ fontSize: '13px', color: 'var(--aiims-text-muted)' }}>
-                Authoritative questions seeded from PostgreSQL. Only APPROVED questions are live for
-                students.
+                Official practice questions. Only APPROVED questions are live for students.
               </div>
             </div>
 

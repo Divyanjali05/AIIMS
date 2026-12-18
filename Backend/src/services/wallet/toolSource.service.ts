@@ -31,21 +31,11 @@ export class ToolSourceService {
   public static initializeSources(): void {
     if (this.sources.size > 0) return;
 
-    // 1. Anthropic Official Release Feed Source — DISABLED
-    // Reason: Nonexistent GitHub repository (anthropic-releases/feed). Anthropic provides no public JSON tool feed.
-    this.registerSource({
-      id: 'source-anthropic',
-      name: 'Anthropic Official Technical Bulletins',
-      type: 'JSON',
-      priority: 1,
-      enabled: false,
-      disabledReason: 'Nonexistent GitHub repository (anthropic-releases/feed). No verified public JSON tools feed endpoint exists.',
-      async fetch(): Promise<SourceItem[]> {
-        return [];
-      }
-    });
+    // Removed (BUG-031): "Anthropic Official Technical Bulletins" (nonexistent GitHub repository)
+    // and "Indic AI & Multi-Modal Speech Releases" (placeholder domain, hardcoded payload).
+    // Neither could ever return data, so they are no longer listed as integration sources.
 
-    // 2. GitHub Releases Public AI Tool Source
+    // 1. GitHub Releases Public AI Tool Source
     this.registerSource({
       id: 'source-github-ai',
       name: 'GitHub Public AI Tools & Agents Releases',
@@ -53,12 +43,19 @@ export class ToolSourceService {
       priority: 2,
       enabled: true,
       async fetch(): Promise<SourceItem[]> {
-        const url = process.env.GITHUB_AI_FEED_URL || 'https://api.github.com/repos/continuedev/continue/releases/latest';
-        return ToolSourceService.fetchGitHubRelease(url, 'source-github-ai', 'GitHub AI Tool Releases', 2);
-      }
+        const url =
+          process.env.GITHUB_AI_FEED_URL ||
+          'https://api.github.com/repos/continuedev/continue/releases/latest';
+        return ToolSourceService.fetchGitHubRelease(
+          url,
+          'source-github-ai',
+          'GitHub AI Tool Releases',
+          2
+        );
+      },
     });
 
-    // 3. HuggingFace Trending Spaces & AI Assistants
+    // 2. HuggingFace Trending Spaces & AI Assistants
     this.registerSource({
       id: 'source-huggingface',
       name: 'Hugging Face Open AI Models & Assistants',
@@ -67,22 +64,13 @@ export class ToolSourceService {
       enabled: true,
       async fetch(): Promise<SourceItem[]> {
         const url = process.env.HUGGINGFACE_FEED_URL || 'https://huggingface.co/api/trending';
-        return ToolSourceService.fetchHuggingFaceTrending(url, 'source-huggingface', 'Hugging Face Trending AI', 3);
-      }
-    });
-
-    // 4. Indic & Multi-Modal AI Release Source — DISABLED
-    // Reason: Referenced placeholder domain astra-ai.example.com with static mock payload; no live HTTP endpoint.
-    this.registerSource({
-      id: 'source-indic-ai',
-      name: 'Indic AI & Multi-Modal Speech Releases',
-      type: 'WEB',
-      priority: 2,
-      enabled: false,
-      disabledReason: 'Uses placeholder domain (astra-ai.example.com) with hardcoded payload; no live HTTP discovery endpoint.',
-      async fetch(): Promise<SourceItem[]> {
-        return [];
-      }
+        return ToolSourceService.fetchHuggingFaceTrending(
+          url,
+          'source-huggingface',
+          'Hugging Face Trending AI',
+          3
+        );
+      },
     });
   }
 
@@ -102,19 +90,23 @@ export class ToolSourceService {
    */
   public static async collectSources(): Promise<{ items: SourceItem[]; failedSources: string[] }> {
     this.initializeSources();
-    const enabledSources = Array.from(this.sources.values()).filter(s => s.enabled);
+    const enabledSources = Array.from(this.sources.values()).filter((s) => s.enabled);
 
     const items: SourceItem[] = [];
     const failedSources: string[] = [];
 
     for (const source of enabledSources) {
       try {
-        console.log(`[ToolSource] Fetching enabled source: ${source.name} (Priority ${source.priority})`);
+        console.log(
+          `[ToolSource] Fetching enabled source: ${source.name} (Priority ${source.priority})`
+        );
         const fetchedItems = await source.fetch();
         items.push(...fetchedItems);
         console.log(`[ToolSource] Source ${source.name} returned ${fetchedItems.length} item(s).`);
       } catch (err: any) {
-        console.warn(`[ToolSource] Source ${source.name} failed (${err.message}). Continuing with other sources.`);
+        console.warn(
+          `[ToolSource] Source ${source.name} failed (${err.message}). Continuing with other sources.`
+        );
         failedSources.push(source.name);
       }
     }
@@ -138,12 +130,20 @@ export class ToolSourceService {
    * Fetches GitHub release data and extracts normalized AI tool candidate metadata.
    * Ensures release tags (e.g. "v2.0.0-vscode") are not treated as tool names.
    */
-  private static async fetchGitHubRelease(url: string, sourceId: string, sourceName: string, priority: number): Promise<SourceItem[]> {
+  private static async fetchGitHubRelease(
+    url: string,
+    sourceId: string,
+    sourceName: string,
+    priority: number
+  ): Promise<SourceItem[]> {
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 4000);
 
-      const res = await fetch(url, { signal: controller.signal, headers: { 'User-Agent': 'AIIMS-ToolDiscovery/1.0' } });
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'AIIMS-ToolDiscovery/1.0' },
+      });
       clearTimeout(timeoutId);
 
       if (res.ok) {
@@ -158,12 +158,13 @@ export class ToolSourceService {
         const isVersionTag = /^v?\d+\.\d+/.test(rawTitle);
         const title = isVersionTag
           ? `${repoBaseName.charAt(0).toUpperCase() + repoBaseName.slice(1)} AI Coding Assistant`
-          : (rawTitle || `${repoBaseName} AI Assistant`);
+          : rawTitle || `${repoBaseName} AI Assistant`;
 
         const itemUrl = raw.html_url || `https://github.com/${repoOrg}/${repoBaseName}`;
-        const content = raw.body && raw.body.trim().length > 10
-          ? `${title}: ${raw.body.slice(0, 500)}`
-          : `${title} - Open-source AI code completion and chat assistant for developers.`;
+        const content =
+          raw.body && raw.body.trim().length > 10
+            ? `${title}: ${raw.body.slice(0, 500)}`
+            : `${title} - Open-source AI code completion and chat assistant for developers.`;
 
         return [
           {
@@ -176,8 +177,8 @@ export class ToolSourceService {
             url: itemUrl,
             content,
             publishedAt: raw.published_at || new Date().toISOString(),
-            hash: ToolSourceService.generateHash(title + itemUrl)
-          }
+            hash: ToolSourceService.generateHash(title + itemUrl),
+          },
         ];
       }
     } catch (e: any) {
@@ -191,24 +192,35 @@ export class ToolSourceService {
   /**
    * Fetches and parses Hugging Face trending spaces/assistants.
    */
-  private static async fetchHuggingFaceTrending(url: string, sourceId: string, sourceName: string, priority: number): Promise<SourceItem[]> {
+  private static async fetchHuggingFaceTrending(
+    url: string,
+    sourceId: string,
+    sourceName: string,
+    priority: number
+  ): Promise<SourceItem[]> {
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 4000);
 
-      const res = await fetch(url, { signal: controller.signal, headers: { 'User-Agent': 'AIIMS-ToolDiscovery/1.0' } });
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'AIIMS-ToolDiscovery/1.0' },
+      });
       clearTimeout(timeoutId);
 
       if (res.ok) {
         const data: any = await res.json();
-        const rawItems: any[] = Array.isArray(data) ? data : (data.recentlyTrending || []);
+        const rawItems: any[] = Array.isArray(data) ? data : data.recentlyTrending || [];
 
-        const spaces = rawItems.filter(item => item.repoType === 'space' && item.repoData);
+        const spaces = rawItems.filter((item) => item.repoType === 'space' && item.repoData);
         return spaces.slice(0, 5).map((space, idx) => {
           const rd = space.repoData;
           const title = rd.title || rd.id?.split('/')[1] || `Hugging Face Space ${idx + 1}`;
           const itemUrl = `https://huggingface.co/spaces/${rd.id}`;
-          const content = rd.ai_short_description || rd.shortDescription || `${title} interactive AI space on Hugging Face.`;
+          const content =
+            rd.ai_short_description ||
+            rd.shortDescription ||
+            `${title} interactive AI space on Hugging Face.`;
 
           return {
             id: `${sourceId}-${idx}`,
@@ -220,7 +232,7 @@ export class ToolSourceService {
             url: itemUrl,
             content,
             publishedAt: rd.lastModified || new Date().toISOString(),
-            hash: ToolSourceService.generateHash(title + itemUrl)
+            hash: ToolSourceService.generateHash(title + itemUrl),
           };
         });
       }

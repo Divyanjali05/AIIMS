@@ -3,10 +3,10 @@
  * ============================================================================
  * AIIMS Phase 4: Authoritative 30 Reviewed & Approved Clarity AI Task Lab Questions
  *
- * Exactly 10 questions per learning level:
- *  1. Understanding (10 questions: 4 Easy, 3 Medium, 3 Hard)
- *  2. Workflow (10 questions: 3 Easy, 4 Medium, 3 Hard)
- *  3. AI Agents (10 questions: 3 Easy, 4 Medium, 3 Hard)
+ * Exactly 10 questions per learning level (each topic corresponds to one difficulty level):
+ *  1. Understanding (10 questions: 10 Easy, 0 Medium, 0 Hard)
+ *  2. Workflow (10 questions: 0 Easy, 10 Medium, 0 Hard)
+ *  3. AI Agents (10 questions: 0 Easy, 0 Medium, 10 Hard)
  *
  * Each question provides:
  *  - Unique stable questionId

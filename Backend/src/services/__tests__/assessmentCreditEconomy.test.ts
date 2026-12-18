@@ -95,8 +95,8 @@ const MODERATE_SCORE_ANSWERS: Record<number, any> = {
   8: 'q8_c', // Occasional check (35)
   9: 'q9_b', // Basic (35)
   10: 'q10_b', // Basic (15)
-  11: 'make a website',
-  12: 'write some code',
+  11: 'please make a basic website for me',
+  12: 'write some simple code for the page',
   13: 'q13_c',
   14: 'q14_c',
   15: 'q15_c',
@@ -109,7 +109,7 @@ const MODERATE_SCORE_ANSWERS: Record<number, any> = {
   22: 'q22_c',
   23: 'q23_a',
   24: ['q24_a'],
-  25: 'AI is useful.',
+  25: 'AI is useful for some daily things.',
 };
 
 describe('AIIMS Phase 1: Credit Engine & Assessment Economy', () => {

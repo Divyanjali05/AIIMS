@@ -28,11 +28,13 @@ import {
   Star,
 } from 'lucide-react';
 import { Surface } from '../../components/common/Surface';
+import { isSubstantivePrompt } from '../../services/assessmentToolMatcher';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 import { Assessment3DVisual } from '../../components/3d/Assessment3DVisual';
 import {
   ASSESSMENT_RUBRICS,
+  CAPABILITY_NAMES,
   evaluateAssessment,
   CapabilityKey,
 } from '../../services/assessmentScoring';
@@ -47,11 +49,11 @@ interface AssessmentScreenProps {
 }
 
 const DIMENSION_LABELS: Record<CapabilityKey, { label: string; color: string }> = {
-  usingAI: { label: 'AI Exposure & Usage', color: '#6366F1' },
-  understandingAI: { label: 'Conceptual AI Fluency', color: '#0284C7' },
-  solvingWithAI: { label: 'Systematic Problem Solving', color: '#7C3AED' },
-  checkingAI: { label: 'Critical Verification', color: '#D97706' },
-  adaptingToAI: { label: 'Adaptive Innovation', color: '#059669' },
+  usingAI: { label: CAPABILITY_NAMES.usingAI, color: '#6366F1' },
+  understandingAI: { label: CAPABILITY_NAMES.understandingAI, color: '#0284C7' },
+  solvingWithAI: { label: CAPABILITY_NAMES.solvingWithAI, color: '#7C3AED' },
+  checkingAI: { label: CAPABILITY_NAMES.checkingAI, color: '#D97706' },
+  adaptingToAI: { label: CAPABILITY_NAMES.adaptingToAI, color: '#059669' },
 };
 
 export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, setActiveTab }) => {
@@ -150,7 +152,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
         return val.length > 0;
       }
       if (q.type === 'long_text') {
-        return typeof val === 'string' && val.trim().length > 0;
+        return typeof val === 'string' && isSubstantivePrompt(val);
       }
       return true;
     },
@@ -253,6 +255,13 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
       if (typeof val !== 'string' || val.trim().length === 0) {
         setValidationError(
           'Your response is empty. Please enter your thoughts or prompt before continuing.'
+        );
+        return false;
+      }
+      // Placeholder text such as "asg" cannot be scored or matched to tools (BUG-015)
+      if (!isSubstantivePrompt(val)) {
+        setValidationError(
+          'Please write a real answer: at least 20 characters and 4 different words.'
         );
         return false;
       }
@@ -1636,8 +1645,8 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
               lineHeight: 1.6,
             }}
           >
-            Your 25 diagnostic answers have been evaluated. Your authoritative AI Profile Analysis
-            and custom development tracks are now fully unlocked.
+            Your 25 diagnostic answers have been evaluated. Your AI Profile Analysis and custom
+            development tracks are now fully unlocked.
           </p>
 
           {/* Reward & Authoritative Balance Banner */}
@@ -1794,7 +1803,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                   marginTop: '4px',
                 }}
               >
-                Authoritative Total Balance
+                Current Balance
               </div>
             </div>
           </div>
@@ -1807,7 +1816,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
               icon={<ArrowRight size={17} />}
               onClick={onComplete}
             >
-              Explore My AI Profile Analysis →
+              Explore My AI Profile Analysis
             </Button>
 
             {setActiveTab && (
@@ -1817,7 +1826,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                 icon={<Wallet size={17} />}
                 onClick={() => setActiveTab('credits')}
               >
-                Open AI Wallet
+                View Credits
               </Button>
             )}
 
@@ -1871,7 +1880,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                 </h3>
               </div>
               <Badge variant="cyan" size="sm">
-                Evidence Confidence:{' '}
+                Evidence Coverage:{' '}
                 {Math.round((evaluationPreview.overallEvidenceCoverage || 1) * 100)}%
               </Badge>
             </div>

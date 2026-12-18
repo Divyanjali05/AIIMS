@@ -12,7 +12,14 @@
  * All stateful, financial, and authentication requests bypass CacheStorage unconditionally.
  */
 
-const CACHE_NAME = 'aiims-static-v1';
+const CACHE_NAME = 'aiims-static-v2';
+
+const DEV_PORTS = ['3000', '3001', '5173'];
+const isLocalDevServer =
+  /^(localhost|127\.0\.0\.1|\[::1\])$/.test(self.location.hostname) &&
+  DEV_PORTS.includes(self.location.port);
+
+const VITE_DEV_PATH_PATTERN = /^\/(@vite|@react-refresh|@fs|@id|src|node_modules)(\/|$)/;
 
 // Static resources to pre-cache on install
 const PRECACHE_ASSETS = [
@@ -59,6 +66,10 @@ function isSensitiveRequest(url, request) {
 }
 
 self.addEventListener('install', (event) => {
+  if (isLocalDevServer) {
+    event.waitUntil(self.skipWaiting());
+    return;
+  }
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
       return cache.addAll(PRECACHE_ASSETS).catch((err) => {
@@ -74,18 +85,27 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((cacheNames) => {
       return Promise.all(
         cacheNames.map((name) => {
-          if (name !== CACHE_NAME) {
+          if (isLocalDevServer || name !== CACHE_NAME) {
             return caches.delete(name);
           }
         })
       );
-    }).then(() => self.clients.claim())
+    }).then(() => self.clients.claim()).then(() => {
+      if (isLocalDevServer) {
+        return self.registration.unregister();
+      }
+    })
   );
 });
 
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   const url = new URL(request.url);
+
+  // Never intercept or cache Vite dev server modules / HMR client
+  if (isLocalDevServer || VITE_DEV_PATH_PATTERN.test(url.pathname)) {
+    return;
+  }
 
   // 1. HARD SECURITY RULE: Sensitive or non-GET requests ALWAYS go directly to network
   if (isSensitiveRequest(url, request)) {

@@ -6,10 +6,12 @@
  * Implements:
  * 1. Whitelist validation for extensions (.pdf, .doc, .docx, .ppt, .pptx),
  *    canonical MIME types, and binary magic-byte signatures.
- * 2. Configurable maximum upload size (MAX_CLARITY_MATERIAL_UPLOAD_MB, default 25 MB).
+ * 2. Configurable maximum upload size (MAX_CLARITY_MATERIAL_UPLOAD_MB, default 25 MB; at most
+ *    4 MB when files are kept in the database, because of Vercel's request size limit).
  * 3. Path traversal prevention (CWE-22) with UUID-prefixed safe storage keys.
  * 4. Persistent configurable storage directory (CLARITY_UPLOADS_DIR, defaulting to
- *    Backend/uploads/clarity-materials — never ephemeral /tmp).
+ *    Backend/uploads/clarity-materials — never ephemeral /tmp), or the clarity_material_files
+ *    table in Postgres (CLARITY_STORAGE_MODE=database, the default on Vercel).
  * 5. Binary-safe RFC 7578 multipart/form-data single-file extraction without
  *    extra external dependencies.
  * ============================================================================
@@ -18,15 +20,37 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { prisma } from '../config/prisma';
 
-export type AllowedClarityFileExt = '.pdf' | '.doc' | '.docx' | '.ppt' | '.pptx';
-export type AllowedClarityFileFormat = 'PDF' | 'DOC' | 'DOCX' | 'PPT' | 'PPTX';
+/** Where uploaded bytes live: a folder on disk, or Postgres for hosts without a lasting disk. */
+export type ClarityStorageMode = 'database' | 'disk';
+
+/** Vercel rejects request bodies over 4.5 MB, so uploads kept in the database stay below that. */
+export const DATABASE_MODE_MAX_UPLOAD_MB = 4;
+
+export type StoredClarityFileContent = { data: Buffer } | { path: string };
+
+export type AllowedClarityFileExt =
+  | '.pdf'
+  | '.doc'
+  | '.docx'
+  | '.ppt'
+  | '.pptx'
+  | '.txt'
+  | '.csv'
+  | '.xls'
+  | '.xlsx'
+  | '.mp4'
+  | '.webm';
+
+export type AllowedClarityFileFormat =
+  'PDF' | 'DOC' | 'DOCX' | 'PPT' | 'PPTX' | 'TXT' | 'CSV' | 'XLS' | 'XLSX' | 'MP4' | 'WEBM';
 
 interface FormatRule {
   ext: AllowedClarityFileExt;
   fileFormat: AllowedClarityFileFormat;
   mimeTypes: string[];
-  magicKind: 'PDF' | 'OLE2' | 'ZIP';
+  magicKind: 'PDF' | 'OLE2' | 'ZIP' | 'TEXT' | 'MP4' | 'WEBM';
 }
 
 const FORMAT_RULES: Record<AllowedClarityFileExt, FormatRule> = {
@@ -60,6 +84,64 @@ const FORMAT_RULES: Record<AllowedClarityFileExt, FormatRule> = {
     mimeTypes: ['application/vnd.openxmlformats-officedocument.presentationml.presentation'],
     magicKind: 'ZIP',
   },
+  '.txt': {
+    ext: '.txt',
+    fileFormat: 'TXT',
+    mimeTypes: ['text/plain'],
+    magicKind: 'TEXT',
+  },
+  '.csv': {
+    ext: '.csv',
+    fileFormat: 'CSV',
+    mimeTypes: ['text/csv', 'application/csv', 'text/plain', 'application/vnd.ms-excel'],
+    magicKind: 'TEXT',
+  },
+  '.xls': {
+    ext: '.xls',
+    fileFormat: 'XLS',
+    mimeTypes: ['application/vnd.ms-excel'],
+    magicKind: 'OLE2',
+  },
+  '.xlsx': {
+    ext: '.xlsx',
+    fileFormat: 'XLSX',
+    mimeTypes: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+    magicKind: 'ZIP',
+  },
+  '.mp4': {
+    ext: '.mp4',
+    fileFormat: 'MP4',
+    mimeTypes: ['video/mp4'],
+    magicKind: 'MP4',
+  },
+  '.webm': {
+    ext: '.webm',
+    fileFormat: 'WEBM',
+    mimeTypes: ['video/webm'],
+    magicKind: 'WEBM',
+  },
+};
+
+export const MATERIAL_TYPE_ALLOWED_EXTENSIONS: Record<string, AllowedClarityFileExt[]> = {
+  PPT: ['.ppt', '.pptx', '.pdf'],
+  DOCUMENT: ['.pdf', '.doc', '.docx', '.txt'],
+  HARDWARE_SPEC: ['.pdf', '.doc', '.docx', '.ppt', '.pptx', '.csv', '.xls', '.xlsx'],
+  VIDEO: ['.mp4', '.webm'],
+  PDF: ['.pdf'],
+  DOC: ['.doc', '.docx', '.pdf', '.txt'],
+  NOTES: ['.pdf', '.doc', '.docx', '.txt'],
+  SUMMARY: ['.pdf', '.doc', '.docx', '.txt'],
+};
+
+const MATERIAL_TYPE_FORMAT_LABELS: Record<string, string> = {
+  PPT: 'PPT, PPTX, PDF',
+  DOCUMENT: 'PDF, DOC, DOCX, TXT',
+  HARDWARE_SPEC: 'PDF, DOC, DOCX, PPT, PPTX, CSV, XLS, XLSX',
+  VIDEO: 'MP4, WebM',
+  PDF: 'PDF',
+  DOC: 'DOC, DOCX, PDF, TXT',
+  NOTES: 'PDF, DOC, DOCX, TXT',
+  SUMMARY: 'PDF, DOC, DOCX, TXT',
 };
 
 export const ALLOWED_CLARITY_MIME_TYPES = new Set<string>(
@@ -91,6 +173,7 @@ const PDF_MAGIC = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d]); // %PDF-
 const OLE2_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
 const ZIP_MAGIC_LOCAL = Buffer.from([0x50, 0x4b, 0x03, 0x04]); // PK\x03\x04
 const ZIP_MAGIC_EMPTY = Buffer.from([0x50, 0x4b, 0x05, 0x06]); // PK\x05\x06
+const WEBM_MAGIC = Buffer.from([0x1a, 0x45, 0xdf, 0xa3]); // EBML header for WebM/Matroska
 
 export class ClarityMaterialStorageService {
   /**
@@ -98,10 +181,22 @@ export class ClarityMaterialStorageService {
    */
   public static getMaxUploadMb(): number {
     const raw = Number(process.env.MAX_CLARITY_MATERIAL_UPLOAD_MB || 25);
-    if (!Number.isFinite(raw) || raw <= 0) {
-      return 25;
-    }
-    return Math.min(200, raw);
+    const configured = !Number.isFinite(raw) || raw <= 0 ? 25 : Math.min(200, raw);
+    return this.getStorageMode() === 'database'
+      ? Math.min(configured, DATABASE_MODE_MAX_UPLOAD_MB)
+      : configured;
+  }
+
+  /**
+   * CLARITY_STORAGE_MODE picks the store. Without it, Vercel uses the database (its functions have
+   * no lasting disk) and every other host uses the uploads folder.
+   */
+  public static getStorageMode(): ClarityStorageMode {
+    const raw = String(process.env.CLARITY_STORAGE_MODE || '')
+      .trim()
+      .toLowerCase();
+    if (raw === 'database' || raw === 'disk') return raw;
+    return process.env.VERCEL ? 'database' : 'disk';
   }
 
   /**
@@ -142,12 +237,32 @@ export class ClarityMaterialStorageService {
   }
 
   /**
-   * Extracts and validates extension + MIME + magic bytes + file size.
+   * Checks whether a given file format/extension is valid for a Clarity materialType.
+   */
+  public static isFormatAllowedForMaterialType(
+    materialType: string,
+    fileFormatOrExt: string
+  ): boolean {
+    const typeKey = String(materialType || '')
+      .trim()
+      .toUpperCase();
+    const allowed = MATERIAL_TYPE_ALLOWED_EXTENSIONS[typeKey];
+    if (!allowed) return true;
+    const raw = String(fileFormatOrExt || '')
+      .trim()
+      .toLowerCase();
+    const ext = raw.startsWith('.') ? raw : `.${raw.replace(/^.*\./, '')}`;
+    return allowed.includes(ext as AllowedClarityFileExt);
+  }
+
+  /**
+   * Extracts and validates extension + MIME + magic bytes + file size (+ optional materialType).
    */
   public static validateFile(params: {
     originalFileName: string;
     mimeType: string;
     buffer: Buffer;
+    materialType?: string;
   }): {
     valid: boolean;
     error?: string;
@@ -157,7 +272,7 @@ export class ClarityMaterialStorageService {
     fileFormat?: AllowedClarityFileFormat;
     canonicalMimeType?: string;
   } {
-    const { originalFileName, mimeType, buffer } = params;
+    const { originalFileName, mimeType, buffer, materialType } = params;
     const maxBytes = this.getMaxUploadBytes();
     const maxMb = this.getMaxUploadMb();
 
@@ -185,10 +300,24 @@ export class ClarityMaterialStorageService {
     if (!rule) {
       return {
         valid: false,
-        error: `Unsupported file extension "${ext || '(none)'}". Allowed formats: PDF (.pdf), Word (.doc, .docx), PowerPoint (.ppt, .pptx).`,
+        error: `Unsupported file extension "${ext || '(none)'}". Allowed formats: PDF (.pdf), Word (.doc, .docx), PowerPoint (.ppt, .pptx), Text (.txt), CSV (.csv), Excel (.xls, .xlsx), Video (.mp4, .webm).`,
         code: 'UNSUPPORTED_FILE_TYPE',
         status: 400,
       };
+    }
+
+    if (materialType) {
+      const typeKey = String(materialType).trim().toUpperCase();
+      const allowedForType = MATERIAL_TYPE_ALLOWED_EXTENSIONS[typeKey];
+      if (allowedForType && !allowedForType.includes(ext)) {
+        const label = MATERIAL_TYPE_FORMAT_LABELS[typeKey] || allowedForType.join(', ');
+        return {
+          valid: false,
+          error: `File format "${ext.toUpperCase()}" is not allowed for ${typeKey}. Supported formats: ${label}.`,
+          code: 'UNSUPPORTED_MATERIAL_FORMAT',
+          status: 400,
+        };
+      }
     }
 
     const cleanMime = String(mimeType || '')
@@ -236,6 +365,29 @@ export class ClarityMaterialStorageService {
         (buffer.subarray(0, 4).equals(ZIP_MAGIC_LOCAL) ||
           buffer.subarray(0, 4).equals(ZIP_MAGIC_EMPTY))
       );
+    }
+    if (kind === 'TEXT') {
+      if (buffer.includes(0x00)) return false;
+      const sample = buffer.subarray(0, Math.min(buffer.length, 4096));
+      for (let i = 0; i < sample.length; i++) {
+        const b = sample[i];
+        // Reject non-whitespace ASCII control bytes
+        if (b < 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (kind === 'MP4') {
+      // ISO Base Media File Format: 4-byte size + 'ftyp' box, excluding QuickTime 'qt  '
+      if (buffer.length < 12) return false;
+      const box = buffer.subarray(4, 8).toString('ascii');
+      if (box !== 'ftyp') return false;
+      const majorBrand = buffer.subarray(8, 12).toString('ascii');
+      return majorBrand !== 'qt  ';
+    }
+    if (kind === 'WEBM') {
+      return buffer.length >= WEBM_MAGIC.length && buffer.subarray(0, 4).equals(WEBM_MAGIC);
     }
     return false;
   }
@@ -287,11 +439,13 @@ export class ClarityMaterialStorageService {
     originalFileName: string;
     mimeType: string;
     buffer: Buffer;
+    materialType?: string;
   }): Promise<StoredClarityMaterialFile> {
     const check = this.validateFile({
       originalFileName: params.originalFileName,
       mimeType: params.mimeType,
       buffer: params.buffer,
+      materialType: params.materialType,
     });
     if (!check.valid || !check.ext || !check.fileFormat || !check.canonicalMimeType) {
       const err: Error & { status?: number; code?: string } = new Error(
@@ -317,8 +471,19 @@ export class ClarityMaterialStorageService {
       throw err;
     }
 
-    await fs.promises.mkdir(path.dirname(resolvedPath), { recursive: true });
-    await fs.promises.writeFile(resolvedPath, params.buffer);
+    if (this.getStorageMode() === 'database') {
+      await prisma.clarityMaterialFile.create({
+        data: {
+          storageKey,
+          data: new Uint8Array(params.buffer),
+          mimeType: check.canonicalMimeType,
+          fileSizeBytes: params.buffer.length,
+        },
+      });
+    } else {
+      await fs.promises.mkdir(path.dirname(resolvedPath), { recursive: true });
+      await fs.promises.writeFile(resolvedPath, params.buffer);
+    }
 
     return {
       storageKey,
@@ -349,18 +514,63 @@ export class ClarityMaterialStorageService {
   }
 
   /**
-   * Deletes an uploaded file safely from disk if it exists.
+   * Whether an uploaded file exists for this key, in the database or on disk.
+   */
+  public static async storedFileExists(storageKey?: string | null): Promise<boolean> {
+    if (!storageKey || !this.resolveStoragePath(storageKey)) return false;
+    try {
+      const row = await prisma.clarityMaterialFile.findUnique({
+        where: { storageKey },
+        select: { storageKey: true },
+      });
+      if (row) return true;
+    } catch {
+      // No files table yet (migration not applied): only the disk can hold the file
+    }
+    return Boolean(this.getExistingFilePath(storageKey));
+  }
+
+  /**
+   * Reads an uploaded file: its bytes from the database, or its path on disk.
+   */
+  public static async readStoredFile(
+    storageKey?: string | null
+  ): Promise<StoredClarityFileContent | null> {
+    if (!storageKey || !this.resolveStoragePath(storageKey)) return null;
+    try {
+      const row = await prisma.clarityMaterialFile.findUnique({
+        where: { storageKey },
+        select: { data: true },
+      });
+      if (row) return { data: Buffer.from(row.data) };
+    } catch {
+      // No files table yet (migration not applied): only the disk can hold the file
+    }
+    const filePath = this.getExistingFilePath(storageKey);
+    return filePath ? { path: filePath } : null;
+  }
+
+  /**
+   * Deletes an uploaded file from the database and the disk, wherever it is.
    */
   public static async deleteByStorageKey(storageKey?: string | null): Promise<boolean> {
     if (!storageKey) return false;
     const resolved = this.resolveStoragePath(storageKey);
     if (!resolved) return false;
+    let deleted = false;
+    try {
+      const result = await prisma.clarityMaterialFile.deleteMany({ where: { storageKey } });
+      deleted = result.count > 0;
+    } catch {
+      // No files table yet: nothing stored in the database
+    }
     try {
       await fs.promises.unlink(resolved);
-      return true;
+      deleted = true;
     } catch {
-      return false;
+      // Not on disk
     }
+    return deleted;
   }
 
   /**

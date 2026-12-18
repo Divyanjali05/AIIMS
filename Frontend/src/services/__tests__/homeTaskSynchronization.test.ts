@@ -164,6 +164,9 @@ export function runHomeTaskSyncTestSuite(): {
   // ── TEST 2: Resume Task when in progress ─────────────────────────────────
   const inProgressState = createBaseState();
   inProgressState.clarity.status = 'in_progress';
+  // The server sets this status when a challenge opens. An area that was only chosen on the
+  // profile page is also listed in selectedAreas and must still read "Start Task" (BUG-S11).
+  inProgressState.clarity.selectedAreas = [];
   const mockDrafts = { aiims_prompt_draft_clarity_q1: 'Draft answer in progress' };
 
   const nextAction2 = resolveLearnerNextAction(inProgressState);

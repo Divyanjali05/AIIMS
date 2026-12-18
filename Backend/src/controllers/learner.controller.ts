@@ -25,6 +25,8 @@ import {
 } from '../utils/userMapper';
 import { isValidId, toRecord, withLegacyId } from '../utils/id';
 import { creditsLedgerService } from '../services/creditsLedger.service';
+import { escapeLikePattern } from '../utils/queryParams';
+import { isFocusAttempt } from '../utils/submissionStage';
 
 /**
  * GET /learner/state - Authoritative learner state retrieval
@@ -33,17 +35,24 @@ export const getLearnerState = async (req: AuthenticatedRequest, res: Response) 
   const userId = String(req.user?.id || req.user?._id || '');
   if (isValidId(userId) && isDatabaseConnected()) {
     try {
-      const [authoritativeBalance, ledgerHistory, attemptCount, progressionCount, attempts] =
-        await Promise.all([
-          creditsLedgerService.getBalance(userId),
-          creditsLedgerService.getLedgerHistory(userId, { limit: 50 }),
-          prisma.questionAttempt.count({ where: { learnerId: userId } }),
-          prisma.learnerClarityProgression.count({ where: { learnerId: userId } }),
-          prisma.questionAttempt.findMany({
-            where: { learnerId: userId },
-            select: { questionId: true, topic: true, track: true },
-          }),
-        ]);
+      const [
+        authoritativeBalance,
+        ledgerHistory,
+        attemptCount,
+        progressionCount,
+        attempts,
+        submittedFocusSets,
+      ] = await Promise.all([
+        creditsLedgerService.getBalance(userId),
+        creditsLedgerService.getLedgerHistory(userId, { limit: 50 }),
+        prisma.questionAttempt.count({ where: { learnerId: userId } }),
+        prisma.learnerClarityProgression.count({ where: { learnerId: userId } }),
+        prisma.questionAttempt.findMany({
+          where: { learnerId: userId },
+          select: { questionId: true, topic: true, track: true },
+        }),
+        prisma.focusSetAttempt.count({ where: { learnerId: userId, status: 'submitted' } }),
+      ]);
 
       if (typeof authoritativeBalance === 'number' && req.user) {
         req.user.aiimsCredits = authoritativeBalance;
@@ -75,15 +84,21 @@ export const getLearnerState = async (req: AuthenticatedRequest, res: Response) 
         // Identify focus-specific completed attempts
         const focusAttempts = attempts.filter(
           (a) =>
-            a.track === 'Focus' ||
-            ['Prompt Engineering', 'AI Architecture', 'AI Evaluation', 'Enterprise AI'].includes(
-              a.topic
-            ) ||
-            (userFocus.history && userFocus.history.includes(a.topic))
+            isFocusAttempt(a) ||
+            (!a.questionId?.toLowerCase().startsWith('clarity') &&
+              userFocus.history &&
+              userFocus.history.includes(a.topic))
         );
         (userFocus as any).completedQuestionIds = focusAttempts.map((a) => a.questionId);
-        if (focusAttempts.length > 0 || userFocus.status === 'active') {
+        if (focusAttempts.length > 0 || submittedFocusSets > 0 || userFocus.status === 'active') {
           userFocus.status = 'completed';
+        } else if (
+          userFocus.status === 'completed' &&
+          !userFocus.selectedTrack &&
+          submittedFocusSets === 0
+        ) {
+          // Clarity work used to be counted as Focus work; do not keep that stage completed
+          userFocus.status = 'unlocked';
         }
 
         if (!userClarity.completedTopics || userClarity.completedTopics.length === 0) {
@@ -102,6 +117,13 @@ export const getLearnerState = async (req: AuthenticatedRequest, res: Response) 
     } catch (checkErr) {
       console.warn('[LearnerController] Non-fatal check of clarity attempts:', checkErr);
     }
+  }
+
+  // The welcome notice asks for the assessment, so it is read once the assessment is done
+  if (req.user?.assessment?.status === 'completed' && Array.isArray(req.user.notifications)) {
+    req.user.notifications = req.user.notifications.map((n) =>
+      n.id === 'notif-init' && !n.read ? { ...n, read: true } : n
+    );
   }
 
   return res.json({
@@ -303,6 +325,14 @@ export const updateLearnerState = async (req: AuthenticatedRequest, res: Respons
       });
     }
 
+    // Opening the profile is recorded only after the assessment has unlocked it
+    if (state.analysis?.status === 'viewed') {
+      const existingAnalysis = toRecord(existingRow.analysisData);
+      if (existingAnalysis.status === 'unlocked') {
+        updateData.analysisData = toJsonInput({ ...existingAnalysis, status: 'viewed' });
+      }
+    }
+
     if (state.radar && typeof state.radar === 'object') {
       const existingRadar = {
         ...defaultRadar(),
@@ -389,9 +419,9 @@ export const getInstitutes = async (req: Request, res: Response) => {
     const where: Prisma.InstituteWhereInput = { status: 'ACTIVE' };
     if (query.length > 0) {
       where.OR = [
-        { name: { contains: query, mode: 'insensitive' } },
-        { shortName: { contains: query, mode: 'insensitive' } },
-        { city: { contains: query, mode: 'insensitive' } },
+        { name: { contains: escapeLikePattern(query), mode: 'insensitive' } },
+        { shortName: { contains: escapeLikePattern(query), mode: 'insensitive' } },
+        { city: { contains: escapeLikePattern(query), mode: 'insensitive' } },
       ];
     }
 

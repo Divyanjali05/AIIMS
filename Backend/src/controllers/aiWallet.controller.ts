@@ -1,4 +1,4 @@
-import { Request, Response } from 'express';
+import { Request, Response, NextFunction } from 'express';
 import { randomUUID } from 'crypto';
 import { prisma, isDatabaseConnected } from '../config/prisma';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
@@ -224,7 +224,8 @@ export const getCatalog = async (req: Request, res: Response) => {
       t.activeStatus &&
       t.verificationStatus !== 'UNVERIFIED' &&
       t.verificationStatus !== 'DISCOVERED' &&
-      t.verificationStatus !== 'REJECTED'
+      t.verificationStatus !== 'REJECTED' &&
+      t.verificationStatus !== 'PENDING_VERIFICATION'
   );
 
   const getTierRank = (tier: number | null | undefined): number => {
@@ -303,6 +304,48 @@ export const getTaxonomy = (_req: Request, res: Response) => {
 };
 
 /**
+ * Middleware: Ensures newly added or updated DB tools are loaded into ToolCatalogService
+ * before running synchronous catalog comparison helpers.
+ */
+export const ensureToolCatalogLoaded = async (
+  _req: Request,
+  _res: Response,
+  next: NextFunction
+) => {
+  try {
+    await ToolCatalogService.getCatalogAsync();
+  } catch (err) {
+    console.warn('[Wallet] Failed to hydrate catalog cache before comparison:', err);
+  }
+  return next();
+};
+
+const enrichComparedTools = (tools: ReturnType<typeof ToolCatalogService.getCatalog>) =>
+  tools.map((t) => {
+    const marketTier = (t.marketTier as MarketTier) ?? null;
+    const isUnverifiedCustom = t.verificationStatus === 'UNVERIFIED' && t.id.startsWith('custom-');
+    const tierMeta = isUnverifiedCustom
+      ? {
+          name: 'Unrated' as const,
+          label: 'Unverified (Custom)',
+          description: 'External tool not yet verified in the AIIMS catalog',
+        }
+      : marketTier && MARKET_TIER_CONFIG[marketTier]
+        ? MARKET_TIER_CONFIG[marketTier]
+        : {
+            name: 'Unrated' as const,
+            label: 'Unrated',
+            description: 'Pending market tier verification',
+          };
+    return {
+      ...t,
+      marketTier,
+      marketTierName: tierMeta.name,
+      marketTierLabel: tierMeta.label,
+    };
+  });
+
+/**
  * POST /wallet/compare
  * Dynamic requirement-first tool comparison (2–4 tools).
  * Free of charge (0 AC, 0 XP). Enriched with market tier labels.
@@ -312,38 +355,59 @@ export const compareTools = (req: Request, res: Response) => {
   const ids: string[] =
     Array.isArray(toolIds) && toolIds.length > 0 ? toolIds : [toolAId, toolBId].filter(Boolean);
 
-  if (ids.length === 0) {
+  if (ids.length < 2) {
     return res.status(400).json({ error: 'At least 2 tool IDs are required for comparison.' });
   }
 
+  const requirementText =
+    typeof userRequirement === 'string' && userRequirement.trim()
+      ? userRequirement.trim()
+      : typeof task === 'string' && task.trim()
+        ? task.trim()
+        : undefined;
+
   try {
-    const comparison = ToolComparisonService.compareToolsForRequirement(
-      ids,
-      userRequirement || task
-    );
-    const enrichedTools = comparison.tools.map((t) => {
-      const marketTier = (t.marketTier as MarketTier) ?? null;
-      const tierMeta =
-        marketTier && MARKET_TIER_CONFIG[marketTier]
-          ? MARKET_TIER_CONFIG[marketTier]
-          : {
-              name: 'Unrated' as const,
-              label: 'Unrated',
-              description: 'Pending market tier verification',
-            };
-      return {
-        ...t,
-        marketTier,
-        marketTierName: tierMeta.name,
-        marketTierLabel: tierMeta.label,
-      };
-    });
+    const comparison = ToolComparisonService.compareToolsForRequirement(ids, requirementText);
     return res.json({
       ...comparison,
-      tools: enrichedTools,
+      tools: enrichComparedTools(comparison.tools),
     });
   } catch (err: any) {
     return res.status(400).json({ error: err.message });
+  }
+};
+
+/**
+ * POST /wallet/compare-custom
+ * Authenticated comparison supporting new/unlisted custom tools (optionally alongside catalog tools),
+ * evaluated via the configured AI provider when available and clearly badged as unverified.
+ */
+export const compareCustomTools = async (req: AuthenticatedRequest, res: Response) => {
+  if (!req.user) {
+    return res.status(401).json({ error: 'Authentication required', code: 'UNAUTHORIZED' });
+  }
+
+  const { toolIds, customTools, userRequirement } = req.body;
+
+  try {
+    const comparison = await ToolComparisonService.compareWithCustomToolsAsync({
+      toolIds,
+      customTools,
+      userRequirement,
+    });
+    return res.json({
+      ...comparison,
+      tools: enrichComparedTools(comparison.tools),
+    });
+  } catch (err: any) {
+    if (err instanceof Error && err.message.includes('At least 2 tools')) {
+      return res.status(400).json({ error: err.message });
+    }
+    console.error('[Wallet] Unexpected error in compareCustomTools:', err);
+    return res.status(500).json({
+      error: 'Unable to compare custom tools right now. Please try again.',
+      code: 'INTERNAL_SERVER_ERROR',
+    });
   }
 };
 

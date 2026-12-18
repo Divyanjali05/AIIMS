@@ -58,6 +58,19 @@ export class CreditsLedgerService {
   }
 
   /**
+   * Acquires an exclusive PostgreSQL row lock on the target user row for the
+   * duration of the active Prisma transaction (`SELECT ... FOR UPDATE`).
+   */
+  private async acquireUserRowLock(tx: Prisma.TransactionClient, userId: string): Promise<void> {
+    const rawClient = tx as unknown as {
+      $queryRaw?: (strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>;
+    };
+    if (typeof rawClient.$queryRaw === 'function') {
+      await rawClient.$queryRaw`SELECT id FROM "users" WHERE id = ${userId} FOR UPDATE`;
+    }
+  }
+
+  /**
    * Resolves a user row by UUID/id or email.
    */
   private async resolveUser(db: { user: typeof prisma.user }, userIdOrEmail: string) {
@@ -202,7 +215,19 @@ export class CreditsLedgerService {
       };
     }
 
-    const user = await this.resolveUser(tx, userId);
+    const initialUser = await this.resolveUser(tx, userId);
+    if (!initialUser) {
+      return {
+        success: false,
+        code: 'USER_NOT_FOUND',
+        error: 'User account not found',
+      };
+    }
+
+    const resolvedUserId = initialUser.id;
+    await this.acquireUserRowLock(tx, resolvedUserId);
+
+    const user = await tx.user.findUnique({ where: { id: resolvedUserId } });
     if (!user) {
       return {
         success: false,
@@ -211,7 +236,6 @@ export class CreditsLedgerService {
       };
     }
 
-    const resolvedUserId = user.id;
     const balanceBefore = user.aiimsCredits ?? 0;
 
     if (idempotencyKey) {
@@ -228,7 +252,8 @@ export class CreditsLedgerService {
         const matches =
           existingTx.type === type &&
           existingTx.amount === numAmount &&
-          existingTx.source === source;
+          existingTx.source === source &&
+          (!sourceId || !existingTx.sourceId || existingTx.sourceId === sourceId);
 
         if (matches) {
           return {
@@ -458,7 +483,8 @@ export class CreditsLedgerService {
             const matches =
               existingTx.type === type &&
               existingTx.amount === numAmount &&
-              existingTx.source === source;
+              existingTx.source === source &&
+              (!params.sourceId || !existingTx.sourceId || existingTx.sourceId === params.sourceId);
             if (matches) {
               return {
                 success: true,
@@ -513,6 +539,10 @@ export class CreditsLedgerService {
     totalEarned: number;
     totalSpent: number;
     totalRefunded: number;
+    /** Staff corrections that are included in the totals above. */
+    adjustments?: { earned: number; spent: number; refunded: number };
+    /** Entries of each type in the whole ledger, whatever filter or page was requested. */
+    typeCounts?: { ALL: number; EARN: number; SPEND: number; REFUND: number };
   }> {
     if (
       !userId ||
@@ -554,7 +584,7 @@ export class CreditsLedgerService {
       prisma.creditLedger.count({ where: whereClause }),
       prisma.creditLedger.findMany({
         where: { userId: resolvedUserId },
-        select: { type: true, amount: true },
+        select: { type: true, amount: true, category: true, source: true },
       }),
     ]);
 
@@ -589,11 +619,19 @@ export class CreditsLedgerService {
     let totalEarned = 0;
     let totalSpent = 0;
     let totalRefunded = 0;
+    // The part of each total above that came from staff corrections, not from learning activity
+    const adjustments = { earned: 0, spent: 0, refunded: 0 };
 
     for (const entry of allEntries) {
       if (entry.type === 'EARN') totalEarned += entry.amount;
       else if (entry.type === 'SPEND') totalSpent += entry.amount;
       else if (entry.type === 'REFUND') totalRefunded += entry.amount;
+
+      if (entry.category === 'ADMIN_ADJUSTMENT' || entry.source === 'ADMIN_REVERSAL') {
+        if (entry.type === 'SPEND') adjustments.spent += entry.amount;
+        else if (entry.type === 'REFUND') adjustments.refunded += entry.amount;
+        else if (entry.type === 'EARN') adjustments.earned += entry.amount;
+      }
     }
 
     if (allEntries.length === 0 && legacyTxs.length > 0) {
@@ -602,6 +640,16 @@ export class CreditsLedgerService {
         if (txType === 'SPEND') totalSpent += t.amount || 0;
         else if (txType === 'REFUND') totalRefunded += t.amount || 0;
         else totalEarned += t.amount || 0;
+      }
+    }
+
+    const countedEntries: Array<{ type?: unknown }> =
+      allEntries.length > 0 ? allEntries : legacyTxs;
+    const typeCounts = { ALL: countedEntries.length, EARN: 0, SPEND: 0, REFUND: 0 };
+    for (const entry of countedEntries) {
+      const entryType = String(entry.type || 'EARN');
+      if (entryType === 'EARN' || entryType === 'SPEND' || entryType === 'REFUND') {
+        typeCounts[entryType] += 1;
       }
     }
 
@@ -635,6 +683,8 @@ export class CreditsLedgerService {
       totalEarned,
       totalSpent,
       totalRefunded,
+      adjustments,
+      typeCounts,
     };
   }
 
@@ -1125,7 +1175,17 @@ export class CreditsLedgerService {
     try {
       return await withRetry(async () => {
         return await prisma.$transaction(async (tx) => {
-          const user = await this.resolveUser(tx, userId);
+          const initialUser = await this.resolveUser(tx, userId);
+          if (!initialUser) {
+            return {
+              success: false,
+              code: 'USER_NOT_FOUND',
+              error: 'User account not found',
+            };
+          }
+
+          await this.acquireUserRowLock(tx, initialUser.id);
+          const user = await tx.user.findUnique({ where: { id: initialUser.id } });
           if (!user) {
             return {
               success: false,

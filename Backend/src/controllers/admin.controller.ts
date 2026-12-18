@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { config } from '../config/env';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
 import { prisma, isDatabaseConnected, isPrismaErrorCode } from '../config/prisma';
+import { logger } from '../utils/logger';
 import { writeAuditLog } from '../services/auditLog.service';
 import { sendEvaluatorInvitationEmail, isEmailConfigured } from '../services/email.service';
 import { FocusTaskService } from '../services/focusTask.service';
@@ -23,6 +24,7 @@ import {
   toJsonInput,
 } from '../utils/userMapper';
 import { isSafeKey, isValidId, withLegacyId, toRecord, toArray } from '../utils/id';
+import { validateSafeHttpUrl } from '../utils/urlValidation';
 import { ToolCatalogService, domainToolToPrismaData } from '../services/wallet/toolCatalog.service';
 import { ToolSourceService } from '../services/wallet/toolSource.service';
 import { ToolIntelligenceService } from '../services/wallet/toolIntelligence.service';
@@ -32,7 +34,16 @@ import { updateToolReportStatusSchema } from '../schemas/wallet.schema';
 import { rewardApprovalService } from '../services/rewardApproval.service';
 import { creditsLedgerService } from '../services/creditsLedger.service';
 import { RecycleBinService } from '../services/recycleBin.service';
+import { resolveAuditLabels } from '../services/auditLogLabels.service';
+import {
+  buildProviderLabels,
+  canonicalCategoryLabel,
+  providerKey,
+  CANONICAL_CATEGORY_LABELS,
+  EXTRA_CATEGORY_LABELS,
+} from '../utils/toolTaxonomy';
 import { CREDIT_ECONOMY_CONFIG, FREE_QUESTIONS_DEFINITIONS } from '../config/creditEconomy.config';
+import { escapeLikePattern, parsePagination, validateDateRange } from '../utils/queryParams';
 
 const ADMIN_SUBMISSION_SAFE_SELECT = {
   id: true,
@@ -54,6 +65,18 @@ const ADMIN_SUBMISSION_SAFE_SELECT = {
   createdAt: true,
   updatedAt: true,
 } as const;
+
+const ADMIN_TOOL_VERIFICATION_STATUSES = [
+  'VERIFIED',
+  'COMMUNITY_VERIFIED',
+  'UNVERIFIED',
+  'PENDING_VERIFICATION',
+  'VERIFIED_SEED',
+  'DISCOVERED',
+  'REJECTED',
+];
+const STAFF_NAME_MAX_LENGTH = 100;
+const STAFF_NAME_TOO_LONG = `Name must be ${STAFF_NAME_MAX_LENGTH} characters or fewer.`;
 
 function resolveAdminSubModule(row: {
   taskId?: string | null;
@@ -168,7 +191,10 @@ export const createEvaluator = async (req: AuthenticatedRequest, res: Response) 
   const admin = req.user!;
 
   if (!name || typeof name !== 'string' || name.trim().length === 0) {
-    return res.status(400).json({ error: 'Name is required.' });
+    return res.status(400).json({ error: 'Name is required.', field: 'name' });
+  }
+  if (name.trim().length > STAFF_NAME_MAX_LENGTH) {
+    return res.status(400).json({ error: STAFF_NAME_TOO_LONG, field: 'name' });
   }
 
   if (!email || typeof email !== 'string' || email.trim().length === 0) {
@@ -246,7 +272,7 @@ export const createEvaluator = async (req: AuthenticatedRequest, res: Response) 
         emailError = mailErr?.message || 'Failed to deliver activation email via SMTP.';
       }
     } else {
-      emailError = 'SMTP email delivery is not configured on the server.';
+      emailError = 'SMTP email delivery is not configured on the server';
     }
 
     await writeAuditLog({
@@ -280,8 +306,8 @@ export const createEvaluator = async (req: AuthenticatedRequest, res: Response) 
     if (isPrismaErrorCode(err, 'P2002')) {
       return res.status(400).json({ error: 'A user with this email already exists.' });
     }
-    const msg = err instanceof Error ? err.message : String(err);
-    return res.status(500).json({ error: 'Failed to create evaluator account.', details: msg });
+    logger.error('[AdminController] createEvaluator error:', err);
+    return res.status(500).json({ error: 'Failed to create evaluator account.' });
   }
 };
 
@@ -313,6 +339,12 @@ export const resendEvaluatorInvite = async (req: AuthenticatedRequest, res: Resp
       return res
         .status(400)
         .json({ error: 'Cannot send activation email to a deactivated evaluator.' });
+    }
+    if (!evaluator.mustChangePassword) {
+      return res.status(409).json({
+        error: 'This evaluator has already activated their account. No invitation is needed.',
+        code: 'ALREADY_ACTIVATED',
+      });
     }
 
     const inviteToken = crypto.randomBytes(32).toString('hex');
@@ -348,7 +380,7 @@ export const resendEvaluatorInvite = async (req: AuthenticatedRequest, res: Resp
         emailError = mailErr?.message || 'Failed to deliver activation email via SMTP.';
       }
     } else {
-      emailError = 'SMTP email delivery is not configured on the server.';
+      emailError = 'SMTP email delivery is not configured on the server';
     }
 
     await writeAuditLog({
@@ -505,8 +537,8 @@ export const listTasks = async (_req: AuthenticatedRequest, res: Response) => {
       tasks: tasks.map(withLegacyId),
     });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return res.status(500).json({ error: 'Failed to list tasks.', details: msg });
+    logger.error('[AdminController] listTasks error:', err);
+    return res.status(500).json({ error: 'Failed to list tasks.' });
   }
 };
 
@@ -772,15 +804,15 @@ export const getAuditLogs = async (req: AuthenticatedRequest, res: Response) => 
 
   if (actor && actor.trim()) {
     where.OR = [
-      { actor: { contains: actor.trim(), mode: 'insensitive' } },
-      { actorName: { contains: actor.trim(), mode: 'insensitive' } },
+      { actor: { contains: escapeLikePattern(actor.trim()), mode: 'insensitive' } },
+      { actorName: { contains: escapeLikePattern(actor.trim()), mode: 'insensitive' } },
     ];
   }
   if (action && action !== 'ALL' && action.trim()) {
     where.action = action.trim();
   }
   if (target && target.trim()) {
-    where.target = { contains: target.trim(), mode: 'insensitive' };
+    where.target = { contains: escapeLikePattern(target.trim()), mode: 'insensitive' };
   }
   if (targetType && targetType !== 'ALL' && targetType.trim()) {
     where.targetType = targetType.trim();
@@ -793,11 +825,11 @@ export const getAuditLogs = async (req: AuthenticatedRequest, res: Response) => 
   if (search && search.trim()) {
     const s = search.trim();
     where.OR = [
-      { actor: { contains: s, mode: 'insensitive' } },
-      { actorName: { contains: s, mode: 'insensitive' } },
-      { action: { contains: s, mode: 'insensitive' } },
-      { target: { contains: s, mode: 'insensitive' } },
-      { targetType: { contains: s, mode: 'insensitive' } },
+      { actor: { contains: escapeLikePattern(s), mode: 'insensitive' } },
+      { actorName: { contains: escapeLikePattern(s), mode: 'insensitive' } },
+      { action: { contains: escapeLikePattern(s), mode: 'insensitive' } },
+      { target: { contains: escapeLikePattern(s), mode: 'insensitive' } },
+      { targetType: { contains: escapeLikePattern(s), mode: 'insensitive' } },
     ];
   }
 
@@ -811,15 +843,17 @@ export const getAuditLogs = async (req: AuthenticatedRequest, res: Response) => 
       }),
       prisma.auditLog.count({ where }),
     ]);
+    const labels = await resolveAuditLabels(logs);
 
     return res.json({
       success: true,
       page,
       limit,
       total,
-      auditLogs: logs.map((l) =>
+      auditLogs: logs.map((l, index) =>
         withLegacyId({
           ...l,
+          ...labels[index],
           details: toRecord(l.details),
         })
       ),
@@ -1008,8 +1042,8 @@ export const adminListToolReports = async (req: AuthenticatedRequest, res: Respo
 
       where.OR = [
         { toolId: { in: matchingToolIds } },
-        { toolId: { contains: rawSearch, mode: 'insensitive' } },
-        { description: { contains: rawSearch, mode: 'insensitive' } },
+        { toolId: { contains: escapeLikePattern(rawSearch), mode: 'insensitive' } },
+        { description: { contains: escapeLikePattern(rawSearch), mode: 'insensitive' } },
       ];
     }
 
@@ -1496,6 +1530,11 @@ export const adminListSubmissions = async (req: AuthenticatedRequest, res: Respo
   const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
   const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || '20'), 10) || 20));
 
+  const dateRangeError = validateDateRange(fromDate, toDate);
+  if (dateRangeError) {
+    return res.status(400).json({ error: dateRangeError, code: 'INVALID_DATE_RANGE' });
+  }
+
   try {
     const where: Prisma.SubmissionWhereInput = {
       learner: { NOT: { track: 'Entrepreneur' } },
@@ -1540,11 +1579,11 @@ export const adminListSubmissions = async (req: AuthenticatedRequest, res: Respo
     if (search && typeof search === 'string' && search.trim()) {
       const q = search.trim();
       where.OR = [
-        { learnerName: { contains: q, mode: 'insensitive' } },
-        { learnerEmail: { contains: q, mode: 'insensitive' } },
-        { taskTitle: { contains: q, mode: 'insensitive' } },
-        { taskId: { contains: q, mode: 'insensitive' } },
-        { answerContent: { contains: q, mode: 'insensitive' } },
+        { learnerName: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+        { learnerEmail: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+        { taskTitle: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+        { taskId: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+        { answerContent: { contains: escapeLikePattern(q), mode: 'insensitive' } },
       ];
     }
 
@@ -2078,9 +2117,11 @@ export const adminListLearners = async (req: AuthenticatedRequest, res: Response
     return res.status(503).json({ error: 'Database unavailable.' });
   }
 
-  const page = Math.max(1, parseInt(String(req.query.page || 1), 10));
-  const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || 25), 10)));
-  const skip = (page - 1) * limit;
+  const pagination = parsePagination(req.query, { defaultLimit: 25, maxLimit: 100 });
+  if (pagination.error) {
+    return res.status(400).json({ error: pagination.error, code: 'INVALID_PAGINATION' });
+  }
+  const { page, limit, skip } = pagination;
   const search = req.query.search ? String(req.query.search).trim() : '';
   const track = req.query.track ? String(req.query.track).trim() : '';
   const status = req.query.status ? String(req.query.status).trim() : '';
@@ -2095,9 +2136,9 @@ export const adminListLearners = async (req: AuthenticatedRequest, res: Response
 
     if (search) {
       whereClause.OR = [
-        { name: { contains: search, mode: 'insensitive' } },
-        { email: { contains: search, mode: 'insensitive' } },
-        { college: { contains: search, mode: 'insensitive' } },
+        { name: { contains: escapeLikePattern(search), mode: 'insensitive' } },
+        { email: { contains: escapeLikePattern(search), mode: 'insensitive' } },
+        { college: { contains: escapeLikePattern(search), mode: 'insensitive' } },
       ];
     }
 
@@ -2331,19 +2372,46 @@ export const adminAdjustLearnerBalance = async (req: AuthenticatedRequest, res: 
     });
   }
 
-  const rawClientKey =
-    typeof bodyIdempotencyKey === 'string'
-      ? bodyIdempotencyKey
-      : typeof headerIdempotencyKey === 'string'
-        ? headerIdempotencyKey
-        : undefined;
-  let clientIdempotencyKey: string | undefined;
-  if (rawClientKey !== undefined) {
-    const trimmedKey = rawClientKey.trim();
-    if (!trimmedKey || trimmedKey.length > 128 || /[\s$`]/.test(trimmedKey)) {
-      return res.status(400).json({ error: 'Invalid idempotencyKey format.' });
-    }
-    clientIdempotencyKey = trimmedKey;
+  if (bodyIdempotencyKey !== undefined && typeof bodyIdempotencyKey !== 'string') {
+    return res
+      .status(400)
+      .json({ error: 'Invalid idempotencyKey format.', code: 'INVALID_IDEMPOTENCY_KEY' });
+  }
+  if (headerIdempotencyKey !== undefined && typeof headerIdempotencyKey !== 'string') {
+    return res
+      .status(400)
+      .json({ error: 'Invalid X-Idempotency-Key header format.', code: 'INVALID_IDEMPOTENCY_KEY' });
+  }
+
+  const trimmedBodyKey = bodyIdempotencyKey !== undefined ? bodyIdempotencyKey.trim() : undefined;
+  const trimmedHeaderKey =
+    headerIdempotencyKey !== undefined ? headerIdempotencyKey.trim() : undefined;
+  const isInvalidKey = (key: string): boolean =>
+    !key || key.length > 128 || /[\s$`\u0000-\u001F\u007F]/.test(key);
+
+  if (trimmedBodyKey !== undefined && isInvalidKey(trimmedBodyKey)) {
+    return res
+      .status(400)
+      .json({ error: 'Invalid idempotencyKey format.', code: 'INVALID_IDEMPOTENCY_KEY' });
+  }
+  if (trimmedHeaderKey !== undefined && isInvalidKey(trimmedHeaderKey)) {
+    return res
+      .status(400)
+      .json({ error: 'Invalid X-Idempotency-Key header format.', code: 'INVALID_IDEMPOTENCY_KEY' });
+  }
+  if (trimmedBodyKey && trimmedHeaderKey && trimmedBodyKey !== trimmedHeaderKey) {
+    return res.status(400).json({
+      error: 'Body idempotencyKey and X-Idempotency-Key header must match when both are provided.',
+      code: 'CONFLICTING_IDEMPOTENCY_KEY',
+    });
+  }
+
+  const idempotencyKey = trimmedBodyKey || trimmedHeaderKey;
+  if (!idempotencyKey) {
+    return res.status(400).json({
+      error: 'An idempotencyKey in request body or X-Idempotency-Key header is required.',
+      code: 'IDEMPOTENCY_KEY_REQUIRED',
+    });
   }
 
   try {
@@ -2352,19 +2420,8 @@ export const adminAdjustLearnerBalance = async (req: AuthenticatedRequest, res: 
       return res.status(404).json({ error: 'Learner not found.' });
     }
 
-    // Overdraft protection: cannot reduce balance below 0 (skip check for idempotent replay handled inside executeTransaction)
-    if (!clientIdempotencyKey && amount < 0 && user.aiimsCredits + amount < 0) {
-      return res.status(400).json({
-        error: `Adjustment would cause negative balance. Current balance: ${user.aiimsCredits} AC. Requested deduction: ${Math.abs(amount)} AC.`,
-        code: 'INSUFFICIENT_CREDITS',
-      });
-    }
-
     const isCredit = amount > 0;
     const txType = isCredit ? 'EARN' : 'SPEND';
-    const idempotencyKey =
-      clientIdempotencyKey ||
-      `admin-adj-${admin.id}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
     const safeCategory =
       typeof category === 'string' &&
       ['ADMIN', 'ADMIN_ADJUSTMENT', 'REWARD', 'REFUND', 'TASK_USAGE'].includes(category.trim())
@@ -2389,7 +2446,7 @@ export const adminAdjustLearnerBalance = async (req: AuthenticatedRequest, res: 
     });
 
     if (!txResult.success) {
-      const statusCode = txResult.conflict ? 409 : 400;
+      const statusCode = txResult.code === 'USER_NOT_FOUND' ? 404 : txResult.conflict ? 409 : 400;
       return res.status(statusCode).json({
         error: txResult.error || 'Failed to execute credit adjustment.',
         code: txResult.code,
@@ -2425,9 +2482,9 @@ export const adminAdjustLearnerBalance = async (req: AuthenticatedRequest, res: 
       transaction: txResult.transaction,
     });
   } catch (err: any) {
+    logger.error('[AdminController] adminAdjustLearnerBalance error:', err);
     return res.status(500).json({
       error: 'Failed to process credit adjustment.',
-      details: err?.message,
     });
   }
 };
@@ -2441,12 +2498,15 @@ export const adminListTools = async (req: AuthenticatedRequest, res: Response) =
     return res.status(503).json({ error: 'Database unavailable.' });
   }
 
-  const page = Math.max(1, parseInt(String(req.query.page || 1), 10));
-  const rawLimit = String(req.query.limit || '25')
-    .trim()
-    .toLowerCase();
-  const limit = rawLimit === 'all' ? 500 : Math.min(500, Math.max(1, parseInt(rawLimit, 10) || 25));
-  const skip = (page - 1) * limit;
+  const pagination = parsePagination(req.query, {
+    defaultLimit: 25,
+    maxLimit: 500,
+    allowAll: true,
+  });
+  if (pagination.error) {
+    return res.status(400).json({ error: pagination.error, code: 'INVALID_PAGINATION' });
+  }
+  const { page, limit, skip } = pagination;
   const search = req.query.search ? String(req.query.search).trim() : '';
   const category = req.query.category ? String(req.query.category).trim() : '';
   const provider = req.query.provider ? String(req.query.provider).trim() : '';
@@ -2466,21 +2526,53 @@ export const adminListTools = async (req: AuthenticatedRequest, res: Response) =
   try {
     const whereClause: any = {};
 
+    // The same category or provider is stored under several spellings; group them for display
+    const taxonomyRows = await prisma.aiTool.findMany({
+      select: { id: true, category: true, provider: true, capabilities: true },
+    });
+    const providerLabels = buildProviderLabels(taxonomyRows.map((row) => row.provider));
+    const providerLabel = (value: string) => providerLabels.get(providerKey(value)) || value;
+
     if (search) {
+      const term = search.toLowerCase();
+      const taxonomyMatches = taxonomyRows
+        .filter(
+          (row) =>
+            canonicalCategoryLabel(row.category).toLowerCase().includes(term) ||
+            row.capabilities.some((capability) => capability.toLowerCase().includes(term))
+        )
+        .map((row) => row.id);
       whereClause.OR = [
-        { name: { contains: search, mode: 'insensitive' } },
-        { provider: { contains: search, mode: 'insensitive' } },
-        { category: { contains: search, mode: 'insensitive' } },
-        { description: { contains: search, mode: 'insensitive' } },
+        { id: { in: taxonomyMatches } },
+        { name: { contains: escapeLikePattern(search), mode: 'insensitive' } },
+        { provider: { contains: escapeLikePattern(search), mode: 'insensitive' } },
+        { category: { contains: escapeLikePattern(search), mode: 'insensitive' } },
+        { description: { contains: escapeLikePattern(search), mode: 'insensitive' } },
       ];
     }
 
     if (category && category !== 'ALL') {
-      whereClause.category = category;
+      const label = canonicalCategoryLabel(category);
+      whereClause.category = {
+        in: Array.from(
+          new Set(
+            taxonomyRows
+              .map((row) => row.category)
+              .filter((stored) => canonicalCategoryLabel(stored) === label)
+          )
+        ),
+      };
     }
 
     if (provider && provider !== 'ALL') {
-      whereClause.provider = provider;
+      const key = providerKey(provider);
+      whereClause.provider = {
+        in: Array.from(
+          new Set(
+            taxonomyRows.map((row) => row.provider).filter((stored) => providerKey(stored) === key)
+          )
+        ),
+      };
     }
 
     if (status === 'active') {
@@ -2489,41 +2581,46 @@ export const adminListTools = async (req: AuthenticatedRequest, res: Response) =
       whereClause.activeStatus = false;
     }
 
-    const [total, tools, totalCatalog, activeCount, categoryRows, providerRows] = await Promise.all(
-      [
-        prisma.aiTool.count({ where: whereClause }),
-        prisma.aiTool.findMany({
-          where: whereClause,
-          skip,
-          take: limit,
-          orderBy,
-        }),
-        prisma.aiTool.count(),
-        prisma.aiTool.count({ where: { activeStatus: true } }),
-        prisma.aiTool.findMany({
-          select: { category: true },
-          distinct: ['category'],
-          orderBy: { category: 'asc' },
-        }),
-        prisma.aiTool.findMany({
-          select: { provider: true },
-          distinct: ['provider'],
-          orderBy: { provider: 'asc' },
-        }),
-      ]
-    );
+    const [total, tools, activeCount, pendingCount] = await Promise.all([
+      prisma.aiTool.count({ where: whereClause }),
+      prisma.aiTool.findMany({
+        where: whereClause,
+        skip,
+        take: limit,
+        orderBy,
+      }),
+      prisma.aiTool.count({ where: { activeStatus: true } }),
+      prisma.aiTool.count({ where: { verificationStatus: 'PENDING_VERIFICATION' } }),
+    ]);
+    const totalCatalog = taxonomyRows.length;
+    const byName = (a: string, b: string) => a.localeCompare(b, 'en', { sensitivity: 'base' });
 
     return res.json({
       success: true,
-      tools,
+      tools: tools.map((tool) => ({
+        ...tool,
+        category: canonicalCategoryLabel(tool.category),
+        provider: providerLabel(tool.provider),
+        domains: Array.from(new Set(tool.domains.map(canonicalCategoryLabel))),
+      })),
       counts: {
         total: totalCatalog,
         active: activeCount,
         inactive: Math.max(0, totalCatalog - activeCount),
+        pendingVerification: pendingCount,
       },
       facets: {
-        categories: categoryRows.map((c) => c.category).filter(Boolean),
-        providers: providerRows.map((p) => p.provider).filter(Boolean),
+        categories: Array.from(
+          new Set(
+            taxonomyRows.filter((r) => r.category).map((r) => canonicalCategoryLabel(r.category))
+          )
+        ).sort(byName),
+        providers: Array.from(providerLabels.values()).sort(byName),
+        // Every category a tool may be registered under, including ones with no tools yet
+        categoryOptions: [
+          ...Object.values(CANONICAL_CATEGORY_LABELS),
+          ...EXTRA_CATEGORY_LABELS,
+        ].sort(byName),
       },
       pagination: {
         page,
@@ -2744,6 +2841,15 @@ export const adminCreateTool = async (req: AuthenticatedRequest, res: Response) 
     return res.status(400).json({ error: 'Category is required.' });
   }
 
+  let safeWebsite = 'https://aiims.app';
+  if (officialWebsite && typeof officialWebsite === 'string' && officialWebsite.trim()) {
+    const check = validateSafeHttpUrl(officialWebsite, 'Official website URL');
+    if (!check.valid || !check.normalized) {
+      return res.status(400).json({ error: check.error || 'Invalid official website URL.' });
+    }
+    safeWebsite = check.normalized;
+  }
+
   const toolId =
     id && typeof id === 'string' && id.trim()
       ? id.trim()
@@ -2760,27 +2866,37 @@ export const adminCreateTool = async (req: AuthenticatedRequest, res: Response) 
       return res.status(400).json({ error: `Tool with ID '${toolId}' already exists.` });
     }
 
+    const storedProviders = await prisma.aiTool.findMany({
+      select: { provider: true },
+      distinct: ['provider'],
+    });
+    const providerLabel =
+      buildProviderLabels(storedProviders.map((row) => row.provider)).get(providerKey(provider)) ||
+      provider.trim();
+    const categoryLabel = canonicalCategoryLabel(category);
+
     const newTool = await prisma.aiTool.create({
       data: {
         id: toolId,
         name: name.trim(),
-        provider: provider.trim(),
+        provider: providerLabel,
         description: description?.trim() || `${name} by ${provider}`,
         shortDescription: shortDescription?.trim() || description?.trim() || '',
-        category: category.trim(),
-        officialWebsite: officialWebsite?.trim() || 'https://aiims.app',
-        websiteUrl: officialWebsite?.trim() || 'https://aiims.app',
+        category: categoryLabel,
+        officialWebsite: safeWebsite,
+        websiteUrl: safeWebsite,
         pricing: pricing?.trim() || 'Freemium',
         pricingDetails: toJsonInput({ tier: pricing?.trim() || 'Freemium' }),
         capabilities: Array.isArray(capabilities) ? capabilities : [],
-        domains: Array.isArray(domains) ? domains : [category.trim()],
+        domains: Array.isArray(domains) ? domains : [categoryLabel],
         subdomains: Array.isArray(subdomains) ? subdomains : [],
         firstSeenAt: nowIso,
         lastVerifiedAt: nowIso,
         lastUpdatedAt: nowIso,
-        activeStatus: true,
-        verificationStatus: 'VERIFIED',
-        evidenceCoverage: 1.0,
+        // Manual entries stay hidden from learners until an admin verifies them
+        activeStatus: false,
+        verificationStatus: 'PENDING_VERIFICATION',
+        evidenceCoverage: 0,
       },
     });
 
@@ -2800,7 +2916,7 @@ export const adminCreateTool = async (req: AuthenticatedRequest, res: Response) 
 
     return res.json({
       success: true,
-      message: 'AI tool created successfully.',
+      message: 'AI tool registered. It is pending verification and hidden from learners.',
       tool: newTool,
     });
   } catch (err: any) {
@@ -2833,23 +2949,52 @@ export const adminUpdateTool = async (req: AuthenticatedRequest, res: Response) 
     };
 
     if (updateData.name) payload.name = updateData.name.trim();
-    if (updateData.provider) payload.provider = updateData.provider.trim();
-    if (updateData.category) payload.category = updateData.category.trim();
+    if (
+      updateData.provider &&
+      providerKey(updateData.provider) !== providerKey(existing.provider)
+    ) {
+      payload.provider = updateData.provider.trim();
+    }
+    if (
+      updateData.category &&
+      canonicalCategoryLabel(updateData.category) !== canonicalCategoryLabel(existing.category)
+    ) {
+      payload.category = canonicalCategoryLabel(updateData.category);
+    }
     if (updateData.description) payload.description = updateData.description.trim();
     if (updateData.shortDescription) payload.shortDescription = updateData.shortDescription.trim();
     if (updateData.officialWebsite) {
-      payload.officialWebsite = updateData.officialWebsite.trim();
-      payload.websiteUrl = updateData.officialWebsite.trim();
+      const check = validateSafeHttpUrl(String(updateData.officialWebsite), 'Official website URL');
+      if (!check.valid || !check.normalized) {
+        return res.status(400).json({ error: check.error || 'Invalid official website URL.' });
+      }
+      payload.officialWebsite = check.normalized;
+      payload.websiteUrl = check.normalized;
     }
     if (updateData.pricing) {
       payload.pricing = updateData.pricing.trim();
       payload.pricingDetails = toJsonInput({ tier: updateData.pricing.trim() });
     }
     if (Array.isArray(updateData.capabilities)) payload.capabilities = updateData.capabilities;
-    if (Array.isArray(updateData.domains)) payload.domains = updateData.domains;
+    if (Array.isArray(updateData.domains)) {
+      // The list view shows labels for stored slugs; only write domains that really changed
+      const labelsOf = (values: string[]) =>
+        Array.from(new Set(values.map((value) => canonicalCategoryLabel(String(value))))).join('|');
+      if (labelsOf(updateData.domains) !== labelsOf(existing.domains)) {
+        payload.domains = updateData.domains;
+      }
+    }
     if (typeof updateData.activeStatus === 'boolean')
       payload.activeStatus = updateData.activeStatus;
-    if (updateData.verificationStatus) payload.verificationStatus = updateData.verificationStatus;
+    if (updateData.verificationStatus) {
+      if (!ADMIN_TOOL_VERIFICATION_STATUSES.includes(updateData.verificationStatus)) {
+        return res.status(400).json({ error: 'Unknown verification status.' });
+      }
+      payload.verificationStatus = updateData.verificationStatus;
+      if (updateData.verificationStatus === 'VERIFIED') {
+        payload.lastVerifiedAt = payload.lastUpdatedAt;
+      }
+    }
 
     const updated = await prisma.aiTool.update({
       where: { id },
@@ -2899,6 +3044,12 @@ export const adminToggleToolStatus = async (req: AuthenticatedRequest, res: Resp
     const tool = await prisma.aiTool.findUnique({ where: { id } });
     if (!tool) {
       return res.status(404).json({ error: 'AI tool not found.' });
+    }
+    if (activeStatus && tool.verificationStatus === 'PENDING_VERIFICATION') {
+      return res.status(409).json({
+        error: 'This tool is pending verification. Verify it before activating it.',
+        code: 'TOOL_PENDING_VERIFICATION',
+      });
     }
 
     const updated = await prisma.aiTool.update({
@@ -3127,8 +3278,21 @@ export const adminBroadcastNotification = async (req: AuthenticatedRequest, res:
     return res.status(400).json({ error: 'Message is required.' });
   }
 
+  // Stops test text such as "challenge" / "challe" from reaching students
+  if (title.trim().length < 5 || message.trim().length < 15) {
+    return res.status(400).json({
+      error: 'Use a title of at least 5 characters and a message of at least 15 characters.',
+      code: 'NOTIFICATION_TOO_SHORT',
+    });
+  }
+
   try {
-    const whereClause: any = { role: 'learner', isActive: true };
+    // Same audience as the Students list, so delivery counts can be compared with it
+    const whereClause: any = {
+      role: 'learner',
+      isActive: true,
+      NOT: { track: 'Entrepreneur' },
+    };
     if (targetTrack && targetTrack !== 'All') {
       whereClause.track = targetTrack;
     }
@@ -3264,7 +3428,10 @@ export const adminCreateStaff = async (req: AuthenticatedRequest, res: Response)
   const admin = req.user!;
 
   if (!name || typeof name !== 'string' || !name.trim()) {
-    return res.status(400).json({ error: 'Name is required.' });
+    return res.status(400).json({ error: 'Name is required.', field: 'name' });
+  }
+  if (name.trim().length > STAFF_NAME_MAX_LENGTH) {
+    return res.status(400).json({ error: STAFF_NAME_TOO_LONG, field: 'name' });
   }
 
   if (!email || typeof email !== 'string' || !email.trim() || !email.includes('@')) {
@@ -3337,7 +3504,7 @@ export const adminCreateStaff = async (req: AuthenticatedRequest, res: Response)
         emailError = mailErr?.message || 'Failed to deliver activation email via SMTP.';
       }
     } else {
-      emailError = 'SMTP email provider is not configured on the server.';
+      emailError = 'SMTP email provider is not configured on the server';
     }
 
     await writeAuditLog({
@@ -3636,6 +3803,44 @@ export const adminDeleteUser = async (req: AuthenticatedRequest, res: Response) 
  * GET /admin/assignments
  * List learner assignments across Clarity and Focus question sets with filtering and pagination.
  */
+/**
+ * Status and score an admin should see for a question assignment. A submitted assignment is
+ * EVALUATED or REVISION_REQUESTED once an evaluator acts on its submission; while the review is
+ * pending there is no score yet, so null is returned rather than the provisional value.
+ */
+export function describeAssignmentReview(
+  assignmentStatus: string,
+  submission: { status: string; rubricScores: unknown } | null,
+  attemptScore: number | null
+): {
+  status: string;
+  reviewStatus: 'pending' | 'evaluated' | 'revision_requested' | null;
+  latestScore: number | null;
+} {
+  if (!submission) {
+    return { status: assignmentStatus, reviewStatus: null, latestScore: attemptScore };
+  }
+  const subStatus = String(submission.status || '').toLowerCase();
+  const meta = toRecord(submission.rubricScores);
+  const reviewedScore =
+    typeof meta.percentage === 'number'
+      ? meta.percentage
+      : typeof meta.score === 'number'
+        ? meta.score
+        : attemptScore;
+  if (['finalized', 'accepted', 'reviewed', 'evaluated'].includes(subStatus)) {
+    return { status: 'EVALUATED', reviewStatus: 'evaluated', latestScore: reviewedScore };
+  }
+  if (subStatus === 'revision_requested') {
+    return {
+      status: 'REVISION_REQUESTED',
+      reviewStatus: 'revision_requested',
+      latestScore: reviewedScore,
+    };
+  }
+  return { status: assignmentStatus, reviewStatus: 'pending', latestScore: null };
+}
+
 export const adminListAssignments = async (req: AuthenticatedRequest, res: Response) => {
   if (!isDatabaseConnected()) {
     return res.status(503).json({ error: 'Database unavailable.' });
@@ -3664,13 +3869,31 @@ export const adminListAssignments = async (req: AuthenticatedRequest, res: Respo
     if (learnerId) where.learnerId = learnerId;
     if (questionId) where.questionId = questionId;
 
+    // Assignments of deleted learners are left out of the list and its totals (BUG-025)
+    const assignedLearnerIds = (
+      await prisma.questionAssignment.findMany({
+        where: learnerId ? { learnerId } : {},
+        distinct: ['learnerId'],
+        select: { learnerId: true },
+      })
+    ).map((row) => row.learnerId);
+    if (assignedLearnerIds.length > 0) {
+      const existing = await prisma.user.findMany({
+        where: { id: { in: assignedLearnerIds } },
+        select: { id: true },
+      });
+      const existingIds = new Set(existing.map((u) => u.id));
+      const orphanIds = assignedLearnerIds.filter((id) => !existingIds.has(id));
+      if (orphanIds.length > 0 && !learnerId) where.learnerId = { notIn: orphanIds };
+    }
+
     if (search && search.trim()) {
       const q = search.trim();
       where.OR = [
-        { topic: { contains: q, mode: 'insensitive' } },
-        { questionId: { contains: q, mode: 'insensitive' } },
-        { assignmentId: { contains: q, mode: 'insensitive' } },
-        { college: { contains: q, mode: 'insensitive' } },
+        { topic: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+        { questionId: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+        { assignmentId: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+        { college: { contains: escapeLikePattern(q), mode: 'insensitive' } },
       ];
     }
 
@@ -3718,15 +3941,38 @@ export const adminListAssignments = async (req: AuthenticatedRequest, res: Respo
     });
     const learnerMap = new Map(learners.map((l) => [l.id, l]));
 
+    // The evaluator review lives on the Submission row; use it for status and score (BUG-011/012)
+    const reviewRows =
+      assignments.length > 0
+        ? await prisma.submission.findMany({
+            where: {
+              learnerId: { in: learnerIds },
+              taskId: { in: Array.from(new Set(assignments.map((a) => a.questionId))) },
+            },
+            orderBy: { submittedAt: 'desc' },
+            select: { learnerId: true, taskId: true, status: true, rubricScores: true },
+          })
+        : [];
+    const reviewMap = new Map<string, (typeof reviewRows)[number]>();
+    for (const row of reviewRows) {
+      const key = `${row.learnerId}::${row.taskId}`;
+      if (!reviewMap.has(key)) reviewMap.set(key, row);
+    }
+
     const items = assignments.map((a) => {
       const learner = learnerMap.get(a.learnerId);
       const latestAttempt = a.attempts[0] || null;
+      const review = describeAssignmentReview(
+        a.status,
+        reviewMap.get(`${a.learnerId}::${a.questionId}`) || null,
+        latestAttempt?.score ?? null
+      );
       return {
         id: a.id,
         assignmentId: a.assignmentId,
         learnerId: a.learnerId,
-        learnerName: learner?.name || 'Learner',
-        learnerEmail: learner?.email || a.learnerId,
+        learnerName: learner?.name || 'Deleted user',
+        learnerEmail: learner?.email || '',
         learnerTrack: learner?.track || a.track,
         college: a.college || learner?.college || 'Standard Track',
         questionId: a.questionId,
@@ -3734,11 +3980,13 @@ export const adminListAssignments = async (req: AuthenticatedRequest, res: Respo
         topic: a.topic,
         level: a.level,
         track: a.track,
-        status: a.status,
+        status: review.status,
+        assignmentStatus: a.status,
+        reviewStatus: review.reviewStatus,
         assignedAt: a.assignedAt,
         completedAt: a.completedAt,
         attemptsCount: a.attempts.length,
-        latestScore: latestAttempt?.score ?? null,
+        latestScore: review.latestScore,
         latestEvaluationStatus: latestAttempt?.evaluationStatus ?? null,
       };
     });
@@ -4337,7 +4585,11 @@ export const adminGetDomainRules = async (_req: AuthenticatedRequest, res: Respo
       gapDomains,
       totalVerifiedTools,
       coveragePct: ((coveredDomains / domainCards.length) * 100).toFixed(1),
-      domains: domainCards,
+      domains: domainCards.map((card) => ({
+        ...card,
+        name: card.title,
+        primaryTool: DomainTaxonomyService.pickPrimaryTool(card)?.name ?? null,
+      })),
     });
   } catch (err: any) {
     return res.status(500).json({

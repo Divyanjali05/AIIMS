@@ -4,7 +4,7 @@
  * AIIMS Vitest Unit Test Suite: My AI Journey & Assessment History
  */
 
-import { describe, it, expect, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
 import { JourneyService } from '../journey.service';
 import { prisma } from '../../config/prisma';
 import { toJsonInput } from '../../utils/userMapper';
@@ -16,6 +16,8 @@ describe('AIIMS My AI Journey & Assessment History Module', () => {
 
   beforeEach(async () => {
     resetPrismaTestDouble(true);
+    // Focus set tables are not part of the in-memory test double
+    vi.spyOn(prisma.focusSetAttempt, 'findMany').mockResolvedValue([]);
 
     await prisma.user.create({
       data: {
@@ -70,6 +72,7 @@ describe('AIIMS My AI Journey & Assessment History Module', () => {
   });
 
   afterAll(() => {
+    vi.restoreAllMocks();
     uninstallPrismaTestDouble();
   });
 

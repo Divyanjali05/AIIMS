@@ -25,8 +25,18 @@ export async function seedAdminUsers() {
     return false;
   }
 
-  const defaultPassword = 'AdminSecurePass123!';
-  const hashedPassword = await hashPassword(defaultPassword);
+  // SECURITY: never hardcode staff passwords (this repository is public). The initial password is
+  // read from SEED_ADMIN_PASSWORD, applied ONLY when an account is first created, and the account
+  // must change it at first sign-in. Re-running this script never resets an existing password.
+  const seedPassword = (process.env.SEED_ADMIN_PASSWORD || '').trim();
+  if (seedPassword.length < 8) {
+    console.error(
+      '❌ SEED_ADMIN_PASSWORD must be set to a strong password of at least 8 characters. Aborting.'
+    );
+    await disconnectDatabase();
+    return false;
+  }
+  const hashedPassword = await hashPassword(seedPassword);
 
   // 1. Super Admin Account (canonical 'admin' role)
   const superAdmin = await prisma.user.upsert({
@@ -34,7 +44,6 @@ export async function seedAdminUsers() {
     update: {
       role: 'admin',
       isActive: true,
-      password: hashedPassword,
       bindingStatus: 'UNBOUND',
       deviceIdHash: '',
       activeSessionId: null,
@@ -43,6 +52,7 @@ export async function seedAdminUsers() {
       name: 'AIIMS Super Administrator',
       email: 'admin@aiims.education',
       password: hashedPassword,
+      mustChangePassword: true,
       role: 'admin',
       isActive: true,
       college: 'AIIMS Executive Board',
@@ -64,7 +74,6 @@ export async function seedAdminUsers() {
       role: 'evaluator',
       name: 'AIIMS Operations Evaluator',
       isActive: true,
-      password: hashedPassword,
       bindingStatus: 'UNBOUND',
       deviceIdHash: '',
       activeSessionId: null,
@@ -73,6 +82,7 @@ export async function seedAdminUsers() {
       name: 'AIIMS Operations Evaluator',
       email: 'admin@aiims.edu',
       password: hashedPassword,
+      mustChangePassword: true,
       role: 'evaluator',
       isActive: true,
       college: 'AIIMS Operations',
@@ -93,7 +103,6 @@ export async function seedAdminUsers() {
     update: {
       role: 'evaluator',
       isActive: true,
-      password: hashedPassword,
       bindingStatus: 'UNBOUND',
       deviceIdHash: '',
       activeSessionId: null,
@@ -102,6 +111,7 @@ export async function seedAdminUsers() {
       name: 'AIIMS Chief Evaluator',
       email: 'evaluator@aiims.edu',
       password: hashedPassword,
+      mustChangePassword: true,
       role: 'evaluator',
       isActive: true,
       college: 'AIIMS Evaluation Board',
@@ -120,7 +130,8 @@ export async function seedAdminUsers() {
   console.log(`   - Super Admin: ${superAdmin.email} (Role: ${superAdmin.role})`);
   console.log(`   - Operations Admin: ${opsAdmin.email} (Role: ${opsAdmin.role})`);
   console.log(`   - Evaluator: ${evaluator.email} (Role: ${evaluator.role})`);
-  console.log(`   - Default Password: ${defaultPassword}\n`);
+  console.log('   - New accounts use SEED_ADMIN_PASSWORD and must change it at first sign-in.');
+  console.log('   - Existing account passwords were NOT changed.\n');
 
   await disconnectDatabase();
   return true;

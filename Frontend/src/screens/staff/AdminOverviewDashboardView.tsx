@@ -16,6 +16,7 @@ import { apiClient } from '../../api/client';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
+import { formatDate } from '../../utils/formatDate';
 
 interface OverviewData {
   overview: {
@@ -74,6 +75,12 @@ interface OverviewData {
   }>;
 }
 
+const OVERVIEW_BUSY_MESSAGE =
+  'The server is receiving too many requests. Please wait a moment and try again.';
+
+// Last figures loaded in this tab, kept so a failed refresh never blanks the dashboard
+let lastOverview: OverviewData | null = null;
+
 interface AdminOverviewDashboardViewProps {
   onNavigateTab?: (tab: string, filter?: { submissionStatus?: string }) => void;
 }
@@ -81,7 +88,7 @@ interface AdminOverviewDashboardViewProps {
 export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProps> = ({
   onNavigateTab,
 }) => {
-  const [data, setData] = useState<OverviewData | null>(null);
+  const [data, setData] = useState<OverviewData | null>(lastOverview);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -91,10 +98,14 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
     try {
       const res = await apiClient.adminGetDashboardAnalytics();
       if (res && res.success) {
+        lastOverview = res;
         setData(res);
       } else {
-        const msg = res?.details ? `${res?.error || 'Request failed'}: ${res.details}` : res?.error;
-        setError(msg || 'Failed to fetch platform overview.');
+        setError(
+          res?.status === 429
+            ? OVERVIEW_BUSY_MESSAGE
+            : res?.error || 'Failed to fetch platform overview.'
+        );
       }
     } catch (err: any) {
       setError(err?.message || 'Error connecting to server.');
@@ -124,7 +135,7 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
           style={{ color: 'var(--aiims-purple, #6366f1)', marginBottom: 14 }}
         />
         <p style={{ color: 'var(--text-secondary, #64748b)', fontSize: 14, fontWeight: 500 }}>
-          Loading live PostgreSQL platform data...
+          Loading live platform data...
         </p>
       </div>
     );
@@ -133,7 +144,10 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
   if (error && !data) {
     return (
       <Surface style={{ padding: 32, textAlign: 'center', margin: '20px 0' }}>
-        <AlertCircle size={36} style={{ color: '#ef4444', margin: '0 auto 12px' }} />
+        <AlertCircle
+          size={36}
+          style={{ color: 'var(--aiims-token-coral-accent, #ef4444)', margin: '0 auto 12px' }}
+        />
         <h3 style={{ fontSize: 18, fontWeight: 600, marginBottom: 8 }}>
           Platform Overview Unavailable
         </h3>
@@ -207,8 +221,7 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
             Super Admin Platform Overview
           </h2>
           <p style={{ color: 'var(--text-secondary, #64748b)', fontSize: 13, margin: '4px 0 0' }}>
-            Live PostgreSQL records across Users, Evaluators, Assignments, Prompt Submissions, and
-            AI Tools.
+            Live records across Users, Evaluators, Assignments, Prompt Submissions, and AI Tools.
           </p>
         </div>
         <Button onClick={fetchOverview} variant="secondary" size="sm">
@@ -220,6 +233,30 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
           Refresh Data
         </Button>
       </div>
+
+      {error && (
+        <div
+          role="alert"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+            padding: '12px 16px',
+            borderRadius: 8,
+            background: 'var(--aiims-card-amber-bg, #fffbeb)',
+            border: '1px solid var(--aiims-card-amber-border, #fde68a)',
+            color: 'var(--aiims-card-amber-text, #92400e)',
+            fontSize: 13,
+          }}
+        >
+          <span>Showing the last figures loaded. {error}</span>
+          <Button onClick={fetchOverview} disabled={loading} variant="outline" size="sm">
+            {loading ? 'Retrying...' : 'Retry'}
+          </Button>
+        </div>
+      )}
 
       {/* Real Database Summary Cards (Clickable Operational Overview) */}
       <div
@@ -269,7 +306,7 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
                 height: 36,
                 borderRadius: 10,
                 backgroundColor: 'rgba(14, 165, 233, 0.1)',
-                color: '#0284c7',
+                color: 'var(--aiims-token-sky-accent, #0284c7)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -335,7 +372,7 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
                 height: 36,
                 borderRadius: 10,
                 backgroundColor: 'rgba(14, 165, 233, 0.1)',
-                color: '#0284c7',
+                color: 'var(--aiims-token-sky-accent, #0284c7)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -401,7 +438,7 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
                 height: 36,
                 borderRadius: 10,
                 backgroundColor: 'rgba(245, 158, 11, 0.1)',
-                color: '#d97706',
+                color: 'var(--aiims-token-sunshine-accent, #d97706)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -454,7 +491,7 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
                 style={{
                   fontSize: 26,
                   fontWeight: 700,
-                  color: '#d97706',
+                  color: 'var(--aiims-token-sunshine-accent, #d97706)',
                   marginTop: 4,
                 }}
               >
@@ -467,7 +504,7 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
                 height: 36,
                 borderRadius: 10,
                 backgroundColor: 'rgba(245, 158, 11, 0.12)',
-                color: '#d97706',
+                color: 'var(--aiims-token-sunshine-accent, #d97706)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -518,7 +555,7 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
                 style={{
                   fontSize: 26,
                   fontWeight: 700,
-                  color: '#059669',
+                  color: 'var(--aiims-token-mint-accent, #059669)',
                   marginTop: 4,
                 }}
               >
@@ -531,7 +568,7 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
                 height: 36,
                 borderRadius: 10,
                 backgroundColor: 'rgba(16, 185, 129, 0.12)',
-                color: '#059669',
+                color: 'var(--aiims-token-mint-accent, #059669)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -708,7 +745,7 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
 
           {recentSubmissions.length === 0 ? (
             <p style={{ fontSize: 13, color: 'var(--text-secondary, #64748b)', margin: 0 }}>
-              No prompt submissions recorded in PostgreSQL.
+              No prompt submissions recorded yet.
             </p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -740,12 +777,18 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>
                       {sub.learnerName || sub.learnerEmail || 'User'} • {sub.module} •{' '}
-                      {new Date(sub.submittedAt).toLocaleDateString()}
+                      {formatDate(sub.submittedAt)}
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                     {typeof sub.score === 'number' && sub.score > 0 && (
-                      <span style={{ fontSize: 12, fontWeight: 700, color: '#059669' }}>
+                      <span
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 700,
+                          color: 'var(--aiims-token-mint-accent, #059669)',
+                        }}
+                      >
                         {sub.score}/100
                       </span>
                     )}
@@ -790,7 +833,7 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
 
           {evaluatorActivity.length === 0 ? (
             <p style={{ fontSize: 13, color: 'var(--text-secondary, #64748b)', margin: 0 }}>
-              No evaluator accounts registered in PostgreSQL.
+              No evaluator accounts registered yet.
             </p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -825,7 +868,13 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                    <span style={{ fontSize: 12, fontWeight: 700, color: '#059669' }}>
+                    <span
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: 'var(--aiims-token-mint-accent, #059669)',
+                      }}
+                    >
                       {ev.completedCount} Evaluated
                     </span>
                     <Badge variant={ev.isActive ? 'success' : 'coral'}>

@@ -34,6 +34,7 @@ interface FocusQuestionListViewProps {
   onBackToDashboard: () => void;
   userId?: string;
   isFirstAttemptFree?: boolean;
+  paidQuestionCostAC?: number;
   isLoading?: boolean;
   error?: string | null;
   onRetry?: () => void;
@@ -46,6 +47,7 @@ export const FocusQuestionListView: React.FC<FocusQuestionListViewProps> = ({
   onBackToDashboard,
   userId = 'learner-default',
   isFirstAttemptFree = true,
+  paidQuestionCostAC = 25,
   isLoading = false,
   error = null,
   onRetry,
@@ -221,7 +223,7 @@ export const FocusQuestionListView: React.FC<FocusQuestionListViewProps> = ({
                 borderRadius: '6px',
               }}
             >
-              {isFirstAttemptFree ? '1st Attempt: FREE' : 'Subsequent: 15 AC'}
+              {isFirstAttemptFree ? '1st Attempt: FREE' : `Subsequent: ${paidQuestionCostAC} AC`}
             </span>
           </div>
         </div>
@@ -365,215 +367,215 @@ export const FocusQuestionListView: React.FC<FocusQuestionListViewProps> = ({
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           {stableQuestions.map((q, idx) => {
-          const meta = getFocusTaskMetadata(q.questionId, q.title, tier);
-          const hasDraft =
-            typeof window !== 'undefined' &&
-            Boolean(localStorage.getItem(`aiims_focus_draft_${q.questionId}`));
-          const isCompleted = q.userStatus === 'COMPLETED' || q.isLocked;
+            const meta = getFocusTaskMetadata(q.questionId, q.title, tier);
+            const hasDraft =
+              typeof window !== 'undefined' &&
+              Boolean(localStorage.getItem(`aiims_focus_draft_${q.questionId}`));
+            const isCompleted = q.userStatus === 'COMPLETED' || q.isLocked;
 
-          return (
-            <div
-              key={q.questionId}
-              style={{
-                backgroundColor: '#ffffff',
-                borderRadius: '14px',
-                border: '1px solid #e2e8f0',
-                borderLeft: `4px solid ${isCompleted ? '#10b981' : hasDraft ? '#f59e0b' : '#cbd5e1'}`,
-                boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
-                padding: '18px 22px',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: '20px',
-                flexWrap: 'wrap',
-                transition: 'box-shadow 0.15s ease',
-              }}
-            >
-              <div style={{ flex: 1, minWidth: '280px' }}>
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    marginBottom: '6px',
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <span
+            return (
+              <div
+                key={q.questionId}
+                style={{
+                  backgroundColor: '#ffffff',
+                  borderRadius: '14px',
+                  border: '1px solid #e2e8f0',
+                  borderLeft: `4px solid ${isCompleted ? '#10b981' : hasDraft ? '#f59e0b' : '#cbd5e1'}`,
+                  boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+                  padding: '18px 22px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '20px',
+                  flexWrap: 'wrap',
+                  transition: 'box-shadow 0.15s ease',
+                }}
+              >
+                <div style={{ flex: 1, minWidth: '280px' }}>
+                  <div
                     style={{
-                      fontSize: '11.5px',
-                      fontWeight: 800,
-                      color: '#64748b',
-                      backgroundColor: '#f1f5f9',
-                      padding: '2px 7px',
-                      borderRadius: '5px',
-                    }}
-                  >
-                    #{idx + 1}
-                  </span>
-
-                  {/* Domain Badge */}
-                  <span
-                    style={{
-                      display: 'inline-flex',
+                      display: 'flex',
                       alignItems: 'center',
-                      gap: '4px',
-                      fontSize: '11.5px',
-                      fontWeight: 700,
-                      color: '#1e293b',
-                      backgroundColor: '#f8fafc',
-                      border: '1px solid #e2e8f0',
-                      padding: '2px 8px',
-                      borderRadius: '6px',
+                      gap: '8px',
+                      marginBottom: '6px',
+                      flexWrap: 'wrap',
                     }}
                   >
-                    {getDomainIcon(meta.domain)}
-                    <span>{meta.domain}</span>
-                  </span>
+                    <span
+                      style={{
+                        fontSize: '11.5px',
+                        fontWeight: 800,
+                        color: '#64748b',
+                        backgroundColor: '#f1f5f9',
+                        padding: '2px 7px',
+                        borderRadius: '5px',
+                      }}
+                    >
+                      #{idx + 1}
+                    </span>
 
-                  {/* Workspace Type Badge */}
-                  <span
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '3px',
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      color: '#475569',
-                      backgroundColor: '#f1f5f9',
-                      padding: '2px 7px',
-                      borderRadius: '5px',
-                      textTransform: 'uppercase',
-                    }}
-                  >
-                    <Terminal size={11} />
-                    <span>{meta.workspaceType}</span>
-                  </span>
+                    {/* Domain Badge */}
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        fontSize: '11.5px',
+                        fontWeight: 700,
+                        color: '#1e293b',
+                        backgroundColor: '#f8fafc',
+                        border: '1px solid #e2e8f0',
+                        padding: '2px 8px',
+                        borderRadius: '6px',
+                      }}
+                    >
+                      {getDomainIcon(meta.domain)}
+                      <span>{meta.domain}</span>
+                    </span>
 
-                  {/* Estimated Time Badge */}
-                  <span
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      fontSize: '11px',
-                      fontWeight: 600,
-                      color: '#64748b',
-                    }}
-                  >
-                    <Clock size={12} />
-                    <span>{meta.estimatedMinutes} min limit</span>
-                  </span>
+                    {/* Workspace Type Badge */}
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '3px',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        color: '#475569',
+                        backgroundColor: '#f1f5f9',
+                        padding: '2px 7px',
+                        borderRadius: '5px',
+                        textTransform: 'uppercase',
+                      }}
+                    >
+                      <Terminal size={11} />
+                      <span>{meta.workspaceType}</span>
+                    </span>
 
-                  {/* Status Badge */}
-                  {isCompleted ? (
+                    {/* Estimated Time Badge */}
                     <span
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: '4px',
                         fontSize: '11px',
-                        fontWeight: 700,
-                        backgroundColor: '#ecfdf5',
-                        color: '#065f46',
-                        border: '1px solid #a7f3d0',
-                        padding: '2px 8px',
-                        borderRadius: '6px',
-                      }}
-                    >
-                      <CheckCircle2 size={12} color="#059669" />
-                      <span>{q.lastScore ? `Evaluated (${q.lastScore}/100)` : 'Submitted'}</span>
-                    </span>
-                  ) : hasDraft ? (
-                    <span
-                      style={{
-                        fontSize: '11px',
-                        fontWeight: 700,
-                        backgroundColor: '#fffbeb',
-                        color: '#92400e',
-                        border: '1px solid #fde68a',
-                        padding: '2px 8px',
-                        borderRadius: '6px',
-                      }}
-                    >
-                      Draft Saved
-                    </span>
-                  ) : (
-                    <span
-                      style={{
-                        fontSize: '11px',
                         fontWeight: 600,
-                        backgroundColor: '#f8fafc',
                         color: '#64748b',
-                        padding: '2px 8px',
-                        borderRadius: '6px',
-                        border: '1px solid #e2e8f0',
                       }}
                     >
-                      Not Started
+                      <Clock size={12} />
+                      <span>{meta.estimatedMinutes} min limit</span>
                     </span>
-                  )}
+
+                    {/* Status Badge */}
+                    {isCompleted ? (
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          backgroundColor: '#ecfdf5',
+                          color: '#065f46',
+                          border: '1px solid #a7f3d0',
+                          padding: '2px 8px',
+                          borderRadius: '6px',
+                        }}
+                      >
+                        <CheckCircle2 size={12} color="#059669" />
+                        <span>{q.lastScore ? `Evaluated (${q.lastScore}/100)` : 'Submitted'}</span>
+                      </span>
+                    ) : hasDraft ? (
+                      <span
+                        style={{
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          backgroundColor: '#fffbeb',
+                          color: '#92400e',
+                          border: '1px solid #fde68a',
+                          padding: '2px 8px',
+                          borderRadius: '6px',
+                        }}
+                      >
+                        Draft Saved
+                      </span>
+                    ) : (
+                      <span
+                        style={{
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          backgroundColor: '#f8fafc',
+                          color: '#64748b',
+                          padding: '2px 8px',
+                          borderRadius: '6px',
+                          border: '1px solid #e2e8f0',
+                        }}
+                      >
+                        Not Started
+                      </span>
+                    )}
+                  </div>
+
+                  <h3
+                    style={{
+                      margin: '0 0 6px',
+                      fontSize: '16.5px',
+                      fontWeight: 800,
+                      color: '#0f172a',
+                      letterSpacing: '-0.01em',
+                    }}
+                  >
+                    {q.title}
+                  </h3>
+
+                  <p
+                    style={{
+                      margin: '0 0 8px',
+                      fontSize: '13px',
+                      color: '#475569',
+                      lineHeight: 1.45,
+                    }}
+                  >
+                    <strong>Scenario:</strong> {meta.problem || q.testScenario}
+                  </p>
+
+                  <div style={{ fontSize: '12px', color: '#64748b' }}>
+                    <strong>Objective:</strong>{' '}
+                    {q.aiMetadata?.learningObjective || meta.taskObjective}
+                  </div>
                 </div>
 
-                <h3
-                  style={{
-                    margin: '0 0 6px',
-                    fontSize: '16.5px',
-                    fontWeight: 800,
-                    color: '#0f172a',
-                    letterSpacing: '-0.01em',
-                  }}
-                >
-                  {q.title}
-                </h3>
-
-                <p
-                  style={{
-                    margin: '0 0 8px',
-                    fontSize: '13px',
-                    color: '#475569',
-                    lineHeight: 1.45,
-                  }}
-                >
-                  <strong>Scenario:</strong> {meta.problem || q.testScenario}
-                </p>
-
-                <div style={{ fontSize: '12px', color: '#64748b' }}>
-                  <strong>Objective:</strong>{' '}
-                  {q.aiMetadata?.learningObjective || meta.taskObjective}
+                {/* Action Button */}
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => onSelectQuestion(q)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '9px 16px',
+                      borderRadius: '8px',
+                      border: isCompleted ? '1px solid #cbd5e1' : 'none',
+                      backgroundColor: isCompleted ? '#ffffff' : tierConfig.accentColor,
+                      color: isCompleted ? '#334155' : '#ffffff',
+                      fontSize: '13px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      boxShadow: isCompleted ? 'none' : '0 1px 3px rgba(0,0,0,0.08)',
+                      transition: 'opacity 0.15s ease',
+                    }}
+                  >
+                    <span>
+                      {isCompleted ? 'Review Submission' : hasDraft ? 'Resume Task' : 'Start Task'}
+                    </span>
+                    {isCompleted ? <Eye size={14} /> : <ArrowRight size={14} />}
+                  </button>
                 </div>
               </div>
-
-              {/* Action Button */}
-              <div>
-                <button
-                  type="button"
-                  onClick={() => onSelectQuestion(q)}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    padding: '9px 16px',
-                    borderRadius: '8px',
-                    border: isCompleted ? '1px solid #cbd5e1' : 'none',
-                    backgroundColor: isCompleted ? '#ffffff' : tierConfig.accentColor,
-                    color: isCompleted ? '#334155' : '#ffffff',
-                    fontSize: '13px',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    boxShadow: isCompleted ? 'none' : '0 1px 3px rgba(0,0,0,0.08)',
-                    transition: 'opacity 0.15s ease',
-                  }}
-                >
-                  <span>
-                    {isCompleted ? 'Review Submission' : hasDraft ? 'Resume Task' : 'Start Task'}
-                  </span>
-                  {isCompleted ? <Eye size={14} /> : <ArrowRight size={14} />}
-                </button>
-              </div>
-            </div>
-          );
-        })}
+            );
+          })}
         </div>
       )}
     </div>

@@ -15,6 +15,7 @@ import {
   userRecordToIUser,
 } from '../utils/userMapper';
 import { isValidId, toRecord } from '../utils/id';
+import { escapeLikePattern } from '../utils/queryParams';
 
 const claudeService = new ClaudeService();
 
@@ -41,6 +42,17 @@ export const getQuestions = (req: Request, res: Response) => {
 /**
  * POST /assessments/submit
  */
+/**
+ * True for an open answer that says something. Mirrors isSubstantivePrompt in
+ * Frontend/src/services/assessmentToolMatcher.ts: 20+ characters and 4+ distinct words.
+ */
+export function isSubstantiveAnswer(text: string): boolean {
+  const words = (text.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || []).filter(
+    (word) => !/^(.)\1+$/u.test(word)
+  );
+  return text.trim().length >= 20 && new Set(words).size >= 4;
+}
+
 export const submitAssessment = async (req: AuthenticatedRequest, res: Response) => {
   if (!req.user) {
     return res.status(401).json({ error: 'Authentication required', code: 'UNAUTHORIZED' });
@@ -81,6 +93,20 @@ export const submitAssessment = async (req: AuthenticatedRequest, res: Response)
     } else if (typeof val === 'string' && val.trim().length === 0) {
       missingQuestionIds.push(q.id);
     }
+  }
+
+  // Open answers must say something: placeholder text cannot be scored (BUG-015)
+  const tooShortQuestionIds = ASSESSMENT_QUESTIONS.filter((q) => {
+    if (q.type !== 'long_text' || missingQuestionIds.includes(q.id)) return false;
+    const val = userAnswers[q.id] ?? userAnswers[String(q.id)];
+    return typeof val !== 'string' || !isSubstantiveAnswer(val);
+  }).map((q) => q.id);
+  if (missingQuestionIds.length === 0 && tooShortQuestionIds.length > 0) {
+    return res.status(400).json({
+      error: `Please give a real answer to question(s) ${tooShortQuestionIds.join(', ')}: at least 20 characters and 4 different words.`,
+      code: 'ANSWER_TOO_SHORT',
+      tooShortQuestionIds,
+    });
   }
 
   if (missingQuestionIds.length > 0) {
@@ -885,9 +911,21 @@ export const getPeerBranchComparison = async (req: AuthenticatedRequest, res: Re
         OR: [
           ...(programId ? [{ studentProfile: { programId } }] : []),
           ...(specializationId ? [{ studentProfile: { specializationId } }] : []),
-          { studentProfile: { streamSubCategory: { contains: branchName, mode: 'insensitive' } } },
-          { studentProfile: { specializationName: { contains: branchName, mode: 'insensitive' } } },
-          { studentProfile: { programName: { contains: branchName, mode: 'insensitive' } } },
+          {
+            studentProfile: {
+              streamSubCategory: { contains: escapeLikePattern(branchName), mode: 'insensitive' },
+            },
+          },
+          {
+            studentProfile: {
+              specializationName: { contains: escapeLikePattern(branchName), mode: 'insensitive' },
+            },
+          },
+          {
+            studentProfile: {
+              programName: { contains: escapeLikePattern(branchName), mode: 'insensitive' },
+            },
+          },
           { track: userRow?.track || 'Student' },
         ],
       },

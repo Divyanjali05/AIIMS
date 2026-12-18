@@ -10,6 +10,7 @@ import { SearchIntentService } from './searchIntent.service';
 import { RequirementUnderstandingService } from './requirementUnderstanding.service';
 import { ToolRankingService } from './toolRanking.service';
 import { ExplanationService } from './explanationService';
+import { CANONICAL_CATEGORY_LABELS, canonicalCategoryLabel } from '../../utils/toolTaxonomy';
 
 export interface PersonalizedRecommendationItem {
   toolId: string;
@@ -40,6 +41,29 @@ export interface PersonalizedDomainMatchingResult {
     advanced: PersonalizedRecommendationItem[];
   };
   totalMatches: number;
+}
+
+/** Below this many strong matches, related tools of the same category are offered too. */
+const MIN_USEFUL_MATCHES = 5;
+const RELATED_MATCH_MIN_SCORE = 15;
+
+/** Reasons that come from this tool's own catalog entry, so no two cards read the same. */
+function describeToolFit(tool: AITool): string[] {
+  const reasons: string[] = [];
+  const useCases = (tool.useCases || []).slice(0, 2);
+  if (useCases.length > 0) reasons.push(`Good for: ${useCases.join(', ')}.`);
+  if (tool.strengths?.[0]) reasons.push(withSinglePeriod(tool.strengths[0]));
+  if (reasons.length === 0 && tool.capabilities?.length) {
+    reasons.push(`Main features: ${tool.capabilities.slice(0, 2).join(', ')}.`);
+  }
+  if (tool.pricingDetails.summary)
+    reasons.push(`Price: ${withSinglePeriod(tool.pricingDetails.summary)}`);
+  return reasons;
+}
+
+/** Ends a sentence with exactly one period, whatever punctuation it already had (BUG-029). */
+export function withSinglePeriod(text: string): string {
+  return `${text.trim().replace(/[.\s]+$/, '')}.`;
 }
 
 /**
@@ -109,7 +133,24 @@ export class ToolMatchingService {
     }
 
     // Filter out tools that do not satisfy the minimum quality threshold (Item 11: No forced results)
-    const validMatches = rankedMatches.filter((m) => m.matchScore >= 45);
+    const strongMatches = rankedMatches.filter((m) => m.matchScore >= 45);
+
+    // A clear need often has several good tools. When few pass the threshold, add the ones made
+    // for the same kind of work as the best match, keeping their own lower score and label.
+    const bestCategory = strongMatches[0] && canonicalCategoryLabel(strongMatches[0].tool.category);
+    const relatedMatches =
+      strongMatches.length > 0 && strongMatches.length < MIN_USEFUL_MATCHES
+        ? rankedMatches.filter(
+            (m) =>
+              m.matchScore >= RELATED_MATCH_MIN_SCORE &&
+              m.matchScore < 45 &&
+              canonicalCategoryLabel(m.tool.category) === bestCategory
+          )
+        : [];
+    const validMatches = [
+      ...strongMatches,
+      ...relatedMatches.slice(0, MIN_USEFUL_MATCHES - strongMatches.length),
+    ];
 
     // 5. Generate Evidence-Backed Explanations for valid matches
     for (const match of validMatches) {
@@ -299,6 +340,13 @@ export class ToolMatchingService {
 
     for (const d of targetDomains) {
       const dLower = d.toLowerCase();
+      const domainCategory = dLower.includes('video')
+        ? CANONICAL_CATEGORY_LABELS['video-editing']
+        : dLower.includes('data')
+          ? CANONICAL_CATEGORY_LABELS['data-analytics']
+          : dLower.includes('graphic') || dLower.includes('design') || dLower.includes('image')
+            ? CANONICAL_CATEGORY_LABELS['graphic-design']
+            : null;
 
       // Find candidates for this domain
       const candidates = allCatalog.filter((t) => {
@@ -310,32 +358,9 @@ export class ToolMatchingService {
           return false;
         }
 
-        if (dLower.includes('video')) {
-          return (
-            t.category === 'Video' ||
-            (t.domains || []).some((dm) => dm.toLowerCase().includes('video')) ||
-            t.id === 'tool-runway' ||
-            t.id === 'tool-descript'
-          );
-        }
-        if (dLower.includes('data')) {
-          return (
-            t.category === 'Data Analysis' ||
-            (t.domains || []).some((dm) => dm.toLowerCase().includes('data')) ||
-            t.id === 'tool-julius' ||
-            t.id === 'tool-chatgpt'
-          );
-        }
-        if (dLower.includes('graphic') || dLower.includes('design') || dLower.includes('image')) {
-          return (
-            t.category === 'Image & Vision' ||
-            (t.domains || []).some(
-              (dm) => dm.toLowerCase().includes('design') || dm.toLowerCase().includes('graphic')
-            ) ||
-            t.id === 'tool-midjourney' ||
-            t.id === 'tool-canva'
-          );
-        }
+        // Only the tool's primary category decides. Secondary domain tags such as
+        // "Design & Creative" also sit on video, copywriting and coding tools.
+        if (domainCategory) return canonicalCategoryLabel(t.category) === domainCategory;
 
         // Generic fallback for any other valid domain
         return (
@@ -369,35 +394,8 @@ export class ToolMatchingService {
           if (Array.isArray(strengths) && strengths.length > 0) {
             whyMatches.push(`Builds on demonstrated strength: ${strengths[0]}.`);
           }
-          if (skillTier === 'beginner') {
-            whyMatches.push(
-              `Recommended entry-level tool with intuitive controls to accelerate workflow adoption.`
-            );
-          } else {
-            whyMatches.push(
-              `High-leverage advanced platform supporting granular parameters and production asset generation.`
-            );
-          }
-          if (tool.pricingDetails.freeTierAvailable) {
-            whyMatches.push(`Verified free tier available (${tool.pricingDetails.summary}).`);
-          } else {
-            whyMatches.push(`Commercial pro tier (${tool.pricingDetails.summary}).`);
-          }
-        } else {
-          whyMatches.push(
-            `Grounded general ${skillTier} recommendation for ${d} from the verified AIIMS catalog.`
-          );
-          if (skillTier === 'beginner') {
-            whyMatches.push(`Features accessible templates and low friction onboarding.`);
-          } else {
-            whyMatches.push(
-              `Engineered for deep customization, high fidelity, and professional control.`
-            );
-          }
-          if (tool.pricingDetails.freeTierAvailable) {
-            whyMatches.push(`Verified free tier accessible with zero upfront credit cost.`);
-          }
         }
+        whyMatches.push(...describeToolFit(tool));
 
         const item: PersonalizedRecommendationItem = {
           toolId: tool.id,

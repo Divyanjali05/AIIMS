@@ -11,6 +11,7 @@ import {
   Image as ImageIcon,
   Sparkles,
 } from 'lucide-react';
+import { sanitizeExternalNavigationUrl, sanitizeImageSrc } from '../../utils/urlSecurity';
 
 export interface ImagePreviewProps {
   imageUrl: string;
@@ -35,21 +36,24 @@ export const ImagePreview: React.FC<ImagePreviewProps> = ({
   const [imageLoaded, setImageLoaded] = useState<boolean>(false);
   const [imageError, setImageError] = useState<boolean>(false);
 
+  const safeImageSrc = sanitizeImageSrc(imageUrl);
+  const safeExternalUrl = sanitizeExternalNavigationUrl(imageUrl);
+
   const handleZoomIn = () => setZoomLevel((prev) => Math.min(prev + 0.25, 2.5));
   const handleZoomOut = () => setZoomLevel((prev) => Math.max(prev - 0.25, 0.5));
   const handleResetZoom = () => setZoomLevel(1);
 
   const handleCopyUrl = () => {
-    if (!imageUrl) return;
-    navigator.clipboard.writeText(imageUrl).then(() => {
+    if (!safeImageSrc) return;
+    navigator.clipboard.writeText(safeImageSrc).then(() => {
       setIsCopied(true);
       setTimeout(() => setIsCopied(false), 2000);
     });
   };
 
   const handleOpenInNewTab = () => {
-    if (!imageUrl) return;
-    window.open(imageUrl, '_blank', 'noopener,noreferrer');
+    if (!safeExternalUrl) return;
+    window.open(safeExternalUrl, '_blank', 'noopener,noreferrer');
   };
 
   return (
@@ -157,23 +161,25 @@ export const ImagePreview: React.FC<ImagePreviewProps> = ({
         >
           {isCopied ? <Check size={14} /> : <Copy size={14} />}
         </button>
-        <button
-          type="button"
-          onClick={handleOpenInNewTab}
-          title="Open in new tab"
-          style={{
-            background: 'none',
-            border: 'none',
-            color: '#e2e8f0',
-            cursor: 'pointer',
-            padding: '4px',
-            borderRadius: '4px',
-            display: 'flex',
-            alignItems: 'center',
-          }}
-        >
-          <ExternalLink size={14} />
-        </button>
+        {safeExternalUrl && (
+          <button
+            type="button"
+            onClick={handleOpenInNewTab}
+            title="Open in new tab"
+            style={{
+              background: 'none',
+              border: 'none',
+              color: '#e2e8f0',
+              cursor: 'pointer',
+              padding: '4px',
+              borderRadius: '4px',
+              display: 'flex',
+              alignItems: 'center',
+            }}
+          >
+            <ExternalLink size={14} />
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setIsLightbox(!isLightbox)}
@@ -206,14 +212,14 @@ export const ImagePreview: React.FC<ImagePreviewProps> = ({
           overflow: 'auto',
         }}
       >
-        {imageError ? (
+        {imageError || !safeImageSrc ? (
           <div style={{ textAlign: 'center', color: '#94a3b8' }}>
             <ImageIcon size={36} color="#64748b" style={{ margin: '0 auto 8px' }} />
             <p style={{ margin: 0, fontSize: '13px' }}>Image preview unavailable.</p>
           </div>
         ) : (
           <img
-            src={imageUrl}
+            src={safeImageSrc}
             alt={altText}
             onLoad={() => setImageLoaded(true)}
             onError={() => setImageError(true)}
@@ -281,7 +287,7 @@ export const ImagePreview: React.FC<ImagePreviewProps> = ({
       </div>
 
       {/* Lightbox Modal */}
-      {isLightbox && (
+      {isLightbox && safeImageSrc && (
         <div
           role="dialog"
           aria-modal="true"
@@ -322,7 +328,7 @@ export const ImagePreview: React.FC<ImagePreviewProps> = ({
             <span>Close (Esc)</span>
           </button>
           <img
-            src={imageUrl}
+            src={safeImageSrc}
             alt={altText}
             onClick={(e) => e.stopPropagation()}
             style={{

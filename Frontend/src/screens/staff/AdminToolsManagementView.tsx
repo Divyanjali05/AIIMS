@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Wrench,
   Search,
@@ -22,6 +22,22 @@ import { apiClient } from '../../api/client';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
+import { sanitizeExternalNavigationUrl } from '../../utils/urlSecurity';
+import { ModalOverlay } from '../../components/common/ModalOverlay';
+import { InlineAlert } from '../../components/common/InlineAlert';
+import { formatDate, formatDateTime } from '../../utils/formatDate';
+import { useAdminRoute } from '../../utils/adminRoutes';
+
+type ToolsSubTab = 'catalog' | 'inferred' | 'domains';
+
+const PENDING_STATUS = 'PENDING_VERIFICATION';
+
+const verificationLabel = (status?: string): string =>
+  (status || 'VERIFIED')
+    .toLowerCase()
+    .split('_')
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
 
 export interface ToolItem {
   id: string;
@@ -54,8 +70,10 @@ export const AdminToolsManagementView: React.FC = () => {
     total: number;
     active: number;
     inactive: number;
+    pendingVerification?: number;
   }>({ total: 0, active: 0, inactive: 0 });
   const [availableCategories, setAvailableCategories] = useState<string[]>([]);
+  const [categoryOptions, setCategoryOptions] = useState<string[]>([]);
   const [availableProviders, setAvailableProviders] = useState<string[]>([]);
   const [search, setSearch] = useState<string>('');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
@@ -72,7 +90,9 @@ export const AdminToolsManagementView: React.FC = () => {
   const [latestDiscoveryRun, setLatestDiscoveryRun] = useState<any | null>(null);
 
   // Sub-tabs: 'catalog' | 'inferred' | 'domains' (Phase 7)
-  const [subTab, setSubTab] = useState<'catalog' | 'inferred' | 'domains'>('catalog');
+  const { subTab: routeSubTab, navigate } = useAdminRoute();
+  const subTab = (routeSubTab || 'catalog') as ToolsSubTab;
+  const setSubTab = (tab: ToolsSubTab) => navigate('tools', tab);
 
   // Inferred Tools State (Phase 7)
   const [inferredTools, setInferredTools] = useState<any[]>([]);
@@ -107,6 +127,10 @@ export const AdminToolsManagementView: React.FC = () => {
   const [formCapabilities, setFormCapabilities] = useState<string>('');
   const [formDomains, setFormDomains] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const submitLockRef = useRef(false);
 
   const fetchDiscoveryStatus = async () => {
     try {
@@ -115,11 +139,12 @@ export const AdminToolsManagementView: React.FC = () => {
         if (Array.isArray(res.integrations)) setIntegrations(res.integrations);
         setLatestDiscoveryRun(res.latestRun || null);
         if (res.counts) {
-          setCatalogCounts({
+          setCatalogCounts((prev) => ({
+            ...prev,
             total: res.counts.total ?? 0,
             active: res.counts.active ?? 0,
             inactive: res.counts.inactive ?? 0,
-          });
+          }));
         }
       }
     } catch {
@@ -151,6 +176,7 @@ export const AdminToolsManagementView: React.FC = () => {
         setTools(res.tools || []);
         if (res.counts) setCatalogCounts(res.counts);
         if (res.facets?.categories) setAvailableCategories(res.facets.categories);
+        if (res.facets?.categoryOptions) setCategoryOptions(res.facets.categoryOptions);
         if (res.facets?.providers) setAvailableProviders(res.facets.providers);
         if (res.pagination) {
           setTotalPages(res.pagination.totalPages);
@@ -177,14 +203,24 @@ export const AdminToolsManagementView: React.FC = () => {
           res.message || `Tool discovery completed. ${res.counts?.total || 0} tools in catalog.`
         );
         if (Array.isArray(res.integrations)) setIntegrations(res.integrations);
-        if (res.counts) setCatalogCounts(res.counts);
+        if (res.counts) setCatalogCounts((prev) => ({ ...prev, ...res.counts }));
         setPage(1);
         await Promise.all([fetchTools(), fetchDiscoveryStatus()]);
       } else {
         setErrorBanner(res?.error || 'Automatic tool discovery failed.');
       }
     } catch (err: any) {
-      setErrorBanner(err?.message || 'Automatic tool discovery failed.');
+      // A client timeout does not stop the server-side sync; show its latest state instead
+      const timedOut =
+        err?.name === 'AbortError' || /abort|timed? ?out/i.test(String(err?.message || ''));
+      if (timedOut) {
+        setSuccessBanner(
+          'Discovery is still running on the server. The catalog below was refreshed; check again in a minute for the final counts.'
+        );
+        await Promise.all([fetchTools(), fetchDiscoveryStatus()]);
+      } else {
+        setErrorBanner(err?.message || 'Automatic tool discovery failed.');
+      }
     } finally {
       setSyncingDiscovery(false);
     }
@@ -238,8 +274,10 @@ export const AdminToolsManagementView: React.FC = () => {
   }, [subTab, inferredStatusFilter]);
 
   const handleReviewInferredToolSubmit = async () => {
-    if (!reviewingItem) return;
+    if (!reviewingItem || submitLockRef.current) return;
+    submitLockRef.current = true;
     setReviewSubmitting(true);
+    setReviewError(null);
     try {
       const res = await apiClient.adminReviewInferredTool({
         learnerId: reviewingItem.learnerId,
@@ -253,11 +291,12 @@ export const AdminToolsManagementView: React.FC = () => {
         setReviewNotes('');
         fetchInferredTools();
       } else {
-        setErrorBanner(res?.error || 'Failed to review inferred tool.');
+        setReviewError(res?.error || 'Failed to review inferred tool.');
       }
     } catch (err: any) {
-      setErrorBanner(err?.message || 'Error reviewing inferred tool.');
+      setReviewError(err?.message || 'Error reviewing inferred tool.');
     } finally {
+      submitLockRef.current = false;
       setReviewSubmitting(false);
     }
   };
@@ -268,7 +307,13 @@ export const AdminToolsManagementView: React.FC = () => {
     fetchTools();
   };
 
+  const closeReview = () => {
+    setReviewingItem(null);
+    setReviewError(null);
+  };
+
   const handleOpenAddModal = () => {
+    setFormError(null);
     setEditingTool(null);
     setFormName('');
     setFormProvider('');
@@ -282,6 +327,7 @@ export const AdminToolsManagementView: React.FC = () => {
   };
 
   const handleOpenEditModal = (tool: ToolItem) => {
+    setFormError(null);
     setEditingTool(tool);
     setFormName(tool.name);
     setFormProvider(tool.provider);
@@ -296,13 +342,17 @@ export const AdminToolsManagementView: React.FC = () => {
 
   const handleSaveTool = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current) return;
     if (!formName.trim() || !formProvider.trim()) {
-      setErrorBanner('Tool name and provider are required.');
+      setFormError('Tool name and provider are required.');
       return;
     }
 
+    submitLockRef.current = true;
     setSubmitting(true);
+    setFormError(null);
     setErrorBanner(null);
+    setSuccessBanner(null);
 
     const capabilitiesArray = formCapabilities
       .split(',')
@@ -332,7 +382,7 @@ export const AdminToolsManagementView: React.FC = () => {
           setShowModal(false);
           fetchTools();
         } else {
-          setErrorBanner(res?.error || 'Failed to update tool.');
+          setFormError(res?.error || 'Failed to update tool.');
         }
       } else {
         const res = await apiClient.adminCreateTool({
@@ -347,21 +397,56 @@ export const AdminToolsManagementView: React.FC = () => {
         });
 
         if (res && res.success) {
-          setSuccessBanner(`Created new tool '${formName}' successfully.`);
+          setSuccessBanner(
+            `Registered '${formName.trim()}' as Pending Verification. Learners will see it once you verify it.`
+          );
           setShowModal(false);
           fetchTools();
         } else {
-          setErrorBanner(res?.error || 'Failed to create tool.');
+          setFormError(res?.error || 'Failed to create tool.');
         }
       }
     } catch (err: any) {
-      setErrorBanner(err?.message || 'Error saving tool.');
+      setFormError(err?.message || 'Error saving tool.');
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
 
+  const handleVerifyTool = async (tool: ToolItem) => {
+    if (verifyingId) return;
+    if (
+      !window.confirm(
+        `Verify "${tool.name}" (${tool.officialWebsite || 'no website given'})? It will become active and visible to learners.`
+      )
+    ) {
+      return;
+    }
+    setVerifyingId(tool.id);
+    setErrorBanner(null);
+    setSuccessBanner(null);
+    try {
+      const res = await apiClient.adminUpdateTool(tool.id, {
+        verificationStatus: 'VERIFIED',
+        activeStatus: true,
+      });
+      if (res && res.success) {
+        setSuccessBanner(`Tool '${tool.name}' verified and activated.`);
+        fetchTools();
+      } else {
+        setErrorBanner(res?.error || 'Failed to verify tool.');
+      }
+    } catch (err: any) {
+      setErrorBanner(err?.message || 'Error verifying tool.');
+    } finally {
+      setVerifyingId(null);
+    }
+  };
+
   const handleToggleStatus = async (tool: ToolItem) => {
+    setErrorBanner(null);
+    setSuccessBanner(null);
     try {
       const newStatus = !tool.activeStatus;
       const res = await apiClient.adminToggleToolStatus(tool.id, newStatus);
@@ -401,7 +486,11 @@ export const AdminToolsManagementView: React.FC = () => {
           </h2>
           <p style={{ color: 'var(--text-secondary, #64748b)', fontSize: 13, margin: '4px 0 0' }}>
             Automatic catalog discovery &amp; management across {catalogCounts.total || totalCount}{' '}
-            PostgreSQL tools ({catalogCounts.active} active • {catalogCounts.inactive} disabled).
+            Tools ({catalogCounts.active} active • {catalogCounts.inactive} disabled
+            {catalogCounts.pendingVerification
+              ? ` • ${catalogCounts.pendingVerification} pending verification`
+              : ''}
+            ).
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -447,7 +536,7 @@ export const AdminToolsManagementView: React.FC = () => {
             </div>
             {latestDiscoveryRun && (
               <div style={{ fontSize: 11, color: 'var(--text-secondary, #64748b)' }}>
-                Last Sync: {new Date(latestDiscoveryRun.startedAt).toLocaleString()} (
+                Last Sync: {formatDateTime(latestDiscoveryRun.startedAt)} (
                 {latestDiscoveryRun.status})
               </div>
             )}
@@ -467,19 +556,38 @@ export const AdminToolsManagementView: React.FC = () => {
                   fontWeight: 600,
                   border:
                     integ.status === 'CONFIGURED'
-                      ? '1px solid #bbf7d0'
+                      ? '1px solid var(--aiims-card-mint-border, #bbf7d0)'
                       : '1px solid var(--border-color, #e2e8f0)',
                   background:
-                    integ.status === 'CONFIGURED' ? '#f0fdf4' : 'var(--bg-secondary, #f8fafc)',
+                    integ.status === 'CONFIGURED'
+                      ? 'var(--aiims-card-mint-bg, #f0fdf4)'
+                      : 'var(--bg-secondary, #f8fafc)',
                   color:
-                    integ.status === 'CONFIGURED' ? '#166534' : 'var(--text-secondary, #64748b)',
+                    integ.status === 'CONFIGURED'
+                      ? 'var(--aiims-card-mint-text, #166534)'
+                      : 'var(--text-secondary, #64748b)',
                 }}
               >
                 <span>{integ.name}:</span>
-                <span>{integ.status === 'CONFIGURED' ? 'Configured' : 'Unavailable'}</span>
+                <span>{integ.status === 'CONFIGURED' ? 'Configured' : 'Not set up'}</span>
               </div>
             ))}
           </div>
+          {integrations.some((integ) => integ.status !== 'CONFIGURED') && (
+            <div style={{ marginTop: 10, fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>
+              These optional sources are switched off until they are set up on the server. The
+              catalog keeps working without them.
+              <ul style={{ margin: '6px 0 0', paddingLeft: 18, lineHeight: 1.6 }}>
+                {integrations
+                  .filter((integ) => integ.status !== 'CONFIGURED')
+                  .map((integ) => (
+                    <li key={integ.id} style={{ overflowWrap: 'anywhere' }}>
+                      <strong>{integ.name}:</strong> {integ.reason}
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          )}
         </Surface>
       )}
 
@@ -492,9 +600,9 @@ export const AdminToolsManagementView: React.FC = () => {
             justifyContent: 'space-between',
             padding: '12px 16px',
             borderRadius: 8,
-            background: '#fee2e2',
-            border: '1px solid #fecaca',
-            color: '#991b1b',
+            background: 'var(--aiims-card-rose-bg, #fee2e2)',
+            border: '1px solid var(--aiims-card-rose-border, #fecaca)',
+            color: 'var(--aiims-card-rose-text, #991b1b)',
             fontSize: 13,
           }}
         >
@@ -503,8 +611,14 @@ export const AdminToolsManagementView: React.FC = () => {
             <span>{errorBanner}</span>
           </div>
           <button
+            aria-label="Close"
             onClick={() => setErrorBanner(null)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#991b1b' }}
+            style={{
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--aiims-card-rose-text, #991b1b)',
+            }}
           >
             <X size={14} />
           </button>
@@ -519,9 +633,9 @@ export const AdminToolsManagementView: React.FC = () => {
             justifyContent: 'space-between',
             padding: '12px 16px',
             borderRadius: 8,
-            background: '#dcfce7',
-            border: '1px solid #bbf7d0',
-            color: '#166534',
+            background: 'var(--aiims-card-mint-bg, #dcfce7)',
+            border: '1px solid var(--aiims-card-mint-border, #bbf7d0)',
+            color: 'var(--aiims-card-mint-text, #166534)',
             fontSize: 13,
           }}
         >
@@ -530,18 +644,25 @@ export const AdminToolsManagementView: React.FC = () => {
             <span>{successBanner}</span>
           </div>
           <button
+            aria-label="Close"
             onClick={() => setSuccessBanner(null)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#166534' }}
+            style={{
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--aiims-card-mint-text, #166534)',
+            }}
           >
             <X size={14} />
           </button>
         </div>
       )}
 
-      {/* Sub-Tabs: Verified Catalog | Inferred Tools Review | 33 Domains & Rules */}
+      {/* Sub-Tabs: Tool Catalog | Inferred Tools Review | 33 Domains & Rules */}
       <div
         style={{
           display: 'flex',
+          flexWrap: 'wrap',
           gap: 8,
           borderBottom: '1px solid var(--border-color, #e2e8f0)',
           paddingBottom: 8,
@@ -560,7 +681,7 @@ export const AdminToolsManagementView: React.FC = () => {
             cursor: 'pointer',
           }}
         >
-          Verified Catalog ({totalCount || tools.length})
+          Tool Catalog ({catalogCounts.total || totalCount || tools.length})
         </button>
         <button
           onClick={() => setSubTab('inferred')}
@@ -614,6 +735,7 @@ export const AdminToolsManagementView: React.FC = () => {
                   }}
                 />
                 <input
+                  aria-label="Search by tool name, provider, or capability..."
                   type="text"
                   placeholder="Search by tool name, provider, or capability..."
                   value={search}
@@ -638,6 +760,7 @@ export const AdminToolsManagementView: React.FC = () => {
                   Category:
                 </span>
                 <select
+                  aria-label="Category"
                   value={categoryFilter}
                   onChange={(e) => {
                     setCategoryFilter(e.target.value);
@@ -668,6 +791,7 @@ export const AdminToolsManagementView: React.FC = () => {
                   Provider:
                 </span>
                 <select
+                  aria-label="Provider"
                   value={providerFilter}
                   onChange={(e) => {
                     setProviderFilter(e.target.value);
@@ -699,6 +823,7 @@ export const AdminToolsManagementView: React.FC = () => {
                   Sort:
                 </span>
                 <select
+                  aria-label="Sort"
                   value={`${sortBy}:${sortOrder}`}
                   onChange={(e) => {
                     const [col, ord] = e.target.value.split(':');
@@ -731,6 +856,7 @@ export const AdminToolsManagementView: React.FC = () => {
                   Show:
                 </span>
                 <select
+                  aria-label="Show"
                   value={String(limit)}
                   onChange={(e) => {
                     const val = e.target.value;
@@ -760,6 +886,7 @@ export const AdminToolsManagementView: React.FC = () => {
                   Status:
                 </span>
                 <select
+                  aria-label="Status"
                   value={statusFilter}
                   onChange={(e) => {
                     setStatusFilter(e.target.value);
@@ -879,9 +1006,9 @@ export const AdminToolsManagementView: React.FC = () => {
                             }}
                           >
                             <span>{tool.name}</span>
-                            {tool.officialWebsite && (
+                            {sanitizeExternalNavigationUrl(tool.officialWebsite) && (
                               <a
-                                href={tool.officialWebsite}
+                                href={sanitizeExternalNavigationUrl(tool.officialWebsite)!}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 style={{ color: 'var(--aiims-purple, #6366f1)' }}
@@ -934,16 +1061,16 @@ export const AdminToolsManagementView: React.FC = () => {
                               borderRadius: 6,
                               background:
                                 tool.pricing === 'Free'
-                                  ? '#dcfce7'
+                                  ? 'var(--aiims-card-mint-bg, #dcfce7)'
                                   : tool.pricing === 'Freemium'
-                                    ? '#e0e7ff'
-                                    : '#fef3c7',
+                                    ? 'var(--aiims-card-violet-bg, #e0e7ff)'
+                                    : 'var(--aiims-card-amber-bg, #fef3c7)',
                               color:
                                 tool.pricing === 'Free'
-                                  ? '#166534'
+                                  ? 'var(--aiims-card-mint-text, #166534)'
                                   : tool.pricing === 'Freemium'
-                                    ? '#3730a3'
-                                    : '#92400e',
+                                    ? 'var(--aiims-card-violet-text, #3730a3)'
+                                    : 'var(--aiims-card-amber-text, #92400e)',
                             }}
                           >
                             {tool.pricing || 'Freemium'}
@@ -953,6 +1080,14 @@ export const AdminToolsManagementView: React.FC = () => {
                         {/* Capabilities */}
                         <td style={{ padding: '14px 16px', maxWidth: 220 }}>
                           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                            {(tool.capabilities?.length || 0) === 0 && (
+                              <span
+                                title="No capabilities recorded. Use Edit to add them."
+                                style={{ color: 'var(--text-secondary, #64748b)' }}
+                              >
+                                —
+                              </span>
+                            )}
                             {(tool.capabilities || []).slice(0, 3).map((cap, i) => (
                               <span
                                 key={i}
@@ -980,9 +1115,15 @@ export const AdminToolsManagementView: React.FC = () => {
                         {/* Verification */}
                         <td style={{ padding: '14px 16px' }}>
                           <Badge
-                            variant={tool.verificationStatus === 'VERIFIED' ? 'success' : 'neutral'}
+                            variant={
+                              tool.verificationStatus === 'VERIFIED'
+                                ? 'success'
+                                : tool.verificationStatus === PENDING_STATUS
+                                  ? 'warning'
+                                  : 'neutral'
+                            }
                           >
-                            {tool.verificationStatus || 'VERIFIED'}
+                            {verificationLabel(tool.verificationStatus)}
                           </Badge>
                         </td>
 
@@ -1005,18 +1146,31 @@ export const AdminToolsManagementView: React.FC = () => {
                               <Edit2 size={13} style={{ marginRight: 4 }} />
                               Edit
                             </Button>
-                            <Button
-                              onClick={() => handleToggleStatus(tool)}
-                              variant={tool.activeStatus ? 'danger' : 'secondary'}
-                              size="sm"
-                              title={tool.activeStatus ? 'Deactivate' : 'Activate'}
-                            >
-                              {tool.activeStatus ? (
-                                <XCircle size={13} />
-                              ) : (
-                                <CheckCircle2 size={13} />
-                              )}
-                            </Button>
+                            {tool.verificationStatus === PENDING_STATUS ? (
+                              <Button
+                                onClick={() => handleVerifyTool(tool)}
+                                disabled={verifyingId === tool.id}
+                                variant="primary"
+                                size="sm"
+                                title={`Verify ${tool.name} and show it to learners`}
+                              >
+                                {verifyingId === tool.id ? 'Verifying...' : 'Verify'}
+                              </Button>
+                            ) : (
+                              <Button
+                                onClick={() => handleToggleStatus(tool)}
+                                variant={tool.activeStatus ? 'danger' : 'secondary'}
+                                size="sm"
+                                title={tool.activeStatus ? 'Deactivate' : 'Activate'}
+                                aria-label={`${tool.activeStatus ? 'Deactivate' : 'Activate'} ${tool.name}`}
+                              >
+                                {tool.activeStatus ? (
+                                  <XCircle size={13} />
+                                ) : (
+                                  <CheckCircle2 size={13} />
+                                )}
+                              </Button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1082,6 +1236,7 @@ export const AdminToolsManagementView: React.FC = () => {
                   }}
                 />
                 <input
+                  aria-label="Search inferred tools by tool name, learner name, or email..."
                   type="text"
                   placeholder="Search inferred tools by tool name, learner name, or email..."
                   value={inferredSearch}
@@ -1106,6 +1261,7 @@ export const AdminToolsManagementView: React.FC = () => {
                   Status:
                 </span>
                 <select
+                  aria-label="Status"
                   value={inferredStatusFilter}
                   onChange={(e) => setInferredStatusFilter(e.target.value)}
                   style={{
@@ -1124,7 +1280,12 @@ export const AdminToolsManagementView: React.FC = () => {
                   <option value="DISMISSED">Dismissed</option>
                 </select>
               </div>
-              <Button onClick={fetchInferredTools} variant="secondary" size="sm">
+              <Button
+                aria-label="Refresh"
+                onClick={fetchInferredTools}
+                variant="secondary"
+                size="sm"
+              >
                 <RefreshCw size={14} className={inferredLoading ? 'animate-spin' : ''} />
               </Button>
             </div>
@@ -1232,7 +1393,7 @@ export const AdminToolsManagementView: React.FC = () => {
                             color: 'var(--text-secondary, #64748b)',
                           }}
                         >
-                          {new Date(item.inferredAt).toLocaleDateString()}
+                          {formatDate(item.inferredAt)}
                         </td>
                         <td style={{ padding: '12px 16px' }}>
                           <Badge
@@ -1256,7 +1417,7 @@ export const AdminToolsManagementView: React.FC = () => {
                               }}
                               variant="secondary"
                               size="sm"
-                              style={{ color: '#059669' }}
+                              style={{ color: 'var(--aiims-token-mint-accent, #059669)' }}
                             >
                               <CheckCircle2 size={13} style={{ marginRight: 4 }} />
                               Approve
@@ -1268,7 +1429,7 @@ export const AdminToolsManagementView: React.FC = () => {
                               }}
                               variant="secondary"
                               size="sm"
-                              style={{ color: '#dc2626' }}
+                              style={{ color: 'var(--aiims-token-coral-accent, #dc2626)' }}
                             >
                               <XCircle size={13} style={{ marginRight: 4 }} />
                               Dismiss
@@ -1345,7 +1506,14 @@ export const AdminToolsManagementView: React.FC = () => {
                   >
                     Covered Domains
                   </div>
-                  <div style={{ fontSize: 26, fontWeight: 800, marginTop: 4, color: '#059669' }}>
+                  <div
+                    style={{
+                      fontSize: 26,
+                      fontWeight: 800,
+                      marginTop: 4,
+                      color: 'var(--aiims-token-mint-accent, #059669)',
+                    }}
+                  >
                     {domainsData.coveredDomains}
                   </div>
                   <div
@@ -1365,7 +1533,14 @@ export const AdminToolsManagementView: React.FC = () => {
                   >
                     Capability Gaps
                   </div>
-                  <div style={{ fontSize: 26, fontWeight: 800, marginTop: 4, color: '#f59e0b' }}>
+                  <div
+                    style={{
+                      fontSize: 26,
+                      fontWeight: 800,
+                      marginTop: 4,
+                      color: 'var(--aiims-token-sunshine-accent, #f59e0b)',
+                    }}
+                  >
                     {domainsData.gapDomains}
                   </div>
                   <div
@@ -1399,7 +1574,7 @@ export const AdminToolsManagementView: React.FC = () => {
                     style={{
                       width: '100%',
                       height: 6,
-                      background: '#e2e8f0',
+                      background: 'var(--aiims-border-card, #e2e8f0)',
                       borderRadius: 3,
                       marginTop: 8,
                       overflow: 'hidden',
@@ -1501,7 +1676,9 @@ export const AdminToolsManagementView: React.FC = () => {
                           Primary Recommendation:
                         </span>
                         <span style={{ fontWeight: 600, color: 'var(--aiims-purple, #6366f1)' }}>
-                          {dom.primaryTool || dom.primaryRecommendation || 'Pending Curation'}
+                          {dom.primaryTool ||
+                            dom.primaryRecommendation ||
+                            ((dom.totalTools ?? 0) > 0 ? 'Not chosen yet' : 'No tools yet')}
                         </span>
                       </div>
                       <div
@@ -1534,18 +1711,7 @@ export const AdminToolsManagementView: React.FC = () => {
 
       {/* Review Inferred Tool Modal */}
       {reviewingItem && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1100,
-            padding: 16,
-          }}
-        >
+        <ModalOverlay onClose={closeReview} label="Review Inferred AI Tool" busy={reviewSubmitting}>
           <Surface style={{ width: '100%', maxWidth: 480, borderRadius: 12, padding: 24 }}>
             <div
               style={{
@@ -1566,7 +1732,9 @@ export const AdminToolsManagementView: React.FC = () => {
                 Review Inferred AI Tool
               </h3>
               <button
-                onClick={() => setReviewingItem(null)}
+                aria-label="Close"
+                onClick={closeReview}
+                disabled={reviewSubmitting}
                 style={{
                   background: 'none',
                   border: 'none',
@@ -1579,6 +1747,7 @@ export const AdminToolsManagementView: React.FC = () => {
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <InlineAlert message={reviewError} />
               <div>
                 <div style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>
                   Learner:
@@ -1600,10 +1769,14 @@ export const AdminToolsManagementView: React.FC = () => {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                <label
+                  htmlFor="admin-tools-management-view-field-1"
+                  style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+                >
                   Review Decision *
                 </label>
                 <select
+                  id="admin-tools-management-view-field-1"
                   value={reviewDecision}
                   onChange={(e) => setReviewDecision(e.target.value as 'APPROVE' | 'REJECT')}
                   style={{
@@ -1620,10 +1793,14 @@ export const AdminToolsManagementView: React.FC = () => {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                <label
+                  htmlFor="admin-tools-management-view-field-2"
+                  style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+                >
                   Audit & Review Notes (Optional)
                 </label>
                 <textarea
+                  id="admin-tools-management-view-field-2"
                   rows={3}
                   placeholder="e.g. Verified official AI tool presence in learner's prompt workflow."
                   value={reviewNotes}
@@ -1639,7 +1816,12 @@ export const AdminToolsManagementView: React.FC = () => {
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
-                <Button onClick={() => setReviewingItem(null)} variant="secondary" size="sm">
+                <Button
+                  onClick={closeReview}
+                  disabled={reviewSubmitting}
+                  variant="secondary"
+                  size="sm"
+                >
                   Cancel
                 </Button>
                 <Button
@@ -1657,22 +1839,15 @@ export const AdminToolsManagementView: React.FC = () => {
               </div>
             </div>
           </Surface>
-        </div>
+        </ModalOverlay>
       )}
 
       {/* Add / Edit Tool Modal */}
       {showModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1100,
-            padding: 16,
-          }}
+        <ModalOverlay
+          onClose={() => setShowModal(false)}
+          label={editingTool ? `Edit Tool: ${editingTool.name}` : 'Register New AI Tool'}
+          busy={submitting}
         >
           <Surface
             style={{
@@ -1703,7 +1878,9 @@ export const AdminToolsManagementView: React.FC = () => {
                 {editingTool ? `Edit Tool: ${editingTool.name}` : 'Register New AI Tool'}
               </h3>
               <button
+                aria-label="Close"
                 onClick={() => setShowModal(false)}
+                disabled={submitting}
                 style={{
                   background: 'none',
                   border: 'none',
@@ -1717,16 +1894,32 @@ export const AdminToolsManagementView: React.FC = () => {
 
             <form
               onSubmit={handleSaveTool}
+              onChange={() => setFormError(null)}
               style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
             >
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <InlineAlert message={formError} />
+              {!editingTool && (
+                <p style={{ margin: 0, fontSize: 12, color: 'var(--text-secondary, #64748b)' }}>
+                  New tools start as Pending Verification and stay hidden from learners until an
+                  admin verifies them.
+                </p>
+              )}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                  gap: 12,
+                }}
+              >
                 <div>
                   <label
+                    htmlFor="admin-tools-management-view-field-3"
                     style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
                   >
                     Tool Name *
                   </label>
                   <input
+                    id="admin-tools-management-view-field-3"
                     type="text"
                     required
                     placeholder="e.g. Claude 3.7 Sonnet"
@@ -1744,11 +1937,13 @@ export const AdminToolsManagementView: React.FC = () => {
 
                 <div>
                   <label
+                    htmlFor="admin-tools-management-view-field-4"
                     style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
                   >
                     Provider / Organization *
                   </label>
                   <input
+                    id="admin-tools-management-view-field-4"
                     type="text"
                     required
                     placeholder="e.g. Anthropic"
@@ -1765,14 +1960,22 @@ export const AdminToolsManagementView: React.FC = () => {
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                  gap: 12,
+                }}
+              >
                 <div>
                   <label
+                    htmlFor="admin-tools-management-view-field-5"
                     style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
                   >
                     Primary Category *
                   </label>
                   <select
+                    id="admin-tools-management-view-field-5"
                     value={formCategory}
                     onChange={(e) => setFormCategory(e.target.value)}
                     style={{
@@ -1783,24 +1986,25 @@ export const AdminToolsManagementView: React.FC = () => {
                       fontSize: 13,
                     }}
                   >
-                    <option value="Reasoning & Writing">Reasoning & Writing</option>
-                    <option value="Coding & Development">Coding & Development</option>
-                    <option value="Image Generation">Image Generation</option>
-                    <option value="Video Generation">Video Generation</option>
-                    <option value="Audio & Voice">Audio & Voice</option>
-                    <option value="Research & Search">Research & Search</option>
-                    <option value="Productivity & Automation">Productivity & Automation</option>
-                    <option value="Data & Analytics">Data & Analytics</option>
+                    {Array.from(new Set([formCategory, ...categoryOptions]))
+                      .sort((a, b) => a.localeCompare(b))
+                      .map((option) => (
+                        <option key={option} value={option}>
+                          {option}
+                        </option>
+                      ))}
                   </select>
                 </div>
 
                 <div>
                   <label
+                    htmlFor="admin-tools-management-view-field-6"
                     style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
                   >
                     Pricing Model
                   </label>
                   <select
+                    id="admin-tools-management-view-field-6"
                     value={formPricing}
                     onChange={(e) => setFormPricing(e.target.value)}
                     style={{
@@ -1820,10 +2024,14 @@ export const AdminToolsManagementView: React.FC = () => {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                <label
+                  htmlFor="admin-tools-management-view-field-7"
+                  style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+                >
                   Official Website URL
                 </label>
                 <input
+                  id="admin-tools-management-view-field-7"
                   type="url"
                   placeholder="https://..."
                   value={formWebsite}
@@ -1839,10 +2047,14 @@ export const AdminToolsManagementView: React.FC = () => {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                <label
+                  htmlFor="admin-tools-management-view-field-8"
+                  style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+                >
                   Description & Use Cases
                 </label>
                 <textarea
+                  id="admin-tools-management-view-field-8"
                   rows={3}
                   placeholder="Summary of tool capabilities, architecture, and optimal learning context..."
                   value={formDescription}
@@ -1858,10 +2070,14 @@ export const AdminToolsManagementView: React.FC = () => {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                <label
+                  htmlFor="admin-tools-management-view-field-9"
+                  style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+                >
                   Capabilities (Comma-separated)
                 </label>
                 <input
+                  id="admin-tools-management-view-field-9"
                   type="text"
                   placeholder="e.g. reasoning, coding, document_synthesis, tool_calling"
                   value={formCapabilities}
@@ -1877,10 +2093,14 @@ export const AdminToolsManagementView: React.FC = () => {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                <label
+                  htmlFor="admin-tools-management-view-field-10"
+                  style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+                >
                   Taxonomy Domains (Comma-separated, matching 33 ecosystem domains)
                 </label>
                 <input
+                  id="admin-tools-management-view-field-10"
                   type="text"
                   placeholder="e.g. AI Workflow Design, Reasoning & Writing, Coding & Architecture"
                   value={formDomains}
@@ -1898,6 +2118,7 @@ export const AdminToolsManagementView: React.FC = () => {
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
                 <Button
                   onClick={() => setShowModal(false)}
+                  disabled={submitting}
                   type="button"
                   variant="secondary"
                   size="sm"
@@ -1910,7 +2131,7 @@ export const AdminToolsManagementView: React.FC = () => {
               </div>
             </form>
           </Surface>
-        </div>
+        </ModalOverlay>
       )}
     </div>
   );

@@ -6,7 +6,11 @@ import { getDefaultCapabilityGaps } from '../data/aiimsCatalog';
 import { ClaudeService } from '../services/anthropic/claude.service';
 import { CREDIT_RULES, clarityTaskRewardKey } from '../config/credits.config';
 import { creditsLedgerService } from '../services/creditsLedger.service';
-import { questionBankService } from '../services/questionBank.service';
+import {
+  questionBankService,
+  normalizeClarityTopic,
+  getCanonicalClarityLevel,
+} from '../services/questionBank.service';
 import { clarityProgressionService } from '../services/clarityProgression.service';
 import {
   claritySubmitSchema,
@@ -23,6 +27,9 @@ import { FreeQuestionsService } from '../services/freeQuestions.service';
 import { CREDIT_ECONOMY_CONFIG } from '../config/creditEconomy.config';
 
 const claudeService = new ClaudeService();
+
+/** Shortest prompt that can be run or submitted. */
+const MIN_PROMPT_LENGTH = 15;
 
 export const CLARITY_LEARNING_LEVELS = [
   {
@@ -60,20 +67,37 @@ export const CLARITY_LEARNING_LEVELS = [
   },
 ];
 
-export function normalizeClarityTopic(input: string): string {
-  const clean = (input || '').toLowerCase().trim();
-  if (clean === 'understanding' || clean === 'und' || clean === '1') return 'Understanding';
-  if (clean === 'workflow' || clean === 'wf' || clean === '2') return 'Workflow';
-  if (
-    clean === 'ai-agents' ||
-    clean === 'ai_agents' ||
-    clean === 'ai agents' ||
-    clean === 'agents' ||
-    clean === '3'
-  ) {
-    return 'AI Agents';
+export { normalizeClarityTopic };
+
+function handleClarityServeError(
+  res: Response,
+  err: unknown,
+  logLabel: string,
+  fallbackMessage: string
+) {
+  console.error(`[ClarityController] ${logLabel} error:`, err);
+  const typedErr = err as { code?: unknown; status?: unknown; message?: unknown };
+  if (typedErr?.message === 'DATABASE_UNAVAILABLE' || typedErr?.code === 'DATABASE_UNAVAILABLE') {
+    return res.status(503).json({
+      error: 'Database service unavailable. PostgreSQL connection is required.',
+      code: 'DATABASE_UNAVAILABLE',
+    });
   }
-  return input;
+  if (typedErr?.code === 'BANK_EXHAUSTED' || typedErr?.status === 409) {
+    return res.status(409).json({
+      error:
+        typeof typedErr.message === 'string' && typedErr.message
+          ? typedErr.message
+          : 'No eligible static questions remain for this canonical Clarity topic.',
+      code: 'BANK_EXHAUSTED',
+    });
+  }
+  return res.status(500).json({
+    error:
+      typeof typedErr?.message === 'string' && typedErr.message
+        ? typedErr.message
+        : fallbackMessage,
+  });
 }
 
 /**
@@ -216,6 +240,18 @@ export const runTask = async (req: AuthenticatedRequest, res: Response) => {
   const idempotencyKey = (req.body.idempotencyKey ||
     req.headers?.['x-idempotency-key'] ||
     operationId) as string;
+
+  // Same minimum as Submit, checked before anything is read or written
+  if (
+    typeof userPrompt === 'string' &&
+    userPrompt.trim().length > 0 &&
+    userPrompt.trim().length < MIN_PROMPT_LENGTH
+  ) {
+    return res.status(400).json({
+      error: `Write at least ${MIN_PROMPT_LENGTH} characters before running your prompt.`,
+      code: 'PROMPT_TOO_SHORT',
+    });
+  }
 
   // 0. Assignment & Submission Lock Check: Cannot execute a task that has already been submitted and locked
   if (assignmentId && typeof assignmentId === 'string') {
@@ -523,6 +559,7 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
     let evaluation;
     try {
       evaluation = await rubricEvaluatorService.evaluateAnswer({
+        submissionType: 'prompt',
         question: {
           title: question.title,
           promptText: question.promptText,
@@ -712,7 +749,8 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
               topicId: assignment.topic,
               topic: assignment.topic,
               userPrompt: cleanAnswer,
-              aiOutput: overallFeedback,
+              // Feedback on the prompt, not something the prompt produced
+              overallFeedback,
               score,
               rubricFeedback,
               submittedAt: submittedAt.toISOString(),
@@ -878,19 +916,36 @@ export const getActiveClarityTask = async (req: AuthenticatedRequest, res: Respo
       });
     }
 
-    const { topic, track } = req.body;
-    if (!topic || typeof topic !== 'string') {
+    const rawBody = req.body && typeof req.body === 'object' ? req.body : {};
+    const topic =
+      typeof rawBody.topic === 'string'
+        ? rawBody.topic
+        : typeof req.query?.topic === 'string'
+          ? req.query.topic
+          : undefined;
+    const track =
+      typeof rawBody.track === 'string'
+        ? rawBody.track
+        : typeof req.query?.track === 'string'
+          ? req.query.track
+          : undefined;
+    if (!topic || typeof topic !== 'string' || !topic.trim()) {
       return res.status(400).json({ error: 'topic is required' });
     }
 
+    const normalizedTopic = normalizeClarityTopic(topic);
     const learnerId = String(req.user.id || req.user._id);
-    const progression = await clarityProgressionService.getLearnerProgression(learnerId, topic);
+    const progression = await clarityProgressionService.getLearnerProgression(
+      learnerId,
+      normalizedTopic
+    );
+    const targetLevel = getCanonicalClarityLevel(normalizedTopic) ?? progression.currentLevel;
 
     // 1. Look for existing in-progress or recently submitted assignment for this topic
     const existingAssignment = await prisma.questionAssignment.findFirst({
       where: {
         learnerId,
-        topic,
+        topic: normalizedTopic,
       },
       orderBy: { assignedAt: 'desc' },
     });
@@ -914,7 +969,7 @@ export const getActiveClarityTask = async (req: AuthenticatedRequest, res: Respo
           const completed = Array.isArray(userClarity.completedTopics)
             ? (userClarity.completedTopics as string[])
             : [];
-          if (!completed.includes(topic)) {
+          if (!completed.includes(normalizedTopic)) {
             const userFocus = toRecord(freshUser?.focusData);
             await prisma.user.update({
               where: { id: learnerId },
@@ -922,8 +977,8 @@ export const getActiveClarityTask = async (req: AuthenticatedRequest, res: Respo
                 clarityData: toJsonInput({
                   ...defaultClarity(),
                   ...userClarity,
-                  selectedTopic: topic,
-                  completedTopics: [...completed, topic],
+                  selectedTopic: normalizedTopic,
+                  completedTopics: [...completed, normalizedTopic],
                   status: 'completed',
                 }),
                 focusData: toJsonInput({
@@ -942,7 +997,7 @@ export const getActiveClarityTask = async (req: AuthenticatedRequest, res: Respo
           assignmentId: existingAssignment.assignmentId,
           assignedAt: existingAssignment.assignedAt,
           completedAt: existingAssignment.completedAt,
-          currentLevel: progression.currentLevel,
+          currentLevel: targetLevel,
           consecutiveHighScores: progression.consecutiveHighScores,
           question: {
             questionId: question.questionId,
@@ -971,11 +1026,11 @@ export const getActiveClarityTask = async (req: AuthenticatedRequest, res: Respo
       }
     }
 
-    // 2. No assignment found: serve eligible question from QuestionBank at learner's progression level
+    // 2. No assignment found: serve eligible question from QuestionBank at authoritative level
     const result = await questionBankService.serveQuestion({
       learnerId,
-      topic,
-      level: progression.currentLevel,
+      topic: normalizedTopic,
+      level: targetLevel,
       track: (track as any) || 'General',
       userCollege: req.user.college,
     });
@@ -985,7 +1040,7 @@ export const getActiveClarityTask = async (req: AuthenticatedRequest, res: Respo
       isLocked: false,
       assignmentId: result.assignment.assignmentId,
       assignedAt: result.assignment.assignedAt,
-      currentLevel: progression.currentLevel,
+      currentLevel: targetLevel,
       consecutiveHighScores: progression.consecutiveHighScores,
       question: {
         questionId: result.question.questionId,
@@ -1002,14 +1057,12 @@ export const getActiveClarityTask = async (req: AuthenticatedRequest, res: Respo
       attempt: null,
     });
   } catch (err: any) {
-    console.error('[ClarityController] getActiveClarityTask error:', err);
-    if (err.message === 'DATABASE_UNAVAILABLE') {
-      return res.status(503).json({
-        error: 'Database service unavailable. PostgreSQL connection is required.',
-        code: 'DATABASE_UNAVAILABLE',
-      });
-    }
-    return res.status(500).json({ error: err.message || 'Failed to get active clarity task' });
+    return handleClarityServeError(
+      res,
+      err,
+      'getActiveClarityTask',
+      'Failed to get active clarity task'
+    );
   }
 };
 
@@ -1030,18 +1083,23 @@ export const serveNextClarityTask = async (req: AuthenticatedRequest, res: Respo
       });
     }
 
-    const { topic, track } = req.body;
-    if (!topic || typeof topic !== 'string') {
+    const { topic, track } = req.body || {};
+    if (!topic || typeof topic !== 'string' || !topic.trim()) {
       return res.status(400).json({ error: 'topic is required' });
     }
 
+    const normalizedTopic = normalizeClarityTopic(topic);
     const learnerId = String(req.user.id || req.user._id);
-    const progression = await clarityProgressionService.getLearnerProgression(learnerId, topic);
+    const progression = await clarityProgressionService.getLearnerProgression(
+      learnerId,
+      normalizedTopic
+    );
+    const targetLevel = getCanonicalClarityLevel(normalizedTopic) ?? progression.currentLevel;
 
     const result = await questionBankService.serveQuestion({
       learnerId,
-      topic,
-      level: progression.currentLevel,
+      topic: normalizedTopic,
+      level: targetLevel,
       track: (track as any) || 'General',
       userCollege: req.user.college,
     });
@@ -1050,7 +1108,7 @@ export const serveNextClarityTask = async (req: AuthenticatedRequest, res: Respo
       success: true,
       assignmentId: result.assignment.assignmentId,
       assignedAt: result.assignment.assignedAt,
-      currentLevel: progression.currentLevel,
+      currentLevel: targetLevel,
       consecutiveHighScores: progression.consecutiveHighScores,
       question: {
         questionId: result.question.questionId,
@@ -1066,14 +1124,12 @@ export const serveNextClarityTask = async (req: AuthenticatedRequest, res: Respo
       },
     });
   } catch (err: any) {
-    console.error('[ClarityController] serveNextClarityTask error:', err);
-    if (err.message === 'DATABASE_UNAVAILABLE') {
-      return res.status(503).json({
-        error: 'Database service unavailable. PostgreSQL connection is required.',
-        code: 'DATABASE_UNAVAILABLE',
-      });
-    }
-    return res.status(500).json({ error: err.message || 'Failed to serve next clarity task' });
+    return handleClarityServeError(
+      res,
+      err,
+      'serveNextClarityTask',
+      'Failed to serve next clarity task'
+    );
   }
 };
 
@@ -1570,18 +1626,26 @@ export const startClarityAttempt = async (req: AuthenticatedRequest, res: Respon
 
     if (!assignment) {
       const assignmentId = `asg-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-      assignment = await prisma.questionAssignment.create({
-        data: {
-          assignmentId,
-          learnerId,
-          questionId,
-          topic: question.topic,
-          level: question.level,
-          track: question.track,
-          status: 'ASSIGNED',
-          assignedAt: new Date(),
-        },
-      });
+      try {
+        assignment = await prisma.questionAssignment.create({
+          data: {
+            assignmentId,
+            learnerId,
+            questionId,
+            topic: question.topic,
+            level: question.level,
+            track: question.track,
+            status: 'ASSIGNED',
+            assignedAt: new Date(),
+          },
+        });
+      } catch (createErr: any) {
+        // Two requests at once (double click, page reload): use the assignment the other one made
+        if (createErr?.code !== 'P2002') throw createErr;
+        assignment = await prisma.questionAssignment.findUniqueOrThrow({
+          where: { learnerId_questionId: { learnerId, questionId } },
+        });
+      }
     }
 
     if (isValidId(learnerId)) {
@@ -1884,6 +1948,7 @@ export const adminListClarityQuestions = async (req: AuthenticatedRequest, res: 
 
     const questions = rows.map((q) => ({
       ...withLegacyId(q),
+      options: toArray(q.options),
       scoringRubric: toArray(q.scoringRubric),
       aiMetadata: toRecord(q.aiMetadata),
     }));
@@ -1932,12 +1997,16 @@ export const adminCreateClarityQuestion = async (req: AuthenticatedRequest, res:
         topic,
         level: data.level,
         track: data.track || 'General',
+        questionType: data.questionType || 'PROMPT',
         title: data.title,
         promptText: data.promptText,
         hint: data.hint ?? null,
-        testScenario: data.testScenario,
-        expectedCriteria: data.expectedCriteria,
-        scoringRubric: toJsonInput(data.scoringRubric),
+        testScenario: data.testScenario || data.promptText,
+        expectedCriteria: data.expectedCriteria || [],
+        scoringRubric: toJsonInput(data.scoringRubric || []),
+        options: toJsonInput(data.options || []),
+        correctOptionId: data.correctOptionId ?? null,
+        explanation: data.explanation || '',
         source: data.source || 'Human',
         status: data.status || 'DRAFT',
         version: 1,
@@ -1953,11 +2022,18 @@ export const adminCreateClarityQuestion = async (req: AuthenticatedRequest, res:
       success: true,
       question: {
         ...withLegacyId(created),
+        options: toArray(created.options),
         scoringRubric: toArray(created.scoringRubric),
         aiMetadata: toRecord(created.aiMetadata),
       },
     });
   } catch (err: any) {
+    if (err?.code === 'P2002') {
+      return res.status(409).json({
+        error: 'A question with this questionId already exists.',
+        code: 'DUPLICATE_QUESTION_ID',
+      });
+    }
     return res.status(500).json({ error: err.message || 'Failed to create clarity question' });
   }
 };
@@ -2001,12 +2077,16 @@ export const adminUpdateClarityQuestion = async (req: AuthenticatedRequest, res:
       ...(d.topic !== undefined ? { topic: normalizeClarityTopic(d.topic) } : {}),
       ...(d.level !== undefined ? { level: d.level } : {}),
       ...(d.track !== undefined ? { track: d.track } : {}),
+      ...(d.questionType !== undefined ? { questionType: d.questionType } : {}),
       ...(d.title !== undefined ? { title: d.title } : {}),
       ...(d.promptText !== undefined ? { promptText: d.promptText } : {}),
       ...(d.hint !== undefined ? { hint: d.hint } : {}),
       ...(d.testScenario !== undefined ? { testScenario: d.testScenario } : {}),
       ...(d.expectedCriteria !== undefined ? { expectedCriteria: d.expectedCriteria } : {}),
       ...(d.scoringRubric !== undefined ? { scoringRubric: toJsonInput(d.scoringRubric) } : {}),
+      ...(d.options !== undefined ? { options: toJsonInput(d.options) } : {}),
+      ...(d.correctOptionId !== undefined ? { correctOptionId: d.correctOptionId } : {}),
+      ...(d.explanation !== undefined ? { explanation: d.explanation } : {}),
       ...(d.status !== undefined ? { status: d.status } : {}),
       ...(d.reviewNotes !== undefined ? { reviewNotes: d.reviewNotes } : {}),
       ...(d.aiMetadata !== undefined ? { aiMetadata: toJsonInput(d.aiMetadata) } : {}),
@@ -2021,6 +2101,7 @@ export const adminUpdateClarityQuestion = async (req: AuthenticatedRequest, res:
       success: true,
       question: {
         ...withLegacyId(updated),
+        options: toArray(updated.options),
         scoringRubric: toArray(updated.scoringRubric),
         aiMetadata: toRecord(updated.aiMetadata),
       },

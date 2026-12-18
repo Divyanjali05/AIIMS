@@ -28,6 +28,7 @@ import {
   DifficultyLevel,
 } from '../../data/learnAIResources';
 import { AITool, AudienceMode } from '../../types';
+import { sanitizeExternalNavigationUrl } from '../../utils/urlSecurity';
 
 export interface LearnAISectionProps {
   currentAudienceMode: AudienceMode;
@@ -993,37 +994,39 @@ export const LearnAISection: React.FC<LearnAISectionProps> = ({
                   </div>
 
                   {/* External Link Action */}
-                  <a
-                    href={resource.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                      fontSize: '12.5px',
-                      fontWeight: 700,
-                      color: 'var(--aiims-text-heading, #0f172a)',
-                      textDecoration: 'none',
-                      padding: '6px 12px',
-                      borderRadius: '6px',
-                      backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
-                      border: '1px solid var(--aiims-border-card, #e2e8f0)',
-                      transition: 'all 0.15s ease',
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.backgroundColor = 'var(--aiims-primary, #0f172a)';
-                      e.currentTarget.style.color = '#ffffff';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.backgroundColor =
-                        'var(--aiims-bg-card-subtle, #f8fafc)';
-                      e.currentTarget.style.color = 'var(--aiims-text-heading, #0f172a)';
-                    }}
-                  >
-                    <span>{resource.isVerified ? 'Open Resource' : 'Open Search Link'}</span>
-                    <ExternalLink size={13} />
-                  </a>
+                  {sanitizeExternalNavigationUrl(resource.url) && (
+                    <a
+                      href={sanitizeExternalNavigationUrl(resource.url)!}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        fontSize: '12.5px',
+                        fontWeight: 700,
+                        color: 'var(--aiims-text-heading, #0f172a)',
+                        textDecoration: 'none',
+                        padding: '6px 12px',
+                        borderRadius: '6px',
+                        backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                        border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                        transition: 'all 0.15s ease',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.backgroundColor = 'var(--aiims-primary, #0f172a)';
+                        e.currentTarget.style.color = '#ffffff';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.backgroundColor =
+                          'var(--aiims-bg-card-subtle, #f8fafc)';
+                        e.currentTarget.style.color = 'var(--aiims-text-heading, #0f172a)';
+                      }}
+                    >
+                      <span>{resource.isVerified ? 'Open Resource' : 'Open Search Link'}</span>
+                      <ExternalLink size={13} />
+                    </a>
+                  )}
                 </div>
               </div>
             );

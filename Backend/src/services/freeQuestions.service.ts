@@ -84,6 +84,16 @@ export class FreeQuestionsService {
   }
 
   /**
+   * Returns the module-specific paid submission rate ('FOCUS' = 25 AC, 'CLARITY' = 15 AC).
+   */
+  public static getPaidChargeForModule(moduleName: 'CLARITY' | 'FOCUS' | string): number {
+    const cleanMod = (moduleName || '').trim().toUpperCase();
+    return cleanMod === 'FOCUS'
+      ? CREDIT_ECONOMY_CONFIG.FOCUS_PAID_SUBMISSION_CHARGE
+      : CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE;
+  }
+
+  /**
    * Returns authoritative submission pricing for a learner, module, and level from PostgreSQL.
    */
   public static async getSubmissionChargeForLearner(
@@ -96,7 +106,7 @@ export class FreeQuestionsService {
     const isFree = await this.isFirstSubmissionInLevelFree(learnerId, moduleName, level, dbClient);
     return {
       isFree,
-      costAC: isFree ? 0 : CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE,
+      costAC: isFree ? 0 : this.getPaidChargeForModule(moduleName),
       level,
     };
   }
@@ -173,7 +183,7 @@ export class FreeQuestionsService {
   }
 
   /**
-   * Returns authoritative submission cost for a question (0 AC if free, 15 AC if paid).
+   * Returns authoritative submission cost for a question (0 AC if free, 25 AC for Focus, 15 AC for Clarity).
    */
   public static getSubmissionCharge(
     moduleName: 'CLARITY' | 'FOCUS' | string,
@@ -183,7 +193,7 @@ export class FreeQuestionsService {
     if (this.isFreeQuestion(moduleName, levelName, questionId)) {
       return 0;
     }
-    return CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE;
+    return this.getPaidChargeForModule(moduleName);
   }
 
   /**

@@ -398,7 +398,7 @@ describe('AIIMS Phase 5: Focus Module & Practice Challenges Suite', () => {
   // ==========================================================================
   // SUITE 3: Credit Economy & Pricing Rules
   // ==========================================================================
-  describe('Suite 3: Credit Economy (15 AC & First-Free Guarantee)', () => {
+  describe('Suite 3: Credit Economy (25 AC & First-Free Guarantee)', () => {
     it('3.1 provides the first attempt in a category FREE (0 AC deducted)', async () => {
       const startReq = createMockReq(LEARNER_USER, {
         category: 'Evaluation & Auditing',
@@ -424,9 +424,14 @@ describe('AIIMS Phase 5: Focus Module & Practice Challenges Suite', () => {
 
       const finalBalance = await creditsLedgerService.getBalance(LEARNER_USER.id);
       expect(finalBalance).toBe(initialBalance); // Balance unchanged on free attempt
+
+      const freeFocusSpendRows = await prisma.creditLedger.findMany({
+        where: { userId: LEARNER_USER.id, type: 'SPEND', source: 'FOCUS' },
+      });
+      expect(freeFocusSpendRows).toHaveLength(0);
     });
 
-    it('3.2 charges exactly 15 AC on subsequent attempts in that level', async () => {
+    it('3.2 charges exactly 25 AC on subsequent attempts in that level and writes one SPEND row', async () => {
       // First attempt (Free)
       const startReq1 = createMockReq(LEARNER_USER, {
         category: 'Agentic Systems',
@@ -461,16 +466,24 @@ describe('AIIMS Phase 5: Focus Module & Practice Challenges Suite', () => {
 
       await submitFocusTaskAttemptHandler(submitReq2, submitRes2);
 
+      expect(FOCUS_SUBSEQUENT_PRICE_AC).toBe(25);
       expect(submitState2.statusCode).toBe(200);
       expect(submitState2.data.isFirstAttemptFree).toBe(false);
-      expect(submitState2.data.creditsDeducted).toBe(15);
+      expect(submitState2.data.creditsDeducted).toBe(25);
 
       const balanceAfterSecond = await creditsLedgerService.getBalance(LEARNER_USER.id);
-      expect(balanceBeforeSecond - balanceAfterSecond).toBe(15);
+      expect(balanceBeforeSecond - balanceAfterSecond).toBe(25);
+
+      const focusSpendRows = await prisma.creditLedger.findMany({
+        where: { userId: LEARNER_USER.id, type: 'SPEND', source: 'FOCUS' },
+      });
+      expect(focusSpendRows).toHaveLength(1);
+      expect(focusSpendRows[0].amount).toBe(25);
+      expect(focusSpendRows[0].source).toBe('FOCUS');
     });
 
-    it('3.3 triggers overdraft protection (HTTP 402 INSUFFICIENT_CREDITS) when balance < 15 AC', async () => {
-      // Set learner balance to 10 AC (insufficient for 15 AC fee)
+    it('3.3 triggers overdraft protection (HTTP 402 INSUFFICIENT_CREDITS) when balance < 25 AC', async () => {
+      // Set learner balance to 10 AC (insufficient for 25 AC fee)
       await prisma.user.update({
         where: { id: SECOND_LEARNER.id },
         data: { aiimsCredits: 10 },
@@ -508,7 +521,7 @@ describe('AIIMS Phase 5: Focus Module & Practice Challenges Suite', () => {
 
       expect(submitState.statusCode).toBe(402);
       expect(submitState.data.code).toBe('INSUFFICIENT_CREDITS');
-      expect(submitState.data.requiredCredits).toBe(15);
+      expect(submitState.data.requiredCredits).toBe(25);
 
       // Verify zero balance mutation
       const finalBalance = await creditsLedgerService.getBalance(SECOND_LEARNER.id);
@@ -559,12 +572,12 @@ describe('AIIMS Phase 5: Focus Module & Practice Challenges Suite', () => {
 
       await submitFocusTaskAttemptHandler(submitReq, submitRes);
 
-      // Graceful evidence-based fallback accepts valid submission and charges 15 AC only upon acceptance
+      // Graceful evidence-based fallback accepts valid submission and charges 25 AC only upon acceptance
       expect(submitState.statusCode).toBe(200);
-      expect(submitState.data.creditsDeducted).toBe(15);
+      expect(submitState.data.creditsDeducted).toBe(25);
 
       const balance = await creditsLedgerService.getBalance(LEARNER_USER.id);
-      expect(balance).toBe(85);
+      expect(balance).toBe(75);
     });
 
     it('3.5 (Product Decision D4) awards +50 XP but NO automatic AC rewards on completion', async () => {

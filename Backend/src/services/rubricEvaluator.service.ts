@@ -18,6 +18,8 @@ export interface EvaluateAnswerParams {
   question: QuestionInfo;
   rubric: RubricCriterionInput[];
   learnerAnswer: string;
+  /** `prompt` when the learner wrote in a prompt editor: the prompt itself is what is graded. */
+  submissionType?: 'prompt' | 'answer';
   completionRunner?: (prompt: string) => Promise<string>;
   disableRetries?: boolean;
 }
@@ -169,7 +171,12 @@ export class RubricEvaluatorService {
     }
 
     // 3. Construct LLM Prompt
-    const prompt = this.buildEvaluationPrompt(question, effectiveRubric, cleanAnswer);
+    const prompt = this.buildEvaluationPrompt(
+      question,
+      effectiveRubric,
+      cleanAnswer,
+      params.submissionType
+    );
 
     // Helper to categorize provider errors
     const resolveProviderErrorCode = (err: any): string => {
@@ -257,7 +264,8 @@ export class RubricEvaluatorService {
   private buildEvaluationPrompt(
     question: QuestionInfo,
     rubric: RubricCriterionInput[],
-    learnerAnswer: string
+    learnerAnswer: string,
+    submissionType: 'prompt' | 'answer' = 'answer'
   ): string {
     const rubricCriteriaText = rubric
       .map(
@@ -275,6 +283,18 @@ export class RubricEvaluatorService {
       ? `SCENARIO / WORKPLACE CONTEXT:\n"""\n${question.testScenario}\n"""\n`
       : '';
 
+    const promptTaskText =
+      submissionType === 'prompt'
+        ? `
+WHAT THE LEARNER WAS ASKED TO WRITE:
+The learner worked in a prompt editor that told them to write a prompt that guides an AI to complete the task. Their submission is therefore normally a PROMPT (instructions for an AI), although some learners answer the task directly.
+- If the submission is a prompt, grade the prompt itself: how well it would lead a capable AI to a result that meets each rubric criterion (role, objective, context, constraints, output format, checks). Read every criterion as "would following this prompt satisfy it?".
+- NEVER lower a score because the submission is instructions or a description of the required output instead of the finished output. That is what the learner was asked to write.
+- If the submission answers the task directly, grade the answer against the same criteria.
+- A submission that only repeats the task text, without adding guidance of its own, earns low credit.
+`
+        : '';
+
     return `You are the AIIMS Senior Rubric Assessment Evaluator.
 Your responsibility is to grade the learner's submitted answer strictly and objectively against the explicit rubric.
 
@@ -288,7 +308,7 @@ LEARNER'S SUBMITTED ANSWER:
 """
 ${learnerAnswer}
 """
-
+${promptTaskText}
 STRICT EVALUATION INSTRUCTIONS:
 1. Grade SOLELY on demonstrated evidence of competence in what the learner actually wrote.
 2. DO NOT reward answer length:

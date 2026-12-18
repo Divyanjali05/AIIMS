@@ -1,5 +1,6 @@
 import React from 'react';
 import { Home, Route, ClipboardCheck, Wallet, Settings } from 'lucide-react';
+import { TabLink } from './TabLink';
 
 export interface BottomNavProps {
   activeTab: string;
@@ -11,7 +12,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, setActiveTab })
     { id: 'home', label: 'Home', icon: Home },
     { id: 'journey', label: 'Journey', icon: Route },
     { id: 'assessment', label: 'Assessment', icon: ClipboardCheck },
-    { id: 'wallet', label: 'Wallet', icon: Wallet },
+    { id: 'wallet', label: 'AI Wallet', icon: Wallet },
     { id: 'settings', label: 'Profile', icon: Settings },
   ];
 
@@ -22,11 +23,11 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, setActiveTab })
         const isActive = activeTab === item.id;
 
         return (
-          <button
+          <TabLink
             key={item.id}
-            type="button"
+            tab={item.id}
             className={`aiims-bottom-nav-item ${isActive ? 'active' : ''}`}
-            onClick={() => setActiveTab(item.id)}
+            onNavigate={() => setActiveTab(item.id)}
             aria-label={item.label}
             aria-current={isActive ? 'page' : undefined}
           >
@@ -60,7 +61,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, setActiveTab })
             >
               {item.label}
             </span>
-          </button>
+          </TabLink>
         );
       })}
     </nav>

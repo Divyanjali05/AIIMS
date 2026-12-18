@@ -9,6 +9,7 @@ import {
   searchToolsSchema,
   matchToolSchema,
   compareToolsSchema,
+  compareCustomToolsSchema,
   registerSourceSchema,
   walletOperationSchema,
   confirmUsageSchema,
@@ -24,6 +25,8 @@ import {
   getTaxonomy,
   getDomainCards,
   compareTools,
+  compareCustomTools,
+  ensureToolCatalogLoaded,
   getGaps,
   triggerDiscovery,
   getNewTools,
@@ -69,9 +72,18 @@ router.get('/wallet/domain-cards', getDomainCards);
 router.get('/wallet/domain-explorer', getDomainExplorer);
 router.post(
   '/wallet/compare',
-  aiExecutionRateLimiter,
+  generalApiRateLimiter,
+  ensureToolCatalogLoaded,
   validateBody(compareToolsSchema),
   compareTools
+);
+router.post(
+  '/wallet/compare-custom',
+  requireAuth,
+  aiExecutionRateLimiter,
+  ensureToolCatalogLoaded,
+  validateBody(compareCustomToolsSchema),
+  compareCustomTools
 );
 router.post('/wallet/analyze-prompt', requireAuth, aiExecutionRateLimiter, analyzePromptHandler);
 router.post('/wallet/infer-tool', requireAuth, aiExecutionRateLimiter, inferToolHandler);
@@ -144,7 +156,13 @@ router.get(
   requireWalletUnlock,
   getPersonalizedToolMatching
 );
-router.post('/wallet/discover/trigger', requireAuth, aiExecutionRateLimiter, triggerDiscovery);
+router.post(
+  '/wallet/discover/trigger',
+  requireAuth,
+  requireRole('admin'),
+  aiExecutionRateLimiter,
+  triggerDiscovery
+);
 
 // Admin-Only Discovery & Tool Management routes
 router.get('/tools/discovery/runs', requireAuth, requireRole('admin'), getDiscoveryRuns);

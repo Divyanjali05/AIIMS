@@ -8,6 +8,7 @@ import {
   ExtractedDocumentQuestionCandidate,
 } from './focusDocumentExtractor.service';
 import { writeAuditLog } from './auditLog.service';
+import { escapeLikePattern } from '../utils/queryParams';
 
 export function requireAdminEmail(adminEmail?: string): string {
   const clean = String(adminEmail || '').trim();
@@ -106,6 +107,9 @@ function assertDb() {
   }
 }
 
+const normalizeOptionLabel = (label: string): string =>
+  label.trim().replace(/\s+/g, ' ').toLowerCase();
+
 export function validateQuestionFields(
   input: Partial<SaveFocusQuestionInput>,
   strictForApproval: boolean
@@ -135,6 +139,8 @@ export function validateQuestionFields(
       errors.push('MCQ requires at least 2 non-empty options.');
     } else if (uniqueIds.size !== opts.length) {
       errors.push('MCQ option IDs must be unique.');
+    } else if (new Set(opts.map((o) => normalizeOptionLabel(o.label))).size !== opts.length) {
+      errors.push('MCQ options must not repeat the same answer text.');
     }
     const corr = (input.correctOptionId || '').trim();
     if (!corr || !opts.some((o) => o.id.trim() === corr)) {
@@ -399,10 +405,10 @@ export class FocusAdminCmsService {
       const term = params.search.trim();
       filterClauses.push({
         OR: [
-          { title: { contains: term, mode: 'insensitive' } },
-          { promptText: { contains: term, mode: 'insensitive' } },
-          { questionId: { contains: term, mode: 'insensitive' } },
-          { topic: { contains: term, mode: 'insensitive' } },
+          { title: { contains: escapeLikePattern(term), mode: 'insensitive' } },
+          { promptText: { contains: escapeLikePattern(term), mode: 'insensitive' } },
+          { questionId: { contains: escapeLikePattern(term), mode: 'insensitive' } },
+          { topic: { contains: escapeLikePattern(term), mode: 'insensitive' } },
         ],
       });
     }
@@ -744,6 +750,14 @@ export class FocusAdminCmsService {
             );
             err.status = 404;
             err.code = 'SET_NOT_FOUND';
+            throw err;
+          }
+          if (targetSet.difficulty !== data.difficulty) {
+            const err: Error & { status?: number; code?: string } = new Error(
+              `Question difficulty is ${data.difficulty}, but the set "${targetSet.title}" is ${targetSet.difficulty}. Choose a matching set.`
+            );
+            err.status = 400;
+            err.code = 'SET_DIFFICULTY_MISMATCH';
             throw err;
           }
           if (targetSet.isPublished && targetStatus !== 'APPROVED') {

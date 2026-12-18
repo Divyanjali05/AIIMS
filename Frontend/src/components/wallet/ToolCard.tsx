@@ -14,6 +14,7 @@ import { Button } from '../common/Button';
 import { Badge } from '../common/Badge';
 import { AITool } from '../../types';
 import { MarketTierBadge } from './MarketTierBadge';
+import { sanitizeExternalNavigationUrl } from '../../utils/urlSecurity';
 
 export interface ToolCardProps {
   tool: AITool;
@@ -262,9 +263,9 @@ export const ToolCard: React.FC<ToolCardProps> = ({
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
             {/* Vendor Website Action */}
-            {tool.officialWebsite && (
+            {sanitizeExternalNavigationUrl(tool.officialWebsite) && (
               <a
-                href={tool.officialWebsite}
+                href={sanitizeExternalNavigationUrl(tool.officialWebsite)!}
                 target="_blank"
                 rel="noopener noreferrer"
                 title={`Visit ${tool.name} official website`}

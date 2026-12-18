@@ -1,8 +1,10 @@
-import { describe, it, expect, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import { questionBankService, TARGET_MINIMUM_PER_LEVEL } from '../questionBank.service';
 import { similarityDetectorService } from '../similarityDetector.service';
 import { aiQuestionGeneratorService } from '../aiQuestionGenerator.service';
 import { rubricEvaluatorService } from '../rubricEvaluator.service';
+import { serveQuestionHandler } from '../../controllers/question.controller';
+import { AuthenticatedRequest } from '../../middleware/auth.middleware';
 import { prisma } from '../../config/prisma';
 import { initSeedQuestions } from '../seedQuestions';
 import { resetPrismaTestDouble, uninstallPrismaTestDouble } from './helpers/prismaTestDouble';
@@ -42,6 +44,10 @@ describe('AIIMS Question Bank & AI Generation Engine', () => {
       });
     });
     await initSeedQuestions();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   afterAll(() => {
@@ -318,6 +324,155 @@ describe('AIIMS Question Bank & AI Generation Engine', () => {
       expect(history.length).toBe(1);
       expect(history[0].attemptId).toBe(submitRes.attempt.attemptId);
       expect(history[0].score).toBe(submitRes.attempt.score);
+    });
+  });
+
+  describe('7. Canonical Clarity Routing & Exhaustion Guard on /questions/serve', () => {
+    function createServeReq(userId: string, body: Record<string, unknown>): AuthenticatedRequest {
+      return {
+        user: {
+          id: userId,
+          _id: userId,
+          role: 'learner',
+          college: 'AIIMS Test College',
+        },
+        headers: { 'x-client': 'web' },
+        body,
+        query: {},
+        params: {},
+      } as unknown as AuthenticatedRequest;
+    }
+
+    function createServeRes() {
+      const res: any = {
+        statusCode: 200,
+        body: null,
+        status(code: number) {
+          this.statusCode = code;
+          return this;
+        },
+        json(payload: any) {
+          this.body = payload;
+          return this;
+        },
+      };
+      return res;
+    }
+
+    it('serves canonical topic/level pairs and rejects mismatched difficulty with HTTP 400 without AI generation', async () => {
+      const genSpy = vi.spyOn(aiQuestionGeneratorService, 'generateQuestion');
+
+      // Mismatched canonical requests -> 400 with zero AI generation or DB writes
+      const badWorkflow = createServeRes();
+      await serveQuestionHandler(
+        createServeReq('learner-qb-mismatch', {
+          topic: 'workflow',
+          level: 'Easy',
+          track: 'General',
+        }),
+        badWorkflow
+      );
+      expect(badWorkflow.statusCode).toBe(400);
+      expect(badWorkflow.body.code).toBe('CANONICAL_TOPIC_LEVEL_MISMATCH');
+      expect(badWorkflow.body.expectedLevel).toBe('Medium');
+
+      const badAgents = createServeRes();
+      await serveQuestionHandler(
+        createServeReq('learner-qb-mismatch', {
+          topic: 'AI Agents',
+          level: 'Medium',
+          track: 'General',
+        }),
+        badAgents
+      );
+      expect(badAgents.statusCode).toBe(400);
+      expect(badAgents.body.code).toBe('CANONICAL_TOPIC_LEVEL_MISMATCH');
+      expect(badAgents.body.expectedLevel).toBe('Hard');
+
+      expect(genSpy).not.toHaveBeenCalled();
+      expect(
+        await prisma.questionAssignment.count({ where: { learnerId: 'learner-qb-mismatch' } })
+      ).toBe(0);
+
+      // Valid canonical requests serve static approved rows
+      const okWorkflow = createServeRes();
+      await serveQuestionHandler(
+        createServeReq('learner-qb-valid-wf', {
+          topic: 'workflow',
+          level: 'Medium',
+          track: 'General',
+        }),
+        okWorkflow
+      );
+      expect(okWorkflow.statusCode).toBe(200);
+      expect(okWorkflow.body.source).toBe('BANK');
+      expect(okWorkflow.body.question.topic).toBe('Workflow');
+      expect(okWorkflow.body.question.level).toBe('Medium');
+      expect(genSpy).not.toHaveBeenCalled();
+    });
+
+    it('returns HTTP 409 BANK_EXHAUSTED with zero AI fallback or persisted rows when a canonical topic has no eligible static questions', async () => {
+      const genSpy = vi.spyOn(aiQuestionGeneratorService, 'generateQuestion');
+      const countBefore = await prisma.questionBank.count();
+
+      // Exhaust all 10 static questions for Understanding
+      for (let i = 0; i < 10; i++) {
+        const res = createServeRes();
+        await serveQuestionHandler(
+          createServeReq('learner-qb-exhaust', {
+            topic: 'Understanding',
+            level: 'Easy',
+            track: 'General',
+          }),
+          res
+        );
+        expect(res.statusCode).toBe(200);
+        expect(res.body.source).toBe('BANK');
+        await prisma.questionAssignment.update({
+          where: { assignmentId: res.body.assignmentId },
+          data: { status: 'SUBMITTED' },
+        });
+      }
+
+      const assignmentsBefore = await prisma.questionAssignment.count({
+        where: { learnerId: 'learner-qb-exhaust' },
+      });
+      expect(assignmentsBefore).toBe(10);
+
+      // 11th request must fail closed with 409 BANK_EXHAUSTED (no AI generation, no new question or assignment)
+      const exhaustedRes = createServeRes();
+      await serveQuestionHandler(
+        createServeReq('learner-qb-exhaust', {
+          topic: 'Understanding',
+          level: 'Easy',
+          track: 'General',
+        }),
+        exhaustedRes
+      );
+      expect(exhaustedRes.statusCode).toBe(409);
+      expect(exhaustedRes.body.code).toBe('BANK_EXHAUSTED');
+
+      // Unsupported track on canonical topic also fails closed without AI fallback
+      const codingCanonicalRes = createServeRes();
+      await serveQuestionHandler(
+        createServeReq('learner-qb-coding', {
+          topic: 'Workflow',
+          level: 'Medium',
+          track: 'Coding',
+        }),
+        codingCanonicalRes
+      );
+      expect(codingCanonicalRes.statusCode).toBe(409);
+      expect(codingCanonicalRes.body.code).toBe('BANK_EXHAUSTED');
+
+      expect(genSpy).not.toHaveBeenCalled();
+      expect(await prisma.questionBank.count()).toBe(countBefore);
+      expect(
+        await prisma.questionAssignment.count({ where: { learnerId: 'learner-qb-exhaust' } })
+      ).toBe(10);
+      expect(
+        await prisma.questionAssignment.count({ where: { learnerId: 'learner-qb-coding' } })
+      ).toBe(0);
     });
   });
 });

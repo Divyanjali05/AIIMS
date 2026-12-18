@@ -28,6 +28,8 @@ export interface RateLimitOptions {
   statusCode?: number;
   skipSuccessfulRequests?: boolean;
   skip?: (req: Request, res: Response) => boolean;
+  /** Who a request is counted against. Defaults to the client IP. */
+  keyGenerator?: (req: Request) => string;
 }
 
 /**
@@ -42,6 +44,7 @@ export const createRateLimiter = (options: RateLimitOptions) => {
     statusCode = 429,
     skipSuccessfulRequests = false,
     skip,
+    keyGenerator = getTrustedClientIp,
   } = options;
 
   const store = new MemoryStore();
@@ -56,11 +59,13 @@ export const createRateLimiter = (options: RateLimitOptions) => {
     validate: false,
     skipSuccessfulRequests,
     skip,
-    keyGenerator: (req: Request) => {
-      return getTrustedClientIp(req);
-    },
+    keyGenerator,
     handler: (req: Request, res: Response, _next, opts) => {
-      const retryAfter = Math.ceil(opts.windowMs / 1000);
+      // Time left in this caller's window, not the full window length
+      const resetTime = (req as Request & { rateLimit?: { resetTime?: Date } }).rateLimit
+        ?.resetTime;
+      const remainingMs = resetTime ? resetTime.getTime() - Date.now() : opts.windowMs;
+      const retryAfter = Math.max(1, Math.ceil(remainingMs / 1000));
       res.setHeader('Retry-After', retryAfter);
       res.setHeader('X-RateLimit-Limit', max);
       res.setHeader('X-RateLimit-Remaining', 0);
@@ -145,18 +150,46 @@ export const totpRateLimiter = createRateLimiter({
   message: 'Too many 2FA attempts. Please wait before trying again.',
 });
 
-// 4. Admin Management Rate Limiter: max 120 requests per 15 minutes per IP
+const isReadRequest = (req: Request): boolean => ['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+
+// 4. Admin Management Rate Limiters (per IP, per 15 minutes). One console page loads several
+// lists, so reads get a higher budget than changes; changes keep the strict 120 limit.
+export const adminReadRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 1000,
+  message: 'Too many administrative requests. Please slow down.',
+  skip: (req) => !isReadRequest(req),
+});
+
 export const adminRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   max: 120,
   message: 'Too many administrative requests. Please slow down.',
+  skip: isReadRequest,
 });
 
-// 5. Evaluator Queue & Review Rate Limiter: max 120 requests per 15 minutes per IP
+/** Counts signed-in staff by account, so evaluators sharing an office IP do not share a budget. */
+const staffAccountKey = (req: Request): string => {
+  const userId = (req as Request & { user?: { id?: string } }).user?.id;
+  return userId ? `user:${userId}` : getTrustedClientIp(req);
+};
+
+// 5. Evaluator Queue & Review Rate Limiters (per account). Browsing the portal costs several
+// reads per page, so reads get a large budget in a short window; changes keep the strict limit.
+export const evaluatorReadRateLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: 600,
+  message: 'You have made a lot of requests. Please try again shortly.',
+  skip: (req) => !isReadRequest(req),
+  keyGenerator: staffAccountKey,
+});
+
 export const evaluatorRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   max: 120,
-  message: 'Too many evaluation requests. Please slow down.',
+  message: 'You have submitted a lot of changes. Please try again shortly.',
+  skip: isReadRequest,
+  keyGenerator: staffAccountKey,
 });
 
 // 6. Submission & Resubmission Rate Limiter: max 60 requests per 15 minutes per IP

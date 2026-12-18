@@ -1,27 +1,24 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useLearner } from '../../context/LearnerContext';
 import { apiClient } from '../../api/client';
+import { useTabParam } from '../../hooks/useTabParam';
+import { describeGap } from '../../utils/assessmentGaps';
 import {
   BarChart3,
   Users,
   Globe,
-  TrendingUp,
-  AlertTriangle,
   Lock,
   ArrowRight,
   FileText,
-  Wallet,
   Sparkles,
   Award,
   CheckCircle2,
-  Target,
   ShieldCheck,
   Compass,
 } from 'lucide-react';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { PageHeader } from '../../components/common/PageHeader';
-import { MentorMessage } from '../../components/common/MentorMessage';
 import { Badge } from '../../components/common/Badge';
 import { RadarChart } from '../../components/charts/RadarChart';
 import { DimensionScore, PeerBranchComparisonResult, CohortAllComparisonResult } from '../../types';
@@ -36,9 +33,11 @@ interface AnalysisScreenProps {
   setActiveTab?: (tab: string) => void;
 }
 
+const PROFILE_TABS = ['me', 'compare', 'overall'] as const;
+
 export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) => {
-  const { state, viewAnalysis, selectClarityArea } = useLearner();
-  const [activeSubTab, setActiveSubTab] = useState<'me' | 'compare' | 'overall'>('me');
+  const { state, viewAnalysis } = useLearner();
+  const [activeSubTab, setActiveSubTab] = useTabParam(PROFILE_TABS);
 
   const [peerBranchData, setPeerBranchData] = useState<PeerBranchComparisonResult | null>(null);
   const [cohortAllData, setCohortAllData] = useState<CohortAllComparisonResult | null>(null);
@@ -59,18 +58,40 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
     userPercentile?: number;
   }>({ available: false, totalComparableRecords: 0, minRequiredRecords: 30 });
 
+  const [peersChecked, setPeersChecked] = useState(false);
+
   const isCompleted = state.assessment.status === 'completed';
+
+  const analysisStatusRef = useRef(state.analysis?.status);
+  analysisStatusRef.current = state.analysis?.status;
 
   useEffect(() => {
     if (isCompleted) {
+      if (analysisStatusRef.current === 'unlocked') {
+        // Saved on the server too, so the stage stays completed after a reload
+        apiClient
+          .markAnalysisViewed()
+          .catch((err) => console.warn('Profile visit was not saved:', err));
+      }
       viewAnalysis();
       apiClient
         .getPeerBenchmarks()
         .then((res) => {
           if (res) setPeerData(res);
         })
-        .catch((err) => console.warn('Peer benchmarks notice:', err));
+        .catch((err) => console.warn('Peer benchmarks notice:', err))
+        .finally(() => setPeersChecked(true));
+    }
+  }, [isCompleted, viewAnalysis]);
 
+  // Both comparisons need at least 5 peers, so ask for them only when that can succeed or when
+  // the learner opens a comparison tab.
+  const needsComparison =
+    isCompleted &&
+    (activeSubTab !== 'me' || (peersChecked && peerData.totalComparableRecords >= 5));
+
+  useEffect(() => {
+    if (needsComparison) {
       apiClient
         .getPeerBranchComparison()
         .then((res) => {
@@ -85,14 +106,7 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
         })
         .catch((err) => console.warn('Cohort comparison notice:', err));
     }
-  }, [isCompleted, viewAnalysis]);
-
-  const handleExploreArea = (areaName: string) => {
-    selectClarityArea(areaName);
-    if (setActiveTab) {
-      setActiveTab('clarity');
-    }
-  };
+  }, [needsComparison]);
 
   // LOCKED STATE
   if (!isCompleted) {
@@ -161,7 +175,6 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
     overallConfidence,
     overallEvidenceCoverage,
     assessmentStatus,
-    scoringVersion,
     capabilities,
     strongestSkill,
     roomToGrow,
@@ -205,8 +218,6 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
 
   const topCapability = strongestSkill.name;
   const growthArea = roomToGrow.name;
-  const activeFocus = state.focus.selectedTrack || 'AI Workflow Design';
-  const userToolsCount = state.aiWallet?.userTools?.length || 0;
 
   return (
     <div
@@ -222,9 +233,9 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
       <PageHeader
         icon={<FileText size={24} />}
         title="MY AI PROFILE"
-        description="Evidence-backed AI Capability Profile and Anthropic Diagnostic Evaluation."
+        description="Evidence-backed AI Capability Profile from your AIIMS Diagnostic Evaluation."
         badge={{
-          label: `Engine ${scoringVersion || '3.0.0-evidence-based'}`,
+          label: 'Evidence-based scoring',
           variant: 'primary',
           icon: <ShieldCheck size={12} />,
         }}
@@ -314,16 +325,16 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
               fontWeight: 800,
               backgroundColor:
                 activeSubTab === 'compare'
-                  ? 'rgba(255, 255, 255, 0.25)'
+                  ? 'var(--aiims-bg-card, #ffffff)'
                   : 'var(--aiims-tint-purple-bg)',
-              color: activeSubTab === 'compare' ? '#ffffff' : 'var(--aiims-tint-purple-text)',
+              color: 'var(--aiims-tint-purple-text)',
             }}
           >
             {peerBranchData?.available
               ? `Branch Avg: ${peerBranchData.peerAverage}/100`
               : peerData.available
                 ? `Peer Avg: ${peerData.peerOverallAverage}/100`
-                : 'k ≥ 5 Guard'}
+                : 'Needs 5+ peers'}
           </span>
         </Button>
 
@@ -343,16 +354,16 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
               fontWeight: 800,
               backgroundColor:
                 activeSubTab === 'overall'
-                  ? 'rgba(255, 255, 255, 0.25)'
+                  ? 'var(--aiims-bg-card, #ffffff)'
                   : 'var(--aiims-tint-indigo-bg)',
-              color: activeSubTab === 'overall' ? '#ffffff' : 'var(--aiims-primary)',
+              color: 'var(--aiims-primary)',
             }}
           >
             {cohortAllData?.available
               ? `${cohortAllData.userPercentile}th Percentile`
               : peerData.available
                 ? `${peerData.userPercentile}th Percentile`
-                : 'k ≥ 5 Guard'}
+                : 'Needs 5+ peers'}
           </span>
         </Button>
       </div>
@@ -386,8 +397,7 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
                       color: 'var(--aiims-text-heading)',
                     }}
                   >
-                    Diagnostic Profile Summary (Scoring Version{' '}
-                    {scoringVersion || '3.0.0-evidence-based'})
+                    Diagnostic Profile Summary
                   </h3>
                   <p
                     style={{
@@ -707,7 +717,7 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
                       <strong>Gaps / Growth Areas:</strong>
                       <ul style={{ margin: '2px 0 0 14px', padding: 0 }}>
                         {capabilities.solvingWithAI.identifiedGaps.slice(0, 2).map((g, i) => (
-                          <li key={i}>{g}</li>
+                          <li key={i}>{describeGap(g, userAnswers)}</li>
                         ))}
                       </ul>
                     </div>
@@ -875,264 +885,6 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
               </Surface>
             </div>
           </Surface>
-
-          {/* SECTION 2: STRENGTHS & ROOM TO GROW GRID */}
-          <div className="aiims-card-grid-2col">
-            {/* STRENGTHS */}
-            <Surface
-              variant="bordered"
-              radius="lg"
-              padding="lg"
-              style={{
-                backgroundColor: 'var(--aiims-card-mint-bg, #f0fdf4)',
-                border: '1px solid var(--aiims-card-mint-border, #bbf7d0)',
-                borderLeft: '6px solid #059669',
-              }}
-            >
-              <div
-                style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}
-              >
-                <TrendingUp style={{ width: '20px', height: '20px', color: '#059669' }} />
-                <h2
-                  style={{
-                    margin: 0,
-                    fontSize: '18px',
-                    fontWeight: 800,
-                    color: 'var(--aiims-card-mint-text, #064e3b)',
-                    fontFamily: "'Fredoka', sans-serif",
-                  }}
-                >
-                  STRONGEST SKILL
-                </h2>
-              </div>
-
-              <h3
-                style={{ margin: '0 0 6px', fontSize: '15px', fontWeight: 700, color: '#059669' }}
-              >
-                {strongestSkill.name} (Score: {strongestSkill.score}/100)
-              </h3>
-
-              <p
-                style={{
-                  margin: '0 0 14px',
-                  fontSize: '13px',
-                  color: 'var(--aiims-text-secondary, #166534)',
-                  lineHeight: 1.5,
-                }}
-              >
-                Your highest actual capability score supported by verified diagnostic evidence.
-              </p>
-
-              <div
-                style={{
-                  padding: '10px 12px',
-                  backgroundColor: 'var(--aiims-bg-card)',
-                  borderRadius: '8px',
-                  border: '1px solid var(--aiims-border-card)',
-                  fontSize: '12px',
-                  color: 'var(--aiims-text-body)',
-                  boxShadow: 'var(--aiims-shadow-card)',
-                }}
-              >
-                <strong style={{ color: 'var(--aiims-primary)' }}>Verified Evidence: </strong>{' '}
-                Strong accuracy and reasoning across contributing questions.
-              </div>
-            </Surface>
-
-            {/* ROOM TO GROW */}
-            <Surface
-              variant="bordered"
-              radius="lg"
-              padding="lg"
-              style={{
-                backgroundColor: 'var(--aiims-tint-amber-bg)',
-                border: '1px solid var(--aiims-tint-amber-border)',
-                borderLeft: '6px solid #d97706',
-              }}
-            >
-              <div
-                style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}
-              >
-                <AlertTriangle style={{ width: '20px', height: '20px', color: '#d97706' }} />
-                <h2
-                  style={{
-                    margin: 0,
-                    fontSize: '18px',
-                    fontWeight: 800,
-                    color: 'var(--aiims-text-heading)',
-                    fontFamily: "'Fredoka', sans-serif",
-                  }}
-                >
-                  ROOM TO GROW
-                </h2>
-              </div>
-
-              <h3
-                style={{
-                  margin: '0 0 6px',
-                  fontSize: '15px',
-                  fontWeight: 700,
-                  color: 'var(--aiims-tint-amber-text)',
-                }}
-              >
-                {roomToGrow.name} (Score: {roomToGrow.score}/100)
-              </h3>
-
-              <p
-                style={{
-                  margin: '0 0 14px',
-                  fontSize: '13px',
-                  color: 'var(--aiims-text-muted)',
-                  lineHeight: 1.5,
-                }}
-              >
-                Your lowest actual capability score, identifying your primary growth opportunity.
-              </p>
-
-              <Button
-                variant="primary"
-                size="sm"
-                icon={<ArrowRight size={14} />}
-                onClick={() => handleExploreArea(roomToGrow.name)}
-              >
-                Explore {roomToGrow.name} in Clarity
-              </Button>
-            </Surface>
-          </div>
-
-          {/* SECTION 3: CURRENT FOCUS & TOOLKIT COVERAGE */}
-          <div className="aiims-card-grid-2col">
-            <Surface variant="bordered" radius="lg" padding="lg">
-              <div
-                style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}
-              >
-                <Target size={20} color="#4f46e5" />
-                <h3
-                  style={{
-                    margin: 0,
-                    fontSize: '16px',
-                    fontWeight: 800,
-                    color: 'var(--aiims-text-heading, #0f172a)',
-                  }}
-                >
-                  YOUR CURRENT FOCUS
-                </h3>
-              </div>
-              <p style={{ fontSize: '14px', fontWeight: 700, color: '#4338ca', margin: '0 0 8px' }}>
-                {activeFocus}
-              </p>
-              <p
-                style={{
-                  fontSize: '12px',
-                  color: 'var(--aiims-text-secondary, #64748b)',
-                  margin: 0,
-                  lineHeight: 1.4,
-                }}
-              >
-                This focus track guides your AI Radar signals and tool recommendations in AI Wallet.
-              </p>
-            </Surface>
-
-            <Surface variant="bordered" radius="lg" padding="lg">
-              <div
-                style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}
-              >
-                <Wallet size={20} color="#059669" />
-                <h3
-                  style={{
-                    margin: 0,
-                    fontSize: '16px',
-                    fontWeight: 800,
-                    color: 'var(--aiims-text-heading, #0f172a)',
-                  }}
-                >
-                  YOUR TOOLKIT COVERAGE
-                </h3>
-              </div>
-              <p style={{ fontSize: '14px', fontWeight: 700, color: '#047857', margin: '0 0 8px' }}>
-                {userToolsCount} Tools in Wallet
-              </p>
-              <p
-                style={{
-                  fontSize: '12px',
-                  color: 'var(--aiims-text-secondary, #64748b)',
-                  margin: 0,
-                  lineHeight: 1.4,
-                }}
-              >
-                Explore AI Wallet to discover workflow automation tools mapped to your growth areas.
-              </p>
-            </Surface>
-          </div>
-
-          {/* SECTION 4: YOUR NEXT OPPORTUNITY */}
-          <Surface
-            variant="highlight"
-            radius="lg"
-            padding="lg"
-            style={{ border: '2px solid #6366f1' }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: '16px',
-              }}
-            >
-              <div>
-                <span
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: 800,
-                    color: '#4f46e5',
-                    textTransform: 'uppercase',
-                    letterSpacing: '1px',
-                  }}
-                >
-                  YOUR RECOMMENDED ACTION
-                </span>
-                <h2
-                  style={{
-                    fontSize: '20px',
-                    fontWeight: 800,
-                    color: 'var(--aiims-text-heading, #0f172a)',
-                    margin: '4px 0 6px',
-                    fontFamily: "'Fredoka', sans-serif",
-                  }}
-                >
-                  Connect {growthArea} to your AI Toolkit
-                </h2>
-                <p
-                  style={{
-                    fontSize: '13px',
-                    color: 'var(--aiims-text-secondary, #475569)',
-                    margin: 0,
-                    maxWidth: '650px',
-                    lineHeight: 1.5,
-                  }}
-                >
-                  Your assessment indicates a key opportunity in {growthArea}. Discover and evaluate
-                  tools in AI Wallet specifically suited for workflow automation.
-                </p>
-              </div>
-
-              <Button
-                variant="violet"
-                size="lg"
-                icon={<Wallet size={18} />}
-                onClick={() => setActiveTab && setActiveTab('wallet')}
-              >
-                Explore AI Wallet Tools
-              </Button>
-            </div>
-          </Surface>
-
-          {/* MENTOR GUIDANCE OBSERVATION */}
-          <MentorMessage
-            message={`"Your overall score of ${overallScore}/100 is supported by evidence in ${topCapability} (score ${capabilities[strongestSkill.key].score}/100). Focus your next learning steps on ${growthArea} (score ${capabilities[roomToGrow.key].score}/100) using evaluated tools in AI Wallet."`}
-          />
         </div>
       )}
 
@@ -1161,7 +913,7 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
                       }}
                     >
                       <Badge variant="primary">View A: Peer Comparison</Badge>
-                      <Badge variant="success">k ≥ 5 Guard Passed</Badge>
+                      <Badge variant="success">Group averages only</Badge>
                     </div>
                     <h2
                       style={{
@@ -1183,7 +935,8 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
                     >
                       Comparing your capabilities with {peerBranchData.totalComparableRecords} peers
                       in {peerBranchData.branchName} across{' '}
-                      {peerBranchData.distinctCollegesCount || 1} colleges with strict k-anonymity.
+                      {peerBranchData.distinctCollegesCount || 1} colleges with individual results
+                      kept private.
                     </p>
                   </div>
 
@@ -1454,7 +1207,7 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
             >
               <ShieldCheck size={40} color="#6366f1" style={{ margin: '0 auto 12px' }} />
               <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '8px' }}>
-                <Badge variant="warning">K-Anonymity Privacy Guard (k ≥ 5)</Badge>
+                <Badge variant="warning">Available once 5 learners complete the assessment</Badge>
               </div>
               <h3
                 style={{
@@ -1478,8 +1231,8 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
               >
                 To protect individual learner privacy, peer comparisons for your academic branch (
                 <strong>{peerBranchData?.branchName || 'Your Branch'}</strong>) across colleges
-                require a minimum cohort of <strong>5 completed diagnostic assessments</strong>. No
-                individual or PII data is ever exposed.
+                require a minimum cohort of <strong>5 completed diagnostic assessments</strong>.
+                Your individual results are never shown to others.
               </p>
               <div style={{ display: 'flex', justifyContent: 'center', gap: '10px' }}>
                 <Badge variant="outline">
@@ -1737,7 +1490,7 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
             >
               <Globe size={40} color="#6366f1" style={{ margin: '0 auto 12px' }} />
               <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '8px' }}>
-                <Badge variant="warning">K-Anonymity Privacy Guard (k ≥ 5)</Badge>
+                <Badge variant="warning">Available once 5 learners complete the assessment</Badge>
               </div>
               <h3
                 style={{
@@ -1760,8 +1513,8 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
                 }}
               >
                 Platform-wide cohort comparisons require at least{' '}
-                <strong>5 completed assessments</strong> across academic branches under k-anonymity
-                privacy safeguards.
+                <strong>5 completed assessments</strong> across academic branches, so no individual
+                learner can be identified.
               </p>
               <Badge variant="outline">
                 Completed Platform-Wide: {cohortAllData?.totalComparableRecords || 0} / 5 required

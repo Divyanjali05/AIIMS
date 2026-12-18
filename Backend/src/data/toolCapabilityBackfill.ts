@@ -1,0 +1,41 @@
+/**
+ * Capabilities for imported market tools whose records arrived with an empty list.
+ * Each entry restates what the tool's own catalog description says it does.
+ * Applied only where `capabilities` is still empty, so admin edits are never overwritten.
+ */
+export const TOOL_CAPABILITY_BACKFILL: Record<string, string[]> = {
+  'tool-huggingchat': ['Conversational AI', 'Open-Weights Model Switching'],
+  'tool-fireflies': ['Meeting Transcription', 'Action Item Extraction', 'CRM Sync'],
+  'tool-kling': ['Text-to-Video', 'Motion Simulation'],
+  'tool-hex': ['SQL & Python Notebooks', 'Data Visualization', 'AI Data Drafting'],
+  'tool-capcut': ['Auto Subtitles', 'Script-to-Video', 'Short-Form Video Editing'],
+  'tool-recraft': ['Vector Illustration', 'Icon Generation', 'Brand Design Systems'],
+  'tool-paperpal': ['Academic Editing', 'Grammar & Tone Checks', 'Citation Checks'],
+  'tool-aider': ['Terminal Pair Programming', 'Multi-File Code Editing', 'Git Integration'],
+  'tool-consensus': ['Academic Search', 'Study Summaries', 'Verified Citations'],
+  'tool-cody': ['Codebase Search', 'Code Assistance', 'Multi-Repository Context'],
+  'tool-storm': ['Cited Report Generation', 'Topic Research'],
+  'tool-tome': ['AI Presentations', 'Document-to-Slides', 'Image Generation'],
+  'tool-elicit': ['Literature Review', 'PDF Data Extraction', 'Methodology Synthesis'],
+  'tool-n8n': ['Workflow Automation', 'Self-Hosting', 'Custom Code Nodes'],
+  'tool-suno': ['Music Generation', 'Vocal Synthesis', 'Lyric Arrangement'],
+  'tool-udio': ['Music Generation', 'Vocal Production', 'Track Extension'],
+  'tool-otter-ai': ['Meeting Transcription', 'Slide Capture', 'Meeting Summaries'],
+  'tool-fathom': ['Meeting Recording', 'Call Transcription', 'Action Summaries'],
+  'tool-postwise': ['Social Post Drafting', 'Post Scheduling'],
+  'tool-surfer-seo': ['SEO Content Editing', 'Search Results Analysis', 'Keyword Guidance'],
+  'tool-nabla': ['Clinical Note Generation', 'Ambient Transcription'],
+  'tool-spellbook': ['Contract Drafting', 'Clause Review', 'Microsoft Word Integration'],
+  'tool-zapier-ai': ['App Integrations', 'No-Code Automation', 'AI Agents'],
+  'tool-whisper': ['Speech Recognition', 'Multilingual Transcription', 'Speech Translation'],
+  'tool-beautiful-ai': ['Presentation Design', 'Smart Slide Templates'],
+  'tool-fish-audio': ['Voice Generation', 'Voice Cloning'],
+  'tool-hubspot-breeze': ['CRM Copilot', 'Prospecting Agents', 'Buyer Intent Insights'],
+  'tool-deepseek': ['Reasoning', 'Code Generation', 'Mathematics'],
+  'tool-glass-health': ['Differential Diagnosis Support', 'Care Plan Drafting'],
+  'tool-openlaw': ['Legal Document Automation', 'Contract Workflows'],
+  'tool-rows': ['AI Spreadsheets', 'Formula Generation', 'Data Enrichment'],
+  'tool-jasper': ['Marketing Copy', 'Brand Voice', 'SEO Content'],
+  'tool-casetext-cocounsel': ['Legal Research', 'Document Review', 'Deposition Preparation'],
+  'tool-adobe-firefly': ['Image Generation', 'Photoshop & Illustrator Integration'],
+};

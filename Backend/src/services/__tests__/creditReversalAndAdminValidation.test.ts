@@ -65,8 +65,8 @@ const SAMPLE_ANSWERS: Record<number, any> = {
   8: 'q8_c',
   9: 'q9_b',
   10: 'q10_b',
-  11: 'make a website',
-  12: 'write some code',
+  11: 'please make a basic website for me',
+  12: 'write some simple code for the page',
   13: 'q13_c',
   14: 'q14_c',
   15: 'q15_c',
@@ -79,7 +79,7 @@ const SAMPLE_ANSWERS: Record<number, any> = {
   22: 'q22_c',
   23: 'q23_a',
   24: ['q24_a'],
-  25: 'AI is useful.',
+  25: 'AI is useful for some daily things.',
 };
 
 describe('AIIMS Credit Reversal, Admin Adjustment Validation & Assessment Audit', () => {
@@ -270,6 +270,20 @@ describe('AIIMS Credit Reversal, Admin Adjustment Validation & Assessment Audit'
     });
     expect(shortReasonRes.status).toBe(400);
 
+    // Missing idempotencyKey rejected (body and X-Idempotency-Key both absent)
+    const missingKeyRes = await sendHttp(server, {
+      method: 'POST',
+      path: '/api/admin/wallet/adjust',
+      headers,
+      body: JSON.stringify({
+        userId: learner.id,
+        amount: 50,
+        reason: 'Missing key check',
+      }),
+    });
+    expect(missingKeyRes.status).toBe(400);
+    expect(missingKeyRes.json.code).toBe('IDEMPOTENCY_KEY_REQUIRED');
+
     // Overdraft rejected
     const overdraftRes = await sendHttp(server, {
       method: 'POST',
@@ -279,9 +293,11 @@ describe('AIIMS Credit Reversal, Admin Adjustment Validation & Assessment Audit'
         userId: learner.id,
         amount: -600,
         reason: 'Overdraft deduction check',
+        idempotencyKey: `ui-adj-${learner.id}-overdraft`,
       }),
     });
     expect(overdraftRes.status).toBe(400);
+    expect(overdraftRes.json.code).toBe('INSUFFICIENT_CREDITS');
 
     // Valid adjustment with idempotencyKey succeeds (500 -> 550)
     const idempotencyKey = `ui-adj-${learner.id}-req1`;

@@ -688,7 +688,7 @@ export const Level2AITaskLab: React.FC<Level2AITaskLabProps> = ({ topicName, onT
                   fontWeight: 700,
                   fontVariantNumeric: 'tabular-nums',
                 }}
-                title="Authoritative practice duration computed from server assignment timestamp"
+                title="Time since you started this task"
               >
                 <Clock size={15} style={{ color: 'var(--aiims-primary)' }} />
                 <span>Elapsed: {formatTime(elapsedSeconds)}</span>
@@ -1129,7 +1129,7 @@ export const Level2AITaskLab: React.FC<Level2AITaskLabProps> = ({ topicName, onT
                     textTransform: 'uppercase',
                   }}
                 >
-                  Server-Authoritative Rubric Score
+                  Rubric Score
                 </span>
                 <h3
                   style={{

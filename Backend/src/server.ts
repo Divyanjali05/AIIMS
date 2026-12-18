@@ -19,8 +19,11 @@ import { logger, requestLogger } from './utils/logger';
 import { sentryErrorHandler } from './utils/sentry';
 import { syncAllDatabaseIndexes } from './services/databaseIndex.service';
 import { initSeedQuestions, seedReferenceCatalog } from './services/seedQuestions';
+import { backfillEmptyContent } from './services/contentBackfill.service';
 import { rubricEvaluatorService } from './services/rubricEvaluator.service';
 import { csrf, getCsrfTokenHandler } from './middleware/csrf.middleware';
+import { stripServerErrorDetails } from './middleware/safeErrors.middleware';
+import { isEmailConfigured } from './services/email.service';
 
 export const app = express();
 
@@ -53,7 +56,15 @@ app.use(corsErrorHandler);
 
 app.use(requestLogger);
 app.use(cookieParser(config.jwtSecret));
-app.use(express.json({ limit: '1mb' }));
+const standardJsonParser = express.json({ limit: '1mb' });
+app.use((req: Request, res: Response, next: NextFunction) => {
+  // POST /api/focus/attempts/upload uses a route-scoped JSON parser after auth & CSRF
+  const normalizedPath = req.path.length > 1 ? req.path.replace(/\/+$/, '') : req.path;
+  if (req.method === 'POST' && normalizedPath === '/api/focus/attempts/upload') {
+    return next();
+  }
+  return standardJsonParser(req, res, next);
+});
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(csrf());
 
@@ -105,7 +116,12 @@ app.get('/api/mascot', (_req: Request, res: Response) => {
 });
 
 // 5. Main API Router
-app.use('/api', apiRoutes);
+app.use('/api', stripServerErrorDetails, apiRoutes);
+
+// Unknown API routes answer with JSON, never Express's default HTML error page
+app.use('/api', (_req: Request, res: Response) => {
+  res.status(404).json({ success: false, error: 'Not found', code: 'ROUTE_NOT_FOUND' });
+});
 
 // Optional Sentry Error Monitoring Hook
 app.use(sentryErrorHandler);
@@ -173,6 +189,15 @@ export async function initDatabase(
     }
 
     try {
+      const filled = await backfillEmptyContent();
+      if (Object.keys(filled).length > 0) {
+        logger.info('[ContentBackfill] Filled empty sections', filled);
+      }
+    } catch (backfillErr: any) {
+      logger.warn(`[ContentBackfill] Skipped: ${backfillErr.message}`);
+    }
+
+    try {
       await ToolCatalogService.cleanInvalidDiscoveryRecords();
       await ToolCatalogService.syncFromDatabase();
     } catch (syncErr: any) {
@@ -194,6 +219,11 @@ export async function initDatabase(
 // 7. Structured Server Startup Function
 export async function startServer() {
   validateStartupConfig();
+  if (!isEmailConfigured()) {
+    logger.warn(
+      '[Email] SMTP is not configured (SMTP_HOST, SMTP_USER, SMTP_PASS). Invitations and other emails cannot be delivered.'
+    );
+  }
 
   const dbStatus = await initDatabase();
 

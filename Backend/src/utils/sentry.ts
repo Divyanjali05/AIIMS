@@ -60,6 +60,26 @@ export function isSentryEnabled(): boolean {
 }
 
 /**
+ * Strips query parameters and hash fragments from backend request URLs / paths
+ * before attaching to Sentry payloads.
+ */
+export function sanitizeSentryUrl(rawUrl: unknown): string | undefined {
+  if (typeof rawUrl !== 'string') return undefined;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return undefined;
+
+  let pathOnly: string;
+  try {
+    const parsed = new URL(trimmed);
+    pathOnly = `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    pathOnly = trimmed.split('?')[0].split('#')[0];
+  }
+
+  return redactSensitiveData(pathOnly);
+}
+
+/**
  * Scrubs all personal data and secrets from Sentry event payloads.
  */
 export function scrubSentryEvent(event: Record<string, any>): Record<string, any> {
@@ -76,14 +96,29 @@ export function scrubSentryEvent(event: Record<string, any>): Record<string, any
     };
   }
 
-  // 2. Scrub Request sensitive headers & cookies
+  // 2. Scrub Request URLs, sensitive headers, query strings, & cookies
   if (scrubbed.request) {
     const cleanRequest = { ...scrubbed.request };
+    if (cleanRequest.url !== undefined) {
+      cleanRequest.url = sanitizeSentryUrl(cleanRequest.url);
+    }
+    delete cleanRequest.query_string;
     if (cleanRequest.headers) {
-      const headers = { ...cleanRequest.headers };
-      delete headers['authorization'];
-      delete headers['cookie'];
-      delete headers['x-auth-token'];
+      const headers: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(cleanRequest.headers)) {
+        const lower = k.toLowerCase();
+        if (
+          lower === 'authorization' ||
+          lower === 'cookie' ||
+          lower === 'set-cookie' ||
+          lower === 'x-auth-token' ||
+          lower === 'x-csrf-token' ||
+          lower === 'x-api-key'
+        ) {
+          continue;
+        }
+        headers[k] = v;
+      }
       cleanRequest.headers = headers;
     }
     delete cleanRequest.cookies;
@@ -122,9 +157,11 @@ export async function captureException(err: any, context?: SentryContext): Promi
         values: [
           {
             type: errorObj.name || 'Error',
-            value: errorObj.message || 'Unknown error',
+            value: redactSensitiveData(errorObj.message || 'Unknown error'),
             stacktrace: {
-              frames: (errorObj.stack || '').split('\n').map((line) => ({ filename: line.trim() })),
+              frames: String(redactSensitiveData(errorObj.stack || ''))
+                .split('\n')
+                .map((line) => ({ filename: line.trim() })),
             },
           },
         ],
@@ -138,8 +175,10 @@ export async function captureException(err: any, context?: SentryContext): Promi
 
     if (context?.req) {
       const req = context.req;
+      const baseAndPath = req.baseUrl && req.path ? `${req.baseUrl}${req.path}` : req.path;
+      const safePath = sanitizeSentryUrl(baseAndPath || req.url || req.originalUrl);
       rawEvent.request = {
-        url: req.originalUrl || req.url,
+        url: safePath,
         method: req.method,
         headers: { ...(req.headers || {}) },
       };

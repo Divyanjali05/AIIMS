@@ -4,90 +4,259 @@ import {
   buildWritableLearnerStatePayload,
   type LearnerStateSyncInput,
 } from '../utils/learnerStateSync';
+import { validateApiBaseUrl } from '../utils/urlSecurity';
 import type {
   AdminToolReportsListResponse,
   AdminToolReportDetailResponse,
   AdminUpdateToolReportResponse,
 } from '../types';
 
+export type ClientRuntimeEnv = Record<string, string | boolean | undefined>;
+
+const NATIVE_API_UNCONFIGURED_ERROR =
+  'AIIMS API origin is not configured for production mobile builds. Configure an explicit HTTPS VITE_API_BASE_URL.';
+
+function readRuntimeEnv(envOverride?: ClientRuntimeEnv): ClientRuntimeEnv {
+  return envOverride ?? ((import.meta as unknown as { env?: ClientRuntimeEnv }).env || {});
+}
+
+export function isClientDevMode(envOverride?: ClientRuntimeEnv): boolean {
+  const env = readRuntimeEnv(envOverride);
+  const mode = typeof env.MODE === 'string' ? env.MODE.trim().toLowerCase() : '';
+  if (env.PROD === true || env.PROD === 'true' || mode === 'production') {
+    return false;
+  }
+  const hasExplicitDevFlag = env.DEV === true || env.DEV === 'true';
+  if (!hasExplicitDevFlag) {
+    return false;
+  }
+  if (mode && mode !== 'development' && mode !== 'test') {
+    return false;
+  }
+  return true;
+}
+
+function getAllowedWebApiOrigins(envOverride?: ClientRuntimeEnv): string[] {
+  const env = readRuntimeEnv(envOverride);
+  const raw = env.VITE_ALLOWED_API_ORIGINS;
+  if (!raw || typeof raw !== 'string') return [];
+  return raw
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+}
+
+export function getAllowedNativeApiOrigins(envOverride?: ClientRuntimeEnv): string[] {
+  const env = readRuntimeEnv(envOverride);
+  const origins = new Set<string>();
+
+  const addHttpsOrigin = (candidate: string) => {
+    const trimmed = candidate.trim();
+    if (
+      !trimmed ||
+      trimmed.includes('*') ||
+      trimmed.includes('?') ||
+      trimmed.includes('#') ||
+      /\s/.test(trimmed) ||
+      trimmed.includes('\\')
+    ) {
+      return;
+    }
+    try {
+      const parsed = new URL(trimmed);
+      if (
+        parsed.protocol === 'https:' &&
+        parsed.hostname &&
+        !parsed.hostname.includes('*') &&
+        !parsed.hostname.toLowerCase().includes('%2a') &&
+        !parsed.username &&
+        !parsed.password
+      ) {
+        origins.add(parsed.origin);
+      }
+    } catch {
+      // Relative '/api' or invalid entries are ignored
+    }
+  };
+
+  const rawAllowed = env.VITE_ALLOWED_API_ORIGINS;
+  if (typeof rawAllowed === 'string') {
+    for (const entry of rawAllowed.split(',')) {
+      addHttpsOrigin(entry);
+    }
+  }
+
+  // Trust explicit HTTPS origin baked into build-time VITE_API_BASE_URL
+  const buildEnvUrl = env.VITE_API_BASE_URL;
+  if (typeof buildEnvUrl === 'string') {
+    addHttpsOrigin(buildEnvUrl);
+  }
+
+  return Array.from(origins);
+}
+
+export function isTrustedNativeProdRequestUrl(
+  rawUrl: string,
+  envOverride?: ClientRuntimeEnv
+): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith('/') || trimmed.includes('\\')) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol !== 'https:' ||
+      !parsed.hostname ||
+      parsed.hostname.includes('*') ||
+      parsed.hostname.toLowerCase().includes('%2a') ||
+      parsed.username ||
+      parsed.password
+    ) {
+      return false;
+    }
+    const allowedNativeOrigins = getAllowedNativeApiOrigins(envOverride);
+    return allowedNativeOrigins.includes(parsed.origin);
+  } catch {
+    return false;
+  }
+}
+
+export interface ResolveApiBaseUrlOptions {
+  isNative?: boolean;
+  env?: ClientRuntimeEnv;
+  currentOrigin?: string | null;
+}
+
 /**
  * Dynamic API Base URL resolution for Web and Android environments.
- * - In Web: defaults to '/api' (proxied by Vite or web server)
- * - In Android Emulator: configured to 'http://10.0.2.2:5001/api'
- * - On Physical Android Device: configured to 'http://<LAN-IP>:5001/api'
- * - Configurable via:
- *   1. localStorage 'aiims_api_base_url' (runtime override)
- *   2. import.meta.env.VITE_API_BASE_URL (.env configuration)
- *   3. Native Android default: 'http://10.0.2.2:5001/api' (dev) or 'https://api.aiims.com/api' (prod)
- *   4. Web default fallback '/api'
+ * - Strictly enforces explicitly configured HTTPS origins on native production and ignores localStorage overrides in production.
+ * - Fails closed (returns '') on native production if no verified HTTPS VITE_API_BASE_URL is configured.
+ * - Web default fallback: '/api'
+ * - Native dev default fallback: 'http://10.0.2.2:5001/api'
  */
-export const getApiBaseUrl = (): string => {
-  // 1. Native Android & Mobile default resolution
-  try {
-    if (Capacitor.isNativePlatform()) {
-      if (typeof window !== 'undefined') {
+export const resolveApiBaseUrl = (options?: ResolveApiBaseUrlOptions): string => {
+  const env = readRuntimeEnv(options?.env);
+  const isDev = isClientDevMode(env);
+  const envUrl = typeof env.VITE_API_BASE_URL === 'string' ? env.VITE_API_BASE_URL : undefined;
+
+  let isNative = options?.isNative;
+  if (isNative === undefined) {
+    try {
+      isNative = Capacitor.isNativePlatform();
+    } catch {
+      isNative = false;
+    }
+  }
+
+  // 1. Native Android & Mobile resolution
+  if (isNative) {
+    const allowedNativeOrigins = getAllowedNativeApiOrigins(env);
+    if (isDev && typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+      try {
         const custom = localStorage.getItem('aiims_api_base_url');
-        if (custom && custom.trim()) {
-          return custom.trim().replace(/\/+$/, '');
+        const safeCustom = validateApiBaseUrl(custom, {
+          isNative: true,
+          isDev,
+          allowedNativeOrigins,
+        });
+        if (safeCustom) {
+          return safeCustom;
         }
+      } catch {
+        // Ignore storage access errors
       }
-      const envUrl = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-        ?.VITE_API_BASE_URL;
-      if (envUrl && typeof envUrl === 'string' && envUrl.trim()) {
-        return envUrl.trim().replace(/\/+$/, '');
-      }
-      // Android emulator default bridge to local development backend on host machine (port 5001)
-      return 'http://10.0.2.2:5001/api';
     }
-  } catch {
-    // Ignore error if Capacitor is not yet initialized
+    if (!isDev && allowedNativeOrigins.length === 0) {
+      return '';
+    }
+    const safeEnvUrl = validateApiBaseUrl(envUrl, {
+      isNative: true,
+      isDev,
+      allowedNativeOrigins,
+    });
+    if (safeEnvUrl) {
+      return safeEnvUrl;
+    }
+    return isDev ? 'http://10.0.2.2:5001/api' : '';
   }
 
-  // 2. Web Browser & LAN environment:
-  // Prefer consistent relative '/api' through Vite development proxy or web server.
-  // Avoid browser requests to 'localhost' or stale LAN IPs when accessed via a LAN IP.
-  if (typeof window !== 'undefined') {
-    const custom = localStorage.getItem('aiims_api_base_url');
-    if (custom && custom.trim()) {
-      const trimmed = custom.trim().replace(/\/+$/, '');
-      // If custom points to relative /api or matches current browser origin, accept it
-      if (
-        trimmed.startsWith('/') ||
-        (window.location && window.location.hostname && trimmed.includes(window.location.hostname))
-      ) {
-        return trimmed;
+  // 2. Web Browser & LAN environment (allow custom runtime overrides ONLY in dev mode and strictly same-origin)
+  const currentOrigin =
+    options?.currentOrigin !== undefined
+      ? options.currentOrigin
+      : typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : null;
+  const allowedWebOrigins = getAllowedWebApiOrigins(env);
+
+  if (isDev && typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+    try {
+      const custom = localStorage.getItem('aiims_api_base_url');
+      const safeCustom = validateApiBaseUrl(custom, {
+        isNative: false,
+        isDev,
+        currentOrigin,
+        allowedWebOrigins,
+      });
+      if (safeCustom) {
+        return safeCustom;
       }
-      // Stale cross-origin or localhost override on a LAN browser session is safely ignored in favor of relative /api
+    } catch {
+      // Ignore storage access errors
     }
   }
 
-  const envUrl = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-    ?.VITE_API_BASE_URL;
-  if (envUrl && typeof envUrl === 'string' && envUrl.trim()) {
-    const trimmedEnv = envUrl.trim().replace(/\/+$/, '');
-    if (
-      trimmedEnv.startsWith('/') ||
-      (typeof window !== 'undefined' &&
-        window.location.hostname &&
-        trimmedEnv.includes(window.location.hostname))
-    ) {
-      return trimmedEnv;
-    }
+  const safeEnvUrl = validateApiBaseUrl(envUrl, {
+    isNative: false,
+    isDev,
+    currentOrigin,
+    allowedWebOrigins,
+  });
+  if (safeEnvUrl) {
+    return safeEnvUrl;
   }
 
   return '/api';
 };
 
+export const getApiBaseUrl = (): string => resolveApiBaseUrl();
+
 /**
- * Allows setting a custom runtime API Base URL (e.g. for physical Android device testing on LAN).
+ * Allows setting a custom runtime API Base URL ONLY in development mode,
+ * strictly validating scheme and origin before persisting.
  */
-export const setCustomApiBaseUrl = (url: string | null): void => {
-  if (typeof window === 'undefined') return;
-  if (!url) {
+export const setCustomApiBaseUrl = (
+  url: string | null,
+  options?: ResolveApiBaseUrlOptions
+): void => {
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
+  if (!url || !url.trim()) {
     localStorage.removeItem('aiims_api_base_url');
-  } else {
-    localStorage.setItem('aiims_api_base_url', url.trim().replace(/\/+$/, ''));
+    return;
   }
+  const env = readRuntimeEnv(options?.env);
+  const isDev = isClientDevMode(env);
+  if (!isDev) {
+    throw new Error('Custom API base URL overrides are disabled in production builds.');
+  }
+  const isNative = options?.isNative ?? isMobileClient();
+  const currentOrigin =
+    options?.currentOrigin !== undefined ? options.currentOrigin : window.location?.origin || null;
+  const validated = validateApiBaseUrl(url, {
+    isNative,
+    isDev,
+    currentOrigin,
+    allowedWebOrigins: getAllowedWebApiOrigins(env),
+    allowedNativeOrigins: getAllowedNativeApiOrigins(env),
+  });
+  if (!validated) {
+    throw new Error(
+      isNative
+        ? 'API URL must use a trusted https:// origin or an allowed local/emulator http:// host in development.'
+        : 'API URL must be a valid relative /path or match the current application origin.'
+    );
+  }
+  localStorage.setItem('aiims_api_base_url', validated);
 };
 
 const API_BASE = {
@@ -143,12 +312,11 @@ export const getCookie = (name: string): string | null => {
 let pendingCsrfFetch: Promise<string | null> | null = null;
 
 /**
- * Ensures an `aiims_csrf` cookie/token exists before cookie-authenticated web mutations.
+ * Ensures an `aiims_csrf` cookie/token exists before cookie-authenticated web mutations,
+ * or forces a fresh fetch from `/api/csrf-token` when `forceRefresh` is true.
  */
-export const ensureCsrfToken = async (): Promise<string | null> => {
+export const refreshCsrfToken = async (): Promise<string | null> => {
   if (typeof window === 'undefined' || isMobileClient()) return null;
-  const existing = getCookie('aiims_csrf');
-  if (existing) return existing;
 
   if (!pendingCsrfFetch) {
     pendingCsrfFetch = fetch(`${getApiBaseUrl()}/csrf-token`, {
@@ -158,9 +326,9 @@ export const ensureCsrfToken = async (): Promise<string | null> => {
       .then(async (res) => {
         if (!res.ok) return getCookie('aiims_csrf');
         const data = await res.json().catch(() => ({}));
-        return (
-          getCookie('aiims_csrf') || (typeof data?.csrfToken === 'string' ? data.csrfToken : null)
-        );
+        return typeof data?.csrfToken === 'string' && data.csrfToken
+          ? data.csrfToken
+          : getCookie('aiims_csrf');
       })
       .catch(() => getCookie('aiims_csrf'))
       .finally(() => {
@@ -171,14 +339,44 @@ export const ensureCsrfToken = async (): Promise<string | null> => {
   return pendingCsrfFetch;
 };
 
+export const ensureCsrfToken = async (): Promise<string | null> => {
+  if (typeof window === 'undefined' || isMobileClient()) return null;
+  const existing = getCookie('aiims_csrf');
+  if (existing) return existing;
+  return refreshCsrfToken();
+};
+
 /**
  * Test connectivity to an API endpoint (/health check).
  */
 export const testApiConnection = async (
-  baseUrl: string
+  baseUrl: string,
+  options?: ResolveApiBaseUrlOptions
 ): Promise<{ ok: boolean; status?: number; data?: any; error?: string }> => {
   try {
-    const cleanUrl = baseUrl.trim().replace(/\/+$/, '');
+    const env = readRuntimeEnv(options?.env);
+    const isNative = options?.isNative ?? isMobileClient();
+    const isDev = isClientDevMode(env);
+    const allowedNativeOrigins = getAllowedNativeApiOrigins(env);
+    if (isNative && !isDev && allowedNativeOrigins.length === 0) {
+      return { ok: false, error: NATIVE_API_UNCONFIGURED_ERROR };
+    }
+    const currentOrigin =
+      options?.currentOrigin !== undefined
+        ? options.currentOrigin
+        : typeof window !== 'undefined'
+          ? window.location?.origin || null
+          : null;
+    const cleanUrl = validateApiBaseUrl(baseUrl, {
+      isNative,
+      isDev,
+      currentOrigin,
+      allowedWebOrigins: getAllowedWebApiOrigins(env),
+      allowedNativeOrigins,
+    });
+    if (!cleanUrl) {
+      return { ok: false, error: 'Disallowed or invalid API URL' };
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4000);
     const res = await fetch(`${cleanUrl}/health`, {
@@ -198,18 +396,177 @@ export const testApiConnection = async (
 };
 
 /**
+ * Consistent JSON response parser handling `!res.ok`, empty bodies, invalid JSON,
+ * and non-JSON reverse-proxy error responses without breaking `{ success: false, error, code }` contracts.
+ */
+export async function parseApiJsonResponse<T = any>(
+  res: Response,
+  fallbackError?: string
+): Promise<T> {
+  let rawText = '';
+  try {
+    rawText = typeof res.text === 'function' ? await res.text() : '';
+  } catch {
+    rawText = '';
+  }
+
+  let parsed: unknown;
+  let jsonValid = false;
+
+  if (rawText && rawText.trim().length > 0) {
+    try {
+      parsed = JSON.parse(rawText);
+      jsonValid = true;
+    } catch {
+      jsonValid = false;
+    }
+  } else if (typeof res.json === 'function' && !rawText) {
+    try {
+      parsed = await res.json();
+      jsonValid = parsed !== undefined;
+    } catch {
+      jsonValid = false;
+    }
+  }
+
+  if (res.ok) {
+    if (!jsonValid) {
+      return {} as T;
+    }
+    return parsed as T;
+  }
+
+  const defaultMessage =
+    fallbackError || `Request failed (${res.status}${res.statusText ? ` ${res.statusText}` : ''})`;
+
+  if (jsonValid && parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const record = parsed as Record<string, unknown>;
+    const retryAfter = res.status === 429 ? Number(res.headers?.get?.('Retry-After')) : NaN;
+    return {
+      ...(retryAfter > 0 ? { retryAfterSeconds: retryAfter } : {}),
+      ...record,
+      success: false,
+      status: res.status,
+      error:
+        (typeof record.error === 'string' && record.error) ||
+        (typeof record.message === 'string' && record.message) ||
+        defaultMessage,
+      code: (typeof record.code === 'string' && record.code) || `HTTP_${res.status}`,
+    } as T;
+  }
+
+  return {
+    success: false,
+    status: res.status,
+    error: defaultMessage,
+    code: rawText && !jsonValid ? 'NON_JSON_ERROR_RESPONSE' : `HTTP_${res.status}`,
+  } as T;
+}
+
+function isSafeToRetryOnCsrf(
+  method: string,
+  headers: Record<string, string>,
+  body?: BodyInit | null
+): boolean {
+  const upperMethod = method.toUpperCase();
+  if (['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE'].includes(upperMethod)) {
+    return true;
+  }
+  if (headers['X-Idempotency-Key'] || headers['x-idempotency-key']) {
+    return true;
+  }
+  if (typeof body === 'string' && body.includes('"idempotencyKey"')) {
+    try {
+      const parsed = JSON.parse(body);
+      if (parsed && typeof parsed.idempotencyKey === 'string' && parsed.idempotencyKey.trim()) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function generateClientIdempotencyKey(prefix: string): string {
+  const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, '') || 'op';
+  if (
+    typeof globalThis.crypto !== 'undefined' &&
+    typeof globalThis.crypto.randomUUID === 'function'
+  ) {
+    return `${safePrefix}-${globalThis.crypto.randomUUID()}`;
+  }
+  return `${safePrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
  * Universal authenticated fetch:
  * - Always sends `credentials: 'include'` so httpOnly cookies are transmitted automatically on Web.
  * - Merges mobile Bearer token & X-Client header when on native mobile platforms.
  * - Automatically attaches X-CSRF-Token on state-changing browser mutations.
+ * - Handles `403 CSRF_FORBIDDEN` with at most one CSRF refresh + retry for safe/idempotent requests.
  * - Native Android auto-fallback between emulator (10.0.2.2) and host LAN IP (192.168.1.5).
  */
 export interface ApiFetchOptions extends RequestInit {
   timeoutMs?: number;
+  _csrfRetried?: boolean;
+  env?: ClientRuntimeEnv;
+  isNative?: boolean;
 }
 
-export const apiFetch = async (input: string, init: ApiFetchOptions = {}): Promise<Response> => {
-  const { timeoutMs: customTimeoutMs, ...fetchInit } = init;
+// Identical reads started at the same time share one request. Any write clears the shared
+// requests, so a read issued after a change never receives an answer from before it.
+const inflightGets = new Map<string, Promise<any>>();
+let learnerStateFetchedAt = 0;
+let lastWriteAt = 0;
+let pendingSummaryRead: { at: number; data: any } | null = null;
+// Submission prices change rarely; several widgets on one page ask for them (BUG-037)
+let creditCostsRead: { at: number; data: any } | null = null;
+const CREDIT_COSTS_MAX_AGE_MS = 30_000;
+
+const noteWrite = () => {
+  inflightGets.clear();
+  lastWriteAt = Date.now();
+};
+
+const shareInflightGet = (key: string, load: () => Promise<any>): Promise<any> => {
+  const existing = inflightGets.get(key);
+  if (existing) return existing;
+  const request = load().finally(() => {
+    if (inflightGets.get(key) === request) inflightGets.delete(key);
+  });
+  inflightGets.set(key, request);
+  return request;
+};
+
+/** True when learner state was read within `maxAgeMs` and nothing has been written since. */
+export const isLearnerStateFresh = (maxAgeMs: number): boolean =>
+  learnerStateFetchedAt > lastWriteAt && Date.now() - learnerStateFetchedAt < maxAgeMs;
+
+/** Reads that several parts of a page can request at the same moment. */
+const isShareableRead = (input: string, init: ApiFetchOptions): boolean =>
+  (init.method || 'GET').toUpperCase() === 'GET' &&
+  !init.signal &&
+  typeof input === 'string' &&
+  /\/(admin\/|evaluator\/|analysis\/|journey\/|credits\/costs|clarity\/streams|focus\/sets(?!\/attempts))/.test(
+    input
+  );
+
+const sendRequest = async (input: string, init: ApiFetchOptions = {}): Promise<Response> => {
+  const {
+    timeoutMs: customTimeoutMs,
+    _csrfRetried = false,
+    env: envOverride,
+    isNative: isNativeOverride,
+    ...fetchInit
+  } = init;
+  const isMobile = isNativeOverride ?? isMobileClient();
+  const runtimeEnv = readRuntimeEnv(envOverride);
+  if (isMobile && !isClientDevMode(runtimeEnv)) {
+    if (!isTrustedNativeProdRequestUrl(input, runtimeEnv)) {
+      throw new Error(NATIVE_API_UNCONFIGURED_ERROR);
+    }
+  }
   const authHeaders = getAuthHeaders();
   const mergedHeaders: Record<string, string> = {
     ...authHeaders,
@@ -217,7 +574,9 @@ export const apiFetch = async (input: string, init: ApiFetchOptions = {}): Promi
   };
 
   const method = (fetchInit.method || 'GET').toUpperCase();
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !isMobileClient()) {
+  const isWrite = method !== 'GET' && method !== 'HEAD';
+  if (isWrite) noteWrite();
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !isMobile) {
     let csrfToken = getCookie('aiims_csrf');
     if (!csrfToken) {
       csrfToken = await ensureCsrfToken();
@@ -228,7 +587,6 @@ export const apiFetch = async (input: string, init: ApiFetchOptions = {}): Promi
   }
 
   // Mobile request timeout protection (adaptive timeout on mobile candidate endpoints)
-  const isMobile = isMobileClient();
   const isCandidateUrl =
     typeof input === 'string' && (input.includes(':5001') || input.includes('10.0.2.2'));
   const defaultTimeoutMs = isMobile && isCandidateUrl ? 5000 : 15000;
@@ -249,10 +607,33 @@ export const apiFetch = async (input: string, init: ApiFetchOptions = {}): Promi
       headers: mergedHeaders,
       signal,
     });
+    if (isWrite) noteWrite();
+
+    if (response.status === 403 && !isMobile && !_csrfRetried) {
+      const cloned = typeof response.clone === 'function' ? response.clone() : null;
+      const errBody = cloned ? await cloned.json().catch(() => null) : null;
+      if (errBody && errBody.code === 'CSRF_FORBIDDEN') {
+        const refreshed = await refreshCsrfToken().catch(() => null);
+        if (refreshed && isSafeToRetryOnCsrf(method, mergedHeaders, fetchInit.body)) {
+          return sendRequest(input, {
+            ...fetchInit,
+            timeoutMs: customTimeoutMs,
+            _csrfRetried: true,
+            env: envOverride,
+            isNative: isNativeOverride,
+            headers: {
+              ...((fetchInit.headers as Record<string, string>) || {}),
+              'X-CSRF-Token': refreshed,
+            },
+          });
+        }
+      }
+    }
+
     return response;
   } catch (err: unknown) {
-    // If on native mobile and connection to candidate 1 fails, attempt automatic candidate 2 fallback
-    if (isMobileClient() && typeof input === 'string') {
+    // If on native mobile in dev mode and connection to candidate 1 fails, attempt automatic candidate 2 fallback
+    if (isMobile && isClientDevMode(runtimeEnv) && typeof input === 'string') {
       const isEmulatorUrl = input.includes('10.0.2.2:5001');
       const detectedLanHost =
         typeof window !== 'undefined' &&
@@ -298,7 +679,9 @@ export const apiFetch = async (input: string, init: ApiFetchOptions = {}): Promi
     }
 
     if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error('Network request timed out. Please check your internet connection.');
+      throw new Error(
+        'Network request timed out. The server took too long to respond, so please try again.'
+      );
     }
     throw err;
   } finally {
@@ -308,12 +691,27 @@ export const apiFetch = async (input: string, init: ApiFetchOptions = {}): Promi
   }
 };
 
+export const apiFetch = (input: string, init: ApiFetchOptions = {}): Promise<Response> => {
+  if (!isShareableRead(input, init)) return sendRequest(input, init);
+  // Each caller reads its own copy of the shared response
+  return shareInflightGet(`read:${input}`, () => sendRequest(input, init)).then(
+    (response: Response) => (typeof response?.clone === 'function' ? response.clone() : response)
+  );
+};
+
 async function uploadMultipartWithProgress<T = unknown>(
   url: string,
   formData: FormData,
   options?: { onProgress?: (percent: number) => void; signal?: AbortSignal }
 ): Promise<T> {
-  const preCsrfToken = !isMobileClient() ? await ensureCsrfToken() : null;
+  const isMobile = isMobileClient();
+  const runtimeEnv = readRuntimeEnv();
+  if (isMobile && !isClientDevMode(runtimeEnv)) {
+    if (!isTrustedNativeProdRequestUrl(url, runtimeEnv)) {
+      throw new Error(NATIVE_API_UNCONFIGURED_ERROR);
+    }
+  }
+  const preCsrfToken = !isMobile ? await ensureCsrfToken() : null;
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', url, true);
@@ -380,8 +778,14 @@ async function uploadMultipartWithProgress<T = unknown>(
 export const apiClient = {
   // Session & Authentication
   async getMe() {
-    const res = await apiFetch(`${API_BASE}/auth/me`);
-    return res.json();
+    const load = async () => parseApiJsonResponse(await apiFetch(`${API_BASE}/auth/me`));
+    const me = await load();
+    // Right after another account signed out in this browser, the first read can still carry its
+    // old session state. Ask once more before treating the learner as signed out.
+    const isFinal = ['ACCOUNT_DISABLED', 'EMAIL_NOT_VERIFIED', 'FORBIDDEN'].includes(me?.code);
+    if (me?.status !== 403 || isFinal) return me;
+    await refreshCsrfToken().catch(() => null);
+    return load();
   },
 
   async logout() {
@@ -389,7 +793,7 @@ export const apiClient = {
       method: 'POST',
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   /**
@@ -401,7 +805,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ reason }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async deleteAccount(confirmation: string = 'DELETE') {
@@ -410,20 +814,25 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ confirmation }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getPublicConfig() {
     const res = await apiFetch(`${API_BASE}/config/public`);
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 1. Learner State Full Sync (PostgreSQL)
   async getLearnerState() {
-    const res = await apiFetch(`${API_BASE}/learner/state`, {
-      headers: getAuthHeaders(),
+    return shareInflightGet('learner-state', async () => {
+      const requestedAt = Date.now();
+      const res = await apiFetch(`${API_BASE}/learner/state`, {
+        headers: getAuthHeaders(),
+      });
+      const data = await parseApiJsonResponse(res);
+      if (data?.success) learnerStateFetchedAt = requestedAt;
+      return data;
     });
-    return res.json();
   },
 
   async syncLearnerState(state: LearnerStateSyncInput) {
@@ -433,7 +842,17 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ state: safeState }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
+  },
+
+  /** Records that the learner opened their unlocked AI profile. */
+  async markAnalysisViewed() {
+    const res = await apiFetch(`${API_BASE}/learner/state`, {
+      method: 'PUT',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ state: { analysis: { status: 'viewed' } } }),
+    });
+    return parseApiJsonResponse(res);
   },
 
   // 2. Profile Management
@@ -441,7 +860,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/users/profile`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async updateProfile(profileData: {
@@ -455,7 +874,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(profileData),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 3. Assessments & Diagnostics
@@ -463,7 +882,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/assessments/questions`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async submitAssessment(
@@ -477,14 +896,14 @@ export const apiClient = {
       body: JSON.stringify({ answers, scores, attemptId }),
       timeoutMs: 45000,
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getPeerBenchmarks() {
     const res = await apiFetch(`${API_BASE}/analysis/peer-benchmarks`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 4. Growth & Capability Analysis
@@ -492,21 +911,21 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/analysis/individual`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getComparativeAnalysis() {
     const res = await apiFetch(`${API_BASE}/analysis/comparative`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getOverallAnalysis() {
     const res = await apiFetch(`${API_BASE}/analysis/overall`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // Phase 2: AI Learner Profile & Comparative Intelligence
@@ -519,14 +938,14 @@ export const apiClient = {
       },
       body: JSON.stringify({ idempotencyKey }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getAiProfile() {
     const res = await apiFetch(`${API_BASE}/analysis/ai-profile`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getPeerBranchComparison(branch?: string) {
@@ -534,14 +953,14 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/analysis/comparative/peer-branch${query}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getCohortAllComparison() {
     const res = await apiFetch(`${API_BASE}/analysis/comparative/cohort-all`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 5. Credits & Transactions
@@ -549,7 +968,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/credits/wallet`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getCreditsLedger(params?: {
@@ -567,28 +986,38 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/credits/ledger${query ? `?${query}` : ''}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getCreditCosts() {
+    if (
+      creditCostsRead &&
+      creditCostsRead.at > lastWriteAt &&
+      Date.now() - creditCostsRead.at < CREDIT_COSTS_MAX_AGE_MS
+    ) {
+      return creditCostsRead.data;
+    }
+    const requestedAt = Date.now();
     const res = await apiFetch(`${API_BASE}/credits/costs`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    const data = await parseApiJsonResponse(res);
+    if (data?.success !== false) creditCostsRead = { at: requestedAt, data };
+    return data;
   },
 
   async getCreditsBalance() {
     const res = await apiFetch(`${API_BASE}/credits/balance`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getCreditsReconciliation() {
     const res = await apiFetch(`${API_BASE}/credits/reconcile`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async awardLevelCredits(levelId: number) {
@@ -597,16 +1026,23 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ levelId }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async investCredits(amount: number, description: string, idempotencyKey?: string) {
+    const resolvedKey =
+      typeof idempotencyKey === 'string' && idempotencyKey.trim()
+        ? idempotencyKey.trim()
+        : generateClientIdempotencyKey('invest');
     const res = await apiFetch(`${API_BASE}/credits/invest`, {
       method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({ amount, description, idempotencyKey }),
+      headers: {
+        ...getAuthHeaders(),
+        'X-Idempotency-Key': resolvedKey,
+      },
+      body: JSON.stringify({ amount, description, idempotencyKey: resolvedKey }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 6. Clarity & Mentor Overrides
@@ -614,7 +1050,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/clarity/gaps`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async submitMentorOverrideGap(gapId: string, mentorOverride: string) {
@@ -623,7 +1059,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ gapId, mentorOverride }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 7. Focus Tracks
@@ -631,7 +1067,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/focus/areas`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async submitMentorOverrideFocus(focusId: string, mentorOverride: string) {
@@ -640,7 +1076,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ focusId, mentorOverride }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 8. Radar & Investigations
@@ -648,7 +1084,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/radar/signals`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async toggleFollowSignal(signalId: string) {
@@ -657,7 +1093,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ signalId }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async submitInvestigation(signalId: string, personalInterpretation: string) {
@@ -666,7 +1102,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ signalId, personalInterpretation }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async generateRelevance(signalId: string) {
@@ -675,7 +1111,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ signalId }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 9. AI Wallet Module APIs
@@ -699,14 +1135,14 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/wallet/catalog${query ? `?${query}` : ''}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getWalletTaxonomy() {
     const res = await apiFetch(`${API_BASE}/wallet/taxonomy`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async removeFromWallet(toolId: string): Promise<{
@@ -723,7 +1159,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ toolId }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async reportOutdatedTool(
@@ -745,16 +1181,25 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    const data = await res.json().catch(() => ({}));
+    const data = await parseApiJsonResponse<{
+      success: boolean;
+      message?: string;
+      report?: any;
+      error?: string;
+      code?: string;
+    }>(res, 'Failed to submit report');
     if (!res.ok) {
       return {
         success: false,
-        message: data?.error || data?.message || `HTTP ${res.status}`,
-        error: data?.error || 'Failed to submit report',
-        code: data?.code || `HTTP_${res.status}`,
+        message: data.error || data.message || `HTTP ${res.status}`,
+        error: data.error || 'Failed to submit report',
+        code: data.code || `HTTP_${res.status}`,
       };
     }
-    return data;
+    return {
+      ...data,
+      message: data.message || '',
+    };
   },
 
   async searchRequirement(query: string, userTools?: unknown[]) {
@@ -763,7 +1208,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ query, userTools }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async matchTools(params: {
@@ -778,28 +1223,28 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(params),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getToolDetail(toolId: string) {
     const res = await apiFetch(`${API_BASE}/wallet/tools/${toolId}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getAIWalletUser() {
     const res = await apiFetch(`${API_BASE}/wallet/user`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getWalletRecommendations() {
     const res = await apiFetch(`${API_BASE}/wallet/recommendations`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async addToolToWallet(
@@ -813,7 +1258,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ toolId, primaryCategory, familiarity, userNotes }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async updateToolFamiliarity(toolId: string, familiarity: string, userNotes?: string) {
@@ -822,7 +1267,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ toolId, familiarity, userNotes }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async compareTools(toolAId: string, toolBId: string, task?: string) {
@@ -831,7 +1276,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ toolAId, toolBId, task }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async compareToolsForRequirement(toolIds: string[], userRequirement?: string) {
@@ -840,14 +1285,29 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ toolIds, userRequirement }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
+  },
+
+  async compareCustomTools(params: {
+    toolIds?: string[];
+    customTools?: Array<{ name: string; notes?: string }>;
+    userRequirement?: string;
+  }) {
+    const res = await apiFetch(`${API_BASE}/wallet/compare-custom`, {
+      // Unlisted tools are researched by AI first, which takes longer than a normal request
+      timeoutMs: 60000,
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(params),
+    });
+    return parseApiJsonResponse(res);
   },
 
   async getToolkitGaps() {
     const res = await apiFetch(`${API_BASE}/wallet/gaps`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async triggerDiscoveryJob() {
@@ -855,56 +1315,56 @@ export const apiClient = {
       method: 'POST',
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getDiscoveryStatus() {
     const res = await apiFetch(`${API_BASE}/wallet/discovery/status`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getToolEvidence(toolId: string) {
     const res = await apiFetch(`${API_BASE}/wallet/tools/${toolId}/evidence`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getToolHistory(toolId: string) {
     const res = await apiFetch(`${API_BASE}/wallet/tools/${toolId}/history`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getNewTools() {
     const res = await apiFetch(`${API_BASE}/wallet/tools/new`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getRecentlyUpdatedTools() {
     const res = await apiFetch(`${API_BASE}/wallet/tools/recently-updated`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getIntelligenceStatus() {
     const res = await apiFetch(`${API_BASE}/wallet/intelligence/status`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getDomainCards() {
     const res = await apiFetch(`${API_BASE}/wallet/domain-cards`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async executeWalletOperation(payload?: {
@@ -917,7 +1377,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload || {}),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async confirmToolUsage(payload: {
@@ -931,14 +1391,14 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getToolConfirmations() {
     const res = await apiFetch(`${API_BASE}/wallet/confirmations`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getPersonalizedMatching(params?: {
@@ -946,12 +1406,16 @@ export const apiClient = {
     freeOnly?: boolean;
     preferredSkillLevel?: 'beginner' | 'intermediate' | 'advanced';
   }) {
-    const res = await apiFetch(`${API_BASE}/wallet/personalized-match`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(params || {}),
+    // Read-only match request: identical calls made at the same time share one request
+    const body = JSON.stringify(params || {});
+    return shareInflightGet(`personalized-match:${body}`, async () => {
+      const res = await apiFetch(`${API_BASE}/wallet/personalized-match`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body,
+      });
+      return parseApiJsonResponse(res);
     });
-    return res.json();
   },
 
   // 10. Academic Module
@@ -962,7 +1426,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/academic/institutes?${params.toString()}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async requestInstitute(data: {
@@ -977,14 +1441,14 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(data),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getStudentProfile() {
     const res = await apiFetch(`${API_BASE}/student/profile`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async updateStudentProfile(data: {
@@ -998,7 +1462,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(data),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 11. Admin & Pipeline Observability APIs
@@ -1006,7 +1470,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/admin/sources`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async registerAdminSource(data: {
@@ -1021,14 +1485,14 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(data),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getAdminCandidates() {
     const res = await apiFetch(`${API_BASE}/admin/candidates`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async verifyAdminCandidate(
@@ -1040,14 +1504,14 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(data || {}),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getAdminDashboard() {
     const res = await apiFetch(`${API_BASE}/admin/intelligence/dashboard`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   /** Admin: Retrieves submitted tool reports with optional status, category, search filters, and metrics */
@@ -1070,7 +1534,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/admin/tool-reports${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   /** Admin: Retrieves detailed information for a single tool report */
@@ -1078,7 +1542,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/admin/tool-reports/${encodeURIComponent(id)}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   /** Admin: Updates the review status and notes for a tool report */
@@ -1091,7 +1555,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 12. Level 2 Clarity Interactive AI Tasks
@@ -1107,7 +1571,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(params),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async runClarityTask(params: {
@@ -1125,7 +1589,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(params),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getClarityActiveTask(topic: string, track: string = 'General') {
@@ -1134,7 +1598,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ topic, track }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async submitClarityAttempt(params: {
@@ -1147,7 +1611,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(params),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async serveNextClarityTask(topic: string, track: string = 'General') {
@@ -1156,7 +1620,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ topic, track }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getClarityProgression(topic: string) {
@@ -1166,14 +1630,14 @@ export const apiClient = {
         headers: getAuthHeaders(),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getClarityProgressionConfig() {
     const res = await apiFetch(`${API_BASE}/clarity/progression-config`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async updateClarityProgressionConfig(updates: {
@@ -1186,7 +1650,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(updates),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async saveClarityTaskScore(params: {
@@ -1202,7 +1666,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(params),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async suggestClarityReflection(params: { topic: string; taskTitle?: string; score?: number }) {
@@ -1211,7 +1675,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(params),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // --- Phase 4: Clarity AI Task Lab Methods ---
@@ -1219,7 +1683,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/clarity/levels`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getClarityLevelQuestions(level: string) {
@@ -1229,16 +1693,19 @@ export const apiClient = {
         headers: getAuthHeaders(),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async startClarityAttempt(questionId: string) {
-    const res = await apiFetch(`${API_BASE}/clarity/attempts/start`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({ questionId }),
+    // Opening a challenge is idempotent, so calls made at the same moment send one request
+    return shareInflightGet(`clarity-start:${questionId}`, async () => {
+      const res = await apiFetch(`${API_BASE}/clarity/attempts/start`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ questionId }),
+      });
+      return parseApiJsonResponse(res);
     });
-    return res.json();
   },
 
   async submitClarityAttemptPhase4(params: {
@@ -1252,7 +1719,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(params),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getClarityHistory(topic?: string) {
@@ -1260,14 +1727,14 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/clarity/history${query}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getClarityProgress() {
     const res = await apiFetch(`${API_BASE}/clarity/progress`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminListClarityQuestions(filters?: { topic?: string; level?: string; status?: string }) {
@@ -1279,7 +1746,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/clarity/admin/questions${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminCreateClarityQuestion(payload: any) {
@@ -1288,7 +1755,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminUpdateClarityQuestion(id: string, payload: any) {
@@ -1297,7 +1764,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminUpdateClarityQuestionStatus(id: string, status: string, note?: string) {
@@ -1309,14 +1776,14 @@ export const apiClient = {
         body: JSON.stringify({ status, note }),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminGetClarityStats() {
     const res = await apiFetch(`${API_BASE}/clarity/admin/stats`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // --- Stream-Based Clarity Platform ---
@@ -1336,14 +1803,14 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/clarity/streams${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getClarityStreamDetail(slug: string) {
     const res = await apiFetch(`${API_BASE}/clarity/streams/${encodeURIComponent(slug)}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getClarityLevelQuestionsById(levelId: string) {
@@ -1353,7 +1820,7 @@ export const apiClient = {
         headers: getAuthHeaders(),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async recordClarityCourseProgress(payload: {
@@ -1370,7 +1837,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async submitClarityQuizAttempt(quizId: string, answers: Record<string, string>) {
@@ -1382,7 +1849,7 @@ export const apiClient = {
         body: JSON.stringify({ answers }),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async submitClarityAssignment(
@@ -1397,14 +1864,14 @@ export const apiClient = {
         body: JSON.stringify(payload),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminListClarityStreams() {
     const res = await apiFetch(`${API_BASE}/clarity/admin/streams`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminCheckClarityStreamSlug(slug: string, excludeStreamId?: string) {
@@ -1413,7 +1880,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/clarity/admin/streams/check-slug?${query.toString()}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminSaveCompleteClarityStream(payload: {
@@ -1462,7 +1929,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminDeleteClarityStream(streamId: string, reason?: string) {
@@ -1474,7 +1941,7 @@ export const apiClient = {
         body: JSON.stringify(reason ? { reason } : {}),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminUpsertClarityStream(payload: {
@@ -1493,7 +1960,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminUpsertClarityCourse(payload: {
@@ -1510,13 +1977,17 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminUploadClarityMaterialFile(
     file: File,
     courseId?: string,
-    options?: { onProgress?: (percent: number) => void; signal?: AbortSignal }
+    options?: {
+      materialType?: string;
+      onProgress?: (percent: number) => void;
+      signal?: AbortSignal;
+    }
   ): Promise<{
     success: boolean;
     upload: {
@@ -1533,6 +2004,9 @@ export const apiClient = {
     if (courseId) {
       formData.append('courseId', courseId);
     }
+    if (options?.materialType) {
+      formData.append('materialType', options.materialType);
+    }
     formData.append('file', file);
     return uploadMultipartWithProgress(
       `${getApiBaseUrl()}/clarity/admin/materials/upload`,
@@ -1547,7 +2021,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ storageKey }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminCreateClarityMaterial(payload: {
@@ -1567,19 +2041,30 @@ export const apiClient = {
     contentBody?: string | null;
     durationLabel?: string | null;
     isPublished?: boolean;
+    previewStorageKey?: string | null;
+    previewFileSizeBytes?: number | null;
   }) {
     const res = await apiFetch(`${API_BASE}/clarity/admin/materials`, {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminUpdateClarityMaterial(
     id: string,
     payload: {
-      materialType?: 'PPT' | 'PDF' | 'DOC' | 'VIDEO' | 'NOTES' | 'SUMMARY' | 'LINK';
+      materialType?:
+        | 'PPT'
+        | 'DOCUMENT'
+        | 'HARDWARE_SPEC'
+        | 'PDF'
+        | 'DOC'
+        | 'VIDEO'
+        | 'NOTES'
+        | 'SUMMARY'
+        | 'LINK';
       title?: string;
       description?: string;
       fileFormat?: string;
@@ -1591,6 +2076,8 @@ export const apiClient = {
       externalUrl?: string | null;
       contentBody?: string | null;
       isPublished?: boolean;
+      previewStorageKey?: string | null;
+      previewFileSizeBytes?: number | null;
     }
   ) {
     const res = await apiFetch(`${API_BASE}/clarity/admin/materials/${encodeURIComponent(id)}`, {
@@ -1598,29 +2085,35 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
-  getClarityMaterialFileUrl(materialId: string, download: boolean = false): string {
+  /** `variant: 'preview'` is the PDF copy of a PPTX/DOCX/XLSX material */
+  getClarityMaterialFileUrl(
+    materialId: string,
+    download: boolean = false,
+    variant?: 'preview'
+  ): string {
     const base = getApiBaseUrl();
-    return `${base}/clarity/materials/${encodeURIComponent(materialId)}/file${download ? '?download=1' : ''}`;
+    const query = [download ? 'download=1' : '', variant ? `variant=${variant}` : '']
+      .filter(Boolean)
+      .join('&');
+    return `${base}/clarity/materials/${encodeURIComponent(materialId)}/file${query ? `?${query}` : ''}`;
   },
 
-  async fetchClarityMaterialBlob(materialId: string, download: boolean = false): Promise<Blob> {
-    const url = this.getClarityMaterialFileUrl(materialId, download);
+  async fetchClarityMaterialBlob(
+    materialId: string,
+    download: boolean = false,
+    variant?: 'preview'
+  ): Promise<Blob> {
+    const url = this.getClarityMaterialFileUrl(materialId, download, variant);
     const res = await apiFetch(url, {
       method: 'GET',
       timeoutMs: 60000,
     });
     if (!res.ok) {
-      let msg = `Failed to load file (HTTP ${res.status})`;
-      try {
-        const data = await res.json();
-        if (data?.error) msg = data.error;
-      } catch {
-        // Non-JSON error
-      }
-      throw new Error(msg);
+      const data = await parseApiJsonResponse(res, `Failed to load file (HTTP ${res.status})`);
+      throw new Error(data.error || `Failed to load file (HTTP ${res.status})`);
     }
     return res.blob();
   },
@@ -1630,7 +2123,7 @@ export const apiClient = {
       method: 'DELETE',
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminLinkCourseAiTool(
@@ -1651,7 +2144,7 @@ export const apiClient = {
         body: JSON.stringify(payload),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminUpdateCourseAiTool(
@@ -1673,7 +2166,7 @@ export const apiClient = {
         body: JSON.stringify(payload),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminUnlinkCourseAiTool(courseId: string, toolId: string) {
@@ -1684,7 +2177,7 @@ export const apiClient = {
         headers: getAuthHeaders(),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminCreateClarityQuiz(payload: {
@@ -1706,7 +2199,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminCreateClarityAssignment(payload: {
@@ -1723,7 +2216,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminDeleteClarityAssignment(id: string, reason?: string) {
@@ -1732,7 +2225,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(reason ? { reason } : {}),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminMapLevelQuestions(levelId: string, questionIds: string[]) {
@@ -1744,7 +2237,7 @@ export const apiClient = {
         body: JSON.stringify({ questionIds }),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminUnmapLevelQuestion(levelId: string, questionId: string) {
@@ -1755,7 +2248,7 @@ export const apiClient = {
         headers: getAuthHeaders(),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 13. Task Submissions & Learner Review
@@ -1778,7 +2271,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(params),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getMySubmissions(params?: { taskId?: string }) {
@@ -1786,14 +2279,14 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/submissions${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getSubmissionById(id: string) {
     const res = await apiFetch(`${API_BASE}/submissions/${id}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async resubmitTask(id: string, params: { answerContent: string; note?: string }) {
@@ -1802,7 +2295,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(params),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // Admin Submissions & Review Workflow
@@ -1810,7 +2303,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/admin/submissions/stats`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminListSubmissions(filters?: {
@@ -1838,14 +2331,14 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/admin/submissions${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminGetSubmissionById(id: string) {
     const res = await apiFetch(`${API_BASE}/admin/submissions/${id}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 14. Evaluator Queue & Scoring
@@ -1874,7 +2367,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/evaluator/learners${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getLearnerSubmissions(
@@ -1900,14 +2393,25 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/evaluator/learners/${learnerId}/submissions${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
-  async getPendingSummary() {
+  /** Pass `maxAgeMs` to accept a summary read that recently, unless something was written since. */
+  async getPendingSummary(maxAgeMs = 0) {
+    if (
+      pendingSummaryRead &&
+      pendingSummaryRead.at > lastWriteAt &&
+      Date.now() - pendingSummaryRead.at < maxAgeMs
+    ) {
+      return pendingSummaryRead.data;
+    }
+    const requestedAt = Date.now();
     const res = await apiFetch(`${API_BASE}/evaluator/pending-summary`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    const data = await parseApiJsonResponse(res);
+    if (data?.success) pendingSummaryRead = { at: requestedAt, data };
+    return data;
   },
 
   async getEvaluationQueue(params?: {
@@ -1932,7 +2436,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/evaluator/queue${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async evaluatorGetSubmissionById(id: string) {
@@ -1940,13 +2444,13 @@ export const apiClient = {
       headers: getAuthHeaders(),
     });
     if (res.ok) {
-      return res.json();
+      return parseApiJsonResponse(res);
     }
     // Fallback to legacy route if needed
     const fallback = await apiFetch(`${API_BASE}/submissions/${id}`, {
       headers: getAuthHeaders(),
     });
-    return fallback.json();
+    return parseApiJsonResponse(fallback);
   },
 
   async claimSubmission(id: string) {
@@ -1954,7 +2458,7 @@ export const apiClient = {
       method: 'POST',
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async releaseSubmission(id: string) {
@@ -1962,7 +2466,7 @@ export const apiClient = {
       method: 'POST',
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async executeEvaluatorPrompt(
@@ -1974,7 +2478,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(params),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async submitReview(
@@ -1998,14 +2502,14 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(params),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getEvaluatorDashboard() {
     const res = await apiFetch(`${API_BASE}/evaluator/dashboard`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getSubmittedPrompts(params?: {
@@ -2028,7 +2532,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/evaluator/prompts${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getReviewHistory(params?: {
@@ -2050,7 +2554,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/evaluator/history${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getNextPendingSubmission(params?: { excludeId?: string; learnerId?: string }) {
@@ -2061,7 +2565,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/evaluator/next-pending${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 15. Admin Management (Evaluators, Tasks, Reports, Audits)
@@ -2071,7 +2575,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(params),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async resendEvaluatorInvite(id: string) {
@@ -2082,7 +2586,7 @@ export const apiClient = {
         headers: getAuthHeaders(),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async updateEvaluatorStatus(id: string, isActive: boolean) {
@@ -2091,21 +2595,21 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ isActive }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getEvaluators() {
     const res = await apiFetch(`${API_BASE}/admin/evaluators`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getAdminTasks() {
     const res = await apiFetch(`${API_BASE}/admin/tasks`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async createAdminTask(params: {
@@ -2120,7 +2624,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(params),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async updateAdminTask(
@@ -2138,7 +2642,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(params),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async deleteAdminTask(id: string) {
@@ -2146,14 +2650,14 @@ export const apiClient = {
       method: 'DELETE',
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getAdminSummaryReport() {
     const res = await apiFetch(`${API_BASE}/admin/reports/summary`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getAdminAuditLogs(params?: {
@@ -2181,7 +2685,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/admin/audit-logs${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // ── TOTP 2FA ────────────────────────────────────────────────────────────────
@@ -2192,11 +2696,16 @@ export const apiClient = {
       method: 'POST',
       headers: getAuthHeaders(),
     });
+    const body = await parseApiJsonResponse<{
+      qrCode?: string;
+      manualEntryKey?: string;
+      message?: string;
+      error?: string;
+    }>(res, 'Failed to initiate 2FA setup.');
     if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
       throw new Error(body.error || 'Failed to initiate 2FA setup.');
     }
-    return res.json() as Promise<{ qrCode: string; manualEntryKey: string; message: string }>;
+    return body as { qrCode: string; manualEntryKey: string; message: string };
   },
 
   /** Confirm the first TOTP code after scanning the QR. Returns one-time backup codes. */
@@ -2206,21 +2715,35 @@ export const apiClient = {
       headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ code }),
     });
+    const body = await parseApiJsonResponse<{
+      success?: boolean;
+      backupCodes?: string[];
+      error?: string;
+    }>(res, 'Invalid code.');
     if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
       throw new Error(body.error || 'Invalid code.');
     }
-    return res.json() as Promise<{ success: boolean; backupCodes: string[] }>;
+    return body as { success: boolean; backupCodes: string[] };
   },
 
   /** Complete the second factor of login (TOTP or backup code). */
-  async totpVerifyLogin(userId: string, code: string, isBackupCode = false) {
+  async totpVerifyLogin(
+    totpChallengeToken: string,
+    code: string,
+    isBackupCode = false,
+    userId?: string
+  ) {
     const res = await apiFetch(`${API_BASE}/auth/totp/verify`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, code, isBackupCode }),
+      body: JSON.stringify({
+        totpChallengeToken,
+        ...(userId ? { userId } : {}),
+        code,
+        isBackupCode,
+      }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   /** Verifies 6-digit email OTP and receives authenticated session or JWT. */
@@ -2230,7 +2753,10 @@ export const apiClient = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ challengeId, otp }),
     });
-    const data = await res.json().catch(() => ({}));
+    const data = await parseApiJsonResponse(
+      res,
+      'Verification failed. Please check your code and try again.'
+    );
     if (!res.ok) {
       throw new Error(data.error || 'Verification failed. Please check your code and try again.');
     }
@@ -2244,7 +2770,7 @@ export const apiClient = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ challengeId }),
     });
-    const data = await res.json().catch(() => ({}));
+    const data = await parseApiJsonResponse(res, 'Failed to resend verification code.');
     if (!res.ok) {
       const err: any = new Error(data.error || 'Failed to resend verification code.');
       err.code = data.code;
@@ -2252,6 +2778,36 @@ export const apiClient = {
       throw err;
     }
     return data;
+  },
+
+  /**
+   * Completes forced password change (with signed challenge token),
+   * staff invite activation (with one-time invite token), or authenticated password update.
+   */
+  async setPassword(payload: {
+    newPassword: string;
+    passwordChangeChallengeToken?: string;
+    inviteToken?: string;
+    email?: string;
+    currentPassword?: string;
+    totpCode?: string;
+    userId?: string;
+  }) {
+    const res = await apiFetch(`${API_BASE}/auth/set-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return parseApiJsonResponse<{
+      success?: boolean;
+      message?: string;
+      token?: string;
+      error?: string;
+      code?: string;
+      totpRequired?: boolean;
+      attemptsRemaining?: number;
+      retryAfterSeconds?: number;
+    }>(res, 'Failed to update password.');
   },
 
   // ── QUESTION BANK & AI QUESTION GENERATION ─────────────────────────────────
@@ -2263,11 +2819,11 @@ export const apiClient = {
       headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ topic, level, track }),
     });
+    const data = await parseApiJsonResponse(res, 'Failed to serve question');
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'Failed to serve question');
+      throw new Error(data.error || 'Failed to serve question');
     }
-    return res.json();
+    return data;
   },
 
   /** Retrieves the active in-progress question assignment for the learner. */
@@ -2275,11 +2831,11 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/questions/current`, {
       headers: getAuthHeaders(),
     });
+    const data = await parseApiJsonResponse(res, 'Failed to fetch current question');
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'Failed to fetch current question');
+      throw new Error(data.error || 'Failed to fetch current question');
     }
-    return res.json();
+    return data;
   },
 
   /** Submits an attempt to an assigned question for grading. */
@@ -2289,15 +2845,15 @@ export const apiClient = {
       headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ assignmentId, answer, timeTakenSeconds }),
     });
+    const data = await parseApiJsonResponse(res, 'Failed to submit attempt');
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      const error: any = new Error(err.error || 'Failed to submit attempt');
-      error.code = err.code;
-      error.details = err.details;
+      const error: any = new Error(data.error || 'Failed to submit attempt');
+      error.code = data.code;
+      error.details = data.details;
       error.status = res.status;
       throw error;
     }
-    return res.json();
+    return data;
   },
 
   /** Retrieves learner attempt history. */
@@ -2309,7 +2865,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/questions/history${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   /** Admin: retrieves question bank coverage statistics. */
@@ -2317,7 +2873,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/admin/questions/stats`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   /** Admin: lists questions with filters. */
@@ -2327,7 +2883,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/admin/questions${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   /** Admin: creates a human-authored question. */
@@ -2337,7 +2893,7 @@ export const apiClient = {
       headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   /** Admin: updates an existing question. */
@@ -2347,7 +2903,7 @@ export const apiClient = {
       headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   /** Admin: updates question status (approval, active, inactive, etc.). */
@@ -2357,7 +2913,7 @@ export const apiClient = {
       headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ status, note }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   /** Admin: soft-deletes a QuestionBank item into the permanent Recycle Bin. */
@@ -2367,7 +2923,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(reason ? { reason } : {}),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   /** Admin: retrieves institution exclusion configuration. */
@@ -2375,7 +2931,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/admin/questions/exclusion-config`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   /** Admin: updates institution exclusion configuration. */
@@ -2385,7 +2941,7 @@ export const apiClient = {
       headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ scope, exclusionDays }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 17. Focus Module Endpoints
@@ -2393,7 +2949,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/focus/active`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async startFocusSession(params?: {
@@ -2411,7 +2967,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(params || {}),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async pauseFocusSession(sessionId?: string) {
@@ -2420,7 +2976,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ sessionId }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async resumeFocusSession(sessionId?: string) {
@@ -2429,7 +2985,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ sessionId }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async completeFocusPeriod(sessionId?: string) {
@@ -2438,7 +2994,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ sessionId }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async startBreakPeriod(params?: { sessionId?: string; forceLongBreak?: boolean }) {
@@ -2447,7 +3003,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(params || {}),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async abandonFocusSession(sessionId?: string) {
@@ -2456,21 +3012,21 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ sessionId }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getFocusStats() {
     const res = await apiFetch(`${API_BASE}/focus/stats`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getFocusHistory(filter: 'all' | 'completed' = 'all') {
     const res = await apiFetch(`${API_BASE}/focus/history?filter=${filter}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async updateFocusConfig(config: {
@@ -2486,7 +3042,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(config),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 17B. Phase 5: Focus Practice Challenges & Server-Timed Tasks
@@ -2494,7 +3050,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/focus/categories`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getFocusCategoryQuestions(category: string, level?: string) {
@@ -2503,7 +3059,7 @@ export const apiClient = {
       `${API_BASE}/focus/categories/${encodeURIComponent(category)}/questions${qs}`,
       { headers: getAuthHeaders() }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async startFocusTask(category: string, level: string, questionId?: string) {
@@ -2512,7 +3068,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ category, level, questionId }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getFocusTimeRemaining(assignmentId: string) {
@@ -2520,7 +3076,7 @@ export const apiClient = {
       `${API_BASE}/focus/attempts/${encodeURIComponent(assignmentId)}/time`,
       { headers: getAuthHeaders() }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async uploadFocusAttachment(data: {
@@ -2535,7 +3091,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(data),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async submitFocusTask(data: {
@@ -2550,21 +3106,21 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(data),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getFocusTaskHistory() {
     const res = await apiFetch(`${API_BASE}/focus/attempts/history`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getFocusTaskProgress() {
     const res = await apiFetch(`${API_BASE}/focus/attempts/progress`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminListFocusQuestions(params?: { category?: string; level?: string; status?: string }) {
@@ -2577,7 +3133,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/focus/admin/questions${qs ? `?${qs}` : ''}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminCreateFocusQuestion(data: any) {
@@ -2586,7 +3142,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(data),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminUpdateFocusStatus(questionId: string, status: string, reviewNotes?: string) {
@@ -2598,25 +3154,25 @@ export const apiClient = {
         body: JSON.stringify({ status, reviewNotes }),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // --- Timed Focus Practice Sets & Attempts ---
-  async getFocusSetsOverview() {
-    const res = await apiFetch(`${API_BASE}/focus/sets/overview`, {
+  async getFocusSetsOverview(category?: string) {
+    const qs = category ? `?category=${encodeURIComponent(category)}` : '';
+    const res = await apiFetch(`${API_BASE}/focus/sets/overview${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
-  async listFocusSets(difficulty: 'Easy' | 'Medium' | 'Hard') {
-    const res = await apiFetch(
-      `${API_BASE}/focus/sets?difficulty=${encodeURIComponent(difficulty)}`,
-      {
-        headers: getAuthHeaders(),
-      }
-    );
-    return res.json();
+  async listFocusSets(difficulty: 'Easy' | 'Medium' | 'Hard', category?: string) {
+    const params = new URLSearchParams({ difficulty });
+    if (category) params.set('category', category);
+    const res = await apiFetch(`${API_BASE}/focus/sets?${params.toString()}`, {
+      headers: getAuthHeaders(),
+    });
+    return parseApiJsonResponse(res);
   },
 
   async startOrResumeFocusSet(setId: string, forceNew: boolean = false) {
@@ -2625,7 +3181,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ forceNew }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async saveFocusSetProgress(
@@ -2644,7 +3200,7 @@ export const apiClient = {
         body: JSON.stringify(payload),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async submitFocusSetAttempt(
@@ -2664,7 +3220,7 @@ export const apiClient = {
         body: JSON.stringify(payload),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getFocusSetResults(attemptId: string) {
@@ -2674,14 +3230,14 @@ export const apiClient = {
         headers: getAuthHeaders(),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminListFocusSets() {
     const res = await apiFetch(`${API_BASE}/focus/admin/sets`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminUpsertFocusSet(payload: {
@@ -2700,7 +3256,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminToggleFocusSetPublish(setId: string, isPublished: boolean) {
@@ -2712,7 +3268,7 @@ export const apiClient = {
         body: JSON.stringify({ isPublished }),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminDeleteFocusSet(setId: string, reason?: string) {
@@ -2721,7 +3277,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(reason ? { reason } : {}),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminPreviewFocusSet(setId: string) {
@@ -2731,7 +3287,7 @@ export const apiClient = {
         headers: getAuthHeaders(),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminUpsertFocusSetQuestion(
@@ -2759,7 +3315,7 @@ export const apiClient = {
         body: JSON.stringify(payload),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminDeleteFocusSetQuestion(itemId: string) {
@@ -2770,7 +3326,7 @@ export const apiClient = {
         headers: getAuthHeaders(),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminGetFocusDashboard(params?: {
@@ -2793,7 +3349,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/focus/admin/dashboard${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminSaveFocusQuestionBank(payload: {
@@ -2821,7 +3377,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminAttachQuestionsToSet(setId: string, questionIds: string[]) {
@@ -2833,7 +3389,7 @@ export const apiClient = {
         body: JSON.stringify({ questionIds }),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminReorderFocusSet(setId: string, orderedItemIds: string[]) {
@@ -2845,7 +3401,7 @@ export const apiClient = {
         body: JSON.stringify({ orderedItemIds }),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminGetFocusImportTemplate(format: 'csv' | 'json') {
@@ -2868,7 +3424,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminPreviewFocusDocumentImport(
@@ -2913,7 +3469,7 @@ export const apiClient = {
             questions: slice,
           }),
         });
-        const chunkData = await res.json();
+        const chunkData = await parseApiJsonResponse(res);
         if (!res.ok || !chunkData?.success) {
           return chunkData;
         }
@@ -2945,15 +3501,17 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 17. My AI Journey & Assessment History Module
   async getJourneyOverview() {
-    const res = await apiFetch(`${API_BASE}/journey/overview`, {
-      headers: getAuthHeaders(),
+    return shareInflightGet('journey-overview', async () => {
+      const res = await apiFetch(`${API_BASE}/journey/overview`, {
+        headers: getAuthHeaders(),
+      });
+      return parseApiJsonResponse(res);
     });
-    return res.json();
   },
 
   async getAssessmentHistory(params?: {
@@ -2976,35 +3534,41 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/journey/assessment-history${qs ? `?${qs}` : ''}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getJourneyClarityProgress() {
-    const res = await apiFetch(`${API_BASE}/journey/clarity-progress`, {
-      headers: getAuthHeaders(),
+    return shareInflightGet('journey-clarity-progress', async () => {
+      const res = await apiFetch(`${API_BASE}/journey/clarity-progress`, {
+        headers: getAuthHeaders(),
+      });
+      return parseApiJsonResponse(res);
     });
-    return res.json();
   },
 
   async getJourneyFocusActivity() {
-    const res = await apiFetch(`${API_BASE}/journey/focus-activity`, {
-      headers: getAuthHeaders(),
+    return shareInflightGet('journey-focus-activity', async () => {
+      const res = await apiFetch(`${API_BASE}/journey/focus-activity`, {
+        headers: getAuthHeaders(),
+      });
+      return parseApiJsonResponse(res);
     });
-    return res.json();
   },
 
   async getJourneyAnalytics() {
-    const res = await apiFetch(`${API_BASE}/journey/analytics`, {
-      headers: getAuthHeaders(),
+    return shareInflightGet('journey-analytics', async () => {
+      const res = await apiFetch(`${API_BASE}/journey/analytics`, {
+        headers: getAuthHeaders(),
+      });
+      return parseApiJsonResponse(res);
     });
-    return res.json();
   },
 
   async getJourneyNextAction() {
     const res = await apiFetch(`${API_BASE}/journey/next-action`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 18. Credit Economy, Prompt Intelligence & Tool Discovery
@@ -3020,14 +3584,14 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(params),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async getDomainExplorer() {
     const res = await apiFetch(`${API_BASE}/wallet/domain-explorer`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async analyzePrompt(prompt: string) {
@@ -3036,7 +3600,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ prompt }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async inferTool(content: string) {
@@ -3045,7 +3609,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ content }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 17. Executive Admin Dashboard Analytics
@@ -3053,7 +3617,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/admin/dashboard/analytics`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 18. Learner Management
@@ -3079,14 +3643,14 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/admin/learners${qs ? `?${qs}` : ''}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminGetLearnerById(id: string) {
     const res = await apiFetch(`${API_BASE}/admin/learners/${encodeURIComponent(id)}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminUpdateLearnerStatus(id: string, isActive: boolean, reason?: string) {
@@ -3095,7 +3659,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ isActive, reason }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 19. Admin Wallet Credit Adjustments & Billing Summary
@@ -3103,7 +3667,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/admin/billing/summary`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminAdjustLearnerBalance(payload: {
@@ -3113,12 +3677,19 @@ export const apiClient = {
     category?: string;
     idempotencyKey?: string;
   }) {
+    const resolvedKey =
+      typeof payload.idempotencyKey === 'string' && payload.idempotencyKey.trim()
+        ? payload.idempotencyKey.trim()
+        : generateClientIdempotencyKey('admin-adj');
     const res = await apiFetch(`${API_BASE}/admin/wallet/adjust`, {
       method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(payload),
+      headers: {
+        ...getAuthHeaders(),
+        'X-Idempotency-Key': resolvedKey,
+      },
+      body: JSON.stringify({ ...payload, idempotencyKey: resolvedKey }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 20. Admin AI Tools Management & Auto-Discovery
@@ -3146,22 +3717,24 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/admin/tools${qs ? `?${qs}` : ''}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminGetToolsDiscoveryStatus() {
     const res = await apiFetch(`${API_BASE}/admin/tools/discovery-status`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminDiscoverTools() {
+    // Discovery syncs every external source; give it the full serverless window (BUG-009)
     const res = await apiFetch(`${API_BASE}/admin/tools/discover`, {
       method: 'POST',
       headers: getAuthHeaders(),
+      timeoutMs: 65000,
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminCreateTool(payload: any) {
@@ -3170,7 +3743,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminUpdateTool(id: string, payload: any) {
@@ -3179,7 +3752,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminToggleToolStatus(id: string, activeStatus: boolean) {
@@ -3188,7 +3761,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ activeStatus }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 22. Admin Announcements & Notifications
@@ -3196,7 +3769,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/admin/notifications`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminBroadcastNotification(payload: {
@@ -3209,7 +3782,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 23. Admin Staff & RBAC Management
@@ -3217,7 +3790,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/admin/staff`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminCreateStaff(payload: {
@@ -3231,7 +3804,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminUpdateStaffRole(id: string, role: string) {
@@ -3240,7 +3813,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ role }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminUpdateStaffStatus(id: string, isActive: boolean) {
@@ -3249,7 +3822,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify({ isActive }),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminRevokeStaffSessions(id: string) {
@@ -3260,7 +3833,7 @@ export const apiClient = {
         headers: getAuthHeaders(),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminDeleteUser(id: string) {
@@ -3268,7 +3841,7 @@ export const apiClient = {
       method: 'DELETE',
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 24. Admin Question Bank Management (Clarity 30 & Focus 30/45)
@@ -3291,7 +3864,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/admin/questions${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 25. Admin Question Assignments & Progression
@@ -3318,7 +3891,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/admin/assignments${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminGetAssignmentById(assignmentId: string) {
@@ -3328,7 +3901,7 @@ export const apiClient = {
         headers: getAuthHeaders(),
       }
     );
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminReassignQuestion(payload: { learnerId: string; questionId: string; reason?: string }) {
@@ -3337,7 +3910,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 28. Inferred AI Tools & 33 Domain Rules
@@ -3349,7 +3922,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/admin/inferred-tools${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminReviewInferredTool(payload: {
@@ -3363,14 +3936,14 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminGetDomainRules() {
     const res = await apiFetch(`${API_BASE}/admin/tools/domains-overview`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   // 29. Permanent Recycle Bin (Soft-Deleted Records & Restore)
@@ -3387,7 +3960,7 @@ export const apiClient = {
     const res = await apiFetch(`${API_BASE}/admin/recycle-bin${qs}`, {
       headers: getAuthHeaders(),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 
   async adminRestoreRecycleBinItem(payload: { itemType: string; id: string }) {
@@ -3396,7 +3969,7 @@ export const apiClient = {
       headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseApiJsonResponse(res);
   },
 };
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   BookOpen,
   Search,
@@ -23,6 +23,8 @@ import { apiClient } from '../../api/client';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
+import { ModalOverlay } from '../../components/common/ModalOverlay';
+import { InlineAlert } from '../../components/common/InlineAlert';
 
 export interface QuestionBankItem {
   id: string;
@@ -88,6 +90,8 @@ export const AdminQuestionBankView: React.FC = () => {
     },
   ]);
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const submitLockRef = useRef(false);
 
   const fetchQuestions = async () => {
     setLoading(true);
@@ -160,6 +164,7 @@ export const AdminQuestionBankView: React.FC = () => {
         description: 'Clear structured explanation without fluff',
       },
     ]);
+    setFormError(null);
     setShowModal(true);
   };
 
@@ -178,18 +183,21 @@ export const AdminQuestionBankView: React.FC = () => {
         ? q.scoringRubric
         : [{ criterion: 'Core Evaluation', maxScore: 100, description: 'Overall task execution' }]
     );
+    setFormError(null);
     setShowModal(true);
   };
 
   const handleSaveQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formTitle.trim() || !formPromptText.trim() || !formTestScenario.trim()) {
-      setErrorBanner('Title, Prompt Instructions, and Test Scenario are required.');
+      setFormError('Title, Prompt Instructions, and Test Scenario are required.');
       return;
     }
+    if (submitLockRef.current) return;
 
+    submitLockRef.current = true;
     setSubmitting(true);
-    setErrorBanner(null);
+    setFormError(null);
 
     const payload = {
       title: formTitle.trim(),
@@ -217,7 +225,7 @@ export const AdminQuestionBankView: React.FC = () => {
           setShowModal(false);
           fetchQuestions();
         } else {
-          setErrorBanner(res?.error || 'Failed to update question.');
+          setFormError(res?.error || 'Failed to update question.');
         }
       } else {
         const res = await apiClient.adminCreateQuestion(payload);
@@ -226,18 +234,19 @@ export const AdminQuestionBankView: React.FC = () => {
           setShowModal(false);
           fetchQuestions();
         } else {
-          setErrorBanner(res?.error || 'Failed to create question.');
+          setFormError(res?.error || 'Failed to create question.');
         }
       }
     } catch (err: any) {
       if (err.status === 409 || err.message?.includes('already exists')) {
-        setErrorBanner(
+        setFormError(
           'Duplicate Question Validation: A question with this title or prompt instructions already exists.'
         );
       } else {
-        setErrorBanner(err.message || 'Error saving question to database.');
+        setFormError(err.message || 'Error saving question to database.');
       }
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
@@ -315,10 +324,10 @@ export const AdminQuestionBankView: React.FC = () => {
               gap: '8px',
             }}
           >
-            <BookOpen size={22} style={{ color: '#0284c7' }} />
+            <BookOpen size={22} style={{ color: 'var(--aiims-token-sky-accent, #0284c7)' }} />
             Authoritative Question Bank (Clarity &amp; Focus)
           </h2>
-          <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
+          <p style={{ margin: 0, fontSize: '13px', color: 'var(--aiims-text-muted, #64748b)' }}>
             Manage approved sets, duplicate validation, scoring rubrics, versioning, and learner
             usage telemetry.
           </p>
@@ -350,9 +359,9 @@ export const AdminQuestionBankView: React.FC = () => {
           style={{
             padding: '12px 16px',
             borderRadius: '8px',
-            backgroundColor: '#fef2f2',
-            border: '1px solid #fecaca',
-            color: '#991b1b',
+            backgroundColor: 'var(--aiims-card-rose-bg, #fef2f2)',
+            border: '1px solid var(--aiims-card-rose-border, #fecaca)',
+            color: 'var(--aiims-card-rose-text, #991b1b)',
             fontSize: '13px',
             display: 'flex',
             justifyContent: 'space-between',
@@ -364,8 +373,14 @@ export const AdminQuestionBankView: React.FC = () => {
             <span>{errorBanner}</span>
           </div>
           <button
+            aria-label="Close"
             onClick={() => setErrorBanner(null)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#991b1b' }}
+            style={{
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--aiims-card-rose-text, #991b1b)',
+            }}
           >
             <X size={14} />
           </button>
@@ -377,9 +392,9 @@ export const AdminQuestionBankView: React.FC = () => {
           style={{
             padding: '12px 16px',
             borderRadius: '8px',
-            backgroundColor: '#ecfdf5',
-            border: '1px solid #a7f3d0',
-            color: '#065f46',
+            backgroundColor: 'var(--aiims-card-mint-bg, #ecfdf5)',
+            border: '1px solid var(--aiims-card-mint-border, #a7f3d0)',
+            color: 'var(--aiims-card-mint-text, #065f46)',
             fontSize: '13px',
             display: 'flex',
             justifyContent: 'space-between',
@@ -391,8 +406,14 @@ export const AdminQuestionBankView: React.FC = () => {
             <span>{successBanner}</span>
           </div>
           <button
+            aria-label="Close"
             onClick={() => setSuccessBanner(null)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#065f46' }}
+            style={{
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--aiims-card-mint-text, #065f46)',
+            }}
           >
             <X size={14} />
           </button>
@@ -417,12 +438,15 @@ export const AdminQuestionBankView: React.FC = () => {
               style={{
                 padding: '6px 12px',
                 borderRadius: '6px',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--aiims-input-border, #cbd5e1)',
                 fontSize: '12px',
                 fontWeight: 700,
                 cursor: 'pointer',
-                backgroundColor: moduleFilter === 'ALL' ? '#0f172a' : '#ffffff',
-                color: moduleFilter === 'ALL' ? '#ffffff' : '#475569',
+                backgroundColor:
+                  moduleFilter === 'ALL'
+                    ? 'var(--aiims-primary-hover, #0f172a)'
+                    : 'var(--aiims-bg-card, #ffffff)',
+                color: moduleFilter === 'ALL' ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
               }}
             >
               All Sets ({questions.length})
@@ -432,12 +456,14 @@ export const AdminQuestionBankView: React.FC = () => {
               style={{
                 padding: '6px 12px',
                 borderRadius: '6px',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--aiims-input-border, #cbd5e1)',
                 fontSize: '12px',
                 fontWeight: 700,
                 cursor: 'pointer',
-                backgroundColor: moduleFilter === 'CLARITY' ? '#0284c7' : '#ffffff',
-                color: moduleFilter === 'CLARITY' ? '#ffffff' : '#475569',
+                backgroundColor:
+                  moduleFilter === 'CLARITY' ? '#0284c7' : 'var(--aiims-bg-card, #ffffff)',
+                color:
+                  moduleFilter === 'CLARITY' ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
               }}
             >
               Clarity Lab (30 Sets)
@@ -447,12 +473,14 @@ export const AdminQuestionBankView: React.FC = () => {
               style={{
                 padding: '6px 12px',
                 borderRadius: '6px',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--aiims-input-border, #cbd5e1)',
                 fontSize: '12px',
                 fontWeight: 700,
                 cursor: 'pointer',
-                backgroundColor: moduleFilter === 'FOCUS' ? '#7c3aed' : '#ffffff',
-                color: moduleFilter === 'FOCUS' ? '#ffffff' : '#475569',
+                backgroundColor:
+                  moduleFilter === 'FOCUS' ? '#7c3aed' : 'var(--aiims-bg-card, #ffffff)',
+                color:
+                  moduleFilter === 'FOCUS' ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
               }}
             >
               Focus Lab (Dynamic Sets)
@@ -462,12 +490,13 @@ export const AdminQuestionBankView: React.FC = () => {
           {/* Difficulty & Status Selectors */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <select
+              aria-label="Filter by difficulty"
               value={levelFilter}
               onChange={(e) => setLevelFilter(e.target.value)}
               style={{
                 padding: '6px 10px',
                 borderRadius: '6px',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--aiims-input-border, #cbd5e1)',
                 fontSize: '12px',
                 outline: 'none',
               }}
@@ -479,18 +508,19 @@ export const AdminQuestionBankView: React.FC = () => {
             </select>
 
             <select
+              aria-label="Filter by status"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               style={{
                 padding: '6px 10px',
                 borderRadius: '6px',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--aiims-input-border, #cbd5e1)',
                 fontSize: '12px',
                 outline: 'none',
               }}
             >
               <option value="ALL">All Statuses</option>
-              <option value="APPROVED">Published / Active</option>
+              <option value="APPROVED">Approved</option>
               <option value="INACTIVE">Archived / Inactive</option>
               <option value="DRAFT">Drafts</option>
             </select>
@@ -505,10 +535,11 @@ export const AdminQuestionBankView: React.FC = () => {
                     left: '10px',
                     top: '50%',
                     transform: 'translateY(-50%)',
-                    color: '#94a3b8',
+                    color: 'var(--aiims-text-muted, #94a3b8)',
                   }}
                 />
                 <input
+                  aria-label="Search title, prompt, or ID..."
                   type="text"
                   placeholder="Search title, prompt, or ID..."
                   value={searchQuery}
@@ -517,7 +548,7 @@ export const AdminQuestionBankView: React.FC = () => {
                   style={{
                     padding: '6px 10px 6px 30px',
                     borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
+                    border: '1px solid var(--aiims-input-border, #cbd5e1)',
                     fontSize: '12px',
                     outline: 'none',
                     width: '210px',
@@ -554,9 +585,9 @@ export const AdminQuestionBankView: React.FC = () => {
               <thead>
                 <tr
                   style={{
-                    backgroundColor: '#f8fafc',
-                    borderBottom: '1px solid #e2e8f0',
-                    color: '#475569',
+                    backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                    borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)',
+                    color: 'var(--aiims-text-secondary, #475569)',
                   }}
                 >
                   <th style={{ padding: '12px 16px', fontWeight: 700 }}>Question Title &amp; ID</th>
@@ -575,7 +606,11 @@ export const AdminQuestionBankView: React.FC = () => {
                   <tr>
                     <td
                       colSpan={7}
-                      style={{ padding: '40px', textAlign: 'center', color: '#64748b' }}
+                      style={{
+                        padding: '40px',
+                        textAlign: 'center',
+                        color: 'var(--aiims-text-muted, #64748b)',
+                      }}
                     >
                       Loading Question Bank catalog...
                     </td>
@@ -584,7 +619,11 @@ export const AdminQuestionBankView: React.FC = () => {
                   <tr>
                     <td
                       colSpan={7}
-                      style={{ padding: '40px', textAlign: 'center', color: '#64748b' }}
+                      style={{
+                        padding: '40px',
+                        textAlign: 'center',
+                        color: 'var(--aiims-text-muted, #64748b)',
+                      }}
                     >
                       No questions matched the active filters.
                     </td>
@@ -597,16 +636,26 @@ export const AdminQuestionBankView: React.FC = () => {
                         key={q.questionId}
                         onClick={() => setSelectedQuestion(q)}
                         style={{
-                          borderBottom: '1px solid #f1f5f9',
-                          backgroundColor: isSelected ? '#f0f9ff' : 'transparent',
+                          borderBottom: '1px solid var(--aiims-border-subtle, #f1f5f9)',
+                          backgroundColor: isSelected
+                            ? 'var(--aiims-card-sky-bg, #f0f9ff)'
+                            : 'transparent',
                           cursor: 'pointer',
                           transition: 'background 0.15s ease',
                         }}
                       >
                         <td style={{ padding: '12px 16px' }}>
-                          <div style={{ fontWeight: 700, color: '#0f172a' }}>{q.title}</div>
                           <div
-                            style={{ fontSize: '11px', color: '#64748b', fontFamily: 'monospace' }}
+                            style={{ fontWeight: 700, color: 'var(--aiims-text-heading, #0f172a)' }}
+                          >
+                            {q.title}
+                          </div>
+                          <div
+                            style={{
+                              fontSize: '11px',
+                              color: 'var(--aiims-text-muted, #64748b)',
+                              fontFamily: 'monospace',
+                            }}
                           >
                             {q.questionId}
                           </div>
@@ -616,8 +665,8 @@ export const AdminQuestionBankView: React.FC = () => {
                             style={{
                               padding: '2px 8px',
                               borderRadius: '4px',
-                              backgroundColor: '#f1f5f9',
-                              color: '#334155',
+                              backgroundColor: 'var(--aiims-table-row-hover, #f1f5f9)',
+                              color: 'var(--aiims-text-body, #334155)',
                               fontSize: '11.5px',
                               fontWeight: 600,
                             }}
@@ -639,7 +688,13 @@ export const AdminQuestionBankView: React.FC = () => {
                             {q.level}
                           </Badge>
                         </td>
-                        <td style={{ padding: '12px 16px', color: '#475569', fontWeight: 600 }}>
+                        <td
+                          style={{
+                            padding: '12px 16px',
+                            color: 'var(--aiims-text-secondary, #475569)',
+                            fontWeight: 600,
+                          }}
+                        >
                           v{q.version || 1}
                         </td>
                         <td style={{ padding: '12px 16px' }}>
@@ -649,7 +704,7 @@ export const AdminQuestionBankView: React.FC = () => {
                               alignItems: 'center',
                               gap: '6px',
                               fontSize: '12px',
-                              color: '#64748b',
+                              color: 'var(--aiims-text-muted, #64748b)',
                             }}
                           >
                             <Users size={13} />
@@ -669,7 +724,7 @@ export const AdminQuestionBankView: React.FC = () => {
                             }
                             size="sm"
                           >
-                            {q.status}
+                            {q.status === 'ACTIVE' ? 'APPROVED' : q.status}
                           </Badge>
                         </td>
                         <td style={{ padding: '12px 16px', textAlign: 'right' }}>
@@ -678,15 +733,16 @@ export const AdminQuestionBankView: React.FC = () => {
                             onClick={(e) => e.stopPropagation()}
                           >
                             <button
+                              aria-label="Edit Question"
                               onClick={() => handleOpenEditModal(q)}
                               title="Edit Question"
                               style={{
                                 padding: '4px 8px',
-                                background: '#f8fafc',
-                                border: '1px solid #cbd5e1',
+                                background: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                                border: '1px solid var(--aiims-input-border, #cbd5e1)',
                                 borderRadius: '4px',
                                 cursor: 'pointer',
-                                color: '#334155',
+                                color: 'var(--aiims-text-body, #334155)',
                               }}
                             >
                               <Edit2 size={13} />
@@ -698,30 +754,36 @@ export const AdminQuestionBankView: React.FC = () => {
                                   ? 'Archive Question'
                                   : 'Publish Question'
                               }
+                              aria-label={
+                                q.status === 'APPROVED' || q.status === 'ACTIVE'
+                                  ? 'Archive Question'
+                                  : 'Publish Question'
+                              }
                               style={{
                                 padding: '4px 8px',
-                                background: '#f8fafc',
-                                border: '1px solid #cbd5e1',
+                                background: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                                border: '1px solid var(--aiims-input-border, #cbd5e1)',
                                 borderRadius: '4px',
                                 cursor: 'pointer',
                                 color:
                                   q.status === 'APPROVED' || q.status === 'ACTIVE'
-                                    ? '#b91c1c'
-                                    : '#059669',
+                                    ? 'var(--aiims-card-rose-text, #b91c1c)'
+                                    : 'var(--aiims-token-mint-accent, #059669)',
                               }}
                             >
                               <Archive size={13} />
                             </button>
                             <button
+                              aria-label="Move to Recycle Bin"
                               onClick={() => handleSoftDeleteQuestion(q)}
                               title="Move to Recycle Bin"
                               style={{
                                 padding: '4px 8px',
-                                background: '#f8fafc',
-                                border: '1px solid #cbd5e1',
+                                background: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                                border: '1px solid var(--aiims-input-border, #cbd5e1)',
                                 borderRadius: '4px',
                                 cursor: 'pointer',
-                                color: '#dc2626',
+                                color: 'var(--aiims-token-coral-accent, #dc2626)',
                               }}
                             >
                               <Trash2 size={13} />
@@ -757,13 +819,26 @@ export const AdminQuestionBankView: React.FC = () => {
                 <Badge variant="primary" size="sm" style={{ marginBottom: '4px' }}>
                   Preview: {selectedQuestion.questionId}
                 </Badge>
-                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
+                <h3
+                  style={{
+                    margin: 0,
+                    fontSize: '16px',
+                    fontWeight: 800,
+                    color: 'var(--aiims-text-heading, #0f172a)',
+                  }}
+                >
                   {selectedQuestion.title}
                 </h3>
               </div>
               <button
+                aria-label="Close"
                 onClick={() => setSelectedQuestion(null)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  color: 'var(--aiims-text-muted, #94a3b8)',
+                }}
               >
                 <X size={16} />
               </button>
@@ -787,7 +862,7 @@ export const AdminQuestionBankView: React.FC = () => {
                 style={{
                   fontSize: '11px',
                   fontWeight: 800,
-                  color: '#64748b',
+                  color: 'var(--aiims-text-muted, #64748b)',
                   textTransform: 'uppercase',
                   marginBottom: '4px',
                 }}
@@ -798,11 +873,11 @@ export const AdminQuestionBankView: React.FC = () => {
                 style={{
                   padding: '10px',
                   borderRadius: '6px',
-                  backgroundColor: '#f8fafc',
+                  backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
                   fontSize: '12.5px',
                   lineHeight: 1.5,
-                  border: '1px solid #e2e8f0',
-                  color: '#1e293b',
+                  border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                  color: 'var(--aiims-text-heading, #1e293b)',
                 }}
               >
                 {selectedQuestion.promptText}
@@ -816,7 +891,7 @@ export const AdminQuestionBankView: React.FC = () => {
                   style={{
                     fontSize: '11px',
                     fontWeight: 800,
-                    color: '#64748b',
+                    color: 'var(--aiims-text-muted, #64748b)',
                     textTransform: 'uppercase',
                     marginBottom: '4px',
                   }}
@@ -827,11 +902,11 @@ export const AdminQuestionBankView: React.FC = () => {
                   style={{
                     padding: '10px',
                     borderRadius: '6px',
-                    backgroundColor: '#eff6ff',
+                    backgroundColor: 'var(--aiims-card-sky-bg, #eff6ff)',
                     fontSize: '12px',
                     lineHeight: 1.5,
-                    border: '1px solid #bfdbfe',
-                    color: '#1e3a8a',
+                    border: '1px solid var(--aiims-card-sky-border, #bfdbfe)',
+                    color: 'var(--aiims-card-sky-text, #1e3a8a)',
                     fontFamily: 'monospace',
                     whiteSpace: 'pre-wrap',
                   }}
@@ -848,14 +923,21 @@ export const AdminQuestionBankView: React.FC = () => {
                   style={{
                     fontSize: '11px',
                     fontWeight: 800,
-                    color: '#64748b',
+                    color: 'var(--aiims-text-muted, #64748b)',
                     textTransform: 'uppercase',
                     marginBottom: '4px',
                   }}
                 >
                   Acceptance Criteria ({selectedQuestion.expectedCriteria.length})
                 </div>
-                <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '12px', color: '#334155' }}>
+                <ul
+                  style={{
+                    margin: 0,
+                    paddingLeft: '18px',
+                    fontSize: '12px',
+                    color: 'var(--aiims-text-body, #334155)',
+                  }}
+                >
                   {selectedQuestion.expectedCriteria.map((crit, idx) => (
                     <li key={idx} style={{ marginBottom: '3px' }}>
                       {crit}
@@ -872,7 +954,7 @@ export const AdminQuestionBankView: React.FC = () => {
                   style={{
                     fontSize: '11px',
                     fontWeight: 800,
-                    color: '#64748b',
+                    color: 'var(--aiims-text-muted, #64748b)',
                     textTransform: 'uppercase',
                     marginBottom: '4px',
                   }}
@@ -886,8 +968,8 @@ export const AdminQuestionBankView: React.FC = () => {
                       style={{
                         padding: '8px 10px',
                         borderRadius: '6px',
-                        backgroundColor: '#f8fafc',
-                        border: '1px solid #e2e8f0',
+                        backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                        border: '1px solid var(--aiims-border-card, #e2e8f0)',
                         fontSize: '12px',
                       }}
                     >
@@ -896,13 +978,21 @@ export const AdminQuestionBankView: React.FC = () => {
                           display: 'flex',
                           justifyContent: 'space-between',
                           fontWeight: 700,
-                          color: '#0f172a',
+                          color: 'var(--aiims-text-heading, #0f172a)',
                         }}
                       >
                         <span>{r.criterion}</span>
-                        <span style={{ color: '#0284c7' }}>{r.maxScore} pts</span>
+                        <span style={{ color: 'var(--aiims-token-sky-accent, #0284c7)' }}>
+                          {r.maxScore} pts
+                        </span>
                       </div>
-                      <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
+                      <div
+                        style={{
+                          fontSize: '11px',
+                          color: 'var(--aiims-text-muted, #64748b)',
+                          marginTop: '2px',
+                        }}
+                      >
                         {r.description}
                       </div>
                     </div>
@@ -916,7 +1006,7 @@ export const AdminQuestionBankView: React.FC = () => {
               style={{
                 padding: '10px',
                 borderRadius: '6px',
-                backgroundColor: '#f1f5f9',
+                backgroundColor: 'var(--aiims-table-row-hover, #f1f5f9)',
                 fontSize: '12px',
                 display: 'flex',
                 justifyContent: 'space-around',
@@ -924,16 +1014,32 @@ export const AdminQuestionBankView: React.FC = () => {
               }}
             >
               <div>
-                <div style={{ fontWeight: 800, fontSize: '14px', color: '#0f172a' }}>
+                <div
+                  style={{
+                    fontWeight: 800,
+                    fontSize: '14px',
+                    color: 'var(--aiims-text-heading, #0f172a)',
+                  }}
+                >
                   {selectedQuestion.assignmentsCount ?? 0}
                 </div>
-                <div style={{ fontSize: '10.5px', color: '#64748b' }}>Assigned Learners</div>
+                <div style={{ fontSize: '10.5px', color: 'var(--aiims-text-muted, #64748b)' }}>
+                  Assigned Learners
+                </div>
               </div>
               <div>
-                <div style={{ fontWeight: 800, fontSize: '14px', color: '#0f172a' }}>
+                <div
+                  style={{
+                    fontWeight: 800,
+                    fontSize: '14px',
+                    color: 'var(--aiims-text-heading, #0f172a)',
+                  }}
+                >
                   {selectedQuestion.attemptsCount ?? 0}
                 </div>
-                <div style={{ fontSize: '10.5px', color: '#64748b' }}>Learner Attempts</div>
+                <div style={{ fontSize: '10.5px', color: 'var(--aiims-text-muted, #64748b)' }}>
+                  Learner Attempts
+                </div>
               </div>
             </div>
 
@@ -965,21 +1071,20 @@ export const AdminQuestionBankView: React.FC = () => {
 
       {/* Create / Edit Question Modal */}
       {showModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.6)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: '20px',
-          }}
+        <ModalOverlay
+          onClose={() => setShowModal(false)}
+          label={
+            editingQuestion
+              ? `Edit Question: ${editingQuestion.questionId}`
+              : 'Create Question in Bank'
+          }
+          closeOnBackdrop={false}
+          busy={submitting}
+          zIndex={1000}
         >
           <div
             style={{
-              backgroundColor: '#ffffff',
+              backgroundColor: 'var(--aiims-bg-card, #ffffff)',
               borderRadius: '12px',
               maxWidth: '680px',
               width: '100%',
@@ -997,14 +1102,28 @@ export const AdminQuestionBankView: React.FC = () => {
                 marginBottom: '16px',
               }}
             >
-              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
+              <h3
+                style={{
+                  margin: 0,
+                  fontSize: '18px',
+                  fontWeight: 800,
+                  color: 'var(--aiims-text-heading, #0f172a)',
+                }}
+              >
                 {editingQuestion
                   ? `Edit Question: ${editingQuestion.questionId}`
                   : 'Create Question in Bank'}
               </h3>
               <button
+                aria-label="Close"
                 onClick={() => setShowModal(false)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}
+                disabled={submitting}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  color: 'var(--aiims-text-muted, #94a3b8)',
+                }}
               >
                 <X size={18} />
               </button>
@@ -1012,21 +1131,24 @@ export const AdminQuestionBankView: React.FC = () => {
 
             <form
               onSubmit={handleSaveQuestion}
+              onChange={() => setFormError(null)}
               style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}
             >
               <div>
                 <label
+                  htmlFor="admin-question-bank-view-field-1"
                   style={{
                     display: 'block',
                     fontSize: '12px',
                     fontWeight: 700,
-                    color: '#334155',
+                    color: 'var(--aiims-text-body, #334155)',
                     marginBottom: '4px',
                   }}
                 >
                   Question Title *
                 </label>
                 <input
+                  id="admin-question-bank-view-field-1"
                   type="text"
                   required
                   placeholder="e.g., Clinical Documentation Synthesis"
@@ -1036,7 +1158,7 @@ export const AdminQuestionBankView: React.FC = () => {
                     width: '100%',
                     padding: '8px 10px',
                     borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
+                    border: '1px solid var(--aiims-input-border, #cbd5e1)',
                     fontSize: '13px',
                   }}
                 />
@@ -1045,24 +1167,26 @@ export const AdminQuestionBankView: React.FC = () => {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
                 <div>
                   <label
+                    htmlFor="admin-question-bank-view-field-2"
                     style={{
                       display: 'block',
                       fontSize: '12px',
                       fontWeight: 700,
-                      color: '#334155',
+                      color: 'var(--aiims-text-body, #334155)',
                       marginBottom: '4px',
                     }}
                   >
                     Topic *
                   </label>
                   <select
+                    id="admin-question-bank-view-field-2"
                     value={formTopic}
                     onChange={(e) => setFormTopic(e.target.value)}
                     style={{
                       width: '100%',
                       padding: '8px 10px',
                       borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
+                      border: '1px solid var(--aiims-input-border, #cbd5e1)',
                       fontSize: '13px',
                     }}
                   >
@@ -1077,24 +1201,26 @@ export const AdminQuestionBankView: React.FC = () => {
 
                 <div>
                   <label
+                    htmlFor="admin-question-bank-view-field-3"
                     style={{
                       display: 'block',
                       fontSize: '12px',
                       fontWeight: 700,
-                      color: '#334155',
+                      color: 'var(--aiims-text-body, #334155)',
                       marginBottom: '4px',
                     }}
                   >
                     Difficulty Tier *
                   </label>
                   <select
+                    id="admin-question-bank-view-field-3"
                     value={formLevel}
                     onChange={(e) => setFormLevel(e.target.value as any)}
                     style={{
                       width: '100%',
                       padding: '8px 10px',
                       borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
+                      border: '1px solid var(--aiims-input-border, #cbd5e1)',
                       fontSize: '13px',
                     }}
                   >
@@ -1106,24 +1232,26 @@ export const AdminQuestionBankView: React.FC = () => {
 
                 <div>
                   <label
+                    htmlFor="admin-question-bank-view-field-4"
                     style={{
                       display: 'block',
                       fontSize: '12px',
                       fontWeight: 700,
-                      color: '#334155',
+                      color: 'var(--aiims-text-body, #334155)',
                       marginBottom: '4px',
                     }}
                   >
                     Track
                   </label>
                   <select
+                    id="admin-question-bank-view-field-4"
                     value={formTrack}
                     onChange={(e) => setFormTrack(e.target.value)}
                     style={{
                       width: '100%',
                       padding: '8px 10px',
                       borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
+                      border: '1px solid var(--aiims-input-border, #cbd5e1)',
                       fontSize: '13px',
                     }}
                   >
@@ -1135,17 +1263,19 @@ export const AdminQuestionBankView: React.FC = () => {
 
               <div>
                 <label
+                  htmlFor="admin-question-bank-view-field-5"
                   style={{
                     display: 'block',
                     fontSize: '12px',
                     fontWeight: 700,
-                    color: '#334155',
+                    color: 'var(--aiims-text-body, #334155)',
                     marginBottom: '4px',
                   }}
                 >
                   Prompt Instructions * (What the learner must execute)
                 </label>
                 <textarea
+                  id="admin-question-bank-view-field-5"
                   required
                   rows={3}
                   placeholder="Detailed instructions for the learner..."
@@ -1155,7 +1285,7 @@ export const AdminQuestionBankView: React.FC = () => {
                     width: '100%',
                     padding: '8px 10px',
                     borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
+                    border: '1px solid var(--aiims-input-border, #cbd5e1)',
                     fontSize: '13px',
                     resize: 'vertical',
                   }}
@@ -1164,17 +1294,19 @@ export const AdminQuestionBankView: React.FC = () => {
 
               <div>
                 <label
+                  htmlFor="admin-question-bank-view-field-6"
                   style={{
                     display: 'block',
                     fontSize: '12px',
                     fontWeight: 700,
-                    color: '#334155',
+                    color: 'var(--aiims-text-body, #334155)',
                     marginBottom: '4px',
                   }}
                 >
                   Test Scenario / Visual Architecture Reference *
                 </label>
                 <textarea
+                  id="admin-question-bank-view-field-6"
                   required
                   rows={3}
                   placeholder="Input context, technical obstacle, or architecture specification..."
@@ -1184,7 +1316,7 @@ export const AdminQuestionBankView: React.FC = () => {
                     width: '100%',
                     padding: '8px 10px',
                     borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
+                    border: '1px solid var(--aiims-input-border, #cbd5e1)',
                     fontSize: '13px',
                     resize: 'vertical',
                     fontFamily: 'monospace',
@@ -1194,17 +1326,19 @@ export const AdminQuestionBankView: React.FC = () => {
 
               <div>
                 <label
+                  htmlFor="admin-question-bank-view-field-7"
                   style={{
                     display: 'block',
                     fontSize: '12px',
                     fontWeight: 700,
-                    color: '#334155',
+                    color: 'var(--aiims-text-body, #334155)',
                     marginBottom: '4px',
                   }}
                 >
                   Acceptance Criteria (One per line)
                 </label>
                 <textarea
+                  id="admin-question-bank-view-field-7"
                   rows={2}
                   placeholder="Criterion 1&#10;Criterion 2"
                   value={formCriteria}
@@ -1213,7 +1347,7 @@ export const AdminQuestionBankView: React.FC = () => {
                     width: '100%',
                     padding: '8px 10px',
                     borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
+                    border: '1px solid var(--aiims-input-border, #cbd5e1)',
                     fontSize: '13px',
                     resize: 'vertical',
                   }}
@@ -1230,7 +1364,13 @@ export const AdminQuestionBankView: React.FC = () => {
                     marginBottom: '6px',
                   }}
                 >
-                  <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155' }}>
+                  <label
+                    style={{
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      color: 'var(--aiims-text-body, #334155)',
+                    }}
+                  >
                     Scoring Rubric (Total:{' '}
                     {rubricItems.reduce((acc, r) => acc + (r.maxScore || 0), 0)} / 100 Points)
                   </label>
@@ -1244,7 +1384,7 @@ export const AdminQuestionBankView: React.FC = () => {
                     }
                     style={{
                       fontSize: '11px',
-                      color: '#0284c7',
+                      color: 'var(--aiims-token-sky-accent, #0284c7)',
                       background: 'none',
                       border: 'none',
                       cursor: 'pointer',
@@ -1265,6 +1405,7 @@ export const AdminQuestionBankView: React.FC = () => {
                     }}
                   >
                     <input
+                      aria-label="Criterion name"
                       type="text"
                       placeholder="Criterion name"
                       value={item.criterion}
@@ -1276,11 +1417,12 @@ export const AdminQuestionBankView: React.FC = () => {
                       style={{
                         padding: '6px 8px',
                         borderRadius: '4px',
-                        border: '1px solid #cbd5e1',
+                        border: '1px solid var(--aiims-input-border, #cbd5e1)',
                         fontSize: '12px',
                       }}
                     />
                     <input
+                      aria-label="Max"
                       type="number"
                       placeholder="Max"
                       value={item.maxScore}
@@ -1292,19 +1434,20 @@ export const AdminQuestionBankView: React.FC = () => {
                       style={{
                         padding: '6px 8px',
                         borderRadius: '4px',
-                        border: '1px solid #cbd5e1',
+                        border: '1px solid var(--aiims-input-border, #cbd5e1)',
                         fontSize: '12px',
                       }}
                     />
                     {rubricItems.length > 1 && (
                       <button
+                        aria-label="Remove criterion"
                         type="button"
                         onClick={() => setRubricItems(rubricItems.filter((_, i) => i !== idx))}
                         style={{
                           background: 'none',
                           border: 'none',
                           cursor: 'pointer',
-                          color: '#ef4444',
+                          color: 'var(--aiims-token-coral-accent, #ef4444)',
                           padding: '0 4px',
                         }}
                       >
@@ -1315,6 +1458,7 @@ export const AdminQuestionBankView: React.FC = () => {
                 ))}
               </div>
 
+              <InlineAlert message={formError} />
               <div
                 style={{
                   display: 'flex',
@@ -1323,7 +1467,12 @@ export const AdminQuestionBankView: React.FC = () => {
                   marginTop: '10px',
                 }}
               >
-                <Button type="button" variant="ghost" onClick={() => setShowModal(false)}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={submitting}
+                  onClick={() => setShowModal(false)}
+                >
                   Cancel
                 </Button>
                 <Button type="submit" variant="primary" disabled={submitting}>
@@ -1336,7 +1485,7 @@ export const AdminQuestionBankView: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
+        </ModalOverlay>
       )}
     </div>
   );

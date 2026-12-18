@@ -5,6 +5,7 @@ import { prisma, isDatabaseConnected } from '../config/prisma';
 import { getDefaultTasks } from '../data/aiimsCatalog';
 import { isValidId, toArray, toRecord, withLegacyId } from '../utils/id';
 import { toJsonInput } from '../utils/userMapper';
+import { getSubmissionStage, isFeedbackStoredAsOutput } from '../utils/submissionStage';
 
 const SUBMISSION_SAFE_SELECT = {
   id: true,
@@ -53,9 +54,7 @@ function submissionToDTO(row: SafeSubmissionRow | PrismaSubmission) {
   const modRaw = String(meta.module || '');
   const taskIdLower = String(row.taskId || '').toLowerCase();
   const resolvedModule =
-    modRaw.toLowerCase().includes('focus') || taskIdLower.includes('focus')
-      ? 'FOCUS'
-      : 'CLARITY';
+    modRaw.toLowerCase().includes('focus') || taskIdLower.includes('focus') ? 'FOCUS' : 'CLARITY';
   const rawScore =
     typeof meta.percentage === 'number'
       ? meta.percentage
@@ -76,7 +75,8 @@ function submissionToDTO(row: SafeSubmissionRow | PrismaSubmission) {
     score: rawScore,
     rewardAwarded: Boolean(meta.rewardAwarded),
     userPrompt: String(meta.userPrompt || row.answerContent || ''),
-    aiOutput: String(meta.aiOutput || ''),
+    aiOutput: isFeedbackStoredAsOutput(meta) ? '' : String(meta.aiOutput || ''),
+    reviewStage: getSubmissionStage(row.status),
     modelUsed: String(meta.modelUsed || ''),
     questionText: String(meta.questionText || ''),
   });

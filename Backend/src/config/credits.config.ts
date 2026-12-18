@@ -117,6 +117,19 @@ export const clarityTaskRewardKey = (
 /**
  * Formats a PostgreSQL User record into a client-ready state payload
  */
+/**
+ * Device details safe to show in the browser. The active session ID and the device hash identify a
+ * login, so they stay on the server.
+ */
+export const toPublicDeviceBinding = (binding: IUser['deviceBinding']) =>
+  binding && {
+    deviceName: binding.deviceName,
+    platform: binding.platform,
+    bindingStatus: binding.bindingStatus,
+    boundAt: binding.boundAt,
+    lastSeenAt: binding.lastSeenAt,
+  };
+
 export const formatUserState = (dbUser: IUser) => {
   // Populate claimedActions from DB transactions and user state for guaranteed client idempotency
   const claimedSet = new Set<string>();
@@ -156,7 +169,7 @@ export const formatUserState = (dbUser: IUser) => {
       stage: dbUser.stage,
       xpPoints: dbUser.xpPoints,
       aiimsCredits: dbUser.aiimsCredits,
-      deviceBinding: dbUser.deviceBinding,
+      deviceBinding: toPublicDeviceBinding(dbUser.deviceBinding),
     },
     assessment: dbUser.assessment
       ? {

@@ -836,6 +836,9 @@ model ClarityCourseMaterial {
   mimeType         String?               @map("mime_type")
   fileSizeBytes    Int?                  @map("file_size_bytes")
   uploadedAt       DateTime?             @map("uploaded_at")
+  /// PDF copy of a PPTX/DOCX/XLSX upload, shown page by page in the viewer
+  previewStorageKey     String?          @map("preview_storage_key")
+  previewFileSizeBytes  Int?             @map("preview_file_size_bytes")
   externalUrl      String?               @map("external_url")
   contentBody      String?               @map("content_body")
   durationLabel String?               @map("duration_label")
@@ -856,6 +859,18 @@ model ClarityCourseMaterial {
   @@index([levelId])
   @@index([deletedAt])
   @@map("clarity_course_materials")
+}
+
+/// Bytes of uploaded Clarity material files, used when the server has no lasting disk (Vercel).
+/// Looked up by the same storage key that ClarityCourseMaterial.storageKey holds.
+model ClarityMaterialFile {
+  storageKey    String   @id @map("storage_key")
+  data          Bytes
+  mimeType      String   @map("mime_type")
+  fileSizeBytes Int      @map("file_size_bytes")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@map("clarity_material_files")
 }
 
 model ClarityCourseAiTool {
@@ -1028,6 +1043,7 @@ model ClarityLearnerProgress {
   lastMaterialId       String?               @map("last_material_id")
   lastQuestionId       String?               @map("last_question_id")
   completedMaterialIds String[]              @default([]) @map("completed_material_ids")
+  openedMaterialIds    String[]              @default([]) @map("opened_material_ids")
   status               String                @default("in_progress") // in_progress | completed
   lastAccessedAt       DateTime              @default(now()) @map("last_accessed_at")
   updatedAt            DateTime              @updatedAt @map("updated_at")

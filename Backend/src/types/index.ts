@@ -487,6 +487,9 @@ export interface RequirementToolComparison {
     }
   >;
   overallSynthesis: string;
+  containsUnverifiedTools?: boolean;
+  isAIAssessed?: boolean;
+  aiProviderUsed?: string;
 }
 
 export interface ComparisonPoint {

@@ -46,7 +46,7 @@ export const FOCUS_TIER_DURATIONS: Record<'Easy' | 'Medium' | 'Hard', number> = 
   Hard: 1800, // 30 minutes
 };
 
-export const FOCUS_SUBSEQUENT_PRICE_AC = CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE;
+export const FOCUS_SUBSEQUENT_PRICE_AC = CREDIT_ECONOMY_CONFIG.FOCUS_PAID_SUBMISSION_CHARGE;
 
 export interface FocusCategorySummary {
   category: string;
@@ -64,6 +64,45 @@ export interface FocusCategorySummary {
   };
   completedByLearner: number;
 }
+
+export const CANONICAL_FOCUS_CATEGORIES = [
+  {
+    category: 'Prompt Engineering',
+    displayName: 'Prompt Engineering & Context Design',
+    description:
+      'Master role framing, few-shot exemplars, structured schemas, CoT reasoning, and prompt injection defense.',
+    whyThisMatters:
+      'Precision prompting eliminates hallucinations, enforces predictable machine-readable outputs, and secures LLM inputs.',
+    practicalApplication:
+      'Design production system prompts, extraction tables, and adversarial guardrails.',
+    suggestedTool: 'Claude 3.5 Sonnet / ChatGPT',
+    suggestedToolUrl: 'https://claude.ai',
+  },
+  {
+    category: 'Evaluation & Auditing',
+    displayName: 'Evaluation, Grounding & Auditing',
+    description:
+      'Audit AI outputs against ground-truth facts, RAG Triad metrics, legal precedents, and algorithmic bias standards.',
+    whyThisMatters:
+      'Unverified AI outputs create massive financial, legal, and clinical liability in production environments.',
+    practicalApplication:
+      'Conduct RAG Triad audits, fact-check financial summaries, and evaluate model drift.',
+    suggestedTool: 'Perplexity AI / LangSmith',
+    suggestedToolUrl: 'https://perplexity.ai',
+  },
+  {
+    category: 'Agentic Systems',
+    displayName: 'Autonomous Agents & Multi-Agent Swarms',
+    description:
+      'Orchestrate ReAct loops, DAG task decomposition, autonomous coding iteration, and blackboard agent swarms.',
+    whyThisMatters:
+      'Shifts capability from one-off conversational prompts to scalable, multi-step autonomous goal execution.',
+    practicalApplication:
+      'Build self-evolving tool agents, human-in-the-loop gates, and SRE incident response agents.',
+    suggestedTool: 'Cursor / AutoGen / LangGraph',
+    suggestedToolUrl: 'https://cursor.com',
+  },
+] as const;
 
 export class FocusTaskService {
   /**
@@ -101,44 +140,7 @@ export class FocusTaskService {
    * Returns metadata and approved question counts for the 3 canonical categories.
    */
   public static async getCategories(learnerId?: string): Promise<FocusCategorySummary[]> {
-    const categories = [
-      {
-        category: 'Prompt Engineering',
-        displayName: 'Prompt Engineering & Context Design',
-        description:
-          'Master role framing, few-shot exemplars, structured schemas, CoT reasoning, and prompt injection defense.',
-        whyThisMatters:
-          'Precision prompting eliminates hallucinations, enforces predictable machine-readable outputs, and secures LLM inputs.',
-        practicalApplication:
-          'Design production system prompts, extraction tables, and adversarial guardrails.',
-        suggestedTool: 'Claude 3.5 Sonnet / ChatGPT',
-        suggestedToolUrl: 'https://claude.ai',
-      },
-      {
-        category: 'Evaluation & Auditing',
-        displayName: 'Evaluation, Grounding & Auditing',
-        description:
-          'Audit AI outputs against ground-truth facts, RAG Triad metrics, legal precedents, and algorithmic bias standards.',
-        whyThisMatters:
-          'Unverified AI outputs create massive financial, legal, and clinical liability in production environments.',
-        practicalApplication:
-          'Conduct RAG Triad audits, fact-check financial summaries, and evaluate model drift.',
-        suggestedTool: 'Perplexity AI / LangSmith',
-        suggestedToolUrl: 'https://perplexity.ai',
-      },
-      {
-        category: 'Agentic Systems',
-        displayName: 'Autonomous Agents & Multi-Agent Swarms',
-        description:
-          'Orchestrate ReAct loops, DAG task decomposition, autonomous coding iteration, and blackboard agent swarms.',
-        whyThisMatters:
-          'Shifts capability from one-off conversational prompts to scalable, multi-step autonomous goal execution.',
-        practicalApplication:
-          'Build self-evolving tool agents, human-in-the-loop gates, and SRE incident response agents.',
-        suggestedTool: 'Cursor / AutoGen / LangGraph',
-        suggestedToolUrl: 'https://cursor.com',
-      },
-    ];
+    const categories = CANONICAL_FOCUS_CATEGORIES;
 
     // Compute question counts from QuestionBank / FOCUS_45_APPROVED_QUESTIONS
     const summaries: FocusCategorySummary[] = [];
@@ -500,7 +502,7 @@ export class FocusTaskService {
       },
     });
 
-    // 4. Check Per-Level Free-Question eligibility (1st in Easy/Medium/Hard is FREE, subsequent 15 AC)
+    // 4. Check Per-Level Free-Question eligibility (1st in Easy/Medium/Hard is FREE, later ones cost FOCUS_SUBSEQUENT_PRICE_AC)
     const pricing = await FreeQuestionsService.getSubmissionChargeForLearner(
       learnerId,
       'FOCUS',
@@ -657,7 +659,7 @@ export class FocusTaskService {
 
     // 4. Non-mutating Pre-Check of Authoritative Per-Level Credit Pricing:
     // First question submission in each Focus level (Easy, Medium, Hard) is FREE (0 AC).
-    // Every subsequent question submission in that level costs 15 AC (deducted only on accepted submission).
+    // Every subsequent question submission in that level costs FOCUS_SUBSEQUENT_PRICE_AC (deducted only on accepted submission).
     const prePricing = await FreeQuestionsService.getSubmissionChargeForLearner(
       learnerId,
       'FOCUS',
@@ -772,46 +774,47 @@ export class FocusTaskService {
       submissionCost = authoritativePricing.costAC;
       isFirstAttemptFree = authoritativePricing.isFree;
 
-      const spendResult = await creditsLedgerService.executeTransactionWithClient(tx, {
-        userId: learnerId,
-        type: 'SPEND',
-        category: 'TASK_USAGE',
-        amount: submissionCost,
-        allowZeroAmount: submissionCost === 0,
-        reason: isFirstAttemptFree ? 'First Focus Question — Free' : 'Focus Question Submission',
-        source: 'FOCUS',
-        sourceId: assignmentId,
-        idempotencyKey: finalIdempotencyKey,
-        relatedTaskId: assignmentId,
-        metadata: {
-          questionId: assignment.questionId,
-          level: authoritativePricing.level,
-          topic: assignment.topic,
-          title: question.title,
-          isFree: isFirstAttemptFree,
-        },
-      });
+      if (submissionCost > 0) {
+        const spendResult = await creditsLedgerService.executeTransactionWithClient(tx, {
+          userId: learnerId,
+          type: 'SPEND',
+          category: 'TASK_USAGE',
+          amount: submissionCost,
+          reason: 'Focus Question Submission',
+          source: 'FOCUS',
+          sourceId: assignmentId,
+          idempotencyKey: finalIdempotencyKey,
+          relatedTaskId: assignmentId,
+          metadata: {
+            questionId: assignment.questionId,
+            level: authoritativePricing.level,
+            topic: assignment.topic,
+            title: question.title,
+            isFree: false,
+          },
+        });
 
-      if (spendResult.conflict) {
-        const conflictErr: any = new Error('Idempotency key reuse conflict');
-        conflictErr.status = 409;
-        throw conflictErr;
+        if (spendResult.conflict) {
+          const conflictErr: any = new Error('Idempotency key reuse conflict');
+          conflictErr.status = 409;
+          throw conflictErr;
+        }
+
+        if (!spendResult.success) {
+          const overdraftErr: any = new Error(
+            spendResult.error ||
+              `Insufficient AIIMS Credits balance. Submitting this challenge requires ${submissionCost} AC. Current balance: ${spendResult.balance ?? 0} AC.`
+          );
+          overdraftErr.code = spendResult.code || 'INSUFFICIENT_CREDITS';
+          overdraftErr.status = spendResult.code === 'DATABASE_UNAVAILABLE' ? 503 : 402;
+          overdraftErr.requiredCredits = submissionCost;
+          overdraftErr.currentBalance = spendResult.balance ?? 0;
+          throw overdraftErr;
+        }
+
+        creditTransactionId =
+          (spendResult.transaction?.id as string | undefined) || finalIdempotencyKey;
       }
-
-      if (!spendResult.success) {
-        const overdraftErr: any = new Error(
-          spendResult.error ||
-            `Insufficient AIIMS Credits balance. Submitting this challenge requires ${submissionCost} AC. Current balance: ${spendResult.balance ?? 0} AC.`
-        );
-        overdraftErr.code = spendResult.code || 'INSUFFICIENT_CREDITS';
-        overdraftErr.status = spendResult.code === 'DATABASE_UNAVAILABLE' ? 503 : 402;
-        overdraftErr.requiredCredits = submissionCost;
-        overdraftErr.currentBalance = spendResult.balance ?? 0;
-        throw overdraftErr;
-      }
-
-      creditTransactionId =
-        (spendResult.transaction?.id as string | undefined) || finalIdempotencyKey;
 
       await tx.questionAttempt.create({
         data: {

@@ -1,11 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowUpRight,
   BookOpen,
   CheckCircle2,
   Clock,
   Cpu,
-  ExternalLink,
   FileText,
   HelpCircle,
   Layers,
@@ -31,6 +31,10 @@ import { apiClient } from '../../api/client';
 import { Surface } from '../common/Surface';
 import { Button } from '../common/Button';
 import { Badge } from '../common/Badge';
+import { ModalOverlay } from '../common/ModalOverlay';
+import { ClarityResourceViewer } from './ClarityResourceViewer';
+import { countWords, parseWordRange } from '../../utils/wordRange';
+import { sanitizeExternalNavigationUrl } from '../../utils/urlSecurity';
 
 interface ClarityCourseWorkspaceProps {
   stream: {
@@ -49,10 +53,13 @@ interface ClarityCourseWorkspaceProps {
   onOpenLevelQuestions: (level: ClarityCourseLevelSummary) => void;
   onOpenSubmissions: () => void;
   onRefreshCourse: () => Promise<void>;
+  onOpenFocus?: () => void;
 }
 
 const MATERIAL_GROUPS: Array<{
   type: 'PPT' | 'DOCUMENT' | 'HARDWARE_SPEC' | 'VIDEO';
+  /** Colour family from the theme tints, so light and dark themes both work */
+  tone: 'purple' | 'sky' | 'amber' | 'rose';
   title: string;
   formats: string;
   emptyLabel: string;
@@ -60,33 +67,69 @@ const MATERIAL_GROUPS: Array<{
 }> = [
   {
     type: 'PPT',
-    title: 'PPT Presentations',
-    formats: 'PPT / PPTX Decks',
-    emptyLabel: 'No presentations published in this course yet.',
+    tone: 'purple',
+    title: 'Presentations',
+    formats: 'Slide notes and decks',
+    emptyLabel: 'No presentations published yet.',
     icon: <Presentation size={18} />,
   },
   {
     type: 'DOCUMENT',
+    tone: 'sky',
     title: 'Documents',
     formats: 'PDF / DOC / DOCX',
-    emptyLabel: 'No study documents published in this course yet.',
+    emptyLabel: 'No documents published yet.',
     icon: <FileText size={18} />,
   },
   {
     type: 'HARDWARE_SPEC',
+    tone: 'amber',
     title: 'Hardware Specifications',
-    formats: 'Compute & Datasheets',
-    emptyLabel: 'No hardware specification sheets published yet.',
+    formats: 'Compute & datasheets',
+    emptyLabel: 'No specification sheets published yet.',
     icon: <Cpu size={18} />,
   },
   {
     type: 'VIDEO',
+    tone: 'rose',
     title: 'Summary Videos',
-    formats: 'Concept Walkthroughs',
+    formats: 'Concept walkthroughs',
     emptyLabel: 'No summary videos published yet.',
     icon: <Video size={18} />,
   },
 ];
+
+/** Text-only presentations have no file behind them, so "PPTX" would promise a download. */
+const describeFormat = (mat: ClarityCourseMaterialItem): string =>
+  mat.materialType === 'PPT' && !mat.fileUrl && !mat.externalUrl ? 'Slide notes' : mat.fileFormat;
+
+/** Items shown per material type before the "Show all" button */
+const MATERIAL_PREVIEW_COUNT = 3;
+/** Types with more items than this get a search box */
+const MATERIAL_SEARCH_THRESHOLD = 8;
+
+/** A linked document still needs a real summary; the server applies the same minimum. */
+const MIN_LINK_SUMMARY_WORDS = 10;
+
+const assignmentDraftKey = (id: string) => `aiims_clarity_assignment_draft_${id}`;
+
+const readAssignmentDraft = (id: string): { text: string; url: string } | null => {
+  try {
+    const draft = JSON.parse(localStorage.getItem(assignmentDraftKey(id)) || 'null');
+    return draft && typeof draft.text === 'string' && typeof draft.url === 'string' ? draft : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeAssignmentDraft = (id: string, draft: { text: string; url: string } | null) => {
+  try {
+    if (draft) localStorage.setItem(assignmentDraftKey(id), JSON.stringify(draft));
+    else localStorage.removeItem(assignmentDraftKey(id));
+  } catch {
+    // Storage can be full or blocked; the open form still holds the text
+  }
+};
 
 export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
   stream,
@@ -97,13 +140,19 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
   onOpenLevelQuestions,
   onOpenSubmissions,
   onRefreshCourse,
+  onOpenFocus,
 }) => {
   const course = courses.find((c) => c.id === selectedCourseId) || courses[0] || null;
+  const completedMaterials = course ? course.materials.filter((m) => m.isCompleted).length : 0;
 
   const [viewingMaterial, setViewingMaterial] = useState<ClarityCourseMaterialItem | null>(null);
   const [markingMaterialId, setMarkingMaterialId] = useState<string | null>(null);
   const [downloadingMaterialId, setDownloadingMaterialId] = useState<string | null>(null);
   const [materialFileError, setMaterialFileError] = useState<string | null>(null);
+  // Types whose full list is open; long lists show their first few items until then
+  const [expandedMaterialTypes, setExpandedMaterialTypes] = useState<string[]>([]);
+  // Search text per material type, offered once a type has many items
+  const [materialQueries, setMaterialQueries] = useState<Record<string, string>>({});
 
   const formatMaterialSize = (bytes?: number | null): string => {
     if (!bytes || bytes <= 0) return '';
@@ -111,10 +160,6 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   };
-
-  const isPdfMaterial = (mat: ClarityCourseMaterialItem): boolean =>
-    mat.mimeType?.toLowerCase() === 'application/pdf' ||
-    mat.fileFormat?.trim().toUpperCase() === 'PDF';
 
   const handleDownloadMaterialFile = async (mat: ClarityCourseMaterialItem) => {
     setMaterialFileError(null);
@@ -162,13 +207,18 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
   const [activeAssignment, setActiveAssignment] = useState<ClarityAssignmentItem | null>(null);
   const [assignmentText, setAssignmentText] = useState('');
   const [assignmentUrl, setAssignmentUrl] = useState('');
+  const [assignmentDraftRestored, setAssignmentDraftRestored] = useState(false);
   const [assignmentSubmitting, setAssignmentSubmitting] = useState(false);
   const [assignmentFeedback, setAssignmentFeedback] = useState<string | null>(null);
   const [assignmentError, setAssignmentError] = useState<string | null>(null);
 
+  // Materials opened in this visit, shown as "Opened" before the course data is reloaded
+  const [openedMaterialIds, setOpenedMaterialIds] = useState<Set<string>>(() => new Set());
+
   const handleOpenMaterial = async (mat: ClarityCourseMaterialItem) => {
     setMaterialFileError(null);
     setViewingMaterial(mat);
+    setOpenedMaterialIds((prev) => (prev.has(mat.id) ? prev : new Set(prev).add(mat.id)));
     if (course) {
       try {
         await apiClient.recordClarityCourseProgress({
@@ -194,6 +244,7 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
         lastMaterialId: mat.id,
         markMaterialCompletedId: mat.id,
       });
+      setViewingMaterial((open) => (open?.id === mat.id ? { ...open, isCompleted: true } : open));
       await onRefreshCourse();
     } finally {
       setMarkingMaterialId(null);
@@ -207,8 +258,12 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
     setQuizError(null);
   };
 
+  const unansweredQuizCount = activeQuiz
+    ? activeQuiz.questions.filter((qq) => !quizAnswers[qq.id]).length
+    : 0;
+
   const handleSubmitQuiz = async () => {
-    if (!activeQuiz) return;
+    if (!activeQuiz || unansweredQuizCount > 0) return;
     setQuizSubmitting(true);
     setQuizError(null);
     try {
@@ -226,26 +281,66 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
     }
   };
 
+  // Length limits stated in the assignment apply to text answers; a linked document has its own
+  const assignmentWordRange = activeAssignment
+    ? parseWordRange(activeAssignment.deliverableFormat, activeAssignment.instructions)
+    : null;
+  const assignmentWords = countWords(assignmentText);
+  const isAssignmentLinkInvalid =
+    assignmentUrl.trim().length > 0 && !sanitizeExternalNavigationUrl(assignmentUrl.trim());
+  const hasAssignmentLink = assignmentUrl.trim().length > 0 && !isAssignmentLinkInvalid;
+  const isAssignmentLengthValid =
+    assignmentText.trim().length >= 5 &&
+    (!assignmentWordRange ||
+      (hasAssignmentLink && assignmentWords >= MIN_LINK_SUMMARY_WORDS) ||
+      (assignmentWords >= assignmentWordRange.min && assignmentWords <= assignmentWordRange.max));
+  const assignmentDirty =
+    assignmentText !== (activeAssignment?.latestSubmission?.submissionText || '') ||
+    assignmentUrl !== (activeAssignment?.latestSubmission?.attachmentUrl || '');
+
   const handleOpenAssignment = (asg: ClarityAssignmentItem) => {
     setActiveAssignment(asg);
-    setAssignmentText(asg.latestSubmission?.submissionText || '');
-    setAssignmentUrl(asg.latestSubmission?.attachmentUrl || '');
+    const draft = readAssignmentDraft(asg.id);
+    setAssignmentText(draft?.text ?? asg.latestSubmission?.submissionText ?? '');
+    setAssignmentUrl(draft?.url ?? asg.latestSubmission?.attachmentUrl ?? '');
+    setAssignmentDraftRestored(Boolean(draft));
     setAssignmentFeedback(null);
     setAssignmentError(null);
   };
 
+  // Unsent text survives closing the window, whichever way it was closed
+  useEffect(() => {
+    if (!activeAssignment || assignmentFeedback) return;
+    writeAssignmentDraft(
+      activeAssignment.id,
+      assignmentDirty ? { text: assignmentText, url: assignmentUrl } : null
+    );
+  }, [activeAssignment, assignmentFeedback, assignmentDirty, assignmentText, assignmentUrl]);
+
   const handleSubmitAssignment = async () => {
-    if (!activeAssignment) return;
+    if (!activeAssignment || !isAssignmentLengthValid || isAssignmentLinkInvalid) return;
+    const rawUrl = assignmentUrl.trim();
+    let safeAttachmentUrl: string | undefined;
+    if (rawUrl) {
+      const checkedUrl = sanitizeExternalNavigationUrl(rawUrl);
+      if (!checkedUrl) {
+        setAssignmentError('Attachment link must be a valid http:// or https:// URL.');
+        return;
+      }
+      safeAttachmentUrl = checkedUrl;
+    }
     setAssignmentSubmitting(true);
     setAssignmentError(null);
     setAssignmentFeedback(null);
     try {
       const res = await apiClient.submitClarityAssignment(activeAssignment.id, {
         submissionText: assignmentText,
-        attachmentUrl: assignmentUrl.trim() || undefined,
+        attachmentUrl: safeAttachmentUrl,
       });
       if (res?.success) {
-        setAssignmentFeedback('Assignment submitted to PostgreSQL cleanly.');
+        writeAssignmentDraft(activeAssignment.id, null);
+        setAssignmentDraftRestored(false);
+        setAssignmentFeedback('Assignment submitted.');
         await onRefreshCourse();
       } else {
         setAssignmentError(res?.error || 'Failed to submit assignment.');
@@ -285,6 +380,34 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
           </p>
         </div>
       </Surface>
+    );
+  }
+
+  // An opened study material fills the course area, with every item of its category beside it
+  if (viewingMaterial) {
+    const group =
+      MATERIAL_GROUPS.find((g) => g.type === viewingMaterial.materialType) || MATERIAL_GROUPS[1];
+    const groupItems = course.materials.filter(
+      (m) => m.materialType === viewingMaterial.materialType
+    );
+    return (
+      <ClarityResourceViewer
+        material={viewingMaterial}
+        items={groupItems.length > 0 ? groupItems : [viewingMaterial]}
+        group={group}
+        streamTitle={stream.title}
+        courseTitle={course.title}
+        formatLabel={describeFormat(viewingMaterial)}
+        onSelect={handleOpenMaterial}
+        onBack={() => setViewingMaterial(null)}
+        onMarkComplete={handleMarkMaterialComplete}
+        isMarking={markingMaterialId === viewingMaterial.id}
+        isDownloading={downloadingMaterialId === viewingMaterial.id}
+        onDownload={handleDownloadMaterialFile}
+        fileError={materialFileError}
+        fetchFile={(mat, variant) => apiClient.fetchClarityMaterialBlob(mat.id, false, variant)}
+        formatSize={formatMaterialSize}
+      />
     );
   }
 
@@ -466,182 +589,240 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
               />
             </div>
             <div style={{ fontSize: '12px', opacity: 0.9 }}>
-              {course.progressPct}% complete · {course.materials.length} materials
+              {course.progressPct}% complete · {course.materials.length} material
+              {course.materials.length === 1 ? '' : 's'}
             </div>
           </div>
         </div>
       </div>
 
       {/* SECTION B1–B4: Study Materials (PPT Presentations, Documents, Hardware Specs, Summary Videos) */}
-      <div>
+      <section aria-labelledby="clarity-materials-heading" className="aiims-material-section">
         <div
           style={{
             display: 'flex',
-            alignItems: 'center',
+            alignItems: 'flex-end',
             justifyContent: 'space-between',
             flexWrap: 'wrap',
-            gap: '8px',
-            marginBottom: '12px',
+            gap: '12px',
+            marginBottom: '16px',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <BookOpen size={18} style={{ color: '#2563eb' }} />
-            <h2
-              style={{
-                margin: 0,
-                fontSize: '18px',
-                fontWeight: 800,
-                color: 'var(--aiims-text-heading)',
-              }}
-            >
-              Course Study Materials
-            </h2>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <div className="aiims-material-icon" data-tone="sky" style={{ width: 40, height: 40 }}>
+              <BookOpen size={19} />
+            </div>
+            <div>
+              <h2
+                id="clarity-materials-heading"
+                style={{
+                  margin: 0,
+                  fontSize: '18px',
+                  fontWeight: 800,
+                  color: 'var(--aiims-text-heading)',
+                }}
+              >
+                Course Study Materials
+              </h2>
+              <div style={{ fontSize: '12.5px', color: 'var(--aiims-text-secondary)' }}>
+                Slides, reading, reference sheets and videos for this course
+              </div>
+            </div>
           </div>
-          <Badge variant="sky" size="sm">
-            {course.materials.length} Published Resource{course.materials.length === 1 ? '' : 's'}
-          </Badge>
+          {course.materials.length > 0 && (
+            <div style={{ minWidth: '170px' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  color: 'var(--aiims-text-secondary)',
+                  marginBottom: '6px',
+                }}
+              >
+                <span>
+                  {completedMaterials} of {course.materials.length} completed
+                </span>
+                <span>{Math.round((completedMaterials / course.materials.length) * 100)}%</span>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="Study materials completed"
+                aria-valuemin={0}
+                aria-valuemax={course.materials.length}
+                aria-valuenow={completedMaterials}
+                className="aiims-material-progress"
+              >
+                <div
+                  style={{ width: `${(completedMaterials / course.materials.length) * 100}%` }}
+                />
+              </div>
+            </div>
+          )}
         </div>
 
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-            gap: '14px',
-          }}
-        >
+        <div className="aiims-material-grid">
           {MATERIAL_GROUPS.map((group) => {
             const items = course.materials.filter((m) => m.materialType === group.type);
+            const isExpanded = expandedMaterialTypes.includes(group.type);
+            const query = (materialQueries[group.type] || '').trim().toLowerCase();
+            const matchingItems = query
+              ? items.filter((m) => m.title.toLowerCase().includes(query))
+              : items;
+            const visibleItems = isExpanded
+              ? matchingItems
+              : matchingItems.slice(0, MATERIAL_PREVIEW_COUNT);
+            const hiddenCount = items.length - Math.min(items.length, MATERIAL_PREVIEW_COUNT);
             return (
-              <Surface key={group.type} variant="bordered" radius="lg" padding="md">
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    marginBottom: '10px',
-                    gap: '8px',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <div key={group.type} className="aiims-material-card" data-tone={group.tone}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div className="aiims-material-icon" data-tone={group.tone}>
+                    {group.icon}
+                  </div>
+                  <div style={{ minWidth: 0, flex: 1 }}>
                     <div
                       style={{
-                        width: '36px',
-                        height: '36px',
-                        borderRadius: '10px',
-                        backgroundColor: 'var(--aiims-card-sky-bg)',
-                        border: '1px solid var(--aiims-card-sky-border)',
-                        color: '#2563eb',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
+                        fontSize: '14.5px',
+                        fontWeight: 800,
+                        color: 'var(--aiims-text-heading)',
+                        lineHeight: 1.25,
                       }}
                     >
-                      {group.icon}
+                      {group.title}
                     </div>
-                    <div>
-                      <div
-                        style={{
-                          fontSize: '14px',
-                          fontWeight: 800,
-                          color: 'var(--aiims-text-heading)',
-                        }}
-                      >
-                        {group.title}
-                      </div>
-                      <div style={{ fontSize: '11px', fontWeight: 600, color: '#2563eb' }}>
-                        {group.formats}
-                      </div>
+                    <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-muted)' }}>
+                      {group.formats}
                     </div>
                   </div>
-                  <Badge variant={items.length > 0 ? 'sky' : 'neutral'} size="sm">
-                    {items.length} {items.length === 1 ? 'item' : 'items'}
-                  </Badge>
+                  <span
+                    className="aiims-material-count"
+                    data-tone={group.tone}
+                    aria-label={`${items.length} ${items.length === 1 ? 'item' : 'items'}`}
+                  >
+                    {items.length}
+                  </span>
                 </div>
 
                 {items.length === 0 ? (
-                  <div
-                    style={{
-                      padding: '10px 12px',
-                      borderRadius: '10px',
-                      backgroundColor: 'var(--aiims-bg-card-subtle)',
-                      border: '1px dashed var(--aiims-border-card)',
-                      fontSize: '12px',
-                      color: 'var(--aiims-text-muted)',
-                      lineHeight: 1.45,
-                    }}
-                  >
-                    {group.emptyLabel}
-                  </div>
+                  <div className="aiims-material-empty">{group.emptyLabel}</div>
                 ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    {items.map((item) => (
-                      <div
-                        key={item.id}
-                        style={{
-                          padding: '10px 12px',
-                          borderRadius: '10px',
-                          backgroundColor: 'var(--aiims-bg-card-subtle)',
-                          border: '1px solid var(--aiims-border-card)',
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: '8px',
-                        }}
-                      >
-                        <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    {items.length > MATERIAL_SEARCH_THRESHOLD && (
+                      <input
+                        type="search"
+                        className="aiims-material-search"
+                        value={materialQueries[group.type] || ''}
+                        onChange={(e) =>
+                          setMaterialQueries((q) => ({ ...q, [group.type]: e.target.value }))
+                        }
+                        placeholder={`Search ${items.length} ${group.title.toLowerCase()}`}
+                        aria-label={`Search ${group.title.toLowerCase()}`}
+                      />
+                    )}
+                    {query && matchingItems.length === 0 && (
+                      <div className="aiims-material-empty">Nothing matches your search.</div>
+                    )}
+                    <div className="aiims-material-list" data-expanded={isExpanded}>
+                      {visibleItems.map((item) => (
+                        <div key={item.id} className="aiims-material-row">
                           <div
                             style={{
-                              fontSize: '13px',
+                              fontSize: '13.5px',
                               fontWeight: 700,
                               color: 'var(--aiims-text-heading)',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '6px',
+                              lineHeight: 1.35,
+                              overflowWrap: 'anywhere',
                             }}
                           >
                             {item.title}
-                            {item.isCompleted && (
-                              <CheckCircle2 size={14} style={{ color: '#059669', flexShrink: 0 }} />
-                            )}
                           </div>
-                          <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-muted)' }}>
+                          <div
+                            style={{
+                              fontSize: '11.5px',
+                              color: 'var(--aiims-text-muted)',
+                              marginTop: '2px',
+                              overflowWrap: 'anywhere',
+                            }}
+                          >
                             {item.originalFileName
-                              ? `${item.originalFileName} · ${item.fileFormat}${item.fileSizeBytes ? ` · ${formatMaterialSize(item.fileSizeBytes)}` : ''}`
-                              : `${item.fileFormat}${item.durationLabel ? ` · ${item.durationLabel}` : ''}`}
+                              ? `${item.fileFormat}${item.fileSizeBytes ? ` · ${formatMaterialSize(item.fileSizeBytes)}` : ''}`
+                              : `${describeFormat(item)}${item.durationLabel ? ` · ${item.durationLabel}` : ''}`}
+                          </div>
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '8px',
+                              marginTop: '10px',
+                            }}
+                          >
+                            {item.isCompleted ? (
+                              <span className="aiims-material-status" data-done="true">
+                                <CheckCircle2 size={13} /> Completed
+                              </span>
+                            ) : item.isOpened || openedMaterialIds.has(item.id) ? (
+                              <span className="aiims-material-status" data-opened="true">
+                                Opened
+                              </span>
+                            ) : (
+                              <span className="aiims-material-status">Not opened yet</span>
+                            )}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              {item.fileUrl && (
+                                <button
+                                  type="button"
+                                  className="aiims-material-action"
+                                  disabled={downloadingMaterialId === item.id}
+                                  onClick={() => handleDownloadMaterialFile(item)}
+                                  aria-label={`Download ${item.title}`}
+                                  title="Download"
+                                >
+                                  <Download size={14} />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="aiims-material-action"
+                                data-primary="true"
+                                data-tone={group.tone}
+                                onClick={() => handleOpenMaterial(item)}
+                                aria-label={`Open ${item.title}`}
+                              >
+                                {group.type === 'VIDEO' ? 'Watch' : 'Open'}
+                                <ArrowUpRight size={14} />
+                              </button>
+                            </div>
                           </div>
                         </div>
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '6px',
-                            flexShrink: 0,
-                          }}
-                        >
-                          {item.fileUrl && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={downloadingMaterialId === item.id}
-                              onClick={() => handleDownloadMaterialFile(item)}
-                              icon={<Download size={13} />}
-                            >
-                              {downloadingMaterialId === item.id ? '...' : 'Download'}
-                            </Button>
-                          )}
-                          <Button variant="sky" size="sm" onClick={() => handleOpenMaterial(item)}>
-                            Open
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
+                    {matchingItems.length > MATERIAL_PREVIEW_COUNT && (
+                      <button
+                        type="button"
+                        className="aiims-material-more"
+                        aria-expanded={isExpanded}
+                        onClick={() =>
+                          setExpandedMaterialTypes((open) =>
+                            isExpanded
+                              ? open.filter((t) => t !== group.type)
+                              : [...open, group.type]
+                          )
+                        }
+                      >
+                        {isExpanded
+                          ? 'Show fewer'
+                          : `Show all ${items.length} ${group.title.toLowerCase()} (+${hiddenCount})`}
+                      </button>
+                    )}
                   </div>
                 )}
-              </Surface>
+              </div>
             );
           })}
         </div>
-      </div>
+      </section>
 
       {/* SECTION B6 & B7: Optional Quizzes & Course Assignments */}
       <div
@@ -720,7 +901,8 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
                       {qz.title}
                     </div>
                     <div style={{ fontSize: '12px', color: 'var(--aiims-text-muted)' }}>
-                      {qz.questionCount} Questions · Pass {qz.passingScore}%
+                      {qz.questionCount} Question{qz.questionCount === 1 ? '' : 's'} · Pass{' '}
+                      {qz.passingScore}%
                       {qz.latestAttempt ? ` · Last: ${qz.latestAttempt.percentage}%` : ''}
                     </div>
                   </div>
@@ -845,6 +1027,36 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
             Select a level to launch its prompt engineering challenges (1st question per level free)
           </span>
         </div>
+
+        {course.levels.every((lvl) => lvl.questionCount === 0) && (
+          <div
+            role="status"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '12px',
+              padding: '12px 16px',
+              marginBottom: '16px',
+              borderRadius: '12px',
+              backgroundColor: 'var(--aiims-card-sky-bg)',
+              border: '1px solid var(--aiims-card-sky-border)',
+              color: 'var(--aiims-card-sky-text)',
+              fontSize: '13px',
+            }}
+          >
+            <span>
+              Practice questions for this course are coming soon. You can study the materials now,
+              and Focus sets also count toward unlocking your AI Wallet.
+            </span>
+            {onOpenFocus && (
+              <Button variant="sky" size="sm" onClick={onOpenFocus}>
+                Practise in Focus
+              </Button>
+            )}
+          </div>
+        )}
 
         <div
           style={{
@@ -975,7 +1187,7 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
                     >
                       {lvl.questionCount > 0
                         ? `Open ${lvl.title} (${lvl.questionCount})`
-                        : 'No Questions Published Yet'}
+                        : 'Coming Soon'}
                     </Button>
                   </div>
                 </div>
@@ -985,241 +1197,18 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
         </div>
       </div>
 
-      {/* Inline Material Reader Modal */}
-      {viewingMaterial && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.6)',
-            zIndex: 90,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-          }}
-        >
-          <Surface variant="bordered" radius="lg" padding="lg">
-            <div
-              style={{
-                width: 'min(680px, 90vw)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '14px',
-              }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: '10px',
-                }}
-              >
-                <div>
-                  <Badge variant="sky" size="sm">
-                    {viewingMaterial.materialType} · {viewingMaterial.fileFormat}
-                  </Badge>
-                  <h3
-                    style={{
-                      margin: '6px 0 0',
-                      fontSize: '18px',
-                      fontWeight: 800,
-                      color: 'var(--aiims-text-heading)',
-                    }}
-                  >
-                    {viewingMaterial.title}
-                  </h3>
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setViewingMaterial(null)}
-                  icon={<X size={15} />}
-                >
-                  Close
-                </Button>
-              </div>
-              <p style={{ margin: 0, fontSize: '13.5px', color: 'var(--aiims-text-secondary)' }}>
-                {viewingMaterial.description}
-              </p>
-              {viewingMaterial.contentBody && (
-                <div
-                  style={{
-                    maxHeight: '320px',
-                    overflowY: 'auto',
-                    padding: '14px',
-                    borderRadius: '10px',
-                    backgroundColor: 'var(--aiims-bg-card-subtle)',
-                    border: '1px solid var(--aiims-border-card)',
-                    fontSize: '13px',
-                    lineHeight: 1.6,
-                    whiteSpace: 'pre-wrap',
-                    color: 'var(--aiims-text-heading)',
-                  }}
-                >
-                  {viewingMaterial.contentBody}
-                </div>
-              )}
-              {viewingMaterial.fileUrl && (
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '10px',
-                    padding: '12px',
-                    borderRadius: '10px',
-                    backgroundColor: 'var(--aiims-bg-card-subtle)',
-                    border: '1px solid var(--aiims-border-card)',
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      flexWrap: 'wrap',
-                      gap: '10px',
-                    }}
-                  >
-                    <div style={{ minWidth: 0 }}>
-                      <div
-                        style={{
-                          fontSize: '13px',
-                          fontWeight: 700,
-                          color: 'var(--aiims-text-heading)',
-                          wordBreak: 'break-word',
-                        }}
-                      >
-                        {viewingMaterial.originalFileName ||
-                          `${viewingMaterial.title}.${(viewingMaterial.fileFormat || 'pdf').toLowerCase()}`}
-                      </div>
-                      <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-muted)' }}>
-                        {viewingMaterial.fileFormat}
-                        {viewingMaterial.fileSizeBytes
-                          ? ` · ${formatMaterialSize(viewingMaterial.fileSizeBytes)}`
-                          : ''}
-                      </div>
-                    </div>
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '8px',
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      {isPdfMaterial(viewingMaterial) && (
-                        <a
-                          href={apiClient.getClarityMaterialFileUrl(viewingMaterial.id, false)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{
-                            color: '#2563eb',
-                            fontWeight: 700,
-                            fontSize: '12.5px',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '5px',
-                            textDecoration: 'none',
-                          }}
-                        >
-                          Open in New Tab <ExternalLink size={13} />
-                        </a>
-                      )}
-                      <Button
-                        variant="sky"
-                        size="sm"
-                        disabled={downloadingMaterialId === viewingMaterial.id}
-                        onClick={() => handleDownloadMaterialFile(viewingMaterial)}
-                        icon={<Download size={14} />}
-                      >
-                        {downloadingMaterialId === viewingMaterial.id
-                          ? 'Downloading...'
-                          : 'Download File'}
-                      </Button>
-                    </div>
-                  </div>
-
-                  {isPdfMaterial(viewingMaterial) && (
-                    <iframe
-                      title={viewingMaterial.originalFileName || viewingMaterial.title}
-                      src={apiClient.getClarityMaterialFileUrl(viewingMaterial.id, false)}
-                      style={{
-                        width: '100%',
-                        height: '420px',
-                        borderRadius: '8px',
-                        border: '1px solid var(--aiims-border-card)',
-                        backgroundColor: '#ffffff',
-                      }}
-                    />
-                  )}
-
-                  {materialFileError && (
-                    <div style={{ fontSize: '12px', color: '#dc2626', fontWeight: 600 }}>
-                      {materialFileError}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {viewingMaterial.externalUrl && (
-                <a
-                  href={viewingMaterial.externalUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{
-                    color: '#2563eb',
-                    fontWeight: 700,
-                    fontSize: '13px',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                  }}
-                >
-                  Open External Resource <ExternalLink size={14} />
-                </a>
-              )}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-                {!viewingMaterial.isCompleted ? (
-                  <Button
-                    variant="sky"
-                    size="sm"
-                    disabled={markingMaterialId === viewingMaterial.id}
-                    onClick={() => handleMarkMaterialComplete(viewingMaterial)}
-                    icon={<CheckCircle2 size={14} />}
-                  >
-                    {markingMaterialId === viewingMaterial.id ? 'Saving...' : 'Mark as Completed'}
-                  </Button>
-                ) : (
-                  <Badge variant="success" size="sm">
-                    Completed
-                  </Badge>
-                )}
-              </div>
-            </div>
-          </Surface>
-        </div>
-      )}
-
       {/* Optional Quiz Runner Modal */}
       {activeQuiz && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.6)',
-            zIndex: 90,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-          }}
+        <ModalOverlay
+          label={activeQuiz.title}
+          onClose={() => setActiveQuiz(null)}
+          busy={quizSubmitting}
+          closeOnBackdrop={Boolean(quizResult) || Object.keys(quizAnswers).length === 0}
         >
           <Surface variant="bordered" radius="lg" padding="lg">
             <div
               style={{
-                width: 'min(700px, 92vw)',
+                width: 'min(700px, calc(100vw - 88px))',
                 maxHeight: '85vh',
                 overflowY: 'auto',
                 display: 'flex',
@@ -1248,6 +1237,7 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
                 <Button
                   variant="outline"
                   size="sm"
+                  disabled={quizSubmitting}
                   onClick={() => setActiveQuiz(null)}
                   icon={<X size={15} />}
                 >
@@ -1313,7 +1303,21 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
                             alignItems: 'center',
                             gap: '8px',
                             fontSize: '13px',
-                            cursor: 'pointer',
+                            cursor: quizResult ? 'default' : 'pointer',
+                            padding: '4px 8px',
+                            borderRadius: '8px',
+                            ...(resItem?.correctOptionId === opt.id
+                              ? {
+                                  backgroundColor: 'var(--aiims-tint-emerald-bg)',
+                                  color: 'var(--aiims-tint-emerald-text)',
+                                  fontWeight: 700,
+                                }
+                              : resItem && quizAnswers[qq.id] === opt.id
+                                ? {
+                                    backgroundColor: 'var(--aiims-tint-rose-bg)',
+                                    color: 'var(--aiims-tint-rose-text)',
+                                  }
+                                : {}),
                           }}
                         >
                           <input
@@ -1325,7 +1329,14 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
                               setQuizAnswers((prev) => ({ ...prev, [qq.id]: opt.id }))
                             }
                           />
-                          <span>{opt.label}</span>
+                          <span>
+                            {opt.label}
+                            {resItem?.correctOptionId === opt.id && ' (correct answer)'}
+                            {resItem &&
+                              !resItem.isCorrect &&
+                              quizAnswers[qq.id] === opt.id &&
+                              ' (your answer)'}
+                          </span>
                         </label>
                       ))}
                     </div>
@@ -1334,12 +1345,17 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
                         style={{
                           marginTop: '8px',
                           fontSize: '12px',
-                          color: resItem.isCorrect ? '#166534' : '#991b1b',
+                          color: resItem.isCorrect
+                            ? 'var(--aiims-tint-emerald-text)'
+                            : 'var(--aiims-tint-rose-text)',
                         }}
                       >
                         {resItem.isCorrect
                           ? 'Correct.'
-                          : `Correct option: ${resItem.correctOptionId}.`}{' '}
+                          : `Correct answer: ${
+                              qq.options.find((opt) => opt.id === resItem.correctOptionId)?.label ||
+                              'see the explanation'
+                            }.`}{' '}
                         {resItem.explanation}
                       </div>
                     )}
@@ -1347,11 +1363,25 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
                 );
               })}
               {!quizResult && (
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'flex-end',
+                    flexWrap: 'wrap',
+                    gap: '10px',
+                  }}
+                >
+                  {unansweredQuizCount > 0 && (
+                    <span style={{ fontSize: '12px', color: 'var(--aiims-text-secondary)' }}>
+                      {unansweredQuizCount} {unansweredQuizCount === 1 ? 'question' : 'questions'}{' '}
+                      left to answer
+                    </span>
+                  )}
                   <Button
                     variant="sky"
                     size="sm"
-                    disabled={quizSubmitting}
+                    disabled={quizSubmitting || unansweredQuizCount > 0}
                     onClick={handleSubmitQuiz}
                     icon={<Sparkles size={14} />}
                   >
@@ -1361,27 +1391,23 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
               )}
             </div>
           </Surface>
-        </div>
+        </ModalOverlay>
       )}
 
       {/* Course Assignment Modal */}
       {activeAssignment && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.6)',
-            zIndex: 90,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-          }}
+        <ModalOverlay
+          label={activeAssignment.title}
+          onClose={() => setActiveAssignment(null)}
+          busy={assignmentSubmitting}
+          closeOnBackdrop={!assignmentDirty}
         >
           <Surface variant="bordered" radius="lg" padding="lg">
             <div
               style={{
-                width: 'min(640px, 90vw)',
+                width: 'min(640px, calc(100vw - 88px))',
+                maxHeight: 'calc(100dvh - 96px)',
+                overflowY: 'auto',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: '12px',
@@ -1403,6 +1429,7 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
                 <Button
                   variant="outline"
                   size="sm"
+                  disabled={assignmentSubmitting}
                   onClick={() => setActiveAssignment(null)}
                   icon={<X size={15} />}
                 >
@@ -1450,6 +1477,8 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
               )}
               <textarea
                 rows={6}
+                aria-label="Assignment response"
+                aria-describedby="assignment-word-count"
                 placeholder="Write your assignment response or solution summary..."
                 value={assignmentText}
                 onChange={(e) => setAssignmentText(e.target.value)}
@@ -1463,8 +1492,29 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
                   fontSize: '13px',
                 }}
               />
+              <div
+                id="assignment-word-count"
+                style={{
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  color: isAssignmentLengthValid
+                    ? 'var(--aiims-tint-emerald-text)'
+                    : assignmentWords > 0
+                      ? 'var(--aiims-tint-rose-text)'
+                      : 'var(--aiims-text-secondary)',
+                }}
+              >
+                {assignmentWords.toLocaleString('en-US')} {assignmentWords === 1 ? 'word' : 'words'}
+                {assignmentWordRange
+                  ? ` · ${assignmentWordRange.min.toLocaleString('en-US')} to ${assignmentWordRange.max.toLocaleString('en-US')} required. If your answer is in a linked document, add the link and a summary of at least ${MIN_LINK_SUMMARY_WORDS} words.`
+                  : !isAssignmentLengthValid
+                    ? ' · Write your response to submit.'
+                    : ''}
+              </div>
               <input
                 type="url"
+                aria-label="Deliverable link"
+                aria-invalid={isAssignmentLinkInvalid}
                 placeholder="Optional deliverable link (GitHub / Doc / Slides URL)"
                 value={assignmentUrl}
                 onChange={(e) => setAssignmentUrl(e.target.value)}
@@ -1478,11 +1528,29 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
                   fontSize: '13px',
                 }}
               />
+              {isAssignmentLinkInvalid && (
+                <div
+                  role="alert"
+                  style={{ fontSize: '12px', color: 'var(--aiims-tint-rose-text)' }}
+                >
+                  Enter a full link that starts with https:// or http://, or leave this empty.
+                </div>
+              )}
+              {assignmentDraftRestored && !assignmentFeedback && (
+                <div
+                  role="status"
+                  style={{ fontSize: '12px', color: 'var(--aiims-text-secondary)' }}
+                >
+                  Your unsent draft was restored on this device.
+                </div>
+              )}
               <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                 <Button
                   variant="primary"
                   size="sm"
-                  disabled={assignmentSubmitting}
+                  disabled={
+                    assignmentSubmitting || !isAssignmentLengthValid || isAssignmentLinkInvalid
+                  }
                   onClick={handleSubmitAssignment}
                   icon={<Send size={14} />}
                 >
@@ -1491,7 +1559,7 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
               </div>
             </div>
           </Surface>
-        </div>
+        </ModalOverlay>
       )}
     </div>
   );

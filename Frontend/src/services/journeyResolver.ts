@@ -71,6 +71,43 @@ export interface ResolvedJourney {
   };
 }
 
+const hasSavedDraft = (...prefixes: string[]): boolean =>
+  typeof window !== 'undefined' &&
+  Object.keys(localStorage).some((key) => prefixes.some((prefix) => key.startsWith(prefix)));
+
+/**
+ * True once the learner has really worked in Clarity. Choosing an area also turns `clarity.status`
+ * to in_progress, so that status counts only when the topic was not merely chosen.
+ */
+export const hasClarityActivity = (state: LearnerState): boolean =>
+  ((state.clarity as any)?.completedQuestionIds?.length || 0) > 0 ||
+  (state.clarity?.completedTopics?.length || 0) > 0 ||
+  Object.keys(state.clarity?.taskScores || {}).length > 0 ||
+  (state.clarity?.status === 'in_progress' &&
+    !(state.clarity.selectedAreas || []).includes(state.clarity.selectedTopic || '')) ||
+  hasSavedDraft('aiims_clarity_draft_', 'aiims_prompt_draft_clarity');
+
+/** Distinct questions attempted in each module. The server lists Focus questions separately. */
+export const getPracticeCounts = (state: LearnerState): { clarity: number; focus: number } => {
+  const focusIds = new Set<string>((state.focus as any)?.completedQuestionIds || []);
+  const clarityIds = new Set<string>(
+    ((state.clarity as any)?.completedQuestionIds || []).filter((id: string) => !focusIds.has(id))
+  );
+  return {
+    clarity: Math.max(clarityIds.size, Object.keys(state.clarity?.taskScores || {}).length),
+    focus: Math.max(focusIds.size, (state.focus?.history || []).length),
+  };
+};
+
+/**
+ * Clarity and Focus open only after the profile is ready, so practice there means the profile
+ * stage is behind the learner even when the visit itself was not recorded.
+ */
+const hasPracticeActivity = (state: LearnerState): boolean => {
+  const counts = getPracticeCounts(state);
+  return state.assessment?.status === 'completed' && counts.clarity + counts.focus > 0;
+};
+
 /**
  * Journey Resolver Service — Canonical 10-Stage Learner Journey Logic
  * Evaluates the single source of truth (LearnerState) and determines
@@ -85,7 +122,8 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
   const isAnalysisViewed =
     state.analysis?.status === 'viewed' ||
     state.analysis?.status === 'generated' ||
-    Boolean(state.analysis?.aiProfile);
+    Boolean(state.analysis?.aiProfile) ||
+    hasPracticeActivity(state);
   const clarityCompletedQuestions = ((state.clarity as any)?.completedQuestionIds ||
     []) as string[];
   const hasClarityAttempts =
@@ -96,11 +134,8 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
     hasClarityAttempts;
 
   const focusCompletedQuestions = ((state.focus as any)?.completedQuestionIds || []) as string[];
-  const topCompletedQuestions = ((state as any).completedQuestionIds || []) as string[];
   const hasFocusAttempts =
-    focusCompletedQuestions.length > 0 ||
-    topCompletedQuestions.length > 0 ||
-    ((state.focus as any)?.sessionHistory?.length || 0) > 0;
+    focusCompletedQuestions.length > 0 || ((state.focus as any)?.sessionHistory?.length || 0) > 0;
   const isFocusSelected =
     (state.focus?.status === 'active' && state.focus?.selectedTrack !== null) ||
     state.focus?.status === 'completed' ||
@@ -152,10 +187,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
   } else if (!isClarityCompleted) {
     currentStageKey = 'clarity';
     currentStageTitle = '3. CLARITY';
-    const hasClarityDraft =
-      typeof window !== 'undefined' &&
-      Object.keys(localStorage).some((k) => k.startsWith('aiims_prompt_draft_clarity'));
-    const isClarityInProgress = state.clarity?.status === 'in_progress' || hasClarityDraft;
+    const isClarityInProgress = hasClarityActivity(state);
 
     nextActionTitle = isClarityInProgress
       ? 'Resume your Clarity practice task'
@@ -184,7 +216,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
   } else if (!walletUnlocked) {
     currentStageKey = 'clarity';
     currentStageTitle = 'PRACTICE CLARITY & FOCUS';
-    nextActionTitle = `Complete ${MIN_COMPLETED_QUESTIONS_FOR_WALLET - completedQuestionsCount} more question(s) to unlock AI Wallet`;
+    nextActionTitle = `Complete ${MIN_COMPLETED_QUESTIONS_FOR_WALLET - completedQuestionsCount} more ${MIN_COMPLETED_QUESTIONS_FOR_WALLET - completedQuestionsCount === 1 ? 'question' : 'questions'} to unlock AI Wallet`;
     nextActionReason = `AI Wallet unlocks after completing at least ${MIN_COMPLETED_QUESTIONS_FOR_WALLET} questions across Clarity and Focus (${completedQuestionsCount} of ${MIN_COMPLETED_QUESTIONS_FOR_WALLET} completed).`;
     targetTab = 'clarity';
     actionButtonLabel = 'Practice in Clarity';
@@ -226,7 +258,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
     progressPercent = 80;
   } else if (!hasBuildProject) {
     currentStageKey = 'build';
-    currentStageTitle = '9. BUILD';
+    currentStageTitle = '9. PROJECTS';
     nextActionTitle = 'Create a project';
     nextActionReason = 'Scaffold and build your solved workflow into a working project.';
     targetTab = 'build';
@@ -234,7 +266,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
     progressPercent = 90;
   } else {
     currentStageKey = 'mentor';
-    currentStageTitle = '10. IMPROVE';
+    currentStageTitle = '10. MENTOR WORKSPACE';
     nextActionTitle = 'Continuous AI mastery';
     nextActionReason =
       'Review your updated insights, mentor feedback, and calibrated capability scores.';
@@ -371,7 +403,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
     {
       id: 'build',
       number: 9,
-      name: 'BUILD',
+      name: 'PROJECTS',
       subtitle: 'Create a Project',
       status: !buildAccess.unlocked
         ? 'locked'
@@ -386,7 +418,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
     {
       id: 'improve',
       number: 10,
-      name: 'IMPROVE',
+      name: 'MENTOR WORKSPACE',
       subtitle: 'Continuous Improvement',
       status: !mentorAccess.unlocked ? 'locked' : hasBuildProject ? 'current' : 'upcoming',
       description: 'Review updated insights and continuous growth guidance (Activity-Gated).',
@@ -414,7 +446,8 @@ export const resolveJourneyState = (state: LearnerState): ResolvedJourney => {
   const isAnalysisViewed =
     state.analysis?.status === 'viewed' ||
     state.analysis?.status === 'generated' ||
-    Boolean(state.analysis?.aiProfile);
+    Boolean(state.analysis?.aiProfile) ||
+    hasPracticeActivity(state);
   const isAnalysisUnlocked = state.analysis?.status !== 'locked';
   const clarityCompletedQuestions = ((state.clarity as any)?.completedQuestionIds ||
     []) as string[];

@@ -32,6 +32,15 @@ import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 import { api } from '../../api/client';
 import { resolveLearnerNextAction } from '../../services/journeyResolver';
+import { formatDate, formatDateTime, formatDayMonth, formatTime } from '../../utils/formatDate';
+import { useTabParam } from '../../hooks/useTabParam';
+import { ModalOverlay } from '../../components/common/ModalOverlay';
+import { pushViewParams } from '../../utils/viewParams';
+import {
+  getHistoryDateLabel,
+  getHistoryStatusLabel,
+  type ReviewStage,
+} from '../../utils/submissionStatus';
 
 interface JourneyMilestone {
   id: string;
@@ -131,10 +140,38 @@ interface AssessmentRecord {
   timeTakenSeconds?: number;
   rubricSummary?: string;
   rubrics?: RubricScore[];
+  submissionId?: string;
+  reviewStage?: ReviewStage;
+  clarityLink?: { stream: string; course: string; level: string; question: string };
   [key: string]: any;
 }
 
+/**
+ * What can still be done with a history record. Work that is already submitted is locked, so it
+ * can be opened but not resumed.
+ */
+export const getHistoryAction = (
+  record: AssessmentRecord
+): { label: string; tab: string; params?: Record<string, string> } | null => {
+  if (record.type === 'diagnostic') {
+    return record.status === 'completed' ? null : { label: 'Resume Assessment', tab: 'assessment' };
+  }
+  const tab = record.type === 'focus' ? 'focus' : 'clarity';
+  if (record.reviewStage === 'revision_requested') {
+    return { label: 'Revise & Resubmit', tab, params: { view: 'submissions' } };
+  }
+  if (record.submissionId || record.status === 'pending_review') {
+    return record.clarityLink
+      ? { label: 'View Submission', tab: 'clarity', params: record.clarityLink }
+      : { label: 'View Submission', tab, params: { view: 'submissions' } };
+  }
+  if (record.status === 'completed') return null;
+  return { label: 'Resume & Submit', tab, params: record.clarityLink };
+};
+
 interface SvgScoreGraphProps {
+  /** True when type or status filters are active, so an empty graph is explained correctly. */
+  isFiltered?: boolean;
   records: AssessmentRecord[];
   onSelectRecord?: (record: AssessmentRecord) => void;
 }
@@ -145,7 +182,11 @@ interface SvgScoreGraphProps {
  * Y-axis: Score on authoritative 0-100% scale
  * Handles multiple attempts on same date, empty history, and null scores.
  */
-export const SvgScoreGraph: React.FC<SvgScoreGraphProps> = ({ records, onSelectRecord }) => {
+export const SvgScoreGraph: React.FC<SvgScoreGraphProps> = ({
+  records,
+  onSelectRecord,
+  isFiltered = false,
+}) => {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
   // Filter for valid numeric scores and sort in chronological order (Deliverable B)
@@ -190,7 +231,9 @@ export const SvgScoreGraph: React.FC<SvgScoreGraphProps> = ({ records, onSelectR
         >
           <BarChart3 size={36} style={{ color: 'var(--aiims-text-muted)', opacity: 0.5 }} />
           <h4 style={{ margin: 0, fontSize: '16px', color: 'var(--aiims-text-heading)' }}>
-            No Scored Attempts Recorded Yet
+            {isFiltered
+              ? 'No scored attempts match this filter'
+              : 'No Scored Attempts Recorded Yet'}
           </h4>
           <p
             style={{
@@ -201,8 +244,9 @@ export const SvgScoreGraph: React.FC<SvgScoreGraphProps> = ({ records, onSelectR
               lineHeight: 1.5,
             }}
           >
-            Your chronological score graph will automatically plot each evaluated attempt as soon as
-            you complete your baseline diagnostic assessment, a Clarity task, or a Focus challenge.
+            {isFiltered
+              ? 'Choose a different type or status, or clear the filters, to see your scores here.'
+              : 'Your chronological score graph will automatically plot each evaluated attempt as soon as you complete your baseline diagnostic assessment, a Clarity task, or a Focus challenge.'}
           </p>
         </div>
       </Card>
@@ -234,8 +278,8 @@ export const SvgScoreGraph: React.FC<SvgScoreGraphProps> = ({ records, onSelectR
       y,
       score: clampedScore,
       dateISO: rawDate,
-      formattedDate: dateObj.toLocaleDateString([], { month: 'short', day: 'numeric' }),
-      formattedTime: dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      formattedDate: formatDayMonth(dateObj),
+      formattedTime: formatTime(dateObj),
       title: attempt.title || attempt.topic || 'Attempt',
       level: attempt.level || 'Standard',
       status: attempt.status || 'completed',
@@ -255,6 +299,14 @@ export const SvgScoreGraph: React.FC<SvgScoreGraphProps> = ({ records, onSelectR
     points.length <= 1
       ? ''
       : `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${(padTop + plotHeight).toFixed(1)} L ${points[0].x.toFixed(1)} ${(padTop + plotHeight).toFixed(1)} Z`;
+
+  // Several attempts on one day need the time, or their labels would all read the same
+  const attemptsPerDay = new Map<string, number>();
+  for (const pt of points) {
+    attemptsPerDay.set(pt.formattedDate, (attemptsPerDay.get(pt.formattedDate) || 0) + 1);
+  }
+  // With many attempts only some labels fit; each point still shows its date on hover and focus
+  const labelStep = Math.max(1, Math.ceil(N / 8));
 
   const hoveredPoint = hoveredIndex !== null ? points[hoveredIndex] : null;
 
@@ -402,7 +454,16 @@ export const SvgScoreGraph: React.FC<SvgScoreGraphProps> = ({ records, onSelectR
               fontWeight="600"
               fill="var(--aiims-text-muted, #94a3b8)"
             >
-              {pt.formattedDate}
+              {i % labelStep === 0 && (
+                <>
+                  <tspan x={pt.x}>{pt.formattedDate}</tspan>
+                  {(attemptsPerDay.get(pt.formattedDate) || 0) > 1 && (
+                    <tspan x={pt.x} dy="12">
+                      {pt.formattedTime}
+                    </tspan>
+                  )}
+                </>
+              )}
             </text>
           ))}
 
@@ -551,16 +612,18 @@ interface JourneyScreenProps {
   setActiveTab: (tab: string) => void;
 }
 
-type JourneySubTab = 'overview' | 'history' | 'clarity' | 'focus' | 'analytics';
+const JOURNEY_TABS = ['overview', 'history', 'clarity', 'focus', 'analytics'] as const;
+type JourneySubTab = (typeof JOURNEY_TABS)[number];
 
 export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) => {
   const { state } = useLearner();
-  const [activeSubTab, setActiveSubTab] = useState<JourneySubTab>('overview');
+  const [activeSubTab, setActiveSubTab] = useTabParam<JourneySubTab>(JOURNEY_TABS);
 
   // Loading & error states
   const [_loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [syncedAt, setSyncedAt] = useState<Date | null>(null);
 
   // Authoritative server data states
   const [overviewData, setOverviewData] = useState<JourneyOverviewData | null>(null);
@@ -570,9 +633,11 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
     limit: 10,
     totalRecords: 0,
     totalPages: 1,
+    unfilteredTotal: null as number | null,
   });
   const [historyTypeFilter, setHistoryTypeFilter] = useState<string>('all');
   const [historyStatusFilter, setHistoryStatusFilter] = useState<string>('all');
+  const hasHistoryFilters = historyTypeFilter !== 'all' || historyStatusFilter !== 'all';
   const [clarityData, setClarityData] = useState<ClarityProgressData | null>(null);
   const [focusData, setFocusData] = useState<FocusActivityData | null>(null);
   const [analyticsData, setAnalyticsData] = useState<any | null>(null);
@@ -582,7 +647,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
   const [selectedRecordDetail, setSelectedRecordDetail] = useState<any | null>(null);
 
   // Fetch all journey data from backend
-  const fetchAllData = useCallback(async () => {
+  const fetchAllData = useCallback(async (): Promise<boolean> => {
     try {
       setError(null);
       const [overviewRes, clarityRes, focusRes, analyticsRes] = await Promise.allSettled([
@@ -604,12 +669,20 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
       if (analyticsRes.status === 'fulfilled' && analyticsRes.value?.success) {
         setAnalyticsData(analyticsRes.value.data);
       }
+
+      const allLoaded = [overviewRes, clarityRes, focusRes, analyticsRes].every(
+        (res) => res.status === 'fulfilled' && res.value?.success
+      );
+      if (!allLoaded) {
+        setError('Some journey data could not be updated. Check your connection and sync again.');
+      }
+      return allLoaded;
     } catch (err: any) {
       console.warn('[JourneyScreen] Error loading journey data:', err);
       setError('Could not refresh full journey data from server. Displaying cached state.');
+      return false;
     } finally {
       setLoading(false);
-      setRefreshing(false);
     }
   }, []);
 
@@ -630,8 +703,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
         ...stage,
         order: stage.number,
         completionDate: serverMilestone?.completionDate,
-        score:
-          serverMilestone?.score ?? (stage.id === 'understand' && isAssessmentDone ? 85 : null),
+        score: serverMilestone?.score ?? null,
         highlight: serverMilestone?.highlight,
         actionLabel:
           serverMilestone?.actionLabel ||
@@ -642,7 +714,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
               : 'Explore Stage'),
       };
     });
-  }, [nextAction.journeyStages, overviewData?.milestones, isAssessmentDone]);
+  }, [nextAction.journeyStages, overviewData?.milestones]);
 
   const completedMilestones = useMemo(
     () => journeyStages.filter((s) => s.status === 'completed').length,
@@ -653,7 +725,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
 
   // Fetch paginated assessment history (Deliverable A)
   const fetchAssessmentHistory = useCallback(
-    async (page = 1, type = historyTypeFilter, status = historyStatusFilter) => {
+    async (page = 1, type = historyTypeFilter, status = historyStatusFilter): Promise<boolean> => {
       try {
         const res = await api.getAssessmentHistory({
           page,
@@ -665,15 +737,18 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
         if (res?.success && res.data) {
           setAssessmentHistory(res.data.records || []);
           setHistoryPagination({
+            unfilteredTotal: res.data.unfilteredTotal ?? res.data.totalRecords ?? 0,
             page: res.data.page || 1,
             limit: res.data.limit || 20,
             totalRecords: res.data.totalRecords || 0,
             totalPages: res.data.totalPages || 1,
           });
+          return true;
         }
       } catch (err: any) {
         console.warn('[JourneyScreen] Assessment history load error:', err);
       }
+      return false;
     },
     [historyTypeFilter, historyStatusFilter]
   );
@@ -686,10 +761,34 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
     fetchAssessmentHistory(historyPagination.page, historyTypeFilter, historyStatusFilter);
   }, [fetchAssessmentHistory, historyPagination.page, historyTypeFilter, historyStatusFilter]);
 
-  const handleManualRefresh = () => {
+  const handleManualRefresh = async () => {
     setRefreshing(true);
-    fetchAllData();
-    fetchAssessmentHistory(1, historyTypeFilter, historyStatusFilter);
+    setSyncedAt(null);
+    const [dataLoaded, historyLoaded] = await Promise.all([
+      fetchAllData(),
+      fetchAssessmentHistory(1, historyTypeFilter, historyStatusFilter),
+    ]);
+    setRefreshing(false);
+    if (dataLoaded && historyLoaded) {
+      setSyncedAt(new Date());
+    } else if (dataLoaded) {
+      setError(
+        'Your assessment history could not be updated. Check your connection and sync again.'
+      );
+    }
+  };
+
+  const openHistoryRecord = (record: AssessmentRecord) => {
+    const action = getHistoryAction(record);
+    if (!action) return;
+    setSelectedRecordDetail(null);
+    setActiveTab(action.tab);
+    if (action.params) pushViewParams(action.params, { replace: true });
+  };
+  const changeHistoryFilter = (type: string, status: string) => {
+    setHistoryTypeFilter(type);
+    setHistoryStatusFilter(status);
+    setHistoryPagination((prev) => ({ ...prev, page: 1 }));
   };
 
   // Sort displayed attempts chronologically or newest-first (Deliverable A)
@@ -727,8 +826,19 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
         <PageHeader
           icon={<Route size={24} />}
           title="My AI Journey & Assessment History"
-          description="Authoritative record of your learning progression, completed assessments, clarity tasks, and focus activity."
+          description="Your learning progress, completed assessments, Clarity tasks, and Focus practice in one place."
         />
+        <span
+          role="status"
+          style={{
+            marginLeft: 'auto',
+            fontSize: '12px',
+            fontWeight: 600,
+            color: 'var(--aiims-tint-emerald-text, #059669)',
+          }}
+        >
+          {syncedAt ? `✓ Synced at ${formatTime(syncedAt)}` : ''}
+        </span>
         <Button
           variant="outline"
           size="sm"
@@ -769,12 +879,13 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
           paddingBottom: '10px',
           overflowX: 'auto',
         }}
+        className="aiims-tab-strip"
       >
         {[
           { key: 'overview', label: 'Journey Overview', icon: <Compass size={16} /> },
           {
             key: 'history',
-            label: `Assessment History (${overviewData ? historyPagination.totalRecords : '...'})`,
+            label: `Assessment History (${historyPagination.unfilteredTotal ?? '...'})`,
             icon: <History size={16} />,
           },
           { key: 'clarity', label: 'Clarity Progress', icon: <Layers size={16} /> },
@@ -817,164 +928,161 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
       {activeSubTab === 'overview' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
           {/* Top Metric Cards */}
-          <div
-            className="aiims-card-grid"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-              gap: '16px',
-            }}
-          >
-            {/* Overall Progress */}
-            <Card variant="violet" radius="default" padding="default">
-              <div
-                style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
-              >
-                <div>
-                  <span
-                    style={{
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      textTransform: 'uppercase',
-                      opacity: 0.8,
-                    }}
-                  >
-                    Overall Journey Progress
-                  </span>
-                  <div
-                    style={{
-                      fontSize: '28px',
-                      fontWeight: 800,
-                      marginTop: '4px',
-                      fontFamily: "'Fredoka', sans-serif",
-                    }}
-                  >
-                    {progressPercent}%
-                  </div>
-                  <div style={{ fontSize: '12px', marginTop: '4px', opacity: 0.85 }}>
-                    {completedMilestones} of 10 Milestones Achieved
-                  </div>
-                </div>
-                <Award size={32} style={{ opacity: 0.7 }} />
-              </div>
-            </Card>
-
-            {/* Current Active Stage */}
-            <Card variant="cyan" radius="default" padding="default">
-              <div
-                style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
-              >
-                <div>
-                  <span
-                    style={{
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      textTransform: 'uppercase',
-                      opacity: 0.8,
-                    }}
-                  >
-                    Current Learning Stage
-                  </span>
-                  <div
-                    style={{
-                      fontSize: '20px',
-                      fontWeight: 800,
-                      marginTop: '4px',
-                      fontFamily: "'Fredoka', sans-serif",
-                    }}
-                  >
-                    {currentStage}
-                  </div>
-                  <div style={{ fontSize: '12px', marginTop: '4px', opacity: 0.85 }}>
-                    Status:{' '}
-                    <span style={{ fontWeight: 700 }}>
-                      {overviewData?.nextBestAction?.actionButtonLabel
-                        ? 'Active Priority'
-                        : 'In Progress'}
+          <div className="aiims-grid-host">
+            <div className="aiims-kpi-grid">
+              {/* Overall Progress */}
+              <Card variant="violet" radius="default" padding="default">
+                <div
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+                >
+                  <div>
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        opacity: 0.8,
+                      }}
+                    >
+                      Overall Journey Progress
                     </span>
+                    <div
+                      style={{
+                        fontSize: '28px',
+                        fontWeight: 800,
+                        marginTop: '4px',
+                        fontFamily: "'Fredoka', sans-serif",
+                      }}
+                    >
+                      {progressPercent}%
+                    </div>
+                    <div style={{ fontSize: '12px', marginTop: '4px', opacity: 0.85 }}>
+                      {completedMilestones} of 10 Milestones Achieved
+                    </div>
                   </div>
+                  <Award size={32} style={{ opacity: 0.7 }} />
                 </div>
-                <Compass size={32} style={{ opacity: 0.7 }} />
-              </div>
-            </Card>
+              </Card>
 
-            {/* Latest Assessment Summary */}
-            <Card variant="amber" radius="default" padding="default">
-              <div
-                style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
-              >
-                <div>
-                  <span
-                    style={{
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      textTransform: 'uppercase',
-                      opacity: 0.8,
-                    }}
-                  >
-                    Baseline Diagnostic
-                  </span>
-                  <div
-                    style={{
-                      fontSize: '24px',
-                      fontWeight: 800,
-                      marginTop: '4px',
-                      fontFamily: "'Fredoka', sans-serif",
-                    }}
-                  >
-                    {isAssessmentDone
-                      ? `${overviewData?.latestAssessmentSummary?.score ?? 85}%`
-                      : 'Pending'}
+              {/* Current Active Stage */}
+              <Card variant="cyan" radius="default" padding="default">
+                <div
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+                >
+                  <div>
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        opacity: 0.8,
+                      }}
+                    >
+                      Current Learning Stage
+                    </span>
+                    <div
+                      style={{
+                        fontSize: '20px',
+                        fontWeight: 800,
+                        marginTop: '4px',
+                        fontFamily: "'Fredoka', sans-serif",
+                      }}
+                    >
+                      {currentStage}
+                    </div>
+                    <div style={{ fontSize: '12px', marginTop: '4px', opacity: 0.85 }}>
+                      Status:{' '}
+                      <span style={{ fontWeight: 700 }}>
+                        {overviewData?.nextBestAction?.actionButtonLabel
+                          ? 'Active Priority'
+                          : 'In Progress'}
+                      </span>
+                    </div>
                   </div>
-                  <div style={{ fontSize: '12px', marginTop: '4px', opacity: 0.85 }}>
-                    {isAssessmentDone
-                      ? `Top: ${overviewData?.latestAssessmentSummary?.topCapability || state.analysis?.topCapability || 'Workflow Design'}`
-                      : 'Not yet completed'}
-                  </div>
+                  <Compass size={32} style={{ opacity: 0.7 }} />
                 </div>
-                <FileText size={32} style={{ opacity: 0.7 }} />
-              </div>
-            </Card>
+              </Card>
 
-            {/* Today's Focus Activity */}
-            <Card variant="mint" radius="default" padding="default">
-              <div
-                style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
-              >
-                <div>
-                  <span
-                    style={{
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      textTransform: 'uppercase',
-                      opacity: 0.8,
-                    }}
-                  >
-                    Today's Focus Duration
-                  </span>
-                  <div
-                    style={{
-                      fontSize: '24px',
-                      fontWeight: 800,
-                      marginTop: '4px',
-                      fontFamily: "'Fredoka', sans-serif",
-                    }}
-                  >
-                    {focusData?.todayFocusMinutes ??
-                      overviewData?.focusSummary?.todayFocusMinutes ??
-                      0}
-                    m
+              {/* Latest Assessment Summary */}
+              <Card variant="amber" radius="default" padding="default">
+                <div
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+                >
+                  <div>
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        opacity: 0.8,
+                      }}
+                    >
+                      Baseline Diagnostic
+                    </span>
+                    <div
+                      style={{
+                        fontSize: '24px',
+                        fontWeight: 800,
+                        marginTop: '4px',
+                        fontFamily: "'Fredoka', sans-serif",
+                      }}
+                    >
+                      {isAssessmentDone
+                        ? typeof overviewData?.latestAssessmentSummary?.score === 'number'
+                          ? `${overviewData.latestAssessmentSummary.score}%`
+                          : '—'
+                        : 'Pending'}
+                    </div>
+                    <div style={{ fontSize: '12px', marginTop: '4px', opacity: 0.85 }}>
+                      {isAssessmentDone
+                        ? `Top: ${overviewData?.latestAssessmentSummary?.topCapability || state.analysis?.topCapability || 'Workflow Design'}`
+                        : 'Not yet completed'}
+                    </div>
                   </div>
-                  <div style={{ fontSize: '12px', marginTop: '4px', opacity: 0.85 }}>
-                    {focusData?.todayCompletedSessions ??
-                      overviewData?.focusSummary?.todayCompletedSessions ??
-                      0}{' '}
-                    Sessions Completed
-                  </div>
+                  <FileText size={32} style={{ opacity: 0.7 }} />
                 </div>
-                <Flame size={32} style={{ opacity: 0.7 }} />
-              </div>
-            </Card>
+              </Card>
+
+              {/* Today's Focus Activity */}
+              <Card variant="mint" radius="default" padding="default">
+                <div
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+                >
+                  <div>
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        opacity: 0.8,
+                      }}
+                    >
+                      Today's Focus Practice
+                    </span>
+                    <div
+                      style={{
+                        fontSize: '24px',
+                        fontWeight: 800,
+                        marginTop: '4px',
+                        fontFamily: "'Fredoka', sans-serif",
+                      }}
+                    >
+                      {focusData?.todayFocusMinutes ??
+                        overviewData?.focusSummary?.todayFocusMinutes ??
+                        0}
+                      m
+                    </div>
+                    <div style={{ fontSize: '12px', marginTop: '4px', opacity: 0.85 }}>
+                      {focusData?.todayCompletedSessions ??
+                        overviewData?.focusSummary?.todayCompletedSessions ??
+                        0}{' '}
+                      Sets Completed
+                    </div>
+                  </div>
+                  <Flame size={32} style={{ opacity: 0.7 }} />
+                </div>
+              </Card>
+            </div>
           </div>
 
           {/* SECTION 7: RECOMMENDED NEXT LEARNING ACTION (Hero Card) */}
@@ -1033,9 +1141,6 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                       >
                         RECOMMENDED NEXT LEARNING ACTION
                       </span>
-                      <Badge variant="primary" style={{ fontSize: '10px' }}>
-                        Authoritative
-                      </Badge>
                     </div>
                     <h3
                       style={{
@@ -1297,7 +1402,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                                 color: 'var(--aiims-text-muted)',
                               }}
                             >
-                              {new Date(stage.completionDate).toLocaleDateString()}
+                              {formatDate(stage.completionDate)}
                             </span>
                           )}
                           {isExpanded ? (
@@ -1416,10 +1521,18 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                 icon={<ArrowRight size={14} />}
                 onClick={() => setActiveSubTab('history')}
               >
-                View Full Attempt History Table ({historyPagination.totalRecords})
+                View Full Attempt History Table (
+                {historyPagination.unfilteredTotal ?? historyPagination.totalRecords})
               </Button>
             </div>
-            <SvgScoreGraph records={assessmentHistory} onSelectRecord={setSelectedRecordDetail} />
+            <SvgScoreGraph
+              records={assessmentHistory}
+              isFiltered={hasHistoryFilters}
+              onSelectRecord={(record) => {
+                setSelectedRecordDetail(record);
+                setActiveSubTab('history');
+              }}
+            />
           </div>
         </div>
       )}
@@ -1430,7 +1543,11 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
       {activeSubTab === 'history' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
           {/* Deliverable B: Score Trajectory in History view */}
-          <SvgScoreGraph records={assessmentHistory} onSelectRecord={setSelectedRecordDetail} />
+          <SvgScoreGraph
+            records={assessmentHistory}
+            isFiltered={hasHistoryFilters}
+            onSelectRecord={setSelectedRecordDetail}
+          />
 
           {/* Controls Bar: Filters & Summary */}
           <Card variant="bordered" radius="default" padding="default">
@@ -1452,8 +1569,9 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                     Type:
                   </span>
                   <select
+                    aria-label="Filter by type"
                     value={historyTypeFilter}
-                    onChange={(e) => setHistoryTypeFilter(e.target.value)}
+                    onChange={(e) => changeHistoryFilter(e.target.value, historyStatusFilter)}
                     style={{
                       padding: '6px 10px',
                       borderRadius: '6px',
@@ -1466,9 +1584,9 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                   >
                     <option value="all">All Types</option>
                     <option value="diagnostic">Diagnostic Assessment</option>
-                    <option value="clarity">Clarity Lab Tasks</option>
-                    <option value="focus">Focus Challenges</option>
-                    <option value="submission">Applied Submissions</option>
+                    <option value="clarity">Clarity Tasks</option>
+                    <option value="focus">Focus Sets</option>
+                    <option value="submission">Sent to an Evaluator</option>
                   </select>
                 </div>
 
@@ -1479,8 +1597,9 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                     Status:
                   </span>
                   <select
+                    aria-label="Filter by status"
                     value={historyStatusFilter}
-                    onChange={(e) => setHistoryStatusFilter(e.target.value)}
+                    onChange={(e) => changeHistoryFilter(historyTypeFilter, e.target.value)}
                     style={{
                       padding: '6px 10px',
                       borderRadius: '6px',
@@ -1493,6 +1612,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                   >
                     <option value="all">All Statuses</option>
                     <option value="completed">Completed</option>
+                    <option value="pending_review">Awaiting Review</option>
                     <option value="in_progress">In Progress</option>
                     <option value="abandoned">Abandoned</option>
                   </select>
@@ -1532,7 +1652,8 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                 <span style={{ fontWeight: 700, color: 'var(--aiims-text-heading)' }}>
                   {assessmentHistory.length}
                 </span>{' '}
-                of {historyPagination.totalRecords} records
+                of {historyPagination.totalRecords}{' '}
+                {historyPagination.totalRecords === 1 ? 'record' : 'records'}
               </div>
             </div>
           </Card>
@@ -1552,7 +1673,9 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
               >
                 <FileText size={36} style={{ color: 'var(--aiims-text-muted)', opacity: 0.5 }} />
                 <h4 style={{ margin: 0, fontSize: '16px', color: 'var(--aiims-text-heading)' }}>
-                  No Assessment Records Found
+                  {hasHistoryFilters
+                    ? 'No records match the selected filters'
+                    : 'No Assessment Records Found'}
                 </h4>
                 <p
                   style={{
@@ -1562,22 +1685,34 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                     maxWidth: '400px',
                   }}
                 >
-                  Complete your baseline diagnostic assessment, a Clarity task, or a Focus challenge
-                  to begin recording your evaluation history.
+                  {hasHistoryFilters
+                    ? 'Try a different type or status, or clear the filters to see your full history.'
+                    : 'Complete your baseline diagnostic assessment, a Clarity task, or a Focus set to begin recording your evaluation history.'}
                 </p>
                 <Button
                   variant="primary"
                   size="sm"
-                  icon={<ArrowRight size={14} />}
-                  onClick={() => setActiveTab(isAssessmentDone ? 'clarity' : 'assessment')}
+                  icon={hasHistoryFilters ? undefined : <ArrowRight size={14} />}
+                  onClick={() => {
+                    if (hasHistoryFilters) {
+                      changeHistoryFilter('all', 'all');
+                    } else {
+                      setActiveTab(isAssessmentDone ? 'clarity' : 'assessment');
+                    }
+                  }}
                   style={{ marginTop: '8px' }}
                 >
-                  {isAssessmentDone ? 'Go to Clarity Lab' : 'Start Baseline Assessment'}
+                  {hasHistoryFilters
+                    ? 'Clear Filters'
+                    : isAssessmentDone
+                      ? 'Go to Clarity'
+                      : 'Start Baseline Assessment'}
                 </Button>
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
                 <table
+                  className="aiims-history-table"
                   style={{
                     width: '100%',
                     borderCollapse: 'collapse',
@@ -1653,6 +1788,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                       const isCompleted = item.status === 'completed';
                       const isAbandoned = item.status === 'abandoned';
                       const dateStr = item.date || item.completedAt;
+                      const action = getHistoryAction(item);
 
                       return (
                         <tr
@@ -1670,7 +1806,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                               whiteSpace: 'nowrap',
                             }}
                           >
-                            {dateStr ? new Date(dateStr).toLocaleString() : '—'}
+                            {dateStr ? formatDateTime(dateStr) : '—'}
                           </td>
 
                           <td style={{ padding: '14px 16px' }}>
@@ -1678,8 +1814,12 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                               {item.title}
                             </div>
                             <div style={{ fontSize: '11px', color: 'var(--aiims-text-muted)' }}>
-                              Topic: {item.topic}
-                              {item.level ? ` · Difficulty: ${item.level}` : ''}
+                              {[
+                                item.topic && `Topic: ${item.topic}`,
+                                item.level && `Difficulty: ${item.level}`,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
                             </div>
                           </td>
 
@@ -1730,7 +1870,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                                 <span
                                   style={{ fontSize: '11px', color: 'var(--aiims-text-muted)' }}
                                 >
-                                  / {item.maxScore}
+                                  / {item.maxScore ?? 100}
                                 </span>
                               </div>
                             ) : (
@@ -1747,27 +1887,19 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                               }
                               style={{ fontSize: '10px' }}
                             >
-                              {isCompleted
-                                ? 'Completed'
-                                : isAbandoned
-                                  ? 'Abandoned'
-                                  : 'In Progress'}
+                              {getHistoryStatusLabel(item)}
                             </Badge>
                           </td>
 
                           <td style={{ padding: '14px 16px' }}>
                             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                              {!isCompleted && (
+                              {action && (
                                 <Button
                                   variant="primary"
                                   size="sm"
-                                  onClick={() => {
-                                    if (item.type === 'clarity') setActiveTab('clarity');
-                                    else if (item.type === 'focus') setActiveTab('focus');
-                                    else setActiveTab('journey');
-                                  }}
+                                  onClick={() => openHistoryRecord(item)}
                                 >
-                                  Resume & Submit
+                                  {action.label}
                                 </Button>
                               )}
                               <Button
@@ -1834,21 +1966,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
 
           {/* Record Detail Modal / Drawer */}
           {selectedRecordDetail && (
-            <div
-              style={{
-                position: 'fixed',
-                top: 0,
-                left: 0,
-                right: 0,
-                bottom: 0,
-                backgroundColor: 'rgba(0, 0, 0, 0.5)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                zIndex: 1000,
-                padding: '16px',
-              }}
-            >
+            <ModalOverlay label="Record details" onClose={() => setSelectedRecordDetail(null)}>
               <Card
                 variant="bordered"
                 radius="default"
@@ -1892,6 +2010,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                       cursor: 'pointer',
                       color: 'var(--aiims-text-muted)',
                     }}
+                    aria-label="Close record details"
                   >
                     ✕
                   </button>
@@ -1925,14 +2044,16 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                       <span style={{ fontSize: '11px', color: 'var(--aiims-text-muted)' }}>
                         Status
                       </span>
-                      <div style={{ fontWeight: 700 }}>{selectedRecordDetail.status}</div>
+                      <div style={{ fontWeight: 700 }}>
+                        {getHistoryStatusLabel(selectedRecordDetail)}
+                      </div>
                     </div>
                     <div>
                       <span style={{ fontSize: '11px', color: 'var(--aiims-text-muted)' }}>
-                        Date Completed
+                        {getHistoryDateLabel(selectedRecordDetail)}
                       </span>
                       <div style={{ fontWeight: 700 }}>
-                        {new Date(selectedRecordDetail.date).toLocaleString()}
+                        {formatDateTime(selectedRecordDetail.date)}
                       </div>
                     </div>
                     <div>
@@ -1940,7 +2061,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                         Score
                       </span>
                       <div style={{ fontWeight: 800, color: 'var(--aiims-primary)' }}>
-                        {selectedRecordDetail.score !== null
+                        {typeof selectedRecordDetail.score === 'number'
                           ? `${selectedRecordDetail.score}%`
                           : 'N/A'}
                       </div>
@@ -2023,18 +2144,13 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                       marginTop: '10px',
                     }}
                   >
-                    {selectedRecordDetail.status !== 'completed' && (
+                    {getHistoryAction(selectedRecordDetail) && (
                       <Button
                         variant="primary"
                         size="sm"
-                        onClick={() => {
-                          const target =
-                            selectedRecordDetail.type === 'clarity' ? 'clarity' : 'focus';
-                          setSelectedRecordDetail(null);
-                          setActiveTab(target);
-                        }}
+                        onClick={() => openHistoryRecord(selectedRecordDetail)}
                       >
-                        Resume & Submit
+                        {getHistoryAction(selectedRecordDetail)?.label}
                       </Button>
                     )}
                     <Button
@@ -2047,7 +2163,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                   </div>
                 </div>
               </Card>
-            </div>
+            </ModalOverlay>
           )}
         </div>
       )}
@@ -2112,7 +2228,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                 icon={<ArrowRight size={14} />}
                 onClick={() => setActiveTab('clarity')}
               >
-                Launch Clarity Lab
+                Open Clarity
               </Button>
             </div>
           </Card>
@@ -2163,7 +2279,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
               <div
                 style={{ textAlign: 'center', padding: '24px', color: 'var(--aiims-text-muted)' }}
               >
-                No topic progressions recorded yet. Begin by selecting a task in the Clarity Lab.
+                No topic progressions recorded yet. Begin by selecting a task in Clarity.
               </div>
             ) : (
               <div
@@ -2267,7 +2383,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                   opacity: 0.8,
                 }}
               >
-                Today's Focus Time
+                Today's Practice Time
               </span>
               <div
                 style={{
@@ -2279,9 +2395,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
               >
                 {focusData?.todayFocusMinutes ?? 0}m
               </div>
-              <span style={{ fontSize: '11px', opacity: 0.85 }}>
-                Strictly excludes break intervals
-              </span>
+              <span style={{ fontSize: '11px', opacity: 0.85 }}>Time spent in finished sets</span>
             </Card>
 
             <Card variant="mint" radius="default" padding="default">
@@ -2293,7 +2407,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                   opacity: 0.8,
                 }}
               >
-                Completed Sessions Today
+                Sets Completed Today
               </span>
               <div
                 style={{
@@ -2306,7 +2420,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                 {focusData?.todayCompletedSessions ?? 0}
               </div>
               <span style={{ fontSize: '11px', opacity: 0.85 }}>
-                Lifetime Completed: {focusData?.totalCompletedSessions ?? 0}
+                All time: {focusData?.totalCompletedSessions ?? 0}
               </span>
             </Card>
 
@@ -2319,7 +2433,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                   opacity: 0.8,
                 }}
               >
-                Today's Break Time
+                Average Accuracy
               </span>
               <div
                 style={{
@@ -2329,9 +2443,11 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                   fontFamily: "'Fredoka', sans-serif",
                 }}
               >
-                {focusData?.todayBreakMinutes ?? 0}m
+                {typeof focusData?.averageAccuracyPct === 'number'
+                  ? `${focusData.averageAccuracyPct}%`
+                  : '—'}
               </div>
-              <span style={{ fontSize: '11px', opacity: 0.85 }}>Rest & recovery interval</span>
+              <span style={{ fontSize: '11px', opacity: 0.85 }}>Across all finished sets</span>
             </Card>
           </div>
 
@@ -2356,10 +2472,10 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
             />
             <div>
               <span style={{ fontWeight: 700, color: 'var(--aiims-text-heading)' }}>
-                Authoritative Focus Accounting:
+                How this is counted:
               </span>{' '}
               {focusData?.dataRulesNotice ||
-                'Break intervals are strictly excluded from focus time calculations. Abandoned sessions are audited but excluded from completed session metrics.'}
+                'Practice time and accuracy come from the timed sets you finish. Sets still in progress are not counted.'}
             </div>
           </div>
 
@@ -2381,10 +2497,10 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                   color: 'var(--aiims-text-heading)',
                 }}
               >
-                Recent Focus Sessions
+                Recent Focus Practice
               </h4>
               <Button variant="outline" size="sm" onClick={() => setActiveTab('focus')}>
-                Start New Session
+                Open Focus Sets
               </Button>
             </div>
 
@@ -2392,7 +2508,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
               <div
                 style={{ textAlign: 'center', padding: '24px', color: 'var(--aiims-text-muted)' }}
               >
-                No focus sessions recorded yet. Start a focus session to track deep work.
+                No Focus sets finished yet. Choose a timed question set to start practising.
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -2430,6 +2546,18 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                           Intention: "{s.intention}"
                         </div>
                       )}
+                      {s.difficulty && (
+                        <div
+                          style={{
+                            fontSize: '12px',
+                            color: 'var(--aiims-text-muted)',
+                            marginTop: '2px',
+                          }}
+                        >
+                          {s.difficulty}
+                          {typeof s.accuracyPct === 'number' && ` · ${s.accuracyPct}% accuracy`}
+                        </div>
+                      )}
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -2446,10 +2574,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                       </Badge>
                       {s.completedAt && (
                         <span style={{ fontSize: '11px', color: 'var(--aiims-text-muted)' }}>
-                          {new Date(s.completedAt).toLocaleTimeString([], {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
+                          {formatTime(s.completedAt)}
                         </span>
                       )}
                     </div>
@@ -2662,7 +2787,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                           {item.score}%
                         </span>
                         <span style={{ fontSize: '11px', color: 'var(--aiims-text-muted)' }}>
-                          {new Date(item.date).toLocaleDateString()}
+                          {formatDate(item.date)}
                         </span>
                       </div>
                     </div>

@@ -1,10 +1,11 @@
 import http from 'http';
 import crypto from 'crypto';
 import { AddressInfo } from 'net';
-import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
+import jwt from 'jsonwebtoken';
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import { app } from '../../server';
 import { prisma } from '../../config/prisma';
-import { resolveTrustProxy, validateStartupConfig } from '../../config/env';
+import { config, resolveTrustProxy, validateStartupConfig } from '../../config/env';
 import {
   hashPassword,
   defaultAssessment,
@@ -12,7 +13,16 @@ import {
   toJsonInput,
 } from '../../utils/userMapper';
 import { getTrustedClientIp } from '../../utils/clientIp';
-import { generateTotpSecret, encryptSecret } from '../totp.service';
+import { logger } from '../../utils/logger';
+import {
+  generateTotpSecret,
+  generateTotpCode,
+  encryptSecret,
+  generateBackupCodes,
+  hashBackupCode,
+  PASSWORD_CHANGE_CHALLENGE_PURPOSE,
+  TOTP_LOGIN_CHALLENGE_PURPOSE,
+} from '../totp.service';
 import { clearRateLimitStore } from '../../middleware/rateLimit.middleware';
 import { loginSecurityService } from '../loginSecurity.service';
 import { resetPrismaTestDouble, uninstallPrismaTestDouble } from './helpers/prismaTestDouble';
@@ -88,6 +98,7 @@ describe('Security Hardening Regression Suite (Phases 1–5)', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     if (server) {
       await new Promise<void>((resolve) => server!.close(() => resolve()));
       server = null;
@@ -98,12 +109,20 @@ describe('Security Hardening Regression Suite (Phases 1–5)', () => {
     uninstallPrismaTestDouble();
   });
 
-  describe('Phase 1: POST /auth/set-password TOTP, Session & Lockout Enforcement', () => {
-    it('prevents TOTP-enabled staff from changing password or obtaining session without TOTP / authenticated session', async () => {
+  function getDerivedPwChangeSecret(): string {
+    return crypto
+      .createHmac('sha256', config.jwtSecret)
+      .update('aiims-password-change-challenge-v1')
+      .digest('hex');
+  }
+
+  describe('Phase 1 / 6B: POST /auth/set-password Challenge, Locking, TOTP, CSRF & Sanitized 500 Enforcement', () => {
+    it('rejects unauthenticated email+password bypass on mustChangePassword and enforces login -> TOTP -> signed single-use challenge flow', async () => {
       server = http.createServer(app);
       await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', () => resolve()));
 
       const totpSecret = generateTotpSecret();
+      const backupCodes = generateBackupCodes();
       const admin = await prisma.user.create({
         data: {
           id: crypto.randomUUID(),
@@ -115,12 +134,13 @@ describe('Security Hardening Regression Suite (Phases 1–5)', () => {
           mustChangePassword: true,
           totpEnabled: true,
           totpEncryptedSecret: encryptSecret(totpSecret),
+          totpBackupCodeHashes: backupCodes.map(hashBackupCode),
           aiimsCredits: 0,
         },
       });
 
-      // Attacker knowing current password calls set-password without TOTP or session -> rejected
-      const bypassAttempt = await sendHttp(server, {
+      // 1. Direct email + currentPassword (without or even with totpCode) cannot bypass challenge requirement
+      const noChallengeRes = await sendHttp(server, {
         method: 'POST',
         path: '/api/auth/set-password',
         body: {
@@ -129,38 +149,256 @@ describe('Security Hardening Regression Suite (Phases 1–5)', () => {
           newPassword: 'AttackerPassword!99',
         },
       });
-      expect(bypassAttempt.status).toBe(403);
-      expect(bypassAttempt.json.code).toBe('TOTP_REQUIRED');
-      expect(bypassAttempt.cookies.aiims_token).toBeUndefined();
-      expect(bypassAttempt.json.token).toBeUndefined();
+      expect(noChallengeRes.status).toBe(401);
+      expect(noChallengeRes.json.code).toBe('AUTHENTICATION_REQUIRED');
+      expect(noChallengeRes.cookies.aiims_token).toBeUndefined();
+      expect(noChallengeRes.json.token).toBeUndefined();
 
-      // Invalid TOTP code is rejected and locks after 5 attempts
+      const bypassWithTotpCodeRes = await sendHttp(server, {
+        method: 'POST',
+        path: '/api/auth/set-password',
+        body: {
+          email: admin.email,
+          currentPassword: 'InitialAdmin!234',
+          newPassword: 'AttackerPassword!99',
+          totpCode: await generateTotpCode(totpSecret),
+        },
+      });
+      expect(bypassWithTotpCodeRes.status).toBe(401);
+      expect(bypassWithTotpCodeRes.json.code).toBe('AUTHENTICATION_REQUIRED');
+
+      // 2. Step 1 login requires TOTP first and does NOT leak a session or passwordChangeChallengeToken yet
+      const loginStep1 = await sendHttp(server, {
+        method: 'POST',
+        path: '/api/auth/login',
+        headers: { 'X-Client': 'mobile', 'X-Device-Id': 'staff-dev-1' },
+        body: { email: admin.email, password: 'InitialAdmin!234' },
+      });
+      expect(loginStep1.status).toBe(200);
+      expect(loginStep1.json.totpRequired).toBe(true);
+      expect(typeof loginStep1.json.totpChallengeToken).toBe('string');
+      expect(loginStep1.json.passwordChangeChallengeToken).toBeUndefined();
+      expect(loginStep1.json.token).toBeUndefined();
+      expect(loginStep1.cookies.aiims_token).toBeUndefined();
+
+      // 3. Invalid TOTP codes return 401 INVALID_TOTP and lock on 5th attempt in totpVerifyLogin
+      const totpToken = loginStep1.json.totpChallengeToken as string;
       for (let i = 0; i < 4; i++) {
         const badTotp = await sendHttp(server, {
           method: 'POST',
-          path: '/api/auth/set-password',
-          body: {
-            email: admin.email,
-            currentPassword: 'InitialAdmin!234',
-            newPassword: 'AttackerPassword!99',
-            totpCode: '000000',
-          },
+          path: '/api/auth/totp/verify',
+          body: { totpChallengeToken: totpToken, code: '000000' },
         });
         expect(badTotp.status).toBe(401);
         expect(badTotp.json.code).toBe('INVALID_TOTP');
+        expect(badTotp.json.attemptsRemaining).toBe(4 - i);
       }
       const lockRes = await sendHttp(server, {
         method: 'POST',
-        path: '/api/auth/set-password',
-        body: {
-          email: admin.email,
-          currentPassword: 'InitialAdmin!234',
-          newPassword: 'AttackerPassword!99',
-          totpCode: '000000',
-        },
+        path: '/api/auth/totp/verify',
+        body: { totpChallengeToken: totpToken, code: '000000' },
       });
       expect(lockRes.status).toBe(429);
       expect(lockRes.json.code).toBe('TOTP_LOCKED');
+
+      // Clear lockout for legitimate completion test with backup code -> issues passwordChangeChallengeToken (no session yet)
+      await prisma.user.update({
+        where: { id: admin.id },
+        data: { totpFailedAttempts: 0, totpLockedUntil: null },
+      });
+      const step2Backup = await sendHttp(server, {
+        method: 'POST',
+        path: '/api/auth/totp/verify',
+        headers: { 'X-Client': 'mobile', 'X-Device-Id': 'staff-dev-1' },
+        body: { totpChallengeToken: totpToken, code: backupCodes[0] },
+      });
+      expect(step2Backup.status).toBe(200);
+      expect(step2Backup.json.mustChangePassword).toBe(true);
+      expect(typeof step2Backup.json.passwordChangeChallengeToken).toBe('string');
+      expect(step2Backup.json.token).toBeUndefined();
+      expect(step2Backup.cookies.aiims_token).toBeUndefined();
+
+      const pwChallenge = step2Backup.json.passwordChangeChallengeToken as string;
+
+      // Challenge token cannot authenticate normal protected endpoints
+      const apiAbuseRes = await sendHttp(server, {
+        method: 'GET',
+        path: '/api/auth/me',
+        headers: {
+          Authorization: `Bearer ${pwChallenge}`,
+          'X-Client': 'mobile',
+          'X-Device-Id': 'staff-dev-1',
+        },
+      });
+      expect(apiAbuseRes.status).toBe(401);
+
+      // Step 3 set-password with valid single-use challenge succeeds and issues session
+      const setOk = await sendHttp(server, {
+        method: 'POST',
+        path: '/api/auth/set-password',
+        headers: { 'X-Client': 'mobile', 'X-Device-Id': 'staff-dev-1' },
+        body: {
+          passwordChangeChallengeToken: pwChallenge,
+          newPassword: 'StrongNewAdmin!567',
+        },
+      });
+      expect(setOk.status).toBe(200);
+      expect(setOk.json.success).toBe(true);
+      expect(typeof setOk.json.token).toBe('string');
+      expect(setOk.cookies.aiims_token).toBeTruthy();
+
+      const updatedAdmin = await prisma.user.findUnique({ where: { id: admin.id } });
+      expect(updatedAdmin?.mustChangePassword).toBe(false);
+
+      // Replaying the consumed challenge is rejected even if mustChangePassword were later re-flagged
+      await prisma.user.update({ where: { id: admin.id }, data: { mustChangePassword: true } });
+      const replayRes = await sendHttp(server, {
+        method: 'POST',
+        path: '/api/auth/set-password',
+        body: {
+          passwordChangeChallengeToken: pwChallenge,
+          newPassword: 'AnotherStrongPass!888',
+        },
+      });
+      expect(replayRes.status).toBe(401);
+      expect(replayRes.json.code).toBe('PASSWORD_CHANGE_CHALLENGE_USED');
+    });
+
+    it('rejects forged, expired, wrong-purpose, and wrong-account password-change challenges and supports non-TOTP mustChangePassword flow', async () => {
+      server = http.createServer(app);
+      await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', () => resolve()));
+
+      const staffA = await prisma.user.create({
+        data: {
+          id: crypto.randomUUID(),
+          name: 'Staff A',
+          email: 'staff.a@aiims.education',
+          password: await hashPassword('StaffTemp!123'),
+          role: 'evaluator',
+          isActive: true,
+          mustChangePassword: true,
+          totpEnabled: false,
+          aiimsCredits: 0,
+        },
+      });
+      const staffB = await prisma.user.create({
+        data: {
+          id: crypto.randomUUID(),
+          name: 'Staff B',
+          email: 'staff.b@aiims.education',
+          password: await hashPassword('StaffTemp!456'),
+          role: 'evaluator',
+          isActive: true,
+          mustChangePassword: true,
+          totpEnabled: false,
+          aiimsCredits: 0,
+        },
+      });
+
+      // Login for non-TOTP staff with mustChangePassword=true issues challenge without session
+      const loginA = await sendHttp(server, {
+        method: 'POST',
+        path: '/api/auth/login',
+        body: { email: staffA.email, password: 'StaffTemp!123' },
+      });
+      expect(loginA.status).toBe(200);
+      expect(loginA.json.mustChangePassword).toBe(true);
+      expect(typeof loginA.json.passwordChangeChallengeToken).toBe('string');
+      expect(loginA.cookies.aiims_token).toBeUndefined();
+
+      const validTokenA = loginA.json.passwordChangeChallengeToken as string;
+
+      // 1. Forged wrong-secret challenge
+      const forged = jwt.sign(
+        {
+          sub: staffA.id,
+          userId: staffA.id,
+          email: staffA.email,
+          purpose: PASSWORD_CHANGE_CHALLENGE_PURPOSE,
+          totpVerified: false,
+          jti: crypto.randomUUID(),
+        },
+        'wrong-attacker-secret',
+        { expiresIn: 300 }
+      );
+      const forgedRes = await sendHttp(server, {
+        method: 'POST',
+        path: '/api/auth/set-password',
+        body: { passwordChangeChallengeToken: forged, newPassword: 'ValidPassword!999' },
+      });
+      expect(forgedRes.status).toBe(401);
+      expect(forgedRes.json.code).toBe('INVALID_PASSWORD_CHANGE_CHALLENGE');
+
+      // 2. Expired challenge
+      const expired = jwt.sign(
+        {
+          sub: staffA.id,
+          userId: staffA.id,
+          email: staffA.email,
+          purpose: PASSWORD_CHANGE_CHALLENGE_PURPOSE,
+          totpVerified: false,
+          jti: crypto.randomUUID(),
+          exp: Math.floor(Date.now() / 1000) - 30,
+        },
+        getDerivedPwChangeSecret()
+      );
+      const expiredRes = await sendHttp(server, {
+        method: 'POST',
+        path: '/api/auth/set-password',
+        body: { passwordChangeChallengeToken: expired, newPassword: 'ValidPassword!999' },
+      });
+      expect(expiredRes.status).toBe(401);
+      expect(expiredRes.json.code).toBe('PASSWORD_CHANGE_CHALLENGE_EXPIRED');
+
+      // 3. Wrong-purpose challenge (including substituting a TOTP login challenge)
+      const wrongPurpose = jwt.sign(
+        {
+          sub: staffA.id,
+          userId: staffA.id,
+          email: staffA.email,
+          purpose: TOTP_LOGIN_CHALLENGE_PURPOSE,
+          totpVerified: false,
+          jti: crypto.randomUUID(),
+        },
+        getDerivedPwChangeSecret(),
+        { expiresIn: 300 }
+      );
+      const wrongPurposeRes = await sendHttp(server, {
+        method: 'POST',
+        path: '/api/auth/set-password',
+        body: { passwordChangeChallengeToken: wrongPurpose, newPassword: 'ValidPassword!999' },
+      });
+      expect(wrongPurposeRes.status).toBe(401);
+      expect(wrongPurposeRes.json.code).toBe('INVALID_PASSWORD_CHANGE_CHALLENGE');
+
+      // 4. Wrong-account binding (challenge for Staff A used with Staff B email or userId)
+      const wrongAccountRes = await sendHttp(server, {
+        method: 'POST',
+        path: '/api/auth/set-password',
+        body: {
+          email: staffB.email,
+          userId: staffB.id,
+          passwordChangeChallengeToken: validTokenA,
+          newPassword: 'ValidPassword!999',
+        },
+      });
+      expect(wrongAccountRes.status).toBe(401);
+      expect(wrongAccountRes.json.code).toBe('INVALID_PASSWORD_CHANGE_CHALLENGE');
+
+      // 5. Concurrent submissions of validTokenA succeed strictly once under application transaction (Note: mock test double serializes txQueue)
+      const [c1, c2] = await Promise.all([
+        sendHttp(server, {
+          method: 'POST',
+          path: '/api/auth/set-password',
+          body: { passwordChangeChallengeToken: validTokenA, newPassword: 'StaffPermanent!111' },
+        }),
+        sendHttp(server, {
+          method: 'POST',
+          path: '/api/auth/set-password',
+          body: { passwordChangeChallengeToken: validTokenA, newPassword: 'StaffPermanent!222' },
+        }),
+      ]);
+      expect([c1.status, c2.status].sort()).toEqual([200, 401]);
     });
 
     it('requires authenticated session for regular password changes and records failed attempt lockouts', async () => {
@@ -311,6 +549,189 @@ describe('Security Hardening Regression Suite (Phases 1–5)', () => {
       });
       expect(lockedRes.status).toBe(429);
       expect(lockedRes.json.code).toBe('RATE_LIMIT_EXCEEDED');
+    });
+
+    it('rejects mismatched authenticated account & revoked session fallback, serializes concurrent invite/backup/TOTP attempts, and sanitizes unexpected 500s', async () => {
+      server = http.createServer(app);
+      await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', () => resolve()));
+
+      const userA = await prisma.user.create({
+        data: {
+          id: crypto.randomUUID(),
+          name: 'Auth User A',
+          email: 'auth.a@aiims.edu',
+          password: await hashPassword('UserAPass!123'),
+          role: 'learner',
+          isActive: true,
+          aiimsCredits: 500,
+        },
+      });
+      const userB = await prisma.user.create({
+        data: {
+          id: crypto.randomUUID(),
+          name: 'Auth User B',
+          email: 'auth.b@aiims.edu',
+          password: await hashPassword('UserBPass!123'),
+          role: 'learner',
+          isActive: true,
+          mustChangePassword: true,
+          aiimsCredits: 500,
+        },
+      });
+
+      const loginA = await sendHttp(server, {
+        method: 'POST',
+        path: '/api/auth/login',
+        headers: { 'X-Client': 'mobile', 'X-Device-Id': 'dev-auth-a' },
+        body: { email: userA.email, password: 'UserAPass!123' },
+      });
+      expect(loginA.status).toBe(200);
+      const tokenA = loginA.json.token as string;
+
+      // Mismatched authenticated account -> 403 FORBIDDEN
+      const mismatchRes = await sendHttp(server, {
+        method: 'POST',
+        path: '/api/auth/set-password',
+        headers: {
+          Authorization: `Bearer ${tokenA}`,
+          'X-Client': 'mobile',
+          'X-Device-Id': 'dev-auth-a',
+        },
+        body: {
+          email: userB.email,
+          currentPassword: 'UserBPass!123',
+          newPassword: 'HijackPassword!999',
+        },
+      });
+      expect(mismatchRes.status).toBe(403);
+      expect(mismatchRes.json.code).toBe('FORBIDDEN');
+
+      // Revoked session JWT must fail 401 SESSION_REVOKED and never fall back into challenge path
+      await prisma.session.updateMany({ where: { userId: userA.id }, data: { status: 'REVOKED' } });
+      const revokedFallbackRes = await sendHttp(server, {
+        method: 'POST',
+        path: '/api/auth/set-password',
+        headers: {
+          Authorization: `Bearer ${tokenA}`,
+          'X-Client': 'mobile',
+          'X-Device-Id': 'dev-auth-a',
+        },
+        body: { email: userA.email, currentPassword: 'UserAPass!123', newPassword: 'NewPass!999' },
+      });
+      expect(revokedFallbackRes.status).toBe(401);
+      expect(revokedFallbackRes.json.code).toBe('SESSION_REVOKED');
+
+      // Concurrent inviteToken + TOTP backup-code consumption (Mock test double: validates tx serialization, not live PostgreSQL row locks)
+      const inviteRaw = crypto.randomBytes(32).toString('hex');
+      const inviteHash = crypto.createHash('sha256').update(inviteRaw).digest('hex');
+      const evalSecret = generateTotpSecret();
+      const evalBackup = generateBackupCodes();
+      const staffInvited = await prisma.user.create({
+        data: {
+          id: crypto.randomUUID(),
+          name: 'Reinvited Staff',
+          email: 'reinvited.totp@aiims.edu',
+          password: await hashPassword('TempPass!111'),
+          role: 'evaluator',
+          isActive: true,
+          mustChangePassword: true,
+          inviteToken: inviteHash,
+          inviteTokenExpires: new Date(Date.now() + 3600_000),
+          totpEnabled: true,
+          totpEncryptedSecret: encryptSecret(evalSecret),
+          totpBackupCodeHashes: evalBackup.map(hashBackupCode),
+          aiimsCredits: 0,
+        },
+      });
+
+      const [invRace1, invRace2] = await Promise.all([
+        sendHttp(server, {
+          method: 'POST',
+          path: '/api/auth/set-password',
+          body: {
+            email: staffInvited.email,
+            inviteToken: inviteRaw,
+            totpCode: evalBackup[0],
+            newPassword: 'FinalEvalPass!111',
+          },
+        }),
+        sendHttp(server, {
+          method: 'POST',
+          path: '/api/auth/set-password',
+          body: {
+            email: staffInvited.email,
+            inviteToken: inviteRaw,
+            totpCode: evalBackup[0],
+            newPassword: 'FinalEvalPass!222',
+          },
+        }),
+      ]);
+      expect([invRace1.status, invRace2.status].sort()).toEqual([200, 400]);
+
+      // Concurrent invalid TOTP attempts on an invite-flow TOTP user do not lose counter increments (mocked txQueue)
+      const lockInviteRaw = crypto.randomBytes(32).toString('hex');
+      const lockEval = await prisma.user.create({
+        data: {
+          id: crypto.randomUUID(),
+          name: 'Concurrent Fail Eval',
+          email: 'conc.fail@aiims.edu',
+          password: await hashPassword('TempPass!222'),
+          role: 'evaluator',
+          isActive: true,
+          mustChangePassword: true,
+          inviteToken: crypto.createHash('sha256').update(lockInviteRaw).digest('hex'),
+          inviteTokenExpires: new Date(Date.now() + 3600_000),
+          totpEnabled: true,
+          totpEncryptedSecret: encryptSecret(generateTotpSecret()),
+          totpFailedAttempts: 0,
+          aiimsCredits: 0,
+        },
+      });
+
+      const concurrentFails = await Promise.all(
+        Array.from({ length: 5 }, () =>
+          sendHttp(server!, {
+            method: 'POST',
+            path: '/api/auth/set-password',
+            body: {
+              email: lockEval.email,
+              inviteToken: lockInviteRaw,
+              totpCode: '000000',
+              newPassword: 'EvalStrongPass!777',
+            },
+          })
+        )
+      );
+      expect(concurrentFails.some((r) => r.status === 429 && r.json.code === 'TOTP_LOCKED')).toBe(
+        true
+      );
+      const afterFailRow = await prisma.user.findUnique({ where: { id: lockEval.id } });
+      expect(afterFailRow?.totpFailedAttempts).toBe(5);
+      expect(afterFailRow?.totpLockedUntil).toBeTruthy();
+
+      // Unexpected DB error inside setPassword logs server-side and returns sanitized HTTP 500
+      const loggerSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+      vi.spyOn(prisma.user, 'findUnique').mockRejectedValueOnce(
+        new Error('ECONNREFUSED postgresql://internal:secret@10.0.0.5:5432/aiims')
+      );
+      const dbErrRes = await sendHttp(server, {
+        method: 'POST',
+        path: '/api/auth/set-password',
+        body: {
+          email: 'someone@aiims.edu',
+          inviteToken: 'any-nonempty-token',
+          newPassword: 'SafeNewPassword!999',
+        },
+      });
+      expect(dbErrRes.status).toBe(500);
+      expect(dbErrRes.json.error).toBe('Failed to update password.');
+      expect(dbErrRes.json.details).toBeUndefined();
+      expect(JSON.stringify(dbErrRes.json)).not.toContain('postgresql://');
+      expect(JSON.stringify(dbErrRes.json)).not.toContain('ECONNREFUSED');
+      expect(loggerSpy).toHaveBeenCalledWith(
+        '[AuthController] setPassword error:',
+        expect.any(Error)
+      );
     });
   });
 

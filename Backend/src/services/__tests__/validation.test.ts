@@ -100,6 +100,28 @@ describe('Zod Runtime Request Validation Suite', () => {
         expect(result.success).toBe(false);
       });
 
+      it('rejects names containing markup, digits or symbols (QA BUG-004)', () => {
+        for (const name of ['<script>alert(1)</script> 12345 @@@', 'Alex 123', 'Alex@Dev']) {
+          const result = registerSchema.safeParse({ ...validRegisterPayload, name });
+          expect(result.success).toBe(false);
+        }
+      });
+
+      it('rejects names longer than 100 characters (QA BUG-004)', () => {
+        const result = registerSchema.safeParse({
+          ...validRegisterPayload,
+          name: 'A'.repeat(101),
+        });
+        expect(result.success).toBe(false);
+      });
+
+      it('accepts real-world names with hyphens, apostrophes, periods and non-Latin scripts', () => {
+        for (const name of ["Mary-Jane O'Neil", 'Dr. Ananya Sen', 'José Álvarez', 'దివ్య']) {
+          const result = registerSchema.safeParse({ ...validRegisterPayload, name });
+          expect(result.success).toBe(true);
+        }
+      });
+
       it('rejects passwords shorter than 8 characters', () => {
         const result = registerSchema.safeParse({
           ...validRegisterPayload,

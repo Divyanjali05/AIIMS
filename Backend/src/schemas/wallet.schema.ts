@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  createOptionalSafeHttpUrlSchema,
+  createRequiredSafeHttpUrlSchema,
+} from '../utils/urlValidation';
 
 export const addToWalletSchema = z.object({
   toolId: z.string().trim().min(1, 'Valid toolId is required').max(100),
@@ -20,12 +24,55 @@ export const searchToolsSchema = z.object({
   audience: z.enum(['student', 'entrepreneur', 'both']).optional(),
 });
 
-export const compareToolsSchema = z.object({
-  toolIds: z
-    .array(z.string().trim().min(1))
-    .min(2, 'At least 2 tools required for comparison')
-    .max(5),
+export const compareToolsSchema = z
+  .object({
+    toolIds: z
+      .array(z.string().trim().min(1))
+      .min(2, 'At least 2 tools required for comparison')
+      .max(5)
+      .optional(),
+    toolAId: z.string().trim().min(1).optional(),
+    toolBId: z.string().trim().min(1).optional(),
+    userRequirement: z.string().trim().max(500).optional(),
+    task: z.string().trim().max(500).optional(),
+  })
+  .refine(
+    (data) =>
+      (Array.isArray(data.toolIds) && data.toolIds.length >= 2) ||
+      (Boolean(data.toolAId) && Boolean(data.toolBId)),
+    {
+      message: 'At least 2 tools required for comparison',
+      path: ['toolIds'],
+    }
+  );
+
+export const customCompareToolInputSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(2, 'Enter the tool name (at least 2 characters).')
+    .max(60, 'Tool names can have up to 60 characters.')
+    .regex(/^[\p{L}\p{N}]/u, 'A tool name must start with a letter or number.')
+    .regex(/^[^<>{}=\\]*$/, 'Tool names cannot contain the characters < > { } = or \\.'),
+  notes: z.string().trim().max(300).optional(),
 });
+
+export const compareCustomToolsSchema = z
+  .object({
+    toolIds: z.array(z.string().trim().min(1)).max(4).optional(),
+    customTools: z.array(customCompareToolInputSchema).max(4).optional(),
+    userRequirement: z.string().trim().max(500).optional(),
+  })
+  .refine(
+    (data) => {
+      const total = (data.toolIds?.length ?? 0) + (data.customTools?.length ?? 0);
+      return total >= 2 && total <= 4;
+    },
+    {
+      message: 'Provide between 2 and 4 total tools (catalog and/or custom) to compare.',
+      path: ['customTools'],
+    }
+  );
 
 export const matchToolSchema = z.object({
   taskDescription: z
@@ -43,7 +90,7 @@ export type MatchToolInput = z.infer<typeof matchToolSchema>;
 
 export const registerSourceSchema = z.object({
   name: z.string().trim().min(1).max(100),
-  url: z.string().url('Source must have a valid URL'),
+  url: createRequiredSafeHttpUrlSchema('Source URL', 1000),
   type: z.enum(['rss', 'api', 'scraper', 'manual']),
   category: z.string().trim().max(100).optional(),
 });
@@ -103,7 +150,7 @@ export const createToolReportSchema = z.object({
   toolId: z.string().trim().min(1, 'Valid toolId is required').max(100).optional(),
   reportCategory: toolReportCategorySchema,
   description: z.string().trim().min(5, 'Description must be at least 5 characters').max(2000),
-  sourceUrl: z.string().trim().url('Invalid URL format').optional().or(z.literal('')),
+  sourceUrl: z.union([z.literal(''), createOptionalSafeHttpUrlSchema('Source URL', 1000)]),
 });
 
 export type CreateToolReportInput = z.infer<typeof createToolReportSchema>;

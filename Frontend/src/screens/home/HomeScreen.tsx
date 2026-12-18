@@ -1,19 +1,13 @@
-import React, { useState, useMemo } from 'react';
-import {
-  ArrowRight,
-  Route,
-  CheckCircle2,
-  Lock,
-  Flame,
-  ChevronDown,
-  ChevronUp,
-  Sparkles,
-  Zap,
-} from 'lucide-react';
+import React, { useMemo } from 'react';
+import { ArrowRight, CheckCircle2, Lock, Flame } from 'lucide-react';
 import { useLearner } from '../../context/LearnerContext';
-import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
-import { resolveLearnerNextAction } from '../../services/journeyResolver';
+import { OPEN_NOTIFICATIONS_EVENT } from '../../components/common/Header';
+import {
+  getPracticeCounts,
+  hasClarityActivity,
+  resolveLearnerNextAction,
+} from '../../services/journeyResolver';
 
 export interface HomeScreenProps {
   setActiveTab: (tab: string) => void;
@@ -25,7 +19,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
   // Refresh authoritative learner state on mount to ensure fresh status after navigating from tasks
   React.useEffect(() => {
     if (refreshLearnerState) {
-      refreshLearnerState().catch(() => {});
+      refreshLearnerState({ maxAgeMs: 10000 }).catch(() => {});
     }
   }, [refreshLearnerState]);
 
@@ -35,13 +29,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
 
   // Authoritative Next Action & Canonical 10 Stages
   const nextAction = useMemo(() => resolveLearnerNextAction(state), [state]);
-
-  // Actual Milestone Progress Calculation (no hardcoded/hallucinated values)
-  const completedMilestones = useMemo(() => {
-    return nextAction.journeyStages.filter((s) => s.status === 'completed').length;
-  }, [nextAction.journeyStages]);
-
-  const progressPercent = Math.min(100, Math.max(0, Math.round((completedMilestones / 10) * 100)));
 
   // Time-aware greeting
   const greeting = useMemo(() => {
@@ -53,15 +40,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
 
   // Formatted date string
   const formattedDate = useMemo(() => {
-    return new Date().toLocaleDateString('en-US', {
+    return new Date().toLocaleDateString('en-GB', {
       weekday: 'long',
       month: 'short',
       day: 'numeric',
     });
   }, []);
 
-  // Roadmap flowchart expansion state (collapsed by default)
-  const [isRoadmapOpen, setIsRoadmapOpen] = useState(false);
+  const practiceCounts = getPracticeCounts(state);
+  const hasPracticed = hasClarityActivity(state) || (state.focus?.history || []).length > 0;
 
   // Helper to determine exact stage action status label
   const getStageActionLabel = (
@@ -71,10 +58,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
     if (status === 'locked') return 'Locked';
     if (status === 'completed') return 'Task Completed';
     if (stageId === 'clarity') {
-      const hasDraft =
-        typeof window !== 'undefined' &&
-        Object.keys(localStorage).some((k) => k.startsWith('aiims_prompt_draft_clarity'));
-      return state.clarity?.status === 'in_progress' || hasDraft ? 'Resume Task' : 'Start Task';
+      return hasClarityActivity(state) ? 'Resume Task' : 'Start Task';
     }
     if (stageId === 'focus') {
       const hasDraft =
@@ -85,7 +69,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
     if (stageId === 'understand') {
       return state.assessment?.status === 'in_progress' ? 'Resume Assessment' : 'Start Assessment';
     }
-    return status === 'current' ? 'Continue Stage' : 'Review Stage';
+    return status === 'current' ? 'Continue Stage' : 'Open Stage';
   };
 
   return (
@@ -215,7 +199,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
             cursor: 'pointer',
           }}
         >
-          <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
+          <div
+            style={{
+              fontSize: '11px',
+              fontWeight: 700,
+              color: '#64748b',
+              textTransform: 'uppercase',
+            }}
+          >
             AI Credits &amp; XP
           </div>
           <div style={{ fontSize: '20px', fontWeight: 800, color: '#4f46e5', marginTop: '4px' }}>
@@ -228,7 +219,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
 
         <button
           type="button"
-          onClick={() => setActiveTab(state.assessment?.status === 'completed' ? 'analysis' : 'assessment')}
+          onClick={() =>
+            setActiveTab(state.assessment?.status === 'completed' ? 'analysis' : 'assessment')
+          }
           style={{
             textAlign: 'left',
             padding: '14px 16px',
@@ -238,12 +231,26 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
             cursor: 'pointer',
           }}
         >
-          <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
+          <div
+            style={{
+              fontSize: '11px',
+              fontWeight: 700,
+              color: '#64748b',
+              textTransform: 'uppercase',
+            }}
+          >
             Baseline Assessment
           </div>
-          <div style={{ fontSize: '18px', fontWeight: 800, color: state.assessment?.status === 'completed' ? '#059669' : '#d97706', marginTop: '4px' }}>
+          <div
+            style={{
+              fontSize: '18px',
+              fontWeight: 800,
+              color: state.assessment?.status === 'completed' ? '#059669' : '#d97706',
+              marginTop: '4px',
+            }}
+          >
             {state.assessment?.status === 'completed'
-              ? `Completed${typeof state.assessment?.evaluationResult?.overallScore === 'number' ? ` (${state.assessment.evaluationResult.overallScore}%)` : ''}`
+              ? `Completed${typeof state.assessment?.evaluationResult?.overallScore === 'number' ? ` · ${state.assessment.evaluationResult.overallScore}/100` : ''}`
               : state.assessment?.status === 'in_progress'
                 ? 'In Progress'
                 : 'Not Started'}
@@ -265,20 +272,27 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
             cursor: 'pointer',
           }}
         >
-          <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
+          <div
+            style={{
+              fontSize: '11px',
+              fontWeight: 700,
+              color: '#64748b',
+              textTransform: 'uppercase',
+            }}
+          >
             Clarity &amp; Focus
           </div>
           <div style={{ fontSize: '18px', fontWeight: 800, color: '#0284c7', marginTop: '4px' }}>
-            {Object.keys(state.clarity?.taskScores || {}).length} Clarity • {(state.focus?.history || []).length} Focus
+            {practiceCounts.clarity} Clarity • {practiceCounts.focus} Focus
           </div>
           <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
-            Continue prompt practice →
+            {hasPracticed ? 'Continue' : 'Start'} prompt practice →
           </div>
         </button>
 
         <button
           type="button"
-          onClick={() => setActiveTab('results')}
+          onClick={() => window.dispatchEvent(new Event(OPEN_NOTIFICATIONS_EVENT))}
           style={{
             textAlign: 'left',
             padding: '14px 16px',
@@ -288,210 +302,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
             cursor: 'pointer',
           }}
         >
-          <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
-            Results &amp; Alerts
+          <div
+            style={{
+              fontSize: '11px',
+              fontWeight: 700,
+              color: '#64748b',
+              textTransform: 'uppercase',
+            }}
+          >
+            Alerts
           </div>
           <div style={{ fontSize: '18px', fontWeight: 800, color: '#0f172a', marginTop: '4px' }}>
             {(state.notifications || []).filter((n) => !n.read).length} Unread
           </div>
           <div style={{ fontSize: '11.5px', color: '#4f46e5', fontWeight: 700, marginTop: '2px' }}>
-            View My Results →
+            View Notifications →
           </div>
         </button>
-      </div>
-
-      {/* =========================================================================
-          ELEMENT B: LEARNER PROGRESS LINE
-          ========================================================================= */}
-      <div
-        style={{
-          backgroundColor: 'var(--aiims-bg-card, #ffffff)',
-          border: '1px solid var(--aiims-border-card, #ede9fe)',
-          borderRadius: '12px',
-          padding: '16px 20px',
-          marginBottom: '20px',
-          boxShadow: 'var(--aiims-shadow-card, 0 2px 8px rgba(99, 102, 241, 0.04))',
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: '10px',
-            gap: '12px',
-            flexWrap: 'wrap',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Zap size={16} color="var(--aiims-primary, #6366f1)" />
-            <span
-              style={{
-                fontSize: '13px',
-                fontWeight: 700,
-                color: 'var(--aiims-text-heading, #0f172a)',
-              }}
-            >
-              Overall Journey Progress
-            </span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <span
-              style={{
-                fontSize: '12.5px',
-                fontWeight: 600,
-                color: 'var(--aiims-text-secondary, #475569)',
-              }}
-            >
-              {completedMilestones} of 10 stages completed
-            </span>
-            <Badge
-              variant={progressPercent === 100 ? 'mint' : progressPercent > 0 ? 'sky' : 'neutral'}
-              size="sm"
-            >
-              {progressPercent}% Complete
-            </Badge>
-          </div>
-        </div>
-
-        {/* Thin, clean progress bar */}
-        <div
-          role="progressbar"
-          aria-valuenow={progressPercent}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-label="Learner Journey Progress"
-          style={{
-            height: '6px',
-            width: '100%',
-            backgroundColor: 'var(--aiims-border-subtle, #f1f5f9)',
-            borderRadius: '9999px',
-            overflow: 'hidden',
-          }}
-        >
-          <div
-            style={{
-              height: '100%',
-              width: `${progressPercent}%`,
-              backgroundColor:
-                progressPercent === 100
-                  ? 'var(--aiims-token-mint-base, #059669)'
-                  : 'var(--aiims-primary, #6366f1)',
-              borderRadius: '9999px',
-              transition: 'width 0.4s ease-in-out',
-            }}
-          />
-        </div>
-      </div>
-
-      {/* =========================================================================
-          ELEMENT C: NEXT RECOMMENDED STEP
-          ========================================================================= */}
-      <div
-        style={{
-          backgroundColor: 'var(--aiims-bg-card, #ffffff)',
-          border: '1.5px solid var(--aiims-primary-border, #c7d2fe)',
-          borderRadius: '12px',
-          padding: '20px',
-          marginBottom: '24px',
-          boxShadow: '0 4px 14px rgba(99, 102, 241, 0.08)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '12px',
-          position: 'relative',
-          overflow: 'hidden',
-        }}
-      >
-        <div
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            right: 0,
-            height: '3px',
-            background:
-              'linear-gradient(90deg, var(--aiims-primary, #6366f1), var(--aiims-token-lavender-accent, #7c3aed))',
-          }}
-        />
-
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '8px',
-          }}
-        >
-          <div
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              fontSize: '11px',
-              fontWeight: 800,
-              textTransform: 'uppercase',
-              letterSpacing: '0.06em',
-              color: 'var(--aiims-primary, #4338ca)',
-            }}
-          >
-            <Sparkles size={14} color="var(--aiims-primary, #6366f1)" />
-            <span>Recommended Next Step • {nextAction.currentStageTitle}</span>
-          </div>
-          <Badge variant="primary" size="sm">
-            Active Goal
-          </Badge>
-        </div>
-
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '16px',
-          }}
-        >
-          <div style={{ flex: '1 1 280px', minWidth: '240px' }}>
-            <h2
-              style={{
-                fontSize: '18px',
-                fontWeight: 700,
-                color: 'var(--aiims-text-heading, #0f172a)',
-                margin: '0 0 6px 0',
-                lineHeight: 1.3,
-              }}
-            >
-              {nextAction.nextActionTitle}
-            </h2>
-            <p
-              style={{
-                fontSize: '13.5px',
-                color: 'var(--aiims-text-secondary, #475569)',
-                margin: 0,
-                lineHeight: 1.5,
-              }}
-            >
-              {nextAction.nextActionReason}
-            </p>
-          </div>
-
-          <div>
-            <Button
-              variant="primary"
-              size="md"
-              icon={<ArrowRight size={15} />}
-              onClick={() => setActiveTab(nextAction.targetTab)}
-              style={{
-                minHeight: '44px',
-                padding: '0 20px',
-                fontWeight: 700,
-              }}
-            >
-              {nextAction.actionButtonLabel}
-            </Button>
-          </div>
-        </div>
       </div>
 
       {/* =========================================================================
@@ -542,7 +369,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
           {nextAction.journeyStages.map((stage) => {
             const isCompleted = stage.status === 'completed';
             const isCurrent = stage.status === 'current';
-            const isLocked = !isCompleted && !isCurrent;
+            const isLocked = stage.status === 'locked';
 
             const stageNumberStr =
               stage.number < 10 ? `Stage 0${stage.number}` : `Stage ${stage.number}`;
@@ -649,6 +476,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
                         <Flame size={13} color="var(--aiims-primary, #6366f1)" />
                         Current
                       </span>
+                    ) : !isLocked ? (
+                      <span
+                        style={{
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          color: 'var(--aiims-primary-text, #4338ca)',
+                          backgroundColor: 'rgba(99, 102, 241, 0.08)',
+                          padding: '2px 8px',
+                          borderRadius: '9999px',
+                        }}
+                      >
+                        Available
+                      </span>
                     ) : (
                       <span
                         style={{
@@ -730,9 +570,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
                       fontWeight: 600,
                       color: isLocked
                         ? 'var(--aiims-text-muted, #94a3b8)'
-                        : isCurrent
-                          ? 'var(--aiims-primary, #6366f1)'
-                          : 'var(--aiims-token-mint-text, #047857)',
+                        : isCompleted
+                          ? 'var(--aiims-token-mint-text, #047857)'
+                          : 'var(--aiims-primary, #6366f1)',
                     }}
                   >
                     {getStageActionLabel(stage.id, stage.status)}
@@ -740,7 +580,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
                   {!isLocked && (
                     <ArrowRight
                       size={13}
-                      color={isCurrent ? 'var(--aiims-primary, #6366f1)' : '#059669'}
+                      color={isCompleted ? '#059669' : 'var(--aiims-primary, #6366f1)'}
                     />
                   )}
                 </div>
@@ -748,178 +588,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
             );
           })}
         </div>
-      </section>
-
-      {/* =========================================================================
-          ELEMENT E: COLLAPSED ROADMAP FLOWCHART
-          ========================================================================= */}
-      <section
-        style={{
-          backgroundColor: 'var(--aiims-bg-card, #ffffff)',
-          border: '1px solid var(--aiims-border-card, #ede9fe)',
-          borderRadius: '12px',
-          padding: '16px 20px',
-          marginBottom: '28px',
-          boxShadow: 'var(--aiims-shadow-card, 0 2px 8px rgba(99, 102, 241, 0.04))',
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            cursor: 'pointer',
-            userSelect: 'none',
-            gap: '12px',
-            flexWrap: 'wrap',
-          }}
-          onClick={() => setIsRoadmapOpen((prev) => !prev)}
-          role="button"
-          tabIndex={0}
-          aria-expanded={isRoadmapOpen}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              setIsRoadmapOpen((prev) => !prev);
-            }
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div
-              style={{
-                width: '32px',
-                height: '32px',
-                borderRadius: '8px',
-                backgroundColor: 'var(--aiims-primary-light, #eef2ff)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Route size={16} color="var(--aiims-primary, #6366f1)" />
-            </div>
-            <div>
-              <h3
-                style={{
-                  fontSize: '14px',
-                  fontWeight: 700,
-                  color: 'var(--aiims-text-heading, #0f172a)',
-                  margin: 0,
-                  lineHeight: 1.3,
-                }}
-              >
-                10-Stage Learning Roadmap Flowchart
-              </h3>
-              <p
-                style={{
-                  fontSize: '12px',
-                  color: 'var(--aiims-text-muted, #64748b)',
-                  margin: '2px 0 0 0',
-                }}
-              >
-                Sequential visual progression path from Baseline Assessment to Mastery
-              </p>
-            </div>
-          </div>
-
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={isRoadmapOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-            onClick={(e) => {
-              e.stopPropagation();
-              setIsRoadmapOpen((prev) => !prev);
-            }}
-            aria-label={isRoadmapOpen ? 'Collapse Flowchart' : 'Expand Flowchart'}
-          >
-            {isRoadmapOpen ? 'Collapse Flowchart' : 'View Flowchart'}
-          </Button>
-        </div>
-
-        {/* Expandable Flowchart View */}
-        {isRoadmapOpen && (
-          <div
-            style={{
-              marginTop: '16px',
-              paddingTop: '16px',
-              borderTop: '1px solid var(--aiims-border-subtle, #f1f5f9)',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                gap: '8px',
-              }}
-            >
-              {nextAction.journeyStages.map((stage, idx) => {
-                const isCompleted = stage.status === 'completed';
-                const isCurrent = stage.status === 'current';
-                const isLocked = !isCompleted && !isCurrent;
-                const isLast = idx === nextAction.journeyStages.length - 1;
-
-                return (
-                  <React.Fragment key={stage.id}>
-                    <div
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        padding: '6px 12px',
-                        borderRadius: '8px',
-                        backgroundColor: isCurrent
-                          ? 'var(--aiims-primary-light, #eef2ff)'
-                          : isCompleted
-                            ? 'var(--aiims-token-mint-bg, #ecfdf5)'
-                            : 'var(--aiims-border-subtle, #f8fafc)',
-                        border: isCurrent
-                          ? '1.5px solid var(--aiims-primary, #6366f1)'
-                          : isCompleted
-                            ? '1px solid var(--aiims-token-mint-border, #a7f3d0)'
-                            : '1px solid var(--aiims-border-subtle, #e2e8f0)',
-                        fontSize: '12px',
-                        fontWeight: 600,
-                        color: isCurrent
-                          ? 'var(--aiims-primary-text, #4338ca)'
-                          : isCompleted
-                            ? 'var(--aiims-token-mint-text, #047857)'
-                            : 'var(--aiims-text-muted, #94a3b8)',
-                        cursor: isLocked ? 'not-allowed' : 'pointer',
-                        opacity: isLocked ? 0.75 : 1,
-                      }}
-                      onClick={isLocked ? undefined : () => setActiveTab(stage.targetTab)}
-                      title={`${stage.name}: ${stage.subtitle} (${isCompleted ? 'Completed' : isCurrent ? 'Current' : 'Locked'})`}
-                    >
-                      {isCompleted ? (
-                        <CheckCircle2 size={13} color="#059669" />
-                      ) : isCurrent ? (
-                        <Flame size={13} color="var(--aiims-primary, #6366f1)" />
-                      ) : (
-                        <Lock size={12} color="#94a3b8" />
-                      )}
-                      <span>
-                        {stage.number}. {stage.name}
-                      </span>
-                    </div>
-                    {!isLast && (
-                      <span
-                        style={{
-                          color: 'var(--aiims-text-muted, #cbd5e1)',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                        }}
-                        aria-hidden="true"
-                      >
-                        →
-                      </span>
-                    )}
-                  </React.Fragment>
-                );
-              })}
-            </div>
-          </div>
-        )}
       </section>
     </div>
   );

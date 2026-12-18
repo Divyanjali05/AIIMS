@@ -1,20 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useEffect, useLayoutEffect, useRef, Suspense } from 'react';
 import { LearnerProvider, useLearner, normalizeUserRole } from './context/LearnerContext';
 import { Header } from './components/common/Header';
 import { Sidebar } from './components/common/Sidebar';
 import { BottomNav } from './components/common/BottomNav';
-import { HomeScreen } from './screens/home/HomeScreen';
-import { JourneyScreen } from './screens/journey/JourneyScreen';
-import { AssessmentScreen } from './screens/assessment/AssessmentScreen';
-import { AnalysisScreen } from './screens/analysis/AnalysisScreen';
-import { CreditsScreen } from './screens/credits/CreditsScreen';
-import { ClarityScreen } from './screens/clarity/ClarityScreen';
-import { FocusScreen } from './screens/focus/FocusScreen';
-import { RadarScreen } from './screens/radar/RadarScreen';
-import { InvestigationScreen } from './screens/investigation/InvestigationScreen';
-import { RelevanceScreen } from './screens/relevance/RelevanceScreen';
-import { ProblemSolverScreen } from './screens/solver/ProblemSolverScreen';
-import { BuildScreen } from './screens/build/BuildScreen';
 import { RadarSignal } from './types';
 import { Surface } from './components/common/Surface';
 import { Button } from './components/common/Button';
@@ -27,8 +15,6 @@ import {
   Sun,
   Moon,
   LogOut,
-  Volume2,
-  VolumeX,
   Briefcase,
   GraduationCap,
   Wifi,
@@ -43,6 +29,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { ENTREPRENEUR_MODE_ENABLED } from './config/appConfig';
+import { setCustomApiBaseUrl, isClientDevMode } from './api/client';
 import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { StatusBar, Style } from '@capacitor/status-bar';
@@ -55,18 +42,138 @@ import { LegalScreen } from './screens/legal/LegalScreen';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { LoginScreen } from './screens/auth/LoginScreen';
 import { PublicHeroScreen } from './screens/home/PublicHeroScreen';
-import { AIWalletScreen } from './screens/wallet/AIWalletScreen';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { LockedInterfaceScreen } from './components/common/LockedInterfaceScreen';
 import { getFeatureAccess } from './services/featureAccessService';
 import { EvaluatorSidebar } from './components/staff/EvaluatorSidebar';
 import { EvaluatorHeader } from './components/staff/EvaluatorHeader';
-import { EvaluatorQueueScreen } from './screens/staff/EvaluatorQueueScreen';
-import { EvaluationReviewScreen } from './screens/staff/EvaluationReviewScreen';
-import { LearnerSubmissionsScreen } from './screens/staff/LearnerSubmissionsScreen';
-import { AdminDashboardScreen } from './screens/staff/AdminDashboardScreen';
-import { MySubmissionsScreen } from './screens/submissions/MySubmissionsScreen';
-import { MyResultsScreen } from './screens/submissions/MyResultsScreen';
+import { lazyScreen } from './utils/lazyScreen';
+
+// Student screens load when first opened, so visitors and staff never download them
+const HomeScreen = lazyScreen(() => import('./screens/home/HomeScreen'), 'HomeScreen');
+const JourneyScreen = lazyScreen(() => import('./screens/journey/JourneyScreen'), 'JourneyScreen');
+const AssessmentScreen = lazyScreen(
+  () => import('./screens/assessment/AssessmentScreen'),
+  'AssessmentScreen'
+);
+const AnalysisScreen = lazyScreen(
+  () => import('./screens/analysis/AnalysisScreen'),
+  'AnalysisScreen'
+);
+const CreditsScreen = lazyScreen(() => import('./screens/credits/CreditsScreen'), 'CreditsScreen');
+const ClarityScreen = lazyScreen(() => import('./screens/clarity/ClarityScreen'), 'ClarityScreen');
+const FocusScreen = lazyScreen(() => import('./screens/focus/FocusScreen'), 'FocusScreen');
+const RadarScreen = lazyScreen(() => import('./screens/radar/RadarScreen'), 'RadarScreen');
+const InvestigationScreen = lazyScreen(
+  () => import('./screens/investigation/InvestigationScreen'),
+  'InvestigationScreen'
+);
+const RelevanceScreen = lazyScreen(
+  () => import('./screens/relevance/RelevanceScreen'),
+  'RelevanceScreen'
+);
+const ProblemSolverScreen = lazyScreen(
+  () => import('./screens/solver/ProblemSolverScreen'),
+  'ProblemSolverScreen'
+);
+const BuildScreen = lazyScreen(() => import('./screens/build/BuildScreen'), 'BuildScreen');
+const AIWalletScreen = lazyScreen(
+  () => import('./screens/wallet/AIWalletScreen'),
+  'AIWalletScreen'
+);
+const MySubmissionsScreen = lazyScreen(
+  () => import('./screens/submissions/MySubmissionsScreen'),
+  'MySubmissionsScreen'
+);
+const MyResultsScreen = lazyScreen(
+  () => import('./screens/submissions/MyResultsScreen'),
+  'MyResultsScreen'
+);
+
+// QA BUG-017: staff-only portals are code-split so students and visitors never download them
+const EvaluatorQueueScreen = React.lazy(() =>
+  import('./screens/staff/EvaluatorQueueScreen').then((m) => ({ default: m.EvaluatorQueueScreen }))
+);
+const EvaluationReviewScreen = React.lazy(() =>
+  import('./screens/staff/EvaluationReviewScreen').then((m) => ({
+    default: m.EvaluationReviewScreen,
+  }))
+);
+const LearnerSubmissionsScreen = React.lazy(() =>
+  import('./screens/staff/LearnerSubmissionsScreen').then((m) => ({
+    default: m.LearnerSubmissionsScreen,
+  }))
+);
+const AdminDashboardScreen = React.lazy(() =>
+  import('./screens/staff/AdminDashboardScreen').then((m) => ({ default: m.AdminDashboardScreen }))
+);
+
+const StaffPortalFallback: React.FC = () => (
+  <div
+    style={{
+      minHeight: '50vh',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: '10px',
+      color: 'var(--aiims-text-secondary, #64748b)',
+      fontSize: '14px',
+      fontWeight: 600,
+    }}
+  >
+    <Loader2 size={22} className="animate-spin" style={{ color: '#6366f1' }} />
+    Loading…
+  </div>
+);
+import { NotFoundScreen } from './screens/common/NotFoundScreen';
+import { getSafeRedirectPath } from './utils/formValidation';
+import { formatPageTitle } from './utils/pageTitle';
+import { getLastStudentsPath, isEvaluatorPath } from './utils/evaluatorRoutes';
+import { mapTabToPath } from './utils/tabRoutes';
+import { ADMIN_BASE_PATH, parseAdminPath } from './utils/adminRoutes';
+import { FEATURE_NAMES } from './config/featureNames';
+import { TabLink } from './components/common/TabLink';
+import { formatDateTime } from './utils/formatDate';
+
+// Local developers opt in with VITE_ENABLE_SERVER_URL_CONFIG=true in Frontend/.env.local
+const SERVER_URL_CONFIG_ENABLED = import.meta.env.VITE_ENABLE_SERVER_URL_CONFIG === 'true';
+
+// QA BUG-009: design/preview routes (/hero, /preview-hero) only exist in development builds
+const PREVIEW_ROUTES_ENABLED = import.meta.env.DEV;
+const PREVIEW_PATHS = PREVIEW_ROUTES_ENABLED ? ['/hero', '/preview-hero'] : [];
+const LEGAL_PATHS = ['/privacy', '/terms', '/refunds'];
+
+// Learner tabs that correspond to real routes (used to tell protected routes from unknown ones)
+const KNOWN_LEARNER_TABS = new Set<string>([
+  'home',
+  'wallet',
+  'journey',
+  'assessment',
+  'analysis',
+  'credits',
+  'clarity',
+  'focus',
+  'radar',
+  'investigation',
+  'relevance',
+  'solver',
+  'build',
+  'mentor',
+  'insights',
+  'settings',
+  'submissions',
+  'results',
+  'catalog',
+  'privacy',
+  'terms',
+  'refunds',
+  ...(PREVIEW_ROUTES_ENABLED ? ['hero'] : []),
+]);
+
+// QA BUG-016: per-page browser tab titles for the signed-in learner app
+const LEARNER_TAB_TITLES: Record<string, string> = {
+  ...FEATURE_NAMES,
+};
 
 const mapPathToTab = (path: string): string => {
   const cleanPath = path.toLowerCase().replace(/^\/+|\/+$/g, '');
@@ -86,7 +193,7 @@ const mapPathToTab = (path: string): string => {
     cleanPath === 'staff/notifications'
   )
     return 'staff/queue';
-  if (cleanPath === 'staff/admin') return 'staff/admin';
+  if (cleanPath === 'staff/admin' || cleanPath.startsWith('staff/admin/')) return 'staff/admin';
   if (cleanPath === 'staff') return 'staff';
   if (cleanPath === 'submissions' || cleanPath === 'my-submissions') return 'submissions';
   if (cleanPath === 'results' || cleanPath === 'my-results' || cleanPath === 'feedback')
@@ -106,42 +213,57 @@ const mapPathToTab = (path: string): string => {
     return 'mentor';
   if (cleanPath === 'investigation' || cleanPath === 'signal-investigation') return 'investigation';
   if (cleanPath === 'insights' || cleanPath === 'growth-insights') return 'insights';
-  if (cleanPath === 'hero' || cleanPath === 'preview-hero') return 'hero';
+  if (cleanPath === 'hero' || cleanPath === 'preview-hero')
+    return PREVIEW_ROUTES_ENABLED ? 'hero' : 'home';
   if (cleanPath === 'discover') return 'home';
   return cleanPath;
 };
 
-const mapTabToPath = (tab: string): string => {
-  if (tab === 'privacy') return '/privacy';
-  if (tab === 'terms') return '/terms';
-  if (tab === 'refunds') return '/refunds';
-  if (tab.startsWith('staff/')) return `/${tab}`;
-  if (tab === 'staff') return '/staff/queue';
-  if (tab === 'home') return '/home';
-  if (tab === 'catalog') return '/catalog';
-  if (tab === 'solver') return '/problem-solver';
-  if (tab === 'settings') return '/profile';
-  if (tab === 'mentor') return '/improve';
-  if (tab === 'investigation') return '/investigation';
-  if (tab === 'insights') return '/growth-insights';
-  if (tab === 'submissions') return '/submissions';
-  if (tab === 'results') return '/results';
-  if (tab === 'hero') return '/hero';
-  return `/${tab}`;
+/** True when the path is a real learner/public route (protected or not). Unknown paths get a 404 view. */
+const isKnownLearnerPath = (path: string): boolean => {
+  const lower = path.toLowerCase();
+  if (['/', '/index.html', '/login', '/register', ...PREVIEW_PATHS].includes(lower)) return true;
+  if (lower === '/hero' || lower === '/preview-hero') return false;
+  return KNOWN_LEARNER_TABS.has(mapPathToTab(lower));
 };
 
-const isEvaluatorStaffPath = (path: string): boolean => {
+/** True when a signed-in staff member opened an address that does not exist anywhere in the app. */
+const isUnknownPathForStaff = (path: string): boolean => {
   const lower = path.toLowerCase();
-  return (
-    lower.startsWith('/staff/queue') ||
-    lower.startsWith('/staff/dashboard') ||
-    lower.startsWith('/staff/users') ||
-    lower.startsWith('/staff/prompts') ||
-    lower.startsWith('/staff/history') ||
-    lower.startsWith('/staff/notifications') ||
-    lower.startsWith('/staff/learner') ||
-    lower.startsWith('/staff/review')
-  );
+  if (lower === ADMIN_BASE_PATH || lower.startsWith(`${ADMIN_BASE_PATH}/`)) {
+    return parseAdminPath(lower) === null;
+  }
+  if (lower.startsWith('/staff')) {
+    return !/^\/staff(\/login)?\/?$/.test(lower) && !isEvaluatorPath(lower);
+  }
+  return !isKnownLearnerPath(lower);
+};
+
+/** Reads a validated `?next=` return path from the current URL (QA BUG-007). */
+const getNextPathFromUrl = (): string | null => {
+  try {
+    const params = new URLSearchParams(window.location.search || '');
+    return getSafeRedirectPath(params.get('next'));
+  } catch {
+    return null;
+  }
+};
+
+/** Learner tab for a `?next=` return path, excluding staff-only and blocked routes. */
+const getNextLearnerTabFromUrl = (): string | null => {
+  const next = getNextPathFromUrl();
+  if (!next) return null;
+  const nextPathname = next.split(/[?#]/)[0];
+  if (!isKnownLearnerPath(nextPathname)) return null;
+  const tab = mapPathToTab(nextPathname);
+  if (tab.startsWith('staff') || tab === 'catalog') return null;
+  return tab;
+};
+
+/** Query string of the `?next=` return path, so a deep link into Clarity or Focus survives sign-in. */
+const getNextSearchFromUrl = (): string => {
+  const match = (getNextPathFromUrl() || '').match(/\?[^#]*/);
+  return match ? match[0] : '';
 };
 
 const AppContent: React.FC = () => {
@@ -163,6 +285,20 @@ const AppContent: React.FC = () => {
     }
   }, [isDarkMode]);
   const [intendedRoute, setIntendedRoute] = useState<string | null>(null);
+  // Bumped on browser/history navigation so path-driven views (legal, 404, login) re-render
+  const [, setLocationVersion] = useState(0);
+  const navigatePublic = (path: string) => {
+    if (`${window.location.pathname}${window.location.search}` !== path) {
+      window.history.pushState(null, '', path);
+    }
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  };
+
+  useEffect(() => {
+    const handlePopState = () => setLocationVersion((v) => v + 1);
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   const [activeTab, setActiveTabState] = useState<string>(() => {
     const initialPath = window.location.pathname;
@@ -173,11 +309,8 @@ const AppContent: React.FC = () => {
       '/login',
       '/register',
       '/index.html',
-      '/hero',
-      '/preview-hero',
-      '/privacy',
-      '/terms',
-      '/refunds',
+      ...PREVIEW_PATHS,
+      ...LEGAL_PATHS,
     ];
     if (!publicPaths.includes(initialPath.toLowerCase())) {
       return tabFromPath;
@@ -189,6 +322,11 @@ const AppContent: React.FC = () => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [staffNavTick, setStaffNavTick] = useState(0);
   const staffBackStackRef = useRef<string[]>([]);
+  const [evaluatorMenuOpen, setEvaluatorMenuOpen] = useState(false);
+  const closeEvaluatorMenu = useCallback(() => setEvaluatorMenuOpen(false), []);
+  // Filters inside the evaluator workspace rewrite the URL; the sidebar and header read it again
+  const [, setEvaluatorUrlTick] = useState(0);
+  const handleEvaluatorUrlChange = useCallback(() => setEvaluatorUrlTick((t) => t + 1), []);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     return localStorage.getItem('aiims_sidebar_collapsed') === 'true';
   });
@@ -245,6 +383,10 @@ const AppContent: React.FC = () => {
       const newPath = mapTabToPath(effectiveTab);
       if (window.location.pathname !== newPath) {
         window.history.pushState(null, '', newPath);
+      } else if (window.location.search) {
+        // Re-selecting the current page leaves its inner view (e.g. an open Clarity course)
+        window.history.pushState(null, '', newPath);
+        window.dispatchEvent(new PopStateEvent('popstate'));
       }
     } catch (e) {
       console.error('Failed to save activeTab', e);
@@ -255,6 +397,8 @@ const AppContent: React.FC = () => {
   activeTabRef.current = activeTab;
   const intendedRouteRef = useRef(intendedRoute);
   intendedRouteRef.current = intendedRoute;
+  const setActiveTabRef = useRef(setActiveTab);
+  setActiveTabRef.current = setActiveTab;
 
   // Sync route path changes & handle authorization checks strictly using backend-verified role
   useEffect(() => {
@@ -263,11 +407,10 @@ const AppContent: React.FC = () => {
       if (isAuthLoading) return;
 
       const currentPath = window.location.pathname.toLowerCase();
-      const legalPaths = ['/privacy', '/terms', '/refunds'];
+      const legalPaths = LEGAL_PATHS;
       const publicPaths = [
         '/',
-        '/hero',
-        '/preview-hero',
+        ...PREVIEW_PATHS,
         '/login',
         '/register',
         '/index.html',
@@ -278,17 +421,27 @@ const AppContent: React.FC = () => {
       if (!isAuthenticated) {
         if (currentPath.startsWith('/staff')) {
           if (currentPath !== '/staff/login') {
-            window.history.replaceState(null, '', '/staff/login');
+            // Keep the requested staff page so it can be restored after sign-in (QA BUG-007)
+            const requested = `${window.location.pathname}${window.location.search}`;
+            window.history.replaceState(
+              null,
+              '',
+              `/staff/login?next=${encodeURIComponent(requested)}`
+            );
             setActiveTabState('staff/login');
+            setLocationVersion((v) => v + 1);
           }
-        } else if (!publicPaths.includes(currentPath)) {
+        } else if (!publicPaths.includes(currentPath) && isKnownLearnerPath(currentPath)) {
           // Unauthenticated attempt to access protected learner route -> save intended route & redirect to /login
           const attemptedTab = mapPathToTab(currentPath);
           setIntendedRoute(
             attemptedTab.startsWith('staff') || attemptedTab === 'catalog' ? null : attemptedTab
           );
-          window.history.replaceState(null, '', '/login');
+          const requested = `${window.location.pathname}${window.location.search}`;
+          window.history.replaceState(null, '', `/login?next=${encodeURIComponent(requested)}`);
+          setLocationVersion((v) => v + 1);
         }
+        // Unknown paths are left as-is so the in-app 404 view is shown (QA BUG-008)
         return;
       }
 
@@ -300,7 +453,8 @@ const AppContent: React.FC = () => {
           setActiveTabState(mapPathToTab(currentPath));
           return;
         }
-        if (!currentPath.startsWith('/staff/admin')) {
+        // Unknown addresses keep their URL so the in-app 404 view can name them
+        if (!currentPath.startsWith('/staff/admin') && !isUnknownPathForStaff(currentPath)) {
           window.history.replaceState(null, '', '/staff/admin');
         }
         setActiveTabState('staff/admin');
@@ -315,7 +469,10 @@ const AppContent: React.FC = () => {
           setActiveTabState(mapPathToTab(currentPath));
           return;
         }
-        if (!isEvaluatorStaffPath(currentPath)) {
+        // Unknown addresses keep their URL so the in-app 404 view can name them
+        if (isUnknownPathForStaff(currentPath)) {
+          setActiveTabState('staff/queue');
+        } else if (!isEvaluatorPath(currentPath)) {
           window.history.replaceState(null, '', '/staff/queue?tab=dashboard');
           setActiveTabState('staff/queue');
         } else {
@@ -343,11 +500,12 @@ const AppContent: React.FC = () => {
       // 4. Authenticated learner accessing auth routes -> land on /home (or valid learner intended route)
       if (['/', '/login', '/register', '/index.html'].includes(currentPath)) {
         const safeIntended =
-          intendedRouteRef.current &&
+          getNextLearnerTabFromUrl() ||
+          (intendedRouteRef.current &&
           !intendedRouteRef.current.startsWith('staff') &&
           intendedRouteRef.current !== 'catalog'
             ? intendedRouteRef.current
-            : null;
+            : null);
         const safeActive =
           activeTabRef.current &&
           !activeTabRef.current.startsWith('staff') &&
@@ -357,7 +515,8 @@ const AppContent: React.FC = () => {
               : activeTabRef.current
             : 'home';
         const targetTab = safeIntended || safeActive || 'home';
-        const targetPath = mapTabToPath(targetTab);
+        const targetPath =
+          mapTabToPath(targetTab) + (getNextLearnerTabFromUrl() ? getNextSearchFromUrl() : '');
         window.history.replaceState(null, '', targetPath);
         setActiveTabState(targetTab);
         setIntendedRoute(null);
@@ -371,6 +530,26 @@ const AppContent: React.FC = () => {
     window.addEventListener('popstate', handleLocationSync);
     return () => window.removeEventListener('popstate', handleLocationSync);
   }, [isAuthLoading, isAuthenticated, state?.profile?.role]);
+
+  // QA BUG-006: start every in-app page change at the top of the page
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, [activeTab, staffNavTick]);
+
+  // QA BUG-016: per-page browser tab titles for signed-in users.
+  // Signed-out views (landing, sign in, register, legal, 404) set their own titles.
+  useEffect(() => {
+    if (isAuthLoading || !isAuthenticated) return;
+    if (['privacy', 'terms', 'refunds'].includes(activeTab)) return;
+    const role = normalizeUserRole(state?.profile?.role);
+    if (role === 'admin') {
+      document.title = formatPageTitle('Admin Console');
+    } else if (role === 'evaluator') {
+      document.title = formatPageTitle('Evaluator Portal');
+    } else {
+      document.title = formatPageTitle(LEARNER_TAB_TITLES[activeTab] || 'Page Not Found');
+    }
+  }, [activeTab, isAuthenticated, isAuthLoading, state?.profile?.role]);
 
   const handleStartInvestigation = (signal: RadarSignal) => {
     setSelectedSignal(signal);
@@ -430,11 +609,11 @@ const AppContent: React.FC = () => {
           if (stack.length > 1) {
             stack.pop(); // remove current
             const previousTab = stack[stack.length - 1] || 'home';
-            setActiveTab(previousTab);
+            setActiveTabRef.current(previousTab);
           } else if (canGoBack && window.history.length > 1) {
             window.history.back();
           } else {
-            setActiveTab('home');
+            setActiveTabRef.current('home');
           }
         });
 
@@ -486,51 +665,102 @@ const AppContent: React.FC = () => {
     const handleLoginSuccess = (userRole?: string) => {
       const role = normalizeUserRole(userRole || state?.profile?.role);
       setIntendedRoute(null);
+      // QA BUG-007: return the user to the page they originally requested, when it is allowed for their role
+      const nextPath = getNextPathFromUrl();
+      const nextPathname = nextPath ? nextPath.split(/[?#]/)[0].toLowerCase() : '';
       if (role === 'admin') {
-        const target = '/staff/admin';
+        const target =
+          nextPath && nextPathname.startsWith('/staff/admin') ? nextPath : '/staff/admin';
         window.history.pushState(null, '', target);
         setActiveTabState('staff/admin');
         setStaffNavTick((t) => t + 1);
       } else if (role === 'evaluator') {
-        const target = '/staff/queue?tab=dashboard';
+        const target =
+          nextPath && isEvaluatorPath(nextPathname) ? nextPath : '/staff/queue?tab=dashboard';
         window.history.pushState(null, '', target);
-        setActiveTabState('staff/queue');
+        setActiveTabState(mapPathToTab(target.split('?')[0]));
         setStaffNavTick((t) => t + 1);
       } else {
+        const nextLearnerTab = getNextLearnerTabFromUrl();
         const safeTargetTab =
-          intendedRoute && !intendedRoute.startsWith('staff') && intendedRoute !== 'catalog'
+          nextLearnerTab ||
+          (intendedRoute && !intendedRoute.startsWith('staff') && intendedRoute !== 'catalog'
             ? intendedRoute
-            : 'home';
-        const targetPath = mapTabToPath(safeTargetTab);
+            : 'home');
+        const targetPath =
+          mapTabToPath(safeTargetTab) + (nextLearnerTab ? getNextSearchFromUrl() : '');
         setActiveTabState(safeTargetTab);
         localStorage.setItem('aiims_active_tab', safeTargetTab);
-        if (window.location.pathname !== targetPath) {
+        if (`${window.location.pathname}${window.location.search}` !== targetPath) {
           window.history.pushState(null, '', targetPath);
         }
       }
     };
 
+    // QA BUG-002: legal pages are public and must render their own content when signed out
+    if (LEGAL_PATHS.includes(currentPath)) {
+      return (
+        <LegalScreen
+          initialTab={mapPathToTab(currentPath) as 'privacy' | 'terms' | 'refunds'}
+          onNavigate={(tab) => navigatePublic(tab === 'home' ? '/' : mapTabToPath(tab))}
+        />
+      );
+    }
+
+    // QA BUG-008: unknown routes show a "Page not found" view instead of redirecting to Sign In
+    if (!currentPath.startsWith('/staff') && !isKnownLearnerPath(currentPath)) {
+      return (
+        <NotFoundScreen
+          onGoHome={() => navigatePublic('/')}
+          onSignIn={() => navigatePublic('/login')}
+        />
+      );
+    }
+
     let initialMode: 'home' | 'login' | 'register' = 'home';
     if (currentPath === '/register') initialMode = 'register';
     else if (currentPath === '/login' || currentPath.startsWith('/staff')) initialMode = 'login';
     else if (
-      currentPath === '/hero' ||
-      currentPath === '/preview-hero' ||
+      PREVIEW_PATHS.includes(currentPath) ||
       currentPath === '/' ||
       currentPath === '/index.html'
     )
       initialMode = 'home';
+    // Protected learner route while signed out: show Sign In (the URL is rewritten to /login?next=…)
+    else initialMode = 'login';
 
     return <LoginScreen initialMode={initialMode} onSuccess={handleLoginSuccess} />;
   }
 
   const userRole = normalizeUserRole(state?.profile?.role);
   const currentPath = window.location.pathname.toLowerCase();
-  const isLegalRoute = ['/privacy', '/terms', '/refunds'].includes(currentPath);
+  const isLegalRoute = LEGAL_PATHS.includes(currentPath);
+
+  if ((userRole === 'admin' || userRole === 'evaluator') && isUnknownPathForStaff(currentPath)) {
+    const isAdmin = userRole === 'admin';
+    return (
+      <NotFoundScreen
+        homeLabel={isAdmin ? 'Go to Admin Dashboard' : 'Go to Evaluator Dashboard'}
+        onGoHome={() => navigatePublic(isAdmin ? ADMIN_BASE_PATH : '/staff/queue?tab=dashboard')}
+      />
+    );
+  }
+
+  // Staff read legal pages on their own, without the student sidebar, header and page links
+  if ((userRole === 'admin' || userRole === 'evaluator') && isLegalRoute) {
+    const staffHome = userRole === 'admin' ? ADMIN_BASE_PATH : '/staff/queue?tab=dashboard';
+    return (
+      <LegalScreen
+        key={currentPath}
+        initialTab={mapPathToTab(currentPath) as 'privacy' | 'terms' | 'refunds'}
+        onNavigate={(tab) => navigatePublic(tab === 'home' ? staffHome : mapTabToPath(tab))}
+      />
+    );
+  }
 
   const isAllowedStaffRender =
-    (userRole === 'admin' && (currentPath.startsWith('/staff/admin') || isLegalRoute)) ||
-    (userRole === 'evaluator' && (isEvaluatorStaffPath(currentPath) || isLegalRoute));
+    (userRole === 'admin' && currentPath.startsWith('/staff/admin')) ||
+    (userRole === 'evaluator' && isEvaluatorPath(currentPath));
 
   // Prevent rendering wrong portal UI while redirecting staff to their canonical destination
   if ((userRole === 'admin' || userRole === 'evaluator') && !isAllowedStaffRender) {
@@ -558,7 +788,13 @@ const AppContent: React.FC = () => {
 
   // ROLE 1: SUPER ADMIN LAYOUT (Completely Dedicated AdminSidebar + AdminHeader)
   if (userRole === 'admin' && currentPath.startsWith('/staff/admin')) {
-    return <AdminDashboardScreen />;
+    return (
+      <ErrorBoundary fallbackTitle="Admin Console encountered a rendering error">
+        <Suspense fallback={<StaffPortalFallback />}>
+          <AdminDashboardScreen />
+        </Suspense>
+      </ErrorBoundary>
+    );
   }
 
   // ROLE 2: EVALUATOR LAYOUT (Completely Dedicated EvaluatorSidebar + EvaluatorHeader)
@@ -580,8 +816,9 @@ const AppContent: React.FC = () => {
           stack.push(curr);
         }
       }
-      window.history.pushState(null, '', targetPath);
-      setActiveTabState(mapPathToTab(targetPath));
+      // Reopening the current page must not add a history entry that Back would have to undo
+      if (curr !== targetPath) window.history.pushState(null, '', targetPath);
+      setActiveTabState(mapPathToTab(targetPath.split('?')[0]));
       setStaffNavTick((t) => t + 1);
     };
 
@@ -589,12 +826,15 @@ const AppContent: React.FC = () => {
       const prev = staffBackStackRef.current.pop();
       const target = prev || fallbackPath;
       window.history.pushState(null, '', target);
-      setActiveTabState(mapPathToTab(target));
+      setActiveTabState(mapPathToTab(target.split('?')[0]));
       setStaffNavTick((t) => t + 1);
     };
 
+    const studentsPath = getLastStudentsPath(staffBackStackRef.current);
+
     return (
       <div
+        className="aiims-admin-console"
         style={{
           minHeight: '100vh',
           display: 'flex',
@@ -605,7 +845,10 @@ const AppContent: React.FC = () => {
       >
         <EvaluatorSidebar
           currentPath={fullCurrentUrl.toLowerCase()}
+          mobileOpen={evaluatorMenuOpen}
+          onCloseMobile={closeEvaluatorMenu}
           onNavigate={(path) => {
+            closeEvaluatorMenu();
             navigateStaff(path);
           }}
         />
@@ -621,6 +864,8 @@ const AppContent: React.FC = () => {
         >
           <EvaluatorHeader
             currentPath={fullCurrentUrl.toLowerCase()}
+            menuOpen={evaluatorMenuOpen}
+            onOpenMenu={() => setEvaluatorMenuOpen(true)}
             onNavigate={(path) => {
               navigateStaff(path);
             }}
@@ -633,59 +878,57 @@ const AppContent: React.FC = () => {
               paddingBottom: 'calc(32px + env(safe-area-inset-bottom, 0px))',
             }}
           >
-            {(currentPath.startsWith('/staff/queue') ||
-              currentPath.startsWith('/staff/dashboard') ||
-              currentPath.startsWith('/staff/users') ||
-              currentPath.startsWith('/staff/prompts') ||
-              currentPath.startsWith('/staff/history') ||
-              currentPath.startsWith('/staff/notifications')) && (
-              <EvaluatorQueueScreen
-                navTick={staffNavTick}
-                onSelectSubmission={(id) => {
-                  navigateStaff(`/staff/review/${id}`);
-                }}
-                onSelectLearner={(lid) => {
-                  navigateStaff(`/staff/learner/${lid}`);
-                }}
-                onNavigate={(path) => {
-                  navigateStaff(path);
-                }}
-              />
-            )}
+            <ErrorBoundary fallbackTitle="Evaluator Portal encountered a rendering error">
+              <Suspense fallback={<StaffPortalFallback />}>
+                {(currentPath.startsWith('/staff/queue') ||
+                  currentPath.startsWith('/staff/dashboard') ||
+                  currentPath.startsWith('/staff/users') ||
+                  currentPath.startsWith('/staff/prompts') ||
+                  currentPath.startsWith('/staff/history') ||
+                  currentPath.startsWith('/staff/notifications')) && (
+                  <EvaluatorQueueScreen
+                    navTick={staffNavTick}
+                    onUrlChange={handleEvaluatorUrlChange}
+                    onSelectSubmission={(id) => {
+                      navigateStaff(`/staff/review/${id}`);
+                    }}
+                    onSelectLearner={(lid) => {
+                      navigateStaff(`/staff/learner/${lid}`);
+                    }}
+                    onNavigate={(path) => {
+                      navigateStaff(path);
+                    }}
+                  />
+                )}
 
-            {currentPath.startsWith('/staff/learner') && (
-              <LearnerSubmissionsScreen
-                learnerId={staffLearnerId}
-                onBack={() => {
-                  navigateStaffBack('/staff/queue?tab=users');
-                }}
-                onNavigateToSection={(path) => {
-                  navigateStaff(path);
-                }}
-                onReviewSubmission={(id) => {
-                  navigateStaff(`/staff/review/${id}`);
-                }}
-              />
-            )}
+                {currentPath.startsWith('/staff/learner') && (
+                  <LearnerSubmissionsScreen
+                    learnerId={staffLearnerId}
+                    studentsPath={studentsPath}
+                    onNavigateToSection={(path) => {
+                      navigateStaff(path);
+                    }}
+                  />
+                )}
 
-            {currentPath.startsWith('/staff/review') && (
-              <EvaluationReviewScreen
-                key={reviewId}
-                submissionId={reviewId}
-                onBackToQueue={() => {
-                  navigateStaffBack('/staff/queue?tab=prompts');
-                }}
-                onSelectLearner={(lid) => {
-                  navigateStaff(`/staff/learner/${lid}`);
-                }}
-                onNavigateToSection={(path) => {
-                  navigateStaff(path);
-                }}
-                onNextPending={(nextId) => {
-                  navigateStaff(`/staff/review/${nextId}`, { pushBack: false });
-                }}
-              />
-            )}
+                {currentPath.startsWith('/staff/review') && (
+                  <EvaluationReviewScreen
+                    key={reviewId}
+                    submissionId={reviewId}
+                    studentsPath={studentsPath}
+                    onBackToQueue={() => {
+                      navigateStaffBack('/staff/queue?tab=prompts');
+                    }}
+                    onNavigateToSection={(path) => {
+                      navigateStaff(path);
+                    }}
+                    onNextPending={(nextId) => {
+                      navigateStaff(`/staff/review/${nextId}`, { pushBack: false });
+                    }}
+                  />
+                )}
+              </Suspense>
+            </ErrorBoundary>
           </main>
         </div>
       </div>
@@ -739,246 +982,223 @@ const AppContent: React.FC = () => {
           }}
         >
           <ErrorBoundary onReset={() => setActiveTab('home')}>
-            {(() => {
-              const access = getFeatureAccess(activeTab, state);
+            <Suspense fallback={<StaffPortalFallback />}>
+              {(() => {
+                const isUnknownTab = !KNOWN_LEARNER_TABS.has(activeTab);
+                const access = getFeatureAccess(activeTab, state);
 
-              if (!access.unlocked) {
+                if (!isUnknownTab && !access.unlocked) {
+                  return (
+                    <div className="aiims-page-container">
+                      <LockedInterfaceScreen targetTab={activeTab} setActiveTab={setActiveTab} />
+                    </div>
+                  );
+                }
+
                 return (
                   <div className="aiims-page-container">
-                    <LockedInterfaceScreen targetTab={activeTab} setActiveTab={setActiveTab} />
-                  </div>
-                );
-              }
+                    {activeTab === 'home' && <HomeScreen setActiveTab={setActiveTab} />}
 
-              return (
-                <div className="aiims-page-container">
-                  {activeTab === 'home' && <HomeScreen setActiveTab={setActiveTab} />}
+                    {activeTab === 'wallet' && <AIWalletScreen setActiveTab={setActiveTab} />}
 
-                  {activeTab === 'wallet' && <AIWalletScreen setActiveTab={setActiveTab} />}
+                    {activeTab === 'journey' && <JourneyScreen setActiveTab={setActiveTab} />}
 
-                  {activeTab === 'journey' && <JourneyScreen setActiveTab={setActiveTab} />}
-
-                  {activeTab === 'assessment' && (
-                    <AssessmentScreen
-                      onComplete={() => {
-                        setActiveTab('analysis');
-                      }}
-                      setActiveTab={setActiveTab}
-                    />
-                  )}
-
-                  {activeTab === 'analysis' && <AnalysisScreen setActiveTab={setActiveTab} />}
-                  {activeTab === 'credits' && <CreditsScreen />}
-                  {activeTab === 'submissions' && (
-                    <MySubmissionsScreen setActiveTab={setActiveTab} />
-                  )}
-                  {activeTab === 'results' && <MyResultsScreen setActiveTab={setActiveTab} />}
-                  {activeTab === 'clarity' && <ClarityScreen setActiveTab={setActiveTab} />}
-                  {activeTab === 'focus' && <FocusScreen setActiveTab={setActiveTab} />}
-
-                  {activeTab === 'radar' && (
-                    <RadarScreen onInvestigate={handleStartInvestigation} />
-                  )}
-
-                  {activeTab === 'investigation' && (
-                    <InvestigationScreen
-                      signal={selectedSignal}
-                      onComplete={() => {
-                        setActiveTab('relevance');
-                      }}
-                    />
-                  )}
-
-                  {activeTab === 'relevance' && <RelevanceScreen signal={selectedSignal} />}
-
-                  {activeTab === 'solver' && <ProblemSolverScreen setActiveTab={setActiveTab} />}
-
-                  {activeTab === 'build' && <BuildScreen setActiveTab={setActiveTab} />}
-
-                  {activeTab === 'mentor' && (
-                    <div
-                      style={{
-                        maxWidth: '900px',
-                        margin: '0 auto',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '20px',
-                      }}
-                    >
-                      <PageHeader
-                        icon={<MessageCircle size={24} />}
-                        title="AIIMS Mentor Workspace"
-                        description="Contextual guidance and observations based on your real-time LearnerState."
+                    {activeTab === 'assessment' && (
+                      <AssessmentScreen
+                        onComplete={() => {
+                          setActiveTab('analysis');
+                        }}
+                        setActiveTab={setActiveTab}
                       />
-                      <MentorMessage
-                        title="AIIMS MENTOR ADVICE"
-                        message={`"Hello ${state.profile.name.split(' ')[0]}! You are currently at the '${state.profile.stage}' stage of your AI journey. Keep advancing through your Focus track and Signal Investigations."`}
+                    )}
+
+                    {activeTab === 'analysis' && <AnalysisScreen setActiveTab={setActiveTab} />}
+                    {activeTab === 'credits' && <CreditsScreen />}
+                    {activeTab === 'submissions' && (
+                      <MySubmissionsScreen setActiveTab={setActiveTab} />
+                    )}
+                    {activeTab === 'results' && <MyResultsScreen setActiveTab={setActiveTab} />}
+                    {activeTab === 'clarity' && <ClarityScreen setActiveTab={setActiveTab} />}
+                    {activeTab === 'focus' && <FocusScreen setActiveTab={setActiveTab} />}
+
+                    {activeTab === 'radar' && (
+                      <RadarScreen onInvestigate={handleStartInvestigation} />
+                    )}
+
+                    {activeTab === 'investigation' && (
+                      <InvestigationScreen
+                        signal={selectedSignal}
+                        onComplete={() => {
+                          setActiveTab('relevance');
+                        }}
                       />
-                    </div>
-                  )}
+                    )}
 
-                  {activeTab === 'insights' && (
-                    <div
-                      style={{
-                        maxWidth: '900px',
-                        margin: '0 auto',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '20px',
-                      }}
-                    >
-                      <PageHeader
-                        icon={<BarChart3 size={24} />}
-                        title="My AI Profile"
-                        description="Personalized capability progression and comparative intelligence."
+                    {activeTab === 'relevance' && <RelevanceScreen signal={selectedSignal} />}
+
+                    {activeTab === 'solver' && <ProblemSolverScreen setActiveTab={setActiveTab} />}
+
+                    {activeTab === 'build' && <BuildScreen setActiveTab={setActiveTab} />}
+
+                    {activeTab === 'mentor' && (
+                      <div
+                        style={{
+                          maxWidth: '900px',
+                          margin: '0 auto',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '20px',
+                        }}
+                      >
+                        <PageHeader
+                          icon={<MessageCircle size={24} />}
+                          title="AIIMS Mentor Workspace"
+                          description="Contextual guidance and observations based on your current progress."
+                        />
+                        <MentorMessage
+                          title="AIIMS MENTOR ADVICE"
+                          message={`"Hello ${state.profile.name.split(' ')[0]}! You are currently at the '${state.profile.stage}' stage of your AI journey. Keep advancing through your Focus track and Signal Investigations."`}
+                        />
+                      </div>
+                    )}
+
+                    {activeTab === 'insights' && (
+                      <div
+                        style={{
+                          maxWidth: '900px',
+                          margin: '0 auto',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '20px',
+                        }}
+                      >
+                        <PageHeader
+                          icon={<BarChart3 size={24} />}
+                          title="My AI Profile"
+                          description="Personalized capability progression and comparative intelligence."
+                        />
+                        <Surface variant="bordered" radius="lg" padding="lg">
+                          <p
+                            style={{
+                              margin: '0 0 16px 0',
+                              fontSize: '14px',
+                              color: 'var(--aiims-text-secondary, #64748b)',
+                            }}
+                          >
+                            Growth Insights has been consolidated into your persistent AI Learner
+                            Profile and AI Wallet.
+                          </p>
+                          <Button variant="primary" onClick={() => setActiveTab('analysis')}>
+                            View My AI Profile
+                          </Button>
+                        </Surface>
+                      </div>
+                    )}
+
+                    {activeTab === 'hero' && (
+                      <PublicHeroScreen
+                        onStartJourney={() => setActiveTab('assessment')}
+                        onSignIn={() => setActiveTab('home')}
                       />
-                      <Surface variant="bordered" radius="lg" padding="lg">
-                        <p
-                          style={{
-                            margin: '0 0 16px 0',
-                            fontSize: '14px',
-                            color: 'var(--aiims-text-secondary, #64748b)',
-                          }}
-                        >
-                          Growth Insights has been consolidated into your persistent AI Learner
-                          Profile and AI Wallet.
-                        </p>
-                        <Button variant="primary" onClick={() => setActiveTab('analysis')}>
-                          View My AI Profile
-                        </Button>
-                      </Surface>
-                    </div>
-                  )}
+                    )}
 
-                  {activeTab === 'hero' && (
-                    <PublicHeroScreen
-                      onStartJourney={() => setActiveTab('assessment')}
-                      onSignIn={() => setActiveTab('home')}
-                    />
-                  )}
+                    {activeTab === 'settings' && <SettingsView onNavigateTab={setActiveTab} />}
 
-                  {activeTab === 'settings' && <SettingsView onNavigateTab={setActiveTab} />}
+                    {(activeTab === 'privacy' ||
+                      activeTab === 'terms' ||
+                      activeTab === 'refunds') && (
+                      <LegalScreen
+                        initialTab={activeTab as 'privacy' | 'terms' | 'refunds'}
+                        onNavigate={(tab) => setActiveTab(tab)}
+                      />
+                    )}
 
-                  {(activeTab === 'privacy' ||
-                    activeTab === 'terms' ||
-                    activeTab === 'refunds') && (
-                    <LegalScreen
-                      initialTab={activeTab as 'privacy' | 'terms' | 'refunds'}
-                      onNavigate={(tab) => setActiveTab(tab)}
-                      onBack={() => setActiveTab(isAuthenticated ? 'settings' : 'home')}
-                    />
-                  )}
+                    {isUnknownTab && (
+                      <NotFoundScreen embedded onGoHome={() => setActiveTab('home')} />
+                    )}
 
-                  {![
-                    'home',
-                    'wallet',
-                    'journey',
-                    'assessment',
-                    'analysis',
-                    'credits',
-                    'clarity',
-                    'focus',
-                    'radar',
-                    'investigation',
-                    'relevance',
-                    'solver',
-                    'build',
-                    'mentor',
-                    'insights',
-                    'settings',
-                    'hero',
-                    'privacy',
-                    'terms',
-                    'refunds',
-                  ].includes(activeTab) && <HomeScreen setActiveTab={setActiveTab} />}
-
-                  {/* Persistent Web Footer */}
-                  <footer
-                    style={{
-                      marginTop: '48px',
-                      paddingTop: '20px',
-                      paddingBottom: '20px',
-                      borderTop: '1px solid var(--aiims-border-subtle, #E2E8F0)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      flexWrap: 'wrap',
-                      gap: '12px',
-                      fontSize: '12px',
-                      color: 'var(--aiims-text-muted, #94A3B8)',
-                    }}
-                  >
-                    <div>
-                      © {new Date().getFullYear()} AIIMS · AI Capability Diagnostic & Mentoring
-                      Platform
-                    </div>
-                    <div
+                    {/* Persistent Web Footer */}
+                    <footer
                       style={{
+                        marginTop: '48px',
+                        paddingTop: '20px',
+                        paddingBottom: '20px',
+                        borderTop: '1px solid var(--aiims-border-subtle, #E2E8F0)',
                         display: 'flex',
                         alignItems: 'center',
-                        gap: '14px',
+                        justifyContent: 'space-between',
                         flexWrap: 'wrap',
+                        gap: '12px',
+                        fontSize: '12px',
+                        color: 'var(--aiims-text-muted, #94A3B8)',
                       }}
                     >
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('privacy')}
+                      <div>
+                        © {new Date().getFullYear()} AIIMS · AI Capability Diagnostic & Mentoring
+                        Platform
+                      </div>
+                      <div
                         style={{
-                          background: 'none',
-                          border: 'none',
-                          color: 'inherit',
-                          cursor: 'pointer',
-                          fontSize: 'inherit',
-                          padding: 0,
-                          fontWeight: 500,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '14px',
+                          flexWrap: 'wrap',
                         }}
                       >
-                        Privacy Policy
-                      </button>
-                      <span>•</span>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('terms')}
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          color: 'inherit',
-                          cursor: 'pointer',
-                          fontSize: 'inherit',
-                          padding: 0,
-                          fontWeight: 500,
-                        }}
-                      >
-                        Terms of Service
-                      </button>
-                      <span>•</span>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('refunds')}
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          color: 'inherit',
-                          cursor: 'pointer',
-                          fontSize: 'inherit',
-                          padding: 0,
-                          fontWeight: 500,
-                        }}
-                      >
-                        Refunds
-                      </button>
-                      <span>•</span>
-                      <a
-                        href={`mailto:${SUPPORT_EMAIL}`}
-                        style={{ color: 'inherit', textDecoration: 'none', fontWeight: 500 }}
-                      >
-                        Support ({SUPPORT_EMAIL})
-                      </a>
-                    </div>
-                  </footer>
-                </div>
-              );
-            })()}
+                        <TabLink
+                          tab="privacy"
+                          onNavigate={() => setActiveTab('privacy')}
+                          style={{
+                            color: 'inherit',
+                            cursor: 'pointer',
+                            fontSize: 'inherit',
+                            padding: 0,
+                            fontWeight: 500,
+                          }}
+                        >
+                          Privacy Policy
+                        </TabLink>
+                        <span>•</span>
+                        <TabLink
+                          tab="terms"
+                          onNavigate={() => setActiveTab('terms')}
+                          style={{
+                            color: 'inherit',
+                            cursor: 'pointer',
+                            fontSize: 'inherit',
+                            padding: 0,
+                            fontWeight: 500,
+                          }}
+                        >
+                          Terms of Service
+                        </TabLink>
+                        <span>•</span>
+                        <TabLink
+                          tab="refunds"
+                          onNavigate={() => setActiveTab('refunds')}
+                          style={{
+                            color: 'inherit',
+                            cursor: 'pointer',
+                            fontSize: 'inherit',
+                            padding: 0,
+                            fontWeight: 500,
+                          }}
+                        >
+                          Refunds
+                        </TabLink>
+                        <span>•</span>
+                        <a
+                          href={`mailto:${SUPPORT_EMAIL}`}
+                          style={{ color: 'inherit', textDecoration: 'none', fontWeight: 500 }}
+                        >
+                          Support ({SUPPORT_EMAIL})
+                        </a>
+                      </div>
+                    </footer>
+                  </div>
+                );
+              })()}
+            </Suspense>
           </ErrorBoundary>
         </main>
       </div>
@@ -994,7 +1214,7 @@ interface SettingsViewProps {
 }
 
 const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
-  const { state, setAudienceMode, updateFocusSessionConfig, logout } = useLearner();
+  const { state, setAudienceMode, logout } = useLearner();
   const { theme, setTheme, isDarkMode } = useTheme();
 
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
@@ -1025,8 +1245,6 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
   };
 
   const currentAudience = state.aiWallet?.audienceMode || 'student';
-  const soundEnabled = state.focus?.sessionConfig?.soundEnabled ?? true;
-  const defaultFocusMins = state.focus?.sessionConfig?.focusDurationMinutes ?? 25;
 
   const initials = state.profile.name
     ? state.profile.name
@@ -1037,25 +1255,45 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
         .toUpperCase()
     : 'AI';
 
+  // Developer tool only: needs an explicit opt-in on top of a development build
+  const showServerUrlConfig = isClientDevMode() && SERVER_URL_CONFIG_ENABLED;
+
   const [apiUrlInput, setApiUrlInput] = useState<string>(() => {
-    return localStorage.getItem('aiims_api_base_url') || '';
+    if (!showServerUrlConfig) {
+      return '';
+    }
+    try {
+      return localStorage.getItem('aiims_api_base_url') || '';
+    } catch {
+      return '';
+    }
   });
   const [urlSavedMessage, setUrlSavedMessage] = useState<string>('');
+  const [urlErrorMessage, setUrlErrorMessage] = useState<string>('');
 
   const handleSaveApiUrl = () => {
     const trimmed = apiUrlInput.trim();
-    if (trimmed) {
-      localStorage.setItem('aiims_api_base_url', trimmed);
-      setUrlSavedMessage(`Saved: ${trimmed}`);
-    } else {
-      localStorage.removeItem('aiims_api_base_url');
-      setUrlSavedMessage('Reset to default (/api)');
+    setUrlErrorMessage('');
+    try {
+      if (trimmed) {
+        setCustomApiBaseUrl(trimmed);
+        setUrlSavedMessage(`Saved: ${trimmed}`);
+      } else {
+        setCustomApiBaseUrl(null);
+        setUrlSavedMessage('Reset to default (/api)');
+      }
+      setTimeout(() => setUrlSavedMessage(''), 3000);
+    } catch (err) {
+      setUrlSavedMessage('');
+      setUrlErrorMessage(
+        err instanceof Error ? err.message : 'Invalid or disallowed API base URL.'
+      );
     }
-    setTimeout(() => setUrlSavedMessage(''), 3000);
   };
 
   const handleResetApiUrl = () => {
-    localStorage.removeItem('aiims_api_base_url');
+    setUrlErrorMessage('');
+    setCustomApiBaseUrl(null);
     setApiUrlInput('');
     setUrlSavedMessage('Reset to default (/api)');
     setTimeout(() => setUrlSavedMessage(''), 3000);
@@ -1074,8 +1312,19 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
       <PageHeader
         icon={<Settings size={24} />}
         title="Account & System Settings"
-        description="Manage your learner profile, learning lens, focus preferences, and theme appearance."
+        description="Review your learner profile, and manage your learning lens, device security, and theme appearance."
       />
+      <p style={{ margin: '-8px 0 0', fontSize: '13px', color: 'var(--aiims-text-secondary)' }}>
+        Your name, email, institution and password are managed by AIIMS support. To change them,
+        write to{' '}
+        <a
+          href={`mailto:${SUPPORT_EMAIL}`}
+          style={{ color: 'var(--aiims-primary, #6366f1)', fontWeight: 700 }}
+        >
+          {SUPPORT_EMAIL}
+        </a>
+        .
+      </p>
 
       {/* 1. LEARNER IDENTITY CARD */}
       <Surface variant="bordered" radius="lg" padding="lg">
@@ -1645,91 +1894,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
         </div>
       </Surface>
 
-      {/* 4. FOCUS & TIMEKEEPING PREFERENCES */}
-      <Surface variant="bordered" radius="lg" padding="lg">
-        <div
-          style={{
-            fontSize: '15px',
-            fontWeight: 700,
-            color: 'var(--aiims-text-heading)',
-            marginBottom: '4px',
-          }}
-        >
-          Focus Session Defaults
-        </div>
-        <p style={{ fontSize: '13px', color: 'var(--aiims-text-secondary)', margin: '0 0 16px' }}>
-          Configure your default interval durations and completion alerts.
-        </p>
-
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '16px',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--aiims-text-heading)' }}>
-              Default Block:
-            </span>
-            <div style={{ display: 'flex', gap: '6px' }}>
-              {[15, 25, 45, 60].map((mins) => (
-                <button
-                  key={mins}
-                  type="button"
-                  onClick={() => updateFocusSessionConfig({ focusDurationMinutes: mins })}
-                  style={{
-                    padding: '6px 12px',
-                    borderRadius: '8px',
-                    border:
-                      defaultFocusMins === mins
-                        ? '2px solid var(--aiims-primary)'
-                        : '1px solid var(--aiims-border-subtle)',
-                    backgroundColor:
-                      defaultFocusMins === mins ? 'var(--aiims-bg-card)' : 'var(--aiims-bg-subtle)',
-                    color:
-                      defaultFocusMins === mins
-                        ? 'var(--aiims-primary)'
-                        : 'var(--aiims-text-heading)',
-                    fontSize: '12px',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {mins}m
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => updateFocusSessionConfig({ soundEnabled: !soundEnabled })}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '6px 14px',
-              borderRadius: '8px',
-              border: '1px solid var(--aiims-border-subtle)',
-              backgroundColor: soundEnabled
-                ? 'var(--aiims-card-mint-bg)'
-                : 'var(--aiims-bg-subtle)',
-              color: soundEnabled ? 'var(--aiims-card-mint-text)' : 'var(--aiims-text-muted)',
-              cursor: 'pointer',
-              fontSize: '12px',
-              fontWeight: 700,
-            }}
-          >
-            {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
-            <span>Sound Chimes: {soundEnabled ? 'Enabled' : 'Muted'}</span>
-          </button>
-        </div>
-      </Surface>
-
-      {/* 5. SINGLE-DEVICE BINDING & SECURITY */}
+      {/* 4. SINGLE-DEVICE BINDING & SECURITY */}
       <Surface variant="bordered" radius="lg" padding="lg">
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
           <Shield size={18} style={{ color: 'var(--aiims-primary)' }} />
@@ -1836,7 +2001,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
                 marginTop: '4px',
               }}
             >
-              {state.profile.deviceBinding?.deviceName || 'Current Web Browser'}
+              {state.profile.deviceBinding?.deviceName || 'This device'}
             </div>
           </div>
 
@@ -1899,7 +2064,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
               }}
             >
               {state.profile.deviceBinding?.boundAt
-                ? new Date(state.profile.deviceBinding.boundAt).toLocaleDateString()
+                ? formatDateTime(state.profile.deviceBinding.boundAt)
                 : 'Active Session'}
             </div>
           </div>
@@ -1919,8 +2084,9 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
           }}
         >
           <div style={{ fontSize: '12.5px', color: 'var(--aiims-primary)', lineHeight: 1.45 }}>
-            <strong>Need to switch to a new laptop or phone?</strong> Sign out from this device to
-            unbind your session, or contact institutional support for a remote device reset.
+            <strong>Need to switch to a new laptop or phone?</strong> Signing out ends your session
+            here, but your account stays registered to this device. Request a device reset from
+            institutional support to sign in on a new one.
           </div>
           <a
             href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('AIIMS Device Reset Request - ' + state.profile.email)}&body=${encodeURIComponent('Hello AIIMS Support,\n\nI would like to request a device reset for my account:\nName: ' + state.profile.name + '\nEmail: ' + state.profile.email + '\nUser ID: ' + state.profile.id + '\nReason: Changing devices\n\nThank you.')}`}
@@ -1942,116 +2108,124 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
         </div>
       </Surface>
 
-      {/* 6. BACKEND & NETWORK CONNECTIVITY (Mobile & Android Configuration) */}
-      <Surface variant="bordered" radius="lg" padding="lg">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-          <Wifi size={18} style={{ color: 'var(--aiims-primary)' }} />
-          <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--aiims-text-heading)' }}>
-            Backend Server & Network Connectivity
+      {/* 6. BACKEND & NETWORK CONNECTIVITY (Development & Native Mobile Only) */}
+      {showServerUrlConfig && (
+        <Surface variant="bordered" radius="lg" padding="lg">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+            <Wifi size={18} style={{ color: 'var(--aiims-primary)' }} />
+            <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--aiims-text-heading)' }}>
+              Backend Server & Network Connectivity
+            </div>
           </div>
-        </div>
-        <p
-          style={{
-            fontSize: '13px',
-            color: 'var(--aiims-text-secondary)',
-            margin: '0 0 16px',
-            lineHeight: 1.5,
-          }}
-        >
-          Configure the API endpoint used by AIIMS. Essential when running as an Android APK on an
-          emulator or physical mobile phone.
-        </p>
+          <p
+            style={{
+              fontSize: '13px',
+              color: 'var(--aiims-text-secondary)',
+              margin: '0 0 16px',
+              lineHeight: 1.5,
+            }}
+          >
+            Configure the API endpoint used by AIIMS. Essential when running as an Android APK on an
+            emulator or physical mobile phone.
+          </p>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <input
-              type="text"
-              id="backend-api-url-input"
-              value={apiUrlInput}
-              onChange={(e) => setApiUrlInput(e.target.value)}
-              placeholder="e.g. http://10.0.2.2:5001/api or http://192.168.1.10:5001/api"
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <input
+                type="text"
+                id="backend-api-url-input"
+                value={apiUrlInput}
+                onChange={(e) => setApiUrlInput(e.target.value)}
+                placeholder="e.g. http://10.0.2.2:5001/api or http://192.168.1.10:5001/api"
+                style={{
+                  flex: 1,
+                  minWidth: '240px',
+                  padding: '10px 14px',
+                  borderRadius: '8px',
+                  border: '1px solid var(--aiims-border-card)',
+                  backgroundColor: 'var(--aiims-bg-card)',
+                  color: 'var(--aiims-text-heading)',
+                  fontSize: '13px',
+                  fontFamily: 'monospace',
+                }}
+              />
+              <button
+                type="button"
+                onClick={handleSaveApiUrl}
+                style={{
+                  padding: '10px 18px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  backgroundColor: 'var(--aiims-primary)',
+                  color: '#ffffff',
+                  fontWeight: 700,
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                }}
+              >
+                Save URL
+              </button>
+              <button
+                type="button"
+                onClick={handleResetApiUrl}
+                style={{
+                  padding: '10px 14px',
+                  borderRadius: '8px',
+                  border: '1px solid var(--aiims-border-subtle)',
+                  backgroundColor: 'var(--aiims-bg-subtle)',
+                  color: 'var(--aiims-text-muted)',
+                  fontWeight: 600,
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                }}
+              >
+                Reset (/api)
+              </button>
+            </div>
+
+            {urlErrorMessage && (
+              <div style={{ fontSize: '12.5px', color: '#dc2626', fontWeight: 600 }}>
+                {urlErrorMessage}
+              </div>
+            )}
+
+            {urlSavedMessage && (
+              <div style={{ fontSize: '12.5px', color: 'var(--aiims-primary)', fontWeight: 600 }}>
+                {urlSavedMessage}
+              </div>
+            )}
+
+            <div
               style={{
-                flex: 1,
-                minWidth: '240px',
-                padding: '10px 14px',
-                borderRadius: '8px',
-                border: '1px solid var(--aiims-border-card)',
-                backgroundColor: 'var(--aiims-bg-card)',
-                color: 'var(--aiims-text-heading)',
-                fontSize: '13px',
-                fontFamily: 'monospace',
-              }}
-            />
-            <button
-              type="button"
-              onClick={handleSaveApiUrl}
-              style={{
-                padding: '10px 18px',
-                borderRadius: '8px',
-                border: 'none',
-                backgroundColor: 'var(--aiims-primary)',
-                color: '#ffffff',
-                fontWeight: 700,
-                fontSize: '13px',
-                cursor: 'pointer',
-              }}
-            >
-              Save URL
-            </button>
-            <button
-              type="button"
-              onClick={handleResetApiUrl}
-              style={{
+                fontSize: '12px',
+                color: 'var(--aiims-text-muted)',
+                lineHeight: 1.5,
+                backgroundColor: 'var(--aiims-bg-subtle)',
                 padding: '10px 14px',
                 borderRadius: '8px',
                 border: '1px solid var(--aiims-border-subtle)',
-                backgroundColor: 'var(--aiims-bg-subtle)',
-                color: 'var(--aiims-text-muted)',
-                fontWeight: 600,
-                fontSize: '13px',
-                cursor: 'pointer',
               }}
             >
-              Reset (/api)
-            </button>
-          </div>
-
-          {urlSavedMessage && (
-            <div style={{ fontSize: '12.5px', color: 'var(--aiims-primary)', fontWeight: 600 }}>
-              {urlSavedMessage}
+              <strong>Mobile Connectivity Guide:</strong>
+              <ul style={{ margin: '4px 0 0', paddingLeft: '18px' }}>
+                <li>
+                  <strong>Web Browser:</strong> Leave as default <code>/api</code> (proxied to
+                  backend automatically).
+                </li>
+                <li>
+                  <strong>Android Emulator:</strong> Use <code>http://10.0.2.2:5001/api</code> to
+                  reach development PC.
+                </li>
+                <li>
+                  <strong>Physical Android Phone:</strong> Use{' '}
+                  <code>http://&lt;your-pc-ip&gt;:5001/api</code> (phone and PC must be on the same
+                  Wi-Fi).
+                </li>
+              </ul>
             </div>
-          )}
-
-          <div
-            style={{
-              fontSize: '12px',
-              color: 'var(--aiims-text-muted)',
-              lineHeight: 1.5,
-              backgroundColor: 'var(--aiims-bg-subtle)',
-              padding: '10px 14px',
-              borderRadius: '8px',
-              border: '1px solid var(--aiims-border-subtle)',
-            }}
-          >
-            <strong>Mobile Connectivity Guide:</strong>
-            <ul style={{ margin: '4px 0 0', paddingLeft: '18px' }}>
-              <li>
-                <strong>Web Browser:</strong> Leave as default <code>/api</code> (proxied to backend
-                automatically).
-              </li>
-              <li>
-                <strong>Android Emulator:</strong> Use <code>http://10.0.2.2:5001/api</code> to
-                reach development PC.
-              </li>
-              <li>
-                <strong>Physical Android Phone:</strong> Use{' '}
-                <code>http://&lt;your-pc-ip&gt;:5001/api</code> (phone and PC must be on the same
-                Wi-Fi).
-              </li>
-            </ul>
           </div>
-        </div>
-      </Surface>
+        </Surface>
+      )}
 
       {/* 6. LEGAL & PLATFORM POLICIES (App Store & Play Store Required) */}
       <Surface variant="bordered" radius="lg" padding="lg">

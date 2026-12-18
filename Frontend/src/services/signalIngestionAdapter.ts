@@ -1,5 +1,5 @@
 import { RadarSignal } from '../types';
-import { getApiBaseUrl } from '../api/client';
+import { apiFetch, getApiBaseUrl, getAuthHeaders, parseApiJsonResponse } from '../api/client';
 
 /**
  * Signal Ingestion Pipeline Architecture:
@@ -96,41 +96,87 @@ export class ArXivHuggingFaceIngestionAdapter implements ISignalIngestionAdapter
 
   public async fetchLatestSignals(): Promise<RadarSignal[]> {
     try {
-      const response = await fetch(`${getApiBaseUrl()}/radar/signals`, { method: 'GET' });
+      const response = await apiFetch(`${getApiBaseUrl()}/radar/signals`, {
+        method: 'GET',
+        headers: getAuthHeaders(),
+      });
+      const rawItems = await parseApiJsonResponse<unknown>(
+        response,
+        `Ingestion endpoint returned status ${response.status}`
+      );
+
       if (!response.ok) {
-        throw new Error(`Ingestion endpoint returned status ${response.status}`);
+        const errMessage =
+          rawItems &&
+          typeof rawItems === 'object' &&
+          'error' in rawItems &&
+          typeof rawItems.error === 'string'
+            ? rawItems.error
+            : `Ingestion endpoint returned status ${response.status}`;
+        throw new Error(errMessage);
       }
 
-      const rawItems = await response.json();
       if (!Array.isArray(rawItems) || rawItems.length === 0) {
         return await this.fallbackAdapter.fetchLatestSignals();
       }
 
-      // Normalizer: Convert raw external payloads into strict RadarSignal schema
-      return rawItems.map((item: any, idx: number) => ({
-        id: item.id || `sig-ingest-${idx + 1}`,
-        title: item.title || 'Untitled Technical Shift',
-        category: item.category || 'Tech Shift',
-        source: item.source || 'Technical AI Feed',
-        dateTime: item.dateTime || item.date || 'Recent',
-        summary: item.summary || item.description || 'Technical development summary unavailable.',
-        scaffold: {
-          yesterday:
-            item.scaffold?.yesterday ||
-            item.yesterday ||
-            'Legacy approach requiring manual execution.',
-          today: item.scaffold?.today || item.today || 'Modern approach utilizing AI assistance.',
-          whatChanged:
-            item.scaffold?.whatChanged || item.whatChanged || 'Automated capability upgrade.',
-          whosAffected:
-            item.scaffold?.whosAffected || item.whosAffected || 'Technical professionals.',
-        },
-        previousState: item.previousState || undefined,
-        currentState: item.currentState || undefined,
-        relevanceContext: item.relevanceContext || undefined,
-        investigationStatus: item.investigationStatus || 'uninvestigated',
-        isFollowed: !!item.isFollowed,
-      }));
+      const readStr = (val: unknown): string | undefined =>
+        typeof val === 'string' && val.trim().length > 0 ? val : undefined;
+
+      const normalizedSignals: RadarSignal[] = rawItems
+        .filter((item): item is Record<string, unknown> =>
+          Boolean(item && typeof item === 'object')
+        )
+        .map((item, idx: number) => {
+          const scaffoldRaw =
+            item.scaffold && typeof item.scaffold === 'object'
+              ? (item.scaffold as Record<string, unknown>)
+              : {};
+          const rawStatus = readStr(item.investigationStatus);
+          const investigationStatus: RadarSignal['investigationStatus'] =
+            rawStatus === 'in_progress' || rawStatus === 'completed' ? rawStatus : 'uninvestigated';
+
+          return {
+            id: readStr(item.id) || `sig-ingest-${idx + 1}`,
+            title: readStr(item.title) || 'Untitled Technical Shift',
+            category: (readStr(item.category) || 'Tech Shift') as RadarSignal['category'],
+            source: readStr(item.source) || 'Technical AI Feed',
+            dateTime: readStr(item.dateTime) || readStr(item.date) || 'Recent',
+            summary:
+              readStr(item.summary) ||
+              readStr(item.description) ||
+              'Technical development summary unavailable.',
+            scaffold: {
+              yesterday:
+                readStr(scaffoldRaw.yesterday) ||
+                readStr(item.yesterday) ||
+                'Legacy approach requiring manual execution.',
+              today:
+                readStr(scaffoldRaw.today) ||
+                readStr(item.today) ||
+                'Modern approach utilizing AI assistance.',
+              whatChanged:
+                readStr(scaffoldRaw.whatChanged) ||
+                readStr(item.whatChanged) ||
+                'Automated capability upgrade.',
+              whosAffected:
+                readStr(scaffoldRaw.whosAffected) ||
+                readStr(item.whosAffected) ||
+                'Technical professionals.',
+            },
+            previousState: readStr(item.previousState),
+            currentState: readStr(item.currentState),
+            relevanceContext: readStr(item.relevanceContext),
+            investigationStatus,
+            isFollowed: !!item.isFollowed,
+          };
+        });
+
+      if (normalizedSignals.length === 0) {
+        return await this.fallbackAdapter.fetchLatestSignals();
+      }
+
+      return normalizedSignals;
     } catch (e) {
       console.warn('Signal Ingestion Adapter fallback activated:', e);
       return await this.fallbackAdapter.fetchLatestSignals();

@@ -116,6 +116,29 @@ export const FocusTimedWorkspace: React.FC<FocusTimedWorkspaceProps> = ({
     return () => window.clearTimeout(timer);
   }, [attemptId, answers, markedForReview, currentIdx]);
 
+  // The server timer cannot be paused: save now (the debounced save is cancelled on unmount),
+  // tell the learner the clock keeps running, then leave (BUG-007).
+  const handleSaveAndExit = async () => {
+    if (
+      !window.confirm(
+        'Your answers will be saved, but the set timer keeps running while you are away. ' +
+          'If it runs out before you return, the attempt expires. Save and exit?'
+      )
+    ) {
+      return;
+    }
+    try {
+      await apiClient.saveFocusSetProgress(attemptId, {
+        answers: answersRef.current,
+        markedForReview: reviewRef.current,
+        currentQuestionIndex: indexRef.current,
+      });
+    } catch {
+      // Leaving must not be blocked; the last debounced save is already on the server
+    }
+    onExitToSets();
+  };
+
   const handleSelectAnswer = (qId: string, val: string) => {
     setAnswers((prev) => ({ ...prev, [qId]: val }));
     setSubmitError(null);
@@ -147,6 +170,12 @@ export const FocusTimedWorkspace: React.FC<FocusTimedWorkspaceProps> = ({
         taskTitle: currentQuestion.title,
         taskObjective: currentQuestion.instructions,
         userPrompt: text,
+        // The question's scenario / input data, so the model can act on it (BUG-017)
+        contextData:
+          [currentQuestion.promptText, currentQuestion.instructions]
+            .map((part) => (part || '').trim())
+            .filter(Boolean)
+            .join('\n\n') || undefined,
       });
       setPreviewOutput(res?.output || res?.error || 'Preview completed.');
     } catch (err: unknown) {
@@ -247,9 +276,10 @@ export const FocusTimedWorkspace: React.FC<FocusTimedWorkspaceProps> = ({
               variant="outline"
               size="sm"
               icon={<ArrowLeft size={14} />}
-              onClick={onExitToSets}
+              onClick={handleSaveAndExit}
+              title="Saves your answers. The timer keeps running while you are away."
             >
-              Pause &amp; Exit
+              Save &amp; Exit
             </Button>
             <Badge
               variant={
@@ -318,8 +348,8 @@ export const FocusTimedWorkspace: React.FC<FocusTimedWorkspaceProps> = ({
             </span>
             <span>
               {session.pricing.isFirstQuestionFree
-                ? '1st Question Free · 15 AC thereafter'
-                : '15 AC per answered question · Unanswered 0 AC'}
+                ? `1st Question Free · ${session.pricing.paidQuestionCostAC} AC thereafter`
+                : `${session.pricing.paidQuestionCostAC} AC per answered question · Unanswered 0 AC`}
             </span>
           </div>
           <div

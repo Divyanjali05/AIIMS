@@ -6,6 +6,7 @@ import { Button } from '../../components/common/Button';
 import { PageHeader } from '../../components/common/PageHeader';
 import { Badge } from '../../components/common/Badge';
 import { UserProject } from '../../types';
+import { formatDate } from '../../utils/formatDate';
 
 interface BuildScreenProps {
   setActiveTab: (tab: string) => void;
@@ -224,7 +225,7 @@ export const BuildScreen: React.FC<BuildScreenProps> = ({ setActiveTab }) => {
               >
                 <Badge variant="cyan">{project.category}</Badge>
                 <span style={{ fontSize: '11px', color: 'var(--aiims-text-muted, #94a3b8)' }}>
-                  {new Date(project.createdAt).toLocaleDateString()}
+                  {formatDate(project.createdAt)}
                 </span>
               </div>
               <h4

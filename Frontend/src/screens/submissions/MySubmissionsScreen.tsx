@@ -19,7 +19,20 @@ import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 import { PageHeader } from '../../components/common/PageHeader';
 import { SubmissionItem } from '../../types';
-import { extractEvaluatorFeedback } from '../../components/clarity/LearnerSubmissionsSection';
+import {
+  EvaluatorFeedbackLists,
+  extractEvaluatorFeedback,
+} from '../../components/clarity/LearnerSubmissionsSection';
+import { formatDateTime } from '../../utils/formatDate';
+import { FormattedText } from '../../components/common/FormattedText';
+import { ModalOverlay } from '../../components/common/ModalOverlay';
+import {
+  REVIEW_STAGE_LABEL,
+  countByReviewStage,
+  getReviewStage,
+  getScoreLabel,
+  isEvaluated,
+} from '../../utils/submissionStatus';
 
 interface MySubmissionsScreenProps {
   setActiveTab: (tab: string) => void;
@@ -30,7 +43,9 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [moduleFilter, setModuleFilter] = useState<'ALL' | 'CLARITY' | 'FOCUS'>('ALL');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'EVALUATED'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PENDING' | 'REVISION' | 'EVALUATED'>(
+    'ALL'
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSub, setSelectedSub] = useState<SubmissionItem | null>(null);
 
@@ -46,7 +61,7 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
         if (res?.error) setError(res.error);
       }
     } catch (err: any) {
-      setError(err?.message || 'Unable to load your submissions from PostgreSQL.');
+      setError(err?.message || 'Unable to load your submissions.');
     } finally {
       setLoading(false);
     }
@@ -57,21 +72,19 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
   }, [loadSubmissions]);
 
   const resolveMod = (sub: SubmissionItem): 'CLARITY' | 'FOCUS' => {
-    const raw = String((sub as any).module || (sub.rubricScores as any)?.module || sub.taskId || '');
+    const raw = String(
+      (sub as any).module || (sub.rubricScores as any)?.module || sub.taskId || ''
+    );
     return raw.toLowerCase().includes('focus') ? 'FOCUS' : 'CLARITY';
-  };
-
-  const isEvaluated = (status: string): boolean => {
-    const s = (status || '').toLowerCase();
-    return ['evaluated', 'finalized', 'accepted', 'approved', 'reviewed'].includes(s);
   };
 
   const filtered = submissions.filter((sub) => {
     const mod = resolveMod(sub);
     if (moduleFilter !== 'ALL' && mod !== moduleFilter) return false;
-    const evalDone = isEvaluated(sub.status);
-    if (statusFilter === 'PENDING' && evalDone) return false;
-    if (statusFilter === 'EVALUATED' && !evalDone) return false;
+    const stage = getReviewStage(sub.status);
+    if (statusFilter === 'PENDING' && stage !== 'awaiting_review') return false;
+    if (statusFilter === 'REVISION' && stage !== 'revision_requested') return false;
+    if (statusFilter === 'EVALUATED' && stage !== 'evaluated') return false;
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       const title = (sub.taskTitle || sub.taskId || '').toLowerCase();
@@ -83,18 +96,34 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
 
   const clarityCount = submissions.filter((s) => resolveMod(s) === 'CLARITY').length;
   const focusCount = submissions.filter((s) => resolveMod(s) === 'FOCUS').length;
-  const evaluatedCount = submissions.filter((s) => isEvaluated(s.status)).length;
-  const pendingCount = submissions.length - evaluatedCount;
+  const {
+    evaluated: evaluatedCount,
+    pending: pendingCount,
+    revisionRequested: revisionCount,
+  } = countByReviewStage(submissions);
 
   return (
-    <div style={{ maxWidth: '1080px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div
+      style={{
+        maxWidth: '1080px',
+        margin: '0 auto',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '20px',
+      }}
+    >
       <PageHeader
         icon={<FileText size={24} />}
         title="My Submissions"
         description="Track all your submitted Clarity and Focus prompts, current review status, and evaluator outcomes."
         action={
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <Button variant="secondary" size="sm" onClick={loadSubmissions} icon={<RefreshCw size={14} />}>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={loadSubmissions}
+              icon={<RefreshCw size={14} />}
+            >
               Refresh
             </Button>
             <Button variant="primary" size="sm" onClick={() => setActiveTab('results')}>
@@ -105,33 +134,96 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
       />
 
       {/* Real Summary Strip */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
-        <Surface style={{ padding: '16px', cursor: 'pointer' }} onClick={() => { setModuleFilter('ALL'); setStatusFilter('ALL'); }}>
-          <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--aiims-text-muted, #64748b)', textTransform: 'uppercase' }}>
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+          gap: '12px',
+        }}
+      >
+        <Surface
+          style={{ padding: '16px', cursor: 'pointer' }}
+          onClick={() => {
+            setModuleFilter('ALL');
+            setStatusFilter('ALL');
+          }}
+        >
+          <div
+            style={{
+              fontSize: '11px',
+              fontWeight: 700,
+              color: 'var(--aiims-text-muted, #64748b)',
+              textTransform: 'uppercase',
+            }}
+          >
             Total Submissions
           </div>
-          <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '4px' }}>{submissions.length}</div>
-          <div style={{ fontSize: '12px', color: 'var(--aiims-text-secondary, #64748b)', marginTop: '4px' }}>
+          <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '4px' }}>
+            {submissions.length}
+          </div>
+          <div
+            style={{
+              fontSize: '12px',
+              color: 'var(--aiims-text-secondary, #64748b)',
+              marginTop: '4px',
+            }}
+          >
             {clarityCount} Clarity • {focusCount} Focus
           </div>
         </Surface>
 
-        <Surface style={{ padding: '16px', cursor: 'pointer' }} onClick={() => setStatusFilter('PENDING')}>
-          <div style={{ fontSize: '11px', fontWeight: 700, color: '#d97706', textTransform: 'uppercase' }}>
+        <Surface
+          style={{ padding: '16px', cursor: 'pointer' }}
+          onClick={() => setStatusFilter('PENDING')}
+        >
+          <div
+            style={{
+              fontSize: '11px',
+              fontWeight: 700,
+              color: '#d97706',
+              textTransform: 'uppercase',
+            }}
+          >
             Awaiting Review
           </div>
-          <div style={{ fontSize: '26px', fontWeight: 800, color: '#d97706', marginTop: '4px' }}>{pendingCount}</div>
-          <div style={{ fontSize: '12px', color: 'var(--aiims-text-secondary, #64748b)', marginTop: '4px' }}>
+          <div style={{ fontSize: '26px', fontWeight: 800, color: '#d97706', marginTop: '4px' }}>
+            {pendingCount}
+          </div>
+          <div
+            style={{
+              fontSize: '12px',
+              color: 'var(--aiims-text-secondary, #64748b)',
+              marginTop: '4px',
+            }}
+          >
             In evaluator queue
           </div>
         </Surface>
 
-        <Surface style={{ padding: '16px', cursor: 'pointer' }} onClick={() => setStatusFilter('EVALUATED')}>
-          <div style={{ fontSize: '11px', fontWeight: 700, color: '#059669', textTransform: 'uppercase' }}>
+        <Surface
+          style={{ padding: '16px', cursor: 'pointer' }}
+          onClick={() => setStatusFilter('EVALUATED')}
+        >
+          <div
+            style={{
+              fontSize: '11px',
+              fontWeight: 700,
+              color: '#059669',
+              textTransform: 'uppercase',
+            }}
+          >
             Evaluated
           </div>
-          <div style={{ fontSize: '26px', fontWeight: 800, color: '#059669', marginTop: '4px' }}>{evaluatedCount}</div>
-          <div style={{ fontSize: '12px', color: 'var(--aiims-text-secondary, #64748b)', marginTop: '4px' }}>
+          <div style={{ fontSize: '26px', fontWeight: 800, color: '#059669', marginTop: '4px' }}>
+            {evaluatedCount}
+          </div>
+          <div
+            style={{
+              fontSize: '12px',
+              color: 'var(--aiims-text-secondary, #64748b)',
+              marginTop: '4px',
+            }}
+          >
             Feedback available
           </div>
         </Surface>
@@ -139,15 +231,41 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
 
       {/* Filters */}
       <Surface style={{ padding: '14px 16px' }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '1 1 260px', padding: '7px 12px', borderRadius: '8px', border: '1px solid var(--aiims-border-subtle, #cbd5e1)', backgroundColor: 'var(--aiims-bg-card, #ffffff)' }}>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '12px',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              flex: '1 1 260px',
+              padding: '7px 12px',
+              borderRadius: '8px',
+              border: '1px solid var(--aiims-border-subtle, #cbd5e1)',
+              backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+            }}
+          >
             <Search size={15} color="#64748b" />
             <input
               type="text"
               placeholder="Search your submitted questions or prompts..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              style={{ border: 'none', outline: 'none', width: '100%', fontSize: '13px', background: 'transparent', color: 'var(--aiims-text-primary, #0f172a)' }}
+              style={{
+                border: 'none',
+                outline: 'none',
+                width: '100%',
+                fontSize: '13px',
+                background: 'transparent',
+                color: 'var(--aiims-text-primary, #0f172a)',
+              }}
             />
           </div>
 
@@ -162,14 +280,20 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
                 {m === 'ALL' ? 'All Modules' : m === 'CLARITY' ? 'Clarity' : 'Focus'}
               </Button>
             ))}
-            {(['ALL', 'PENDING', 'EVALUATED'] as const).map((st) => (
+            {(['ALL', 'PENDING', 'REVISION', 'EVALUATED'] as const).map((st) => (
               <Button
                 key={st}
                 size="sm"
                 variant={statusFilter === st ? 'primary' : 'outline'}
                 onClick={() => setStatusFilter(st)}
               >
-                {st === 'ALL' ? 'All Statuses' : st === 'PENDING' ? 'Pending' : 'Evaluated'}
+                {st === 'ALL'
+                  ? 'All Statuses'
+                  : st === 'PENDING'
+                    ? 'Awaiting Review'
+                    : st === 'REVISION'
+                      ? `${REVIEW_STAGE_LABEL.revision_requested} (${revisionCount})`
+                      : 'Evaluated'}
               </Button>
             ))}
           </div>
@@ -177,8 +301,19 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
       </Surface>
 
       {error && (
-        <Surface style={{ padding: '14px 18px', borderColor: '#fecaca', backgroundColor: '#fef2f2' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#991b1b', fontSize: '13px', fontWeight: 600 }}>
+        <Surface
+          style={{ padding: '14px 18px', borderColor: '#fecaca', backgroundColor: '#fef2f2' }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              color: '#991b1b',
+              fontSize: '13px',
+              fontWeight: 600,
+            }}
+          >
             <AlertCircle size={16} />
             <span>{error}</span>
           </div>
@@ -188,8 +323,10 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
       {/* Submission List */}
       <Surface style={{ padding: 0, overflow: 'hidden' }}>
         {loading ? (
-          <div style={{ padding: '40px', textAlign: 'center', color: '#64748b', fontSize: '13.5px' }}>
-            Loading your submissions from PostgreSQL...
+          <div
+            style={{ padding: '40px', textAlign: 'center', color: '#64748b', fontSize: '13.5px' }}
+          >
+            Loading your submissions...
           </div>
         ) : filtered.length === 0 ? (
           <div style={{ padding: '42px 24px', textAlign: 'center' }}>
@@ -223,7 +360,10 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
                   onClick={() => setSelectedSub(sub)}
                   style={{
                     padding: '16px 20px',
-                    borderBottom: idx < filtered.length - 1 ? '1px solid var(--aiims-border-subtle, #e2e8f0)' : 'none',
+                    borderBottom:
+                      idx < filtered.length - 1
+                        ? '1px solid var(--aiims-border-subtle, #e2e8f0)'
+                        : 'none',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
@@ -233,7 +373,15 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
                   }}
                 >
                   <div style={{ minWidth: '240px', flex: 1 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '4px' }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        flexWrap: 'wrap',
+                        marginBottom: '4px',
+                      }}
+                    >
                       <Badge variant={mod === 'FOCUS' ? 'lavender' : 'sky'}>
                         {mod === 'FOCUS' ? (
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -245,19 +393,32 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
                           </span>
                         )}
                       </Badge>
-                      <span style={{ fontSize: '14px', fontWeight: 750, color: 'var(--aiims-text-heading, #0f172a)' }}>
+                      <span
+                        style={{
+                          fontSize: '14px',
+                          fontWeight: 750,
+                          color: 'var(--aiims-text-heading, #0f172a)',
+                        }}
+                      >
                         {sub.taskTitle || sub.taskId}
                       </span>
                     </div>
-                    <div style={{ fontSize: '12px', color: 'var(--aiims-text-secondary, #64748b)' }}>
-                      Submitted {sub.submittedAt ? new Date(sub.submittedAt).toLocaleString() : '—'}
-                      {feedbackInfo.evaluatorName ? ` • Evaluated by ${feedbackInfo.evaluatorName}` : ''}
+                    <div
+                      style={{ fontSize: '12px', color: 'var(--aiims-text-secondary, #64748b)' }}
+                    >
+                      Submitted {sub.submittedAt ? formatDateTime(sub.submittedAt) : '—'}
+                      {feedbackInfo.evaluatorName
+                        ? ` • Evaluated by ${feedbackInfo.evaluatorName}`
+                        : ''}
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
-                    {feedbackInfo.scoreSummary && (
+                  <div
+                    style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}
+                  >
+                    {evalDone && feedbackInfo.scoreSummary && (
                       <span style={{ fontSize: '13px', fontWeight: 800, color: '#059669' }}>
+                        {getScoreLabel(getReviewStage(sub.status))}:{' '}
                         {feedbackInfo.scoreSummary.percentage}/100
                       </span>
                     )}
@@ -268,7 +429,7 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
                         </span>
                       ) : (
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                          <Clock size={12} /> Pending Review
+                          <Clock size={12} /> {REVIEW_STAGE_LABEL[getReviewStage(sub.status)]}
                         </span>
                       )}
                     </Badge>
@@ -293,19 +454,7 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
 
       {/* Detail Modal */}
       {selectedSub && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.65)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1100,
-            padding: '16px',
-          }}
-          onClick={() => setSelectedSub(null)}
-        >
+        <ModalOverlay label="Submission details" onClose={() => setSelectedSub(null)}>
           <div
             style={{
               width: '100%',
@@ -320,16 +469,24 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
               flexDirection: 'column',
               gap: '16px',
             }}
-            onClick={(e) => e.stopPropagation()}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'flex-start',
+                gap: '12px',
+              }}
+            >
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                <div
+                  style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}
+                >
                   <Badge variant={resolveMod(selectedSub) === 'FOCUS' ? 'lavender' : 'sky'}>
                     {resolveMod(selectedSub)}
                   </Badge>
                   <Badge variant={isEvaluated(selectedSub.status) ? 'success' : 'warning'}>
-                    {selectedSub.status}
+                    {REVIEW_STAGE_LABEL[getReviewStage(selectedSub.status)]}
                   </Badge>
                 </div>
                 <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>
@@ -339,6 +496,7 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
               <button
                 type="button"
                 onClick={() => setSelectedSub(null)}
+                aria-label="Close submission"
                 style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
               >
                 <X size={20} />
@@ -346,10 +504,12 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
             </div>
 
             <div>
-              <div style={{ fontSize: '12px', fontWeight: 700, color: '#64748b', marginBottom: '6px' }}>
+              <div
+                style={{ fontSize: '12px', fontWeight: 700, color: '#64748b', marginBottom: '6px' }}
+              >
                 Your Submitted Work (Immutable)
               </div>
-              <pre
+              <div
                 style={{
                   margin: 0,
                   padding: '12px',
@@ -362,13 +522,25 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
                   fontFamily: 'inherit',
                 }}
               >
-                {(selectedSub as any).userPrompt || selectedSub.answerContent}
-              </pre>
+                <FormattedText
+                  text={(selectedSub as any).userPrompt || selectedSub.answerContent}
+                />
+              </div>
             </div>
 
-            {((selectedSub as any).aiOutput || (selectedSub.rubricScores as any)?.aiOutput) && (
+            {(selectedSub as any).aiOutput && (
               <div>
-                <div style={{ fontSize: '12px', fontWeight: 700, color: '#64748b', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    color: '#64748b',
+                    marginBottom: '6px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
                   <Sparkles size={13} color="#6366f1" />
                   Recorded AI Execution Output
                 </div>
@@ -386,24 +558,62 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
                     overflowY: 'auto',
                   }}
                 >
-                  {(selectedSub as any).aiOutput || (selectedSub.rubricScores as any)?.aiOutput}
+                  {(selectedSub as any).aiOutput}
                 </pre>
               </div>
             )}
 
             {(() => {
+              const evalDone = isEvaluated(selectedSub.status);
               const fb = extractEvaluatorFeedback(selectedSub);
-              if (!fb.hasMeaningfulFeedback) {
+              if (!evalDone || !fb.hasMeaningfulFeedback) {
                 return (
-                  <div style={{ padding: '12px', borderRadius: '10px', backgroundColor: '#fffbeb', border: '1px solid #fde68a', fontSize: '13px', color: '#92400e' }}>
-                    Evaluation is currently pending. You will be notified once an Evaluator finalizes your score and feedback.
+                  <div
+                    style={{
+                      padding: '12px',
+                      borderRadius: '10px',
+                      backgroundColor: '#fffbeb',
+                      border: '1px solid #fde68a',
+                      fontSize: '13px',
+                      color: '#92400e',
+                    }}
+                  >
+                    Evaluation is currently pending. You will be notified once an Evaluator
+                    finalizes your score and feedback.
                   </div>
                 );
               }
               return (
-                <div style={{ padding: '14px', borderRadius: '10px', backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                    <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#065f46', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <div
+                  style={{
+                    padding: '14px',
+                    borderRadius: '10px',
+                    backgroundColor: '#ecfdf5',
+                    border: '1px solid #a7f3d0',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: 8,
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: '13.5px',
+                        fontWeight: 800,
+                        color: '#065f46',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
                       <Award size={15} /> Evaluator Score &amp; Feedback
                     </span>
                     {fb.scoreSummary && (
@@ -411,15 +621,16 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
                     )}
                   </div>
                   {fb.writtenFeedback && (
-                    <p style={{ margin: 0, fontSize: '13px', color: '#064e3b', lineHeight: 1.5 }}>
-                      {fb.writtenFeedback}
-                    </p>
+                    <div style={{ fontSize: '13px', color: '#064e3b', lineHeight: 1.5 }}>
+                      <FormattedText text={fb.writtenFeedback} />
+                    </div>
                   )}
+                  <EvaluatorFeedbackLists strengths={fb.strengths} suggestions={fb.suggestions} />
                 </div>
               );
             })()}
           </div>
-        </div>
+        </ModalOverlay>
       )}
     </div>
   );

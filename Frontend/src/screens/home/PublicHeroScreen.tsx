@@ -5,6 +5,21 @@ import { ThemeToggle } from '../../components/common/ThemeToggle';
 import { AiimsLogo } from '../../components/common/AiimsLogo';
 import { Hero3DVisual } from '../../components/3d/Hero3DVisual';
 import { colors } from '../../theme/tokens';
+import { SUPPORT_EMAIL } from '../../config/appConfig';
+
+const FOOTER_LEGAL_LINKS: { label: string; path: string }[] = [
+  { label: 'Privacy Policy', path: '/privacy' },
+  { label: 'Terms of Service', path: '/terms' },
+  { label: 'Refunds', path: '/refunds' },
+];
+
+const openPublicPage = (path: string) => (e: React.MouseEvent<HTMLAnchorElement>) => {
+  // Allow open-in-new-tab / modified clicks to behave natively
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+  e.preventDefault();
+  window.history.pushState(null, '', path);
+  window.dispatchEvent(new PopStateEvent('popstate'));
+};
 
 interface PublicHeroScreenProps {
   onStartJourney: () => void;
@@ -407,6 +422,33 @@ export const PublicHeroScreen: React.FC<PublicHeroScreenProps> = ({ onStartJourn
           width: '100%',
         }}
       >
+        <nav
+          aria-label="Legal and support"
+          style={{
+            display: 'flex',
+            justifyContent: 'center',
+            flexWrap: 'wrap',
+            gap: '6px 16px',
+            marginBottom: '10px',
+          }}
+        >
+          {FOOTER_LEGAL_LINKS.map((link) => (
+            <a
+              key={link.path}
+              href={link.path}
+              onClick={openPublicPage(link.path)}
+              style={{ color: 'inherit', textDecoration: 'none', fontWeight: 600 }}
+            >
+              {link.label}
+            </a>
+          ))}
+          <a
+            href={`mailto:${SUPPORT_EMAIL}`}
+            style={{ color: 'inherit', textDecoration: 'none', fontWeight: 600 }}
+          >
+            Support
+          </a>
+        </nav>
         © {new Date().getFullYear()} AIIMS. All rights reserved.
       </footer>
     </div>

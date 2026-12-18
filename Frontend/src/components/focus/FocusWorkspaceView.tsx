@@ -42,6 +42,7 @@ import { OutputRenderer } from '../preview';
 import { LearnerSubmissionsSection } from '../clarity/LearnerSubmissionsSection';
 import { apiClient } from '../../api/client';
 import { useLearner } from '../../context/LearnerContext';
+import { formatTime } from '../../utils/formatDate';
 
 export type FocusWorkspaceQuestion = FocusTaskQuestion & {
   attemptId?: string;
@@ -151,7 +152,7 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
           setDurationSeconds(res.durationSeconds || initialDuration);
           setRemainingSeconds(res.remainingSeconds);
           setIsFirstAttemptFree(res.isFirstAttemptFree ?? true);
-          setCostAC(res.costAC ?? 15);
+          setCostAC(res.costAC ?? 25);
 
           const taskLocked = Boolean(
             res.isLocked ||
@@ -182,9 +183,7 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
                   output: subMeta.aiOutput,
                   model: subMeta.modelUsed || 'AI Engine',
                   executionTimeMs: subMeta.executionTimeMs || 0,
-                  timestamp: sub.submittedAt
-                    ? new Date(sub.submittedAt).toLocaleTimeString()
-                    : 'Submitted',
+                  timestamp: sub.submittedAt ? formatTime(sub.submittedAt) : 'Submitted',
                 });
               }
             } else if (res.latestAttempt) {
@@ -292,7 +291,7 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
     const timer = setTimeout(() => {
       if (answer.trim()) {
         localStorage.setItem(draftKey, answer);
-        const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const timeStr = formatTime(new Date());
         setDraftSavedAt(timeStr);
       }
     }, 1200);
@@ -312,7 +311,7 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
   const handleSaveDraft = () => {
     if (!answer.trim()) return;
     localStorage.setItem(draftKey, answer);
-    const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const timeStr = formatTime(new Date());
     setDraftSavedAt(timeStr);
     setSuccessMessage('Draft saved locally.');
     setTimeout(() => setSuccessMessage(null), 3000);
@@ -418,9 +417,9 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
       if (res && res.output) {
         setActiveRun({
           output: res.output,
-          model: res.modelUsed || 'Anthropic Claude 3.5 Sonnet',
+          model: res.modelUsed || 'AI model',
           executionTimeMs: res.executionTimeMs || 780,
-          timestamp: new Date().toLocaleTimeString(),
+          timestamp: formatTime(new Date()),
         });
       } else {
         setErrorMessage(res?.error || 'Execution did not return output.');
@@ -555,7 +554,7 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
         setErrorMessage('Time limit expired. The task is locked and cannot be submitted.');
       } else if (err.status === 402 || err.code === 'INSUFFICIENT_CREDITS') {
         setErrorMessage(
-          `Insufficient AIIMS Credits (15 AC required). Please earn credits to submit.`
+          `Insufficient AIIMS Credits (${costAC} AC required). Please earn credits to submit.`
         );
       } else {
         setErrorMessage(err.message || 'Submission failed.');

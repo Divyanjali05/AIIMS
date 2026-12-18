@@ -557,7 +557,7 @@ export const getFocusRemainingTimeHandler = async (req: AuthenticatedRequest, re
 
 /**
  * POST /api/focus/attempts/upload
- * Handles file attachment uploads with MIME & size validation and learner ownership check.
+ * Handles file attachment uploads with MIME, extension, magic-byte/UTF-8 validation, and learner ownership check.
  */
 export const uploadFocusAttachmentHandler = async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -565,18 +565,44 @@ export const uploadFocusAttachmentHandler = async (req: AuthenticatedRequest, re
       return res.status(401).json({ error: 'Authentication required' });
     }
 
-    const learnerId = String(req.user.id || req.user._id);
-    const assignmentId = String(req.body.assignmentId || req.query.assignmentId || '');
-    const originalFileName = String(
-      req.body.fileName || req.body.originalFileName || 'attachment.pdf'
-    );
-    const mimeType = String(req.body.mimeType || 'application/pdf');
-
-    if (!assignmentId) {
+    const learnerId = String(req.user.id || req.user._id || '');
+    const rawBody = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    const rawAssignmentId = rawBody.assignmentId ?? req.query?.assignmentId;
+    if (typeof rawAssignmentId !== 'string' || !rawAssignmentId.trim()) {
       return res.status(400).json({ error: 'assignmentId is required for attachment upload' });
     }
+    const assignmentId = rawAssignmentId.trim();
+    if (!FocusStorageService.isSafeScopeId(assignmentId)) {
+      return res.status(400).json({
+        error: 'Invalid assignmentId format.',
+        code: 'INVALID_ASSIGNMENT_ID',
+      });
+    }
 
-    // Verify ownership
+    const rawFileName = rawBody.fileName ?? rawBody.originalFileName;
+    if (rawFileName !== undefined && typeof rawFileName !== 'string') {
+      return res.status(400).json({ error: 'fileName must be a string.', code: 'INVALID_FILE' });
+    }
+    if (rawBody.mimeType !== undefined && typeof rawBody.mimeType !== 'string') {
+      return res.status(400).json({ error: 'mimeType must be a string.', code: 'INVALID_FILE' });
+    }
+    if (rawBody.fileBase64 !== undefined && typeof rawBody.fileBase64 !== 'string') {
+      return res.status(400).json({ error: 'fileBase64 must be a string.', code: 'INVALID_FILE' });
+    }
+    if (rawBody.content !== undefined && typeof rawBody.content !== 'string') {
+      return res.status(400).json({ error: 'content must be a string.', code: 'INVALID_FILE' });
+    }
+    if (rawBody.fileBase64 !== undefined && rawBody.content !== undefined) {
+      return res.status(400).json({
+        error: 'Provide either fileBase64 or content, not both.',
+        code: 'INVALID_FILE',
+      });
+    }
+
+    // Verify ownership before decoding or persisting any bytes
     const isOwner = await FocusStorageService.verifyAttemptOwnership(learnerId, assignmentId);
     if (!isOwner) {
       return res.status(403).json({
@@ -585,16 +611,75 @@ export const uploadFocusAttachmentHandler = async (req: AuthenticatedRequest, re
       });
     }
 
-    // Accept raw base64 data or binary buffer
+    // Parse optional data-URI header safely if fileBase64 was provided
+    let dataUriMime: string | undefined;
+    let base64Payload: string | undefined;
+    if (rawBody.fileBase64 !== undefined) {
+      const trimmedB64 = rawBody.fileBase64.trim();
+      if (trimmedB64.toLowerCase().startsWith('data:')) {
+        const dataUriMatch =
+          /^data:([a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+)(?:;[a-zA-Z0-9=_.+-]+)*;base64,([A-Za-z0-9+/=\s]*)$/i.exec(
+            trimmedB64
+          );
+        if (!dataUriMatch) {
+          return res.status(400).json({
+            error: 'Malformed data URI attachment payload.',
+            code: 'INVALID_FILE',
+          });
+        }
+        dataUriMime = dataUriMatch[1].toLowerCase();
+        base64Payload = dataUriMatch[2];
+      } else {
+        base64Payload = trimmedB64;
+      }
+    }
+
+    // Resolve filename & MIME type consistently without defaulting plain UTF-8 fallback to PDF
+    const providedFileName = typeof rawFileName === 'string' ? rawFileName.trim() : '';
+    const providedMimeType =
+      typeof rawBody.mimeType === 'string' && rawBody.mimeType.trim()
+        ? rawBody.mimeType.split(';')[0].trim().toLowerCase()
+        : '';
+
+    let mimeType = providedMimeType || dataUriMime || '';
+    let originalFileName = providedFileName;
+
+    if (!originalFileName && !mimeType) {
+      originalFileName = 'attachment.txt';
+      mimeType = 'text/plain';
+    } else if (!mimeType && originalFileName) {
+      mimeType =
+        FocusStorageService.getMimeTypeForExtension(originalFileName) || 'application/octet-stream';
+    } else if (!originalFileName && mimeType) {
+      const defaultExt = FocusStorageService.getDefaultExtensionForMimeType(mimeType) || '.bin';
+      originalFileName = `attachment${defaultExt}`;
+    }
+
+    if (dataUriMime && providedMimeType && dataUriMime !== providedMimeType) {
+      return res.status(400).json({
+        error: `Declared MIME type '${providedMimeType}' does not match data URI MIME type '${dataUriMime}'.`,
+        code: 'UNSUPPORTED_MIME_TYPE',
+      });
+    }
+
+    // Decode caller bytes or generate a MIME-matched synthetic fallback when payload is omitted
     let buffer: Buffer;
-    if (req.body.fileBase64 && typeof req.body.fileBase64 === 'string') {
-      const cleanBase64 = req.body.fileBase64.replace(/^data:.*?;base64,/, '');
+    if (base64Payload !== undefined) {
+      const cleanBase64 = base64Payload.replace(/\s+/g, '');
+      if (
+        cleanBase64.length > 0 &&
+        (!/^[A-Za-z0-9+/]*={0,2}$/.test(cleanBase64) || cleanBase64.length % 4 !== 0)
+      ) {
+        return res.status(400).json({
+          error: 'Invalid base64 encoding in attachment payload.',
+          code: 'INVALID_FILE',
+        });
+      }
       buffer = Buffer.from(cleanBase64, 'base64');
-    } else if (req.body.content && typeof req.body.content === 'string') {
-      buffer = Buffer.from(req.body.content, 'utf-8');
+    } else if (rawBody.content !== undefined) {
+      buffer = Buffer.from(rawBody.content, 'utf-8');
     } else {
-      // Synthetic simulated upload buffer for testing
-      buffer = Buffer.from('AIIMS Focus Challenge Attachment Content', 'utf-8');
+      buffer = FocusStorageService.buildSyntheticAttachmentBuffer(mimeType);
     }
 
     const metadata = await FocusStorageService.storeAttachment({
@@ -611,17 +696,20 @@ export const uploadFocusAttachmentHandler = async (req: AuthenticatedRequest, re
       message: 'Attachment uploaded and verified successfully.',
     });
   } catch (err: any) {
-    if (err.status === 400 || err.code === 'INVALID_FILE') {
-      return res.status(400).json({ error: err.message });
+    if (err.status === 400 || err.status === 413 || err.code === 'INVALID_FILE') {
+      return res.status(err.status || 400).json({
+        error: err.message,
+        code: err.code || 'INVALID_FILE',
+      });
     }
     logger.error('[FocusController] uploadFocusAttachment error:', err);
-    return res.status(500).json({ error: err.message || 'Failed to upload attachment' });
+    return res.status(500).json({ error: 'Failed to upload attachment' });
   }
 };
 
 /**
  * GET /api/focus/attachments/:objectKey
- * Securely serves an uploaded attachment with IDOR ownership validation.
+ * Securely serves an uploaded attachment with IDOR ownership validation, traversal guards, and safe download headers.
  */
 export const downloadFocusAttachmentHandler = async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -629,37 +717,88 @@ export const downloadFocusAttachmentHandler = async (req: AuthenticatedRequest, 
       return res.status(401).json({ error: 'Authentication required' });
     }
 
-    const learnerId = String(req.user.id || req.user._id);
-    const objectKey = decodeURIComponent(req.params.objectKey);
+    const learnerId = String(req.user.id || req.user._id || '');
+    let objectKey: string;
+    try {
+      objectKey = decodeURIComponent(String(req.params.objectKey || ''));
+    } catch {
+      return res.status(400).json({
+        error: 'Invalid attachment object key encoding.',
+        code: 'INVALID_OBJECT_KEY',
+      });
+    }
 
-    // IDOR Protection: verify key contains learnerId or user is Admin/Evaluator
+    if (!objectKey || objectKey.includes('\\') || /[\u0000-\u001F\u007F]/.test(objectKey)) {
+      return res.status(400).json({
+        error: 'Invalid attachment object key format.',
+        code: 'INVALID_OBJECT_KEY',
+      });
+    }
+
+    const parts = objectKey.split('/');
+    if (parts.length !== 4 || parts[0] !== 'focus-attachments') {
+      return res.status(400).json({
+        error: 'Invalid attachment object key format.',
+        code: 'INVALID_OBJECT_KEY',
+      });
+    }
+
+    const [, targetUserId, attemptId, fileName] = parts;
+
+    // IDOR Protection: verify targetUserId matches learnerId unless user is Admin/Evaluator
+    const normalizedRole = String(req.user.role || '').toLowerCase();
+    const extraRoles = Array.isArray((req.user as any).roles)
+      ? ((req.user as any).roles as unknown[]).map((r) => String(r).toLowerCase())
+      : [];
     const isAdminOrEvaluator =
-      req.user.role === 'admin' ||
-      req.user.role === 'evaluator' ||
-      (req.user as any).roles?.includes('admin') ||
-      (req.user as any).roles?.includes('evaluator');
+      normalizedRole === 'admin' ||
+      normalizedRole === 'evaluator' ||
+      extraRoles.includes('admin') ||
+      extraRoles.includes('evaluator');
 
-    if (!objectKey.startsWith(`focus-attachments/${learnerId}/`) && !isAdminOrEvaluator) {
+    if (targetUserId !== learnerId && !isAdminOrEvaluator) {
       return res.status(403).json({
         error: 'Access denied: You do not have permission to view this attachment.',
         code: 'FORBIDDEN',
       });
     }
 
-    // Parse parts: focus-attachments/:userId/:attemptId/:fileName
-    const parts = objectKey.split('/');
-    if (parts.length < 4) {
-      return res.status(400).json({ error: 'Invalid attachment object key format.' });
+    if (
+      !FocusStorageService.isSafeScopeId(targetUserId) ||
+      !FocusStorageService.isSafeScopeId(attemptId) ||
+      !FocusStorageService.isSafeFileSegment(fileName)
+    ) {
+      return res.status(400).json({
+        error: 'Invalid attachment object key format.',
+        code: 'INVALID_OBJECT_KEY',
+      });
     }
 
-    const [, targetUserId, attemptId, fileName] = parts;
-    const localPath = FocusStorageService.getAttachmentLocalPath(targetUserId, attemptId, fileName);
+    const downloadMime = FocusStorageService.getDownloadContentType(fileName);
+    if (!downloadMime) {
+      return res.status(400).json({
+        error: 'Unsupported attachment file type.',
+        code: 'UNSUPPORTED_FILE_TYPE',
+      });
+    }
 
+    const localPath = FocusStorageService.getAttachmentLocalPath(targetUserId, attemptId, fileName);
     if (!localPath) {
       return res.status(404).json({ error: 'Attachment file not found.' });
     }
 
-    return res.sendFile(localPath);
+    const safeHeaderName = FocusStorageService.sanitizeFileName(fileName).replace(/["\r\n]/g, '_');
+    if (typeof res.setHeader === 'function') {
+      res.setHeader('Content-Type', downloadMime);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${safeHeaderName}"; filename*=UTF-8''${encodeURIComponent(safeHeaderName)}`
+      );
+    }
+
+    return res.sendFile(localPath, { dotfiles: 'deny' });
   } catch (err: any) {
     logger.error('[FocusController] downloadFocusAttachment error:', err);
     return res.status(500).json({ error: 'Failed to retrieve attachment file.' });
@@ -761,7 +900,7 @@ export const submitFocusTaskAttemptHandler = async (req: AuthenticatedRequest, r
       return res.status(402).json({
         error: err.message,
         code: 'INSUFFICIENT_CREDITS',
-        requiredCredits: err.requiredCredits || 15,
+        requiredCredits: err.requiredCredits || 25,
         currentBalance: err.currentBalance || 0,
       });
     }

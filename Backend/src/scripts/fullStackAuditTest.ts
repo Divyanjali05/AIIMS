@@ -471,7 +471,9 @@ async function runAudit() {
     `dimensions=${indAnalysis.scores?.length}`
   );
 
-  const compAnalysis = await fetch(`${API_BASE}/analysis/comparative`).then((r) => r.json());
+  const compAnalysis = await fetch(`${API_BASE}/analysis/comparative`, {
+    headers: authHeaders,
+  }).then((r) => r.json());
   check(
     'Analysis',
     'GET /analysis/comparative returns cohort benchmark percentile',
@@ -479,7 +481,9 @@ async function runAudit() {
     `cohortPercentile=${compAnalysis.cohortPercentile}`
   );
 
-  const overallAnalysis = await fetch(`${API_BASE}/analysis/overall`).then((r) => r.json());
+  const overallAnalysis = await fetch(`${API_BASE}/analysis/overall`, {
+    headers: authHeaders,
+  }).then((r) => r.json());
   check(
     'Analysis',
     'GET /analysis/overall returns aggregate metrics',
@@ -491,7 +495,9 @@ async function runAudit() {
   // SUITE 8: Clarity AI Task Lab & Reflection
   // ─────────────────────────────────────────────────────────────
   console.log('\n── SUITE 8: Clarity AI Task Lab & Reflection ───────────────────');
-  const gapsRes = await fetch(`${API_BASE}/clarity/gaps`).then((r) => r.json());
+  const gapsRes = await fetch(`${API_BASE}/clarity/gaps`, { headers: authHeaders }).then((r) =>
+    r.json()
+  );
   check(
     'Clarity',
     'GET /clarity/gaps returns capability gaps',

@@ -52,6 +52,7 @@ import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 import { apiClient } from '../../api/client';
 import { DomainCard, DomainCardTool } from '../../types';
+import { sanitizeExternalNavigationUrl } from '../../utils/urlSecurity';
 
 // Fallback seed definitions for all 33 domains to guarantee instant, resilient rendering
 const ALL_33_DOMAINS_SEED: Array<Omit<DomainCard, 'tools' | 'totalTools' | 'hasFreeTier'>> = [
@@ -1982,9 +1983,9 @@ export const DomainCardsSection: React.FC<DomainCardsSectionProps> = ({
                           }}
                         >
                           <div>
-                            {tool.officialWebsite && (
+                            {sanitizeExternalNavigationUrl(tool.officialWebsite) && (
                               <a
-                                href={tool.officialWebsite}
+                                href={sanitizeExternalNavigationUrl(tool.officialWebsite)!}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 style={{

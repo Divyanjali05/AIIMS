@@ -1,6 +1,7 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useRef } from 'react';
 import { X } from 'lucide-react';
 import { Button } from './Button';
+import { useDialogBehavior } from './useDialogBehavior';
 
 export interface ModalProps {
   isOpen: boolean;
@@ -11,6 +12,7 @@ export interface ModalProps {
   footer?: React.ReactNode;
   maxWidth?: string;
   closeOnBackdrop?: boolean;
+  zIndex?: number;
 }
 
 export const Modal: React.FC<ModalProps> = ({
@@ -22,28 +24,11 @@ export const Modal: React.FC<ModalProps> = ({
   footer,
   maxWidth = '540px',
   closeOnBackdrop = true,
+  zIndex = 1000,
 }) => {
   const modalRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
-        onClose();
-      }
-    };
-
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-      window.addEventListener('keydown', handleKeyDown);
-    } else {
-      document.body.style.overflow = '';
-    }
-
-    return () => {
-      document.body.style.overflow = '';
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, onClose]);
+  useDialogBehavior(modalRef, isOpen, onClose);
 
   if (!isOpen) return null;
 
@@ -55,7 +40,7 @@ export const Modal: React.FC<ModalProps> = ({
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 1000,
+        zIndex,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -73,9 +58,11 @@ export const Modal: React.FC<ModalProps> = ({
     >
       <div
         ref={modalRef}
+        tabIndex={-1}
         style={{
           width: '100%',
           maxWidth,
+          outline: 'none',
           backgroundColor: 'var(--aiims-bg-card, #ffffff)',
           borderRadius: '16px',
           border: '1px solid var(--aiims-border-card, #ede9fe)',

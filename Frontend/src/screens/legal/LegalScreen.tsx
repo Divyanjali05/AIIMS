@@ -3,6 +3,18 @@ import { Shield, FileText, RefreshCw, Mail, ArrowLeft, AlertTriangle } from 'luc
 import { SUPPORT_EMAIL } from '../../config/appConfig';
 import { AiimsLogo } from '../../components/common/AiimsLogo';
 import { useTheme } from '../../context/ThemeContext';
+import { usePageTitle } from '../../utils/pageTitle';
+
+// History length when the app first loaded. If it has grown, the user navigated inside AIIMS
+// and browser "back" stays in the app; otherwise (opened directly from an email, store listing
+// or new tab) "back" would leave the site, so we go to the homepage instead (QA BUG-023).
+const ENTRY_HISTORY_LENGTH = typeof window !== 'undefined' ? window.history.length : 0;
+
+const LEGAL_PAGE_TITLES: Record<LegalTab, string> = {
+  privacy: 'Privacy Policy',
+  terms: 'Terms of Service',
+  refunds: 'Refund Policy',
+};
 
 export type LegalTab = 'privacy' | 'terms' | 'refunds';
 
@@ -26,22 +38,27 @@ export const LegalScreen: React.FC<LegalScreenProps> = ({
     }
   }, [initialTab]);
 
+  usePageTitle(LEGAL_PAGE_TITLES[activeTab]);
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [activeTab]);
+
   const handleTabChange = (tab: LegalTab) => {
     setActiveTab(tab);
-    if (onNavigate) {
-      onNavigate(tab);
-    } else {
-      window.history.pushState(null, '', `/${tab}`);
+    // Switching policy tabs replaces the URL so it does not add browser history entries (QA BUG-023)
+    if (window.location.pathname.toLowerCase() !== `/${tab}`) {
+      window.history.replaceState(null, '', `/${tab}`);
     }
   };
 
   const handleBack = () => {
     if (onBack) {
       onBack();
+    } else if (window.history.length > ENTRY_HISTORY_LENGTH) {
+      window.history.back();
     } else if (onNavigate) {
       onNavigate('home');
-    } else if (window.history.length > 1) {
-      window.history.back();
     } else {
       window.location.href = '/';
     }
@@ -102,8 +119,20 @@ export const LegalScreen: React.FC<LegalScreenProps> = ({
           </div>
         </div>
 
-        {/* Tab Selection */}
+        {/* Tab Selection (short labels on phones so all three tabs fit - QA BUG-024) */}
+        <style>{`
+          .legal-tab-short { display: none; }
+          @media (max-width: 480px) {
+            .legal-tab-bar { gap: 4px !important; }
+            .legal-tab-bar > button { padding: 10px 6px !important; gap: 6px !important; min-width: 0; }
+            .legal-tab-full { display: none; }
+            .legal-tab-short { display: inline; }
+          }
+        `}</style>
         <div
+          className="legal-tab-bar"
+          role="tablist"
+          aria-label="Policy documents"
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -113,11 +142,12 @@ export const LegalScreen: React.FC<LegalScreenProps> = ({
             borderRadius: '14px',
             border: '1px solid var(--aiims-border-card, #E2E8F0)',
             marginBottom: '24px',
-            overflowX: 'auto',
           }}
         >
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'privacy'}
             onClick={() => handleTabChange('privacy')}
             style={{
               flex: 1,
@@ -145,11 +175,15 @@ export const LegalScreen: React.FC<LegalScreenProps> = ({
               whiteSpace: 'nowrap',
             }}
           >
-            <Shield size={16} /> Privacy Policy
+            <Shield size={16} aria-hidden="true" />
+            <span className="legal-tab-full">Privacy Policy</span>
+            <span className="legal-tab-short">Privacy</span>
           </button>
 
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'terms'}
             onClick={() => handleTabChange('terms')}
             style={{
               flex: 1,
@@ -177,11 +211,15 @@ export const LegalScreen: React.FC<LegalScreenProps> = ({
               whiteSpace: 'nowrap',
             }}
           >
-            <FileText size={16} /> Terms of Service
+            <FileText size={16} aria-hidden="true" />
+            <span className="legal-tab-full">Terms of Service</span>
+            <span className="legal-tab-short">Terms</span>
           </button>
 
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'refunds'}
             onClick={() => handleTabChange('refunds')}
             style={{
               flex: 1,
@@ -209,11 +247,13 @@ export const LegalScreen: React.FC<LegalScreenProps> = ({
               whiteSpace: 'nowrap',
             }}
           >
-            <RefreshCw size={16} /> Refunds & Credits
+            <RefreshCw size={16} aria-hidden="true" />
+            <span className="legal-tab-full">Refunds & Credits</span>
+            <span className="legal-tab-short">Refunds</span>
           </button>
         </div>
 
-        {/* Mandatory Placeholder Notice Banner */}
+        {/* Draft notice: keep until this text is replaced by a version approved by legal counsel */}
         <div
           style={{
             padding: '16px 20px',
@@ -230,13 +270,11 @@ export const LegalScreen: React.FC<LegalScreenProps> = ({
           <AlertTriangle size={20} style={{ flexShrink: 0, marginTop: '2px' }} />
           <div>
             <div style={{ fontWeight: 800, fontSize: '14px', letterSpacing: '0.02em' }}>
-              PLACEHOLDER: replace with reviewed legal text
+              Draft policy, awaiting legal review
             </div>
             <div style={{ fontSize: '13px', marginTop: '4px', lineHeight: 1.5 }}>
-              This policy document is a preliminary structural draft configured to meet Google Play
-              and Apple App Store policy requirements. It does not constitute formal legal counsel.
-              Review and replace with finalized text approved by legal counsel prior to commercial
-              deployment.
+              This is a draft and may change before the final version is published. Questions about
+              it? Contact {SUPPORT_EMAIL}.
             </div>
           </div>
         </div>
@@ -532,9 +570,11 @@ const RefundsContent: React.FC = () => {
           2. Promotional & Earned Credits
         </h2>
         <p style={{ fontSize: '14px', color: 'var(--aiims-text-body)' }}>
-          Credits granted upon registration (welcome bonus) or earned by completing capability
-          assessments, clarity quests, and mentoring exercises are non-transferable, non-refundable,
-          and cannot be exchanged for fiat currency or cash.
+          New learners receive a one-time welcome grant of 500 AIIMS Credits (AC) on registration.
+          An extra 10 AC is awarded when an evaluator scores a submission above 95. Completing the
+          baseline assessment or a quest does not add credits; the baseline assessment uses 100 AC.
+          Credits are non-transferable, non-refundable, and cannot be exchanged for fiat currency or
+          cash.
         </p>
       </section>
 

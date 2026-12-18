@@ -40,6 +40,45 @@ import {
 } from '../../config/academicTaxonomy';
 import { apiClient } from '../../api/client';
 import { calculatePasswordStrength, isCommonPassword } from '../../utils/passwordSecurity';
+import {
+  getEmailError,
+  getFullNameError,
+  EMAIL_MAX_LENGTH,
+  FULL_NAME_MAX_LENGTH,
+} from '../../utils/formValidation';
+
+// Starting list of institutes, requested once and shared by every visit to the form
+let defaultInstitutes: Promise<any> | null = null;
+const loadDefaultInstitutes = (): Promise<any> => {
+  if (!defaultInstitutes) {
+    const request = apiClient.searchInstitutes('', 20);
+    defaultInstitutes = request;
+    const forget = () => {
+      if (defaultInstitutes === request) defaultInstitutes = null;
+    };
+    request.then((res) => {
+      if (!res?.institutes?.length) forget();
+    }, forget);
+  }
+  return defaultInstitutes;
+};
+
+type Step1Field = 'name' | 'email' | 'password' | 'confirmPassword';
+const STEP1_FIELD_ORDER: Step1Field[] = ['name', 'email', 'password', 'confirmPassword'];
+const STEP1_FIELD_IDS: Record<Step1Field, string> = {
+  name: 'register-full-name',
+  email: 'register-email',
+  password: 'register-password',
+  confirmPassword: 'register-confirm-password',
+};
+
+const fieldErrorTextStyle: React.CSSProperties = {
+  margin: '4px 0 0 0',
+  fontSize: '12px',
+  fontWeight: 600,
+  color: '#DC2626',
+  lineHeight: 1.4,
+};
 
 interface RegisterScreenProps {
   onSuccess?: () => void;
@@ -142,18 +181,44 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   // Password strength
   const passwordStrength = calculatePasswordStrength(password);
 
-  // Step 1 validity guard
-  const isStep1Valid = Boolean(
-    track &&
-    name.trim().length >= 2 &&
-    email.trim().length > 0 &&
-    email.includes('@') &&
-    email.includes('.') &&
-    password.length >= 8 &&
-    !isCommonPassword(password) &&
-    confirmPassword.length > 0 &&
-    confirmPassword === password
-  );
+  // Step 1 inline field validation (shown after blur or after a Continue attempt)
+  const [touchedFields, setTouchedFields] = useState<Partial<Record<Step1Field, boolean>>>({});
+  const [step1SubmitAttempted, setStep1SubmitAttempted] = useState(false);
+  // Server-side email problem (e.g. already registered), shown next to the email field (BUG-032)
+  const [serverEmailError, setServerEmailError] = useState('');
+  const [focusEmailOnStep1, setFocusEmailOnStep1] = useState(false);
+  useEffect(() => {
+    if (!focusEmailOnStep1 || step !== 1) return;
+    const input = document.getElementById(STEP1_FIELD_IDS.email);
+    input?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    input?.focus();
+    setFocusEmailOnStep1(false);
+  }, [focusEmailOnStep1, step]);
+
+  const getPasswordError = (value: string): string | null => {
+    if (!value) return 'Password is required.';
+    if (value.length < 8) return 'Password must be at least 8 characters long.';
+    if (isCommonPassword(value))
+      return 'This password is too common or easily guessed. Please choose a more secure password.';
+    return null;
+  };
+
+  const step1FieldErrors: Record<Step1Field, string | null> = {
+    name: getFullNameError(name),
+    email: getEmailError(email),
+    password: getPasswordError(password),
+    confirmPassword: !confirmPassword
+      ? 'Please confirm your password.'
+      : confirmPassword !== password
+        ? 'Passwords do not match.'
+        : null,
+  };
+
+  const getVisibleFieldError = (field: Step1Field): string | null =>
+    touchedFields[field] || step1SubmitAttempted ? step1FieldErrors[field] : null;
+
+  const markFieldTouched = (field: Step1Field) =>
+    setTouchedFields((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
 
   // ── Step 2: Student Education Category ────────────────────────────────────
   const [educationCategory, setEducationCategory] = useState<EducationCategory>('DEGREE');
@@ -230,24 +295,31 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   // Institute search autocomplete
   const instituteSearchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    if (instituteSearchTimeout.current) clearTimeout(instituteSearchTimeout.current);
+    // An answer that arrives after the search text changed must not replace newer results
+    let isCurrent = true;
+    const load = (request: Promise<any>) => {
+      setIsLoadingInstitutes(true);
+      request
+        .then((res) => {
+          if (isCurrent) setInstituteOptions(res.institutes || []);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (isCurrent) setIsLoadingInstitutes(false);
+        });
+    };
     if (instituteQuery.length < 2) {
-      setIsLoadingInstitutes(true);
-      apiClient
-        .searchInstitutes('', 20)
-        .then((res) => setInstituteOptions(res.institutes || []))
-        .catch(() => {})
-        .finally(() => setIsLoadingInstitutes(false));
-      return;
+      load(loadDefaultInstitutes());
+    } else {
+      instituteSearchTimeout.current = setTimeout(
+        () => load(apiClient.searchInstitutes(instituteQuery, 20)),
+        300
+      );
     }
-    instituteSearchTimeout.current = setTimeout(() => {
-      setIsLoadingInstitutes(true);
-      apiClient
-        .searchInstitutes(instituteQuery, 20)
-        .then((res) => setInstituteOptions(res.institutes || []))
-        .catch(() => {})
-        .finally(() => setIsLoadingInstitutes(false));
-    }, 300);
+    return () => {
+      isCurrent = false;
+      if (instituteSearchTimeout.current) clearTimeout(instituteSearchTimeout.current);
+    };
   }, [instituteQuery]);
 
   // ── Validation ───────────────────────────────────────────────────────────
@@ -256,29 +328,10 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
       setErrorField('track');
       return 'Entrepreneur registration is currently unavailable. Please register as a Student.';
     }
-    if (!name.trim() || name.trim().length < 2) {
-      setErrorField('name');
-      return 'Please enter your full name.';
-    }
-    if (!email.trim() || !email.includes('@') || !email.includes('.')) {
-      setErrorField('email');
-      return 'Enter a valid email address.';
-    }
-    if (!password || password.length < 8) {
-      setErrorField('password');
-      return 'Password must be at least 8 characters long.';
-    }
-    if (isCommonPassword(password)) {
-      setErrorField('password');
-      return 'This password is too common or easily guessed. Please choose a more secure password.';
-    }
-    if (!confirmPassword) {
-      setErrorField('confirmPassword');
-      return 'Please confirm your password.';
-    }
-    if (password !== confirmPassword) {
-      setErrorField('confirmPassword');
-      return 'Passwords do not match.';
+    const firstInvalid = STEP1_FIELD_ORDER.find((field) => step1FieldErrors[field]);
+    if (firstInvalid) {
+      setErrorField(firstInvalid);
+      return step1FieldErrors[firstInvalid];
     }
     return null;
   };
@@ -294,6 +347,11 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
           setErrorField('specializationId');
           return 'Please select or enter your branch/specialization.';
         }
+        // The college field is marked required (BUG-033)
+        if (isCustomCollege ? !customCollegeName.trim() : !selectedInstitute) {
+          setErrorField('college');
+          return 'Please select your college or university from the list, or type its full name.';
+        }
       }
     }
     return null;
@@ -302,9 +360,16 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   const handleNextStep = () => {
     setErrorMessage('');
     setErrorField('');
+    setStep1SubmitAttempted(true);
     const err = validateStep1();
     if (err) {
-      setErrorMessage(err);
+      const firstInvalid = STEP1_FIELD_ORDER.find((field) => step1FieldErrors[field]);
+      if (firstInvalid) {
+        // Field-level problem: the inline message explains it; move focus to the field.
+        document.getElementById(STEP1_FIELD_IDS[firstInvalid])?.focus();
+      } else {
+        setErrorMessage(err);
+      }
       return;
     }
     setStep(2);
@@ -325,6 +390,12 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
     const err = validateStep2();
     if (err) {
       setErrorMessage(err);
+      // The banner sits above the form; bring it into view
+      requestAnimationFrame(() =>
+        document
+          .querySelector('[data-register-error]')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      );
       return;
     }
 
@@ -450,6 +521,10 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
           if (['name', 'email', 'password', 'confirmPassword', 'track'].includes(res.field)) {
             setStep(1);
           }
+          if (res.field === 'email') {
+            setServerEmailError(res.error || 'Please check this email address.');
+            setFocusEmailOnStep1(true);
+          }
         }
       }
     } catch (submitErr: any) {
@@ -560,33 +635,38 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
         padding: '32px 16px',
         boxSizing: 'border-box',
         position: 'relative',
-        fontFamily:
-          '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+        // Match the shared auth typography used by Landing and Sign In
+        fontFamily: "'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif",
+        color: 'var(--aiims-text-primary, #0F172A)',
       }}
     >
-      {/* Theme Toggle in top right */}
+      {/* Theme Toggle in top right (same icon-only style as Sign In) */}
       <button
+        id="register-theme-toggle-btn"
+        type="button"
         onClick={toggleTheme}
-        aria-label="Toggle Theme"
+        aria-label={isDarkMode ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
+        title={isDarkMode ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
         style={{
           position: 'absolute',
           top: '20px',
-          right: '20px',
-          background: 'var(--aiims-bg-card, #ffffff)',
+          right: '24px',
+          width: '38px',
+          height: '38px',
+          borderRadius: '50%',
+          backgroundColor: 'var(--aiims-bg-card, #ffffff)',
           border: '1px solid var(--aiims-border-card, #E2E8F0)',
-          borderRadius: '10px',
-          padding: '8px 12px',
-          cursor: 'pointer',
-          color: 'var(--aiims-text-secondary, #64748B)',
           display: 'flex',
           alignItems: 'center',
-          gap: '6px',
-          fontSize: '13px',
-          fontWeight: 600,
+          justifyContent: 'center',
+          cursor: 'pointer',
+          color: isDarkMode ? '#fbbf24' : '#4f46e5',
+          boxShadow: 'var(--aiims-shadow-card, 0 2px 8px rgba(0,0,0,0.06))',
+          transition: 'all 0.2s ease',
+          zIndex: 50,
         }}
       >
-        {isDarkMode ? <Sun size={15} color="#F59E0B" /> : <Moon size={15} color="#5B4BFF" />}
-        {isDarkMode ? 'Light' : 'Dark'}
+        {isDarkMode ? <Sun size={18} /> : <Moon size={18} />}
       </button>
 
       <style>{`
@@ -629,10 +709,18 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
           background: var(--aiims-bg-card-hover, #F8FAFC) !important;
           transform: translateY(-1px);
         }
+        /* Narrow screens: keep the logo clear of the absolutely-positioned theme toggle */
+        @media (max-width: 380px) {
+          .reg-logo-wrap { margin-top: 36px; }
+        }
       `}</style>
 
       {/* Logo */}
-      <div style={{ marginBottom: '24px', cursor: 'pointer' }} onClick={onNavigateToHome}>
+      <div
+        className="reg-logo-wrap"
+        style={{ marginBottom: '24px', cursor: 'pointer' }}
+        onClick={onNavigateToHome}
+      >
         <AiimsLogo size="lg" showWordmark={true} />
       </div>
 
@@ -740,6 +828,8 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
         {/* Error Banner */}
         {errorMessage && (
           <div
+            data-register-error
+            role="alert"
             style={{
               background: isDarkMode ? 'rgba(239, 68, 68, 0.15)' : '#FEF2F2',
               border: isDarkMode ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid #FCA5A5',
@@ -864,8 +954,11 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                   </span>
                 </div>
                 <input
+                  id="register-email-otp"
+                  aria-label="6-digit verification code"
                   type="text"
                   inputMode="numeric"
+                  autoComplete="one-time-code"
                   pattern="[0-9]*"
                   autoFocus
                   placeholder="123456"
@@ -1090,50 +1183,111 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               {/* Full Name */}
               <div style={fieldGroupStyle}>
-                <label style={labelStyle}>Full Name *</label>
+                <label htmlFor={STEP1_FIELD_IDS.name} style={labelStyle}>
+                  Full Name *
+                </label>
                 <input
+                  id={STEP1_FIELD_IDS.name}
+                  name="name"
                   type="text"
+                  autoComplete="name"
                   placeholder="e.g. Alex Johnson"
                   value={name}
+                  maxLength={FULL_NAME_MAX_LENGTH}
+                  required
                   onChange={(e) => setName(e.target.value)}
+                  onBlur={() => markFieldTouched('name')}
+                  aria-invalid={Boolean(getVisibleFieldError('name'))}
+                  aria-describedby={
+                    getVisibleFieldError('name') ? `${STEP1_FIELD_IDS.name}-error` : undefined
+                  }
                   style={{
                     ...inputStyle,
                     borderColor:
-                      errorField === 'name' ? '#EF4444' : 'var(--aiims-input-border, #E2E8F0)',
+                      errorField === 'name' || getVisibleFieldError('name')
+                        ? '#EF4444'
+                        : 'var(--aiims-input-border, #E2E8F0)',
                   }}
                 />
+                {getVisibleFieldError('name') && (
+                  <p id={`${STEP1_FIELD_IDS.name}-error`} role="alert" style={fieldErrorTextStyle}>
+                    {getVisibleFieldError('name')}
+                  </p>
+                )}
               </div>
 
               {/* Email */}
               <div style={fieldGroupStyle}>
-                <label style={labelStyle}>Email Address *</label>
+                <label htmlFor={STEP1_FIELD_IDS.email} style={labelStyle}>
+                  Email Address *
+                </label>
                 <input
+                  id={STEP1_FIELD_IDS.email}
+                  name="email"
                   type="email"
+                  autoComplete="email"
+                  inputMode="email"
                   placeholder="name@example.com"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  maxLength={EMAIL_MAX_LENGTH}
+                  required
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    setServerEmailError('');
+                  }}
+                  onBlur={() => markFieldTouched('email')}
+                  aria-invalid={Boolean(getVisibleFieldError('email'))}
+                  aria-describedby={
+                    getVisibleFieldError('email') ? `${STEP1_FIELD_IDS.email}-error` : undefined
+                  }
                   style={{
                     ...inputStyle,
                     borderColor:
-                      errorField === 'email' ? '#EF4444' : 'var(--aiims-input-border, #E2E8F0)',
+                      errorField === 'email' || getVisibleFieldError('email')
+                        ? '#EF4444'
+                        : 'var(--aiims-input-border, #E2E8F0)',
                   }}
                 />
+                {getVisibleFieldError('email') ? (
+                  <p id={`${STEP1_FIELD_IDS.email}-error`} role="alert" style={fieldErrorTextStyle}>
+                    {getVisibleFieldError('email')}
+                  </p>
+                ) : (
+                  serverEmailError && (
+                    <p role="alert" style={fieldErrorTextStyle}>
+                      {serverEmailError}
+                    </p>
+                  )
+                )}
               </div>
 
               {/* Password */}
               <div style={fieldGroupStyle}>
-                <label style={labelStyle}>Password (min. 8 characters) *</label>
+                <label htmlFor={STEP1_FIELD_IDS.password} style={labelStyle}>
+                  Password (min. 8 characters) *
+                </label>
                 <div style={{ position: 'relative' }}>
                   <input
+                    id={STEP1_FIELD_IDS.password}
+                    name="new-password"
                     type={showPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
                     placeholder="Create a secure password"
                     value={password}
+                    required
                     onChange={(e) => setPassword(e.target.value)}
+                    onBlur={() => markFieldTouched('password')}
+                    aria-invalid={Boolean(getVisibleFieldError('password'))}
+                    aria-describedby={
+                      getVisibleFieldError('password')
+                        ? `${STEP1_FIELD_IDS.password}-error`
+                        : undefined
+                    }
                     style={{
                       ...inputStyle,
                       paddingRight: '40px',
                       borderColor:
-                        errorField === 'password'
+                        errorField === 'password' || getVisibleFieldError('password')
                           ? '#EF4444'
                           : 'var(--aiims-input-border, #E2E8F0)',
                     }}
@@ -1141,6 +1295,9 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    aria-pressed={showPassword}
+                    aria-controls={STEP1_FIELD_IDS.password}
                     style={{
                       position: 'absolute',
                       right: '12px',
@@ -1156,6 +1313,15 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                     {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
+                {getVisibleFieldError('password') && (
+                  <p
+                    id={`${STEP1_FIELD_IDS.password}-error`}
+                    role="alert"
+                    style={fieldErrorTextStyle}
+                  >
+                    {getVisibleFieldError('password')}
+                  </p>
+                )}
                 {/* Password strength bar */}
                 {password.length > 0 && (
                   <div style={{ marginTop: '6px' }}>
@@ -1200,18 +1366,31 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
 
               {/* Confirm Password */}
               <div style={fieldGroupStyle}>
-                <label style={labelStyle}>Confirm Password *</label>
+                <label htmlFor={STEP1_FIELD_IDS.confirmPassword} style={labelStyle}>
+                  Confirm Password *
+                </label>
                 <div style={{ position: 'relative' }}>
                   <input
+                    id={STEP1_FIELD_IDS.confirmPassword}
+                    name="confirm-password"
                     type={showConfirmPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
                     placeholder="Repeat your password"
                     value={confirmPassword}
+                    required
                     onChange={(e) => setConfirmPassword(e.target.value)}
+                    onBlur={() => markFieldTouched('confirmPassword')}
+                    aria-invalid={Boolean(getVisibleFieldError('confirmPassword'))}
+                    aria-describedby={
+                      getVisibleFieldError('confirmPassword')
+                        ? `${STEP1_FIELD_IDS.confirmPassword}-error`
+                        : undefined
+                    }
                     style={{
                       ...inputStyle,
                       paddingRight: '40px',
                       borderColor:
-                        errorField === 'confirmPassword'
+                        errorField === 'confirmPassword' || getVisibleFieldError('confirmPassword')
                           ? '#EF4444'
                           : 'var(--aiims-input-border, #E2E8F0)',
                     }}
@@ -1219,6 +1398,11 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                    aria-label={
+                      showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'
+                    }
+                    aria-pressed={showConfirmPassword}
+                    aria-controls={STEP1_FIELD_IDS.confirmPassword}
                     style={{
                       position: 'absolute',
                       right: '12px',
@@ -1234,22 +1418,61 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                     {showConfirmPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
+                {getVisibleFieldError('confirmPassword') && (
+                  <p
+                    id={`${STEP1_FIELD_IDS.confirmPassword}-error`}
+                    role="alert"
+                    style={fieldErrorTextStyle}
+                  >
+                    {getVisibleFieldError('confirmPassword')}
+                  </p>
+                )}
               </div>
             </div>
 
-            {/* Continue Button */}
-            <div style={{ marginTop: '28px' }}>
+            {/* Terms / Privacy consent notice (QA BUG-022). Opens in a new tab so form input is kept. */}
+            <p
+              id="register-consent-notice"
+              style={{
+                margin: '20px 0 0 0',
+                fontSize: '12.5px',
+                lineHeight: 1.55,
+                color: 'var(--aiims-text-secondary, #64748B)',
+                textAlign: 'center',
+              }}
+            >
+              By creating an account, you agree to the AIIMS{' '}
+              <a
+                href="/terms"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: '#5B4BFF', fontWeight: 700 }}
+              >
+                Terms of Service
+              </a>{' '}
+              and acknowledge the{' '}
+              <a
+                href="/privacy"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: '#5B4BFF', fontWeight: 700 }}
+              >
+                Privacy Policy
+              </a>
+              .
+            </p>
+
+            {/* Continue Button: stays enabled; clicking validates, shows inline errors and focuses the first invalid field */}
+            <div style={{ marginTop: '16px' }}>
               <button
                 type="button"
                 className="reg-btn-primary"
                 style={{
                   ...btnPrimary,
                   width: '100%',
-                  opacity: !isStep1Valid ? 0.6 : 1,
-                  cursor: !isStep1Valid ? 'not-allowed' : 'pointer',
                 }}
-                disabled={!isStep1Valid}
                 onClick={handleNextStep}
+                aria-describedby="register-consent-notice"
               >
                 <span>
                   {track === 'Student' ? 'Continue to Education' : 'Continue to Venture Details'}

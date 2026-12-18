@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Users,
   Search,
@@ -18,6 +18,9 @@ import { apiClient } from '../../api/client';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
+import { ModalOverlay } from '../../components/common/ModalOverlay';
+import { InlineAlert } from '../../components/common/InlineAlert';
+import { formatDate, formatDateTime } from '../../utils/formatDate';
 
 export interface AssignmentItem {
   id: string;
@@ -32,13 +35,24 @@ export interface AssignmentItem {
   topic: string;
   level: string;
   track: string;
-  status: 'ASSIGNED' | 'IN_PROGRESS' | 'SUBMITTED' | 'ABANDONED';
+  status:
+    'ASSIGNED' | 'IN_PROGRESS' | 'SUBMITTED' | 'ABANDONED' | 'EVALUATED' | 'REVISION_REQUESTED';
+  reviewStatus?: 'pending' | 'evaluated' | 'revision_requested' | null;
   assignedAt: string;
   completedAt?: string;
   attemptsCount: number;
   latestScore?: number | null;
   latestEvaluationStatus?: string | null;
 }
+
+const ASSIGNMENT_STATUS_LABEL: Record<AssignmentItem['status'], string> = {
+  ASSIGNED: 'Assigned',
+  IN_PROGRESS: 'In Progress',
+  SUBMITTED: 'Submitted',
+  ABANDONED: 'Abandoned',
+  EVALUATED: 'Evaluated',
+  REVISION_REQUESTED: 'Revision Requested',
+};
 
 export const AdminAssignmentsView: React.FC = () => {
   const [assignments, setAssignments] = useState<AssignmentItem[]>([]);
@@ -64,6 +78,8 @@ export const AdminAssignmentsView: React.FC = () => {
   const [reassignQuestionId, setReassignQuestionId] = useState('');
   const [reassignReason, setReassignReason] = useState('Administrative re-attempt authorized');
   const [submittingReassign, setSubmittingReassign] = useState(false);
+  const [reassignError, setReassignError] = useState<string | null>(null);
+  const submitLockRef = useRef(false);
 
   const fetchAssignments = async () => {
     setLoading(true);
@@ -118,18 +134,21 @@ export const AdminAssignmentsView: React.FC = () => {
     setReassignLearnerName(item.learnerName);
     setReassignQuestionId(item.questionId);
     setReassignReason('Administrative reassignment approved');
+    setReassignError(null);
     setShowReassignModal(true);
   };
 
   const handleExecuteReassign = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current) return;
     if (!reassignLearnerId || !reassignQuestionId) {
-      setErrorBanner('Learner ID and Question ID are required.');
+      setReassignError('Learner ID and Question ID are required.');
       return;
     }
 
+    submitLockRef.current = true;
     setSubmittingReassign(true);
-    setErrorBanner(null);
+    setReassignError(null);
     try {
       const res = await apiClient.adminReassignQuestion({
         learnerId: reassignLearnerId,
@@ -142,17 +161,18 @@ export const AdminAssignmentsView: React.FC = () => {
         setShowReassignModal(false);
         fetchAssignments();
       } else {
-        setErrorBanner(res?.error || 'Failed to reassign question.');
+        setReassignError(res?.error || 'Failed to reassign question.');
       }
     } catch (err: any) {
       if (err.status === 409 || err.message?.includes('already exists')) {
-        setErrorBanner(
+        setReassignError(
           'Duplicate Assignment Guard: An active uncompleted assignment for this learner already exists.'
         );
       } else {
-        setErrorBanner(err.message || 'Error executing reassignment.');
+        setReassignError(err.message || 'Error executing reassignment.');
       }
     } finally {
+      submitLockRef.current = false;
       setSubmittingReassign(false);
     }
   };
@@ -181,10 +201,10 @@ export const AdminAssignmentsView: React.FC = () => {
               gap: '8px',
             }}
           >
-            <Users size={22} style={{ color: '#0284c7' }} />
+            <Users size={22} style={{ color: 'var(--aiims-token-sky-accent, #0284c7)' }} />
             Learner Assignment &amp; Progression Management
           </h2>
-          <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
+          <p style={{ margin: 0, fontSize: '13px', color: 'var(--aiims-text-muted, #64748b)' }}>
             Track assigned questions, inspect student submissions, and authorize duplicate-guarded
             reassignments.
           </p>
@@ -209,36 +229,72 @@ export const AdminAssignmentsView: React.FC = () => {
         }}
       >
         <Surface variant="bordered" padding="sm" style={{ textAlign: 'center' }}>
-          <div style={{ fontSize: '20px', fontWeight: 800, color: '#0f172a' }}>{stats.total}</div>
-          <div style={{ fontSize: '12px', color: '#64748b' }}>Total Assigned Tasks</div>
+          <div
+            style={{
+              fontSize: '20px',
+              fontWeight: 800,
+              color: 'var(--aiims-text-heading, #0f172a)',
+            }}
+          >
+            {stats.total}
+          </div>
+          <div style={{ fontSize: '12px', color: 'var(--aiims-text-muted, #64748b)' }}>
+            Total Assigned Tasks
+          </div>
         </Surface>
         <Surface
           variant="bordered"
           padding="sm"
           style={{ textAlign: 'center', borderLeft: '4px solid #f59e0b' }}
         >
-          <div style={{ fontSize: '20px', fontWeight: 800, color: '#d97706' }}>{stats.pending}</div>
-          <div style={{ fontSize: '12px', color: '#64748b' }}>Pending / In Progress</div>
+          <div
+            style={{
+              fontSize: '20px',
+              fontWeight: 800,
+              color: 'var(--aiims-token-sunshine-accent, #d97706)',
+            }}
+          >
+            {stats.pending}
+          </div>
+          <div style={{ fontSize: '12px', color: 'var(--aiims-text-muted, #64748b)' }}>
+            Pending / In Progress
+          </div>
         </Surface>
         <Surface
           variant="bordered"
           padding="sm"
           style={{ textAlign: 'center', borderLeft: '4px solid #10b981' }}
         >
-          <div style={{ fontSize: '20px', fontWeight: 800, color: '#059669' }}>
+          <div
+            style={{
+              fontSize: '20px',
+              fontWeight: 800,
+              color: 'var(--aiims-token-mint-accent, #059669)',
+            }}
+          >
             {stats.completed}
           </div>
-          <div style={{ fontSize: '12px', color: '#64748b' }}>Submitted &amp; Completed</div>
+          <div style={{ fontSize: '12px', color: 'var(--aiims-text-muted, #64748b)' }}>
+            Submitted &amp; Completed
+          </div>
         </Surface>
         <Surface
           variant="bordered"
           padding="sm"
           style={{ textAlign: 'center', borderLeft: '4px solid #ef4444' }}
         >
-          <div style={{ fontSize: '20px', fontWeight: 800, color: '#dc2626' }}>
+          <div
+            style={{
+              fontSize: '20px',
+              fontWeight: 800,
+              color: 'var(--aiims-token-coral-accent, #dc2626)',
+            }}
+          >
             {stats.abandoned}
           </div>
-          <div style={{ fontSize: '12px', color: '#64748b' }}>Abandoned / Expired</div>
+          <div style={{ fontSize: '12px', color: 'var(--aiims-text-muted, #64748b)' }}>
+            Abandoned / Expired
+          </div>
         </Surface>
       </div>
 
@@ -248,9 +304,9 @@ export const AdminAssignmentsView: React.FC = () => {
           style={{
             padding: '12px 16px',
             borderRadius: '8px',
-            backgroundColor: '#fef2f2',
-            border: '1px solid #fecaca',
-            color: '#991b1b',
+            backgroundColor: 'var(--aiims-card-rose-bg, #fef2f2)',
+            border: '1px solid var(--aiims-card-rose-border, #fecaca)',
+            color: 'var(--aiims-card-rose-text, #991b1b)',
             fontSize: '13px',
             display: 'flex',
             justifyContent: 'space-between',
@@ -262,8 +318,14 @@ export const AdminAssignmentsView: React.FC = () => {
             <span>{errorBanner}</span>
           </div>
           <button
+            aria-label="Close"
             onClick={() => setErrorBanner(null)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#991b1b' }}
+            style={{
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--aiims-card-rose-text, #991b1b)',
+            }}
           >
             <X size={14} />
           </button>
@@ -275,9 +337,9 @@ export const AdminAssignmentsView: React.FC = () => {
           style={{
             padding: '12px 16px',
             borderRadius: '8px',
-            backgroundColor: '#ecfdf5',
-            border: '1px solid #a7f3d0',
-            color: '#065f46',
+            backgroundColor: 'var(--aiims-card-mint-bg, #ecfdf5)',
+            border: '1px solid var(--aiims-card-mint-border, #a7f3d0)',
+            color: 'var(--aiims-card-mint-text, #065f46)',
             fontSize: '13px',
             display: 'flex',
             justifyContent: 'space-between',
@@ -289,8 +351,14 @@ export const AdminAssignmentsView: React.FC = () => {
             <span>{successBanner}</span>
           </div>
           <button
+            aria-label="Close"
             onClick={() => setSuccessBanner(null)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#065f46' }}
+            style={{
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--aiims-card-mint-text, #065f46)',
+            }}
           >
             <X size={14} />
           </button>
@@ -310,6 +378,7 @@ export const AdminAssignmentsView: React.FC = () => {
         >
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <select
+              aria-label="Filter by status"
               value={statusFilter}
               onChange={(e) => {
                 setPage(1);
@@ -318,7 +387,7 @@ export const AdminAssignmentsView: React.FC = () => {
               style={{
                 padding: '6px 10px',
                 borderRadius: '6px',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--aiims-input-border, #cbd5e1)',
                 fontSize: '12px',
                 outline: 'none',
               }}
@@ -331,6 +400,7 @@ export const AdminAssignmentsView: React.FC = () => {
             </select>
 
             <select
+              aria-label="Filter by difficulty"
               value={levelFilter}
               onChange={(e) => {
                 setPage(1);
@@ -339,7 +409,7 @@ export const AdminAssignmentsView: React.FC = () => {
               style={{
                 padding: '6px 10px',
                 borderRadius: '6px',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--aiims-input-border, #cbd5e1)',
                 fontSize: '12px',
                 outline: 'none',
               }}
@@ -360,10 +430,11 @@ export const AdminAssignmentsView: React.FC = () => {
                   left: '10px',
                   top: '50%',
                   transform: 'translateY(-50%)',
-                  color: '#94a3b8',
+                  color: 'var(--aiims-text-muted, #94a3b8)',
                 }}
               />
               <input
+                aria-label="Search learner, email, or question..."
                 type="text"
                 placeholder="Search learner, email, or question..."
                 value={searchQuery}
@@ -377,7 +448,7 @@ export const AdminAssignmentsView: React.FC = () => {
                 style={{
                   padding: '6px 10px 6px 30px',
                   borderRadius: '6px',
-                  border: '1px solid #cbd5e1',
+                  border: '1px solid var(--aiims-input-border, #cbd5e1)',
                   fontSize: '12px',
                   outline: 'none',
                   width: '240px',
@@ -398,14 +469,8 @@ export const AdminAssignmentsView: React.FC = () => {
         </div>
       </Surface>
 
-      {/* Main Table & Inspection Drawer Grid */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: selectedAssignment ? '1fr 450px' : '1fr',
-          gap: '16px',
-        }}
-      >
+      {/* Main Table */}
+      <div>
         <Surface variant="bordered" padding="none" style={{ overflow: 'hidden' }}>
           <div style={{ overflowX: 'auto' }}>
             <table
@@ -419,9 +484,9 @@ export const AdminAssignmentsView: React.FC = () => {
               <thead>
                 <tr
                   style={{
-                    backgroundColor: '#f8fafc',
-                    borderBottom: '1px solid #e2e8f0',
-                    color: '#475569',
+                    backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                    borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)',
+                    color: 'var(--aiims-text-secondary, #475569)',
                   }}
                 >
                   <th style={{ padding: '12px 16px', fontWeight: 700 }}>Learner</th>
@@ -440,7 +505,11 @@ export const AdminAssignmentsView: React.FC = () => {
                   <tr>
                     <td
                       colSpan={7}
-                      style={{ padding: '40px', textAlign: 'center', color: '#64748b' }}
+                      style={{
+                        padding: '40px',
+                        textAlign: 'center',
+                        color: 'var(--aiims-text-muted, #64748b)',
+                      }}
                     >
                       Loading assignments...
                     </td>
@@ -449,7 +518,11 @@ export const AdminAssignmentsView: React.FC = () => {
                   <tr>
                     <td
                       colSpan={7}
-                      style={{ padding: '40px', textAlign: 'center', color: '#64748b' }}
+                      style={{
+                        padding: '40px',
+                        textAlign: 'center',
+                        color: 'var(--aiims-text-muted, #64748b)',
+                      }}
                     >
                       No learner assignments found.
                     </td>
@@ -462,26 +535,38 @@ export const AdminAssignmentsView: React.FC = () => {
                         key={item.assignmentId}
                         onClick={() => handleInspectAssignment(item.assignmentId)}
                         style={{
-                          borderBottom: '1px solid #f1f5f9',
-                          backgroundColor: isSelected ? '#f0f9ff' : 'transparent',
+                          borderBottom: '1px solid var(--aiims-border-subtle, #f1f5f9)',
+                          backgroundColor: isSelected
+                            ? 'var(--aiims-card-sky-bg, #f0f9ff)'
+                            : 'transparent',
                           cursor: 'pointer',
                           transition: 'background 0.15s ease',
                         }}
                       >
                         <td style={{ padding: '12px 16px' }}>
-                          <div style={{ fontWeight: 700, color: '#0f172a' }}>
+                          <div
+                            style={{ fontWeight: 700, color: 'var(--aiims-text-heading, #0f172a)' }}
+                          >
                             {item.learnerName}
                           </div>
-                          <div style={{ fontSize: '11px', color: '#64748b' }}>
+                          <div
+                            style={{ fontSize: '11px', color: 'var(--aiims-text-muted, #64748b)' }}
+                          >
                             {item.learnerEmail}
                           </div>
                         </td>
                         <td style={{ padding: '12px 16px' }}>
-                          <div style={{ fontWeight: 600, color: '#1e293b' }}>
+                          <div
+                            style={{ fontWeight: 600, color: 'var(--aiims-text-heading, #1e293b)' }}
+                          >
                             {item.questionTitle}
                           </div>
                           <div
-                            style={{ fontSize: '11px', color: '#94a3b8', fontFamily: 'monospace' }}
+                            style={{
+                              fontSize: '11px',
+                              color: 'var(--aiims-text-muted, #94a3b8)',
+                              fontFamily: 'monospace',
+                            }}
                           >
                             {item.questionId}
                           </div>
@@ -504,29 +589,47 @@ export const AdminAssignmentsView: React.FC = () => {
                         <td style={{ padding: '12px 16px' }}>
                           <Badge
                             variant={
-                              item.status === 'SUBMITTED'
+                              item.status === 'EVALUATED'
                                 ? 'success'
-                                : item.status === 'IN_PROGRESS'
-                                  ? 'primary'
-                                  : item.status === 'ASSIGNED'
-                                    ? 'neutral'
-                                    : 'coral'
+                                : item.status === 'REVISION_REQUESTED'
+                                  ? 'warning'
+                                  : item.status === 'SUBMITTED'
+                                    ? 'sky'
+                                    : item.status === 'IN_PROGRESS'
+                                      ? 'primary'
+                                      : item.status === 'ASSIGNED'
+                                        ? 'neutral'
+                                        : 'coral'
                             }
                             size="sm"
                           >
-                            {item.status}
+                            {item.status === 'SUBMITTED' && item.reviewStatus === 'pending'
+                              ? 'Awaiting Review'
+                              : ASSIGNMENT_STATUS_LABEL[item.status] || item.status}
                           </Badge>
                         </td>
-                        <td style={{ padding: '12px 16px', color: '#64748b', fontSize: '12px' }}>
-                          {item.assignedAt ? new Date(item.assignedAt).toLocaleDateString() : 'N/A'}
+                        <td
+                          style={{
+                            padding: '12px 16px',
+                            color: 'var(--aiims-text-muted, #64748b)',
+                            fontSize: '12px',
+                          }}
+                        >
+                          {item.assignedAt ? formatDate(item.assignedAt) : 'N/A'}
                         </td>
                         <td style={{ padding: '12px 16px' }}>
                           {item.latestScore !== null && item.latestScore !== undefined ? (
                             <span
                               style={{
                                 fontWeight: 800,
-                                color: item.latestScore > 95 ? '#059669' : '#0284c7',
-                                backgroundColor: item.latestScore > 95 ? '#ecfdf5' : '#eff6ff',
+                                color:
+                                  item.latestScore > 95
+                                    ? 'var(--aiims-token-mint-accent, #059669)'
+                                    : 'var(--aiims-token-sky-accent, #0284c7)',
+                                backgroundColor:
+                                  item.latestScore > 95
+                                    ? 'var(--aiims-card-mint-bg, #ecfdf5)'
+                                    : 'var(--aiims-card-sky-bg, #eff6ff)',
                                 padding: '2px 8px',
                                 borderRadius: '4px',
                                 fontSize: '12px',
@@ -535,7 +638,14 @@ export const AdminAssignmentsView: React.FC = () => {
                               {item.latestScore}%
                             </span>
                           ) : (
-                            <span style={{ color: '#94a3b8', fontSize: '12px' }}>—</span>
+                            <span
+                              style={{
+                                color: 'var(--aiims-text-muted, #94a3b8)',
+                                fontSize: '12px',
+                              }}
+                            >
+                              {item.reviewStatus === 'pending' ? 'Pending review' : '—'}
+                            </span>
                           )}
                         </td>
                         <td style={{ padding: '12px 16px', textAlign: 'right' }}>
@@ -544,29 +654,31 @@ export const AdminAssignmentsView: React.FC = () => {
                             onClick={(e) => e.stopPropagation()}
                           >
                             <button
+                              aria-label="Inspect Assignment & Submission"
                               onClick={() => handleInspectAssignment(item.assignmentId)}
                               title="Inspect Assignment & Submission"
                               style={{
                                 padding: '4px 8px',
-                                background: '#f8fafc',
-                                border: '1px solid #cbd5e1',
+                                background: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                                border: '1px solid var(--aiims-input-border, #cbd5e1)',
                                 borderRadius: '4px',
                                 cursor: 'pointer',
-                                color: '#334155',
+                                color: 'var(--aiims-text-body, #334155)',
                               }}
                             >
                               <Eye size={13} />
                             </button>
                             <button
+                              aria-label="Reassign Question"
                               onClick={() => handleOpenReassignModal(item)}
                               title="Reassign Question"
                               style={{
                                 padding: '4px 8px',
-                                background: '#f8fafc',
-                                border: '1px solid #cbd5e1',
+                                background: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                                border: '1px solid var(--aiims-input-border, #cbd5e1)',
                                 borderRadius: '4px',
                                 cursor: 'pointer',
-                                color: '#0284c7',
+                                color: 'var(--aiims-token-sky-accent, #0284c7)',
                               }}
                             >
                               <RotateCcw size={13} />
@@ -584,212 +696,254 @@ export const AdminAssignmentsView: React.FC = () => {
 
         {/* Selected Assignment Inspection Drawer */}
         {selectedAssignment && (
-          <Surface
-            variant="bordered"
-            padding="md"
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '14px',
-              maxHeight: '780px',
-              overflowY: 'auto',
-            }}
+          <ModalOverlay
+            onClose={() => setSelectedAssignment(null)}
+            label={`Inspection: ${selectedAssignment.question?.title || selectedAssignment.assignmentId}`}
+            zIndex={990}
+            style={{ justifyContent: 'flex-end', alignItems: 'stretch', padding: 0 }}
           >
-            <div
-              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}
-            >
-              <div>
-                <Badge variant="primary" size="sm" style={{ marginBottom: '4px' }}>
-                  Inspection: {selectedAssignment.assignmentId}
-                </Badge>
-                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
-                  {selectedAssignment.question?.title}
-                </h3>
-              </div>
-              <button
-                onClick={() => setSelectedAssignment(null)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            {/* Learner Info Card */}
-            <div
+            <Surface
+              variant="bordered"
+              padding="md"
               style={{
-                padding: '10px',
-                borderRadius: '6px',
-                backgroundColor: '#f8fafc',
-                border: '1px solid #e2e8f0',
-                fontSize: '12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '14px',
+                width: 'min(480px, 100%)',
+                height: '100%',
+                boxSizing: 'border-box',
+                borderRadius: 0,
+                overflowY: 'auto',
+                overflowWrap: 'anywhere',
               }}
             >
-              <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: '2px' }}>
-                {selectedAssignment.learner?.name} ({selectedAssignment.learner?.email})
-              </div>
-              <div style={{ color: '#64748b' }}>
-                College: {selectedAssignment.learner?.college || 'Standard Track'} • Track:{' '}
-                {selectedAssignment.learner?.track || selectedAssignment.track}
-              </div>
-            </div>
-
-            {/* Question Prompt */}
-            <div>
               <div
                 style={{
-                  fontSize: '11px',
-                  fontWeight: 800,
-                  color: '#64748b',
-                  textTransform: 'uppercase',
-                  marginBottom: '4px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
                 }}
               >
-                Assigned Task Prompt
-              </div>
-              <div
-                style={{
-                  padding: '8px 10px',
-                  borderRadius: '6px',
-                  backgroundColor: '#f8fafc',
-                  fontSize: '12.5px',
-                  lineHeight: 1.5,
-                  border: '1px solid #e2e8f0',
-                  color: '#1e293b',
-                }}
-              >
-                {selectedAssignment.question?.promptText}
-              </div>
-            </div>
-
-            {/* Attempts & Submission History */}
-            <div>
-              <div
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 800,
-                  color: '#64748b',
-                  textTransform: 'uppercase',
-                  marginBottom: '6px',
-                }}
-              >
-                Learner Attempts &amp; Submitted Answers ({selectedAssignment.attempts?.length || 0}
-                )
-              </div>
-              {!selectedAssignment.attempts || selectedAssignment.attempts.length === 0 ? (
-                <div
-                  style={{
-                    padding: '12px',
-                    textAlign: 'center',
-                    color: '#94a3b8',
-                    fontSize: '12px',
-                    backgroundColor: '#f8fafc',
-                    borderRadius: '6px',
-                  }}
-                >
-                  No submission attempts recorded yet.
-                </div>
-              ) : (
-                selectedAssignment.attempts.map((att: any, idx: number) => (
-                  <div
-                    key={idx}
+                <div>
+                  <Badge variant="primary" size="sm" style={{ marginBottom: '4px' }}>
+                    Inspection: {selectedAssignment.assignmentId}
+                  </Badge>
+                  <h3
                     style={{
-                      padding: '10px',
-                      borderRadius: '6px',
-                      backgroundColor: '#f8fafc',
-                      border: '1px solid #e2e8f0',
-                      marginBottom: '8px',
-                      fontSize: '12px',
+                      margin: 0,
+                      fontSize: '16px',
+                      fontWeight: 800,
+                      color: 'var(--aiims-text-heading, #0f172a)',
                     }}
                   >
+                    {selectedAssignment.question?.title}
+                  </h3>
+                </div>
+                <button
+                  aria-label="Close"
+                  onClick={() => setSelectedAssignment(null)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    color: 'var(--aiims-text-muted, #94a3b8)',
+                  }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {/* Learner Info Card */}
+              <div
+                style={{
+                  padding: '10px',
+                  borderRadius: '6px',
+                  backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                  border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                  fontSize: '12px',
+                }}
+              >
+                <div
+                  style={{
+                    fontWeight: 700,
+                    color: 'var(--aiims-text-heading, #0f172a)',
+                    marginBottom: '2px',
+                  }}
+                >
+                  {selectedAssignment.learner?.name} ({selectedAssignment.learner?.email})
+                </div>
+                <div style={{ color: 'var(--aiims-text-muted, #64748b)' }}>
+                  College: {selectedAssignment.learner?.college || 'Standard Track'} • Track:{' '}
+                  {selectedAssignment.learner?.track || selectedAssignment.track}
+                </div>
+              </div>
+
+              {/* Question Prompt */}
+              <div>
+                <div
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    color: 'var(--aiims-text-muted, #64748b)',
+                    textTransform: 'uppercase',
+                    marginBottom: '4px',
+                  }}
+                >
+                  Assigned Task Prompt
+                </div>
+                <div
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: '6px',
+                    backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                    fontSize: '12.5px',
+                    lineHeight: 1.5,
+                    border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                    color: 'var(--aiims-text-heading, #1e293b)',
+                  }}
+                >
+                  {selectedAssignment.question?.promptText}
+                </div>
+              </div>
+
+              {/* Attempts & Submission History */}
+              <div>
+                <div
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    color: 'var(--aiims-text-muted, #64748b)',
+                    textTransform: 'uppercase',
+                    marginBottom: '6px',
+                  }}
+                >
+                  Learner Attempts &amp; Submitted Answers (
+                  {selectedAssignment.attempts?.length || 0})
+                </div>
+                {!selectedAssignment.attempts || selectedAssignment.attempts.length === 0 ? (
+                  <div
+                    style={{
+                      padding: '12px',
+                      textAlign: 'center',
+                      color: 'var(--aiims-text-muted, #94a3b8)',
+                      fontSize: '12px',
+                      backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                      borderRadius: '6px',
+                    }}
+                  >
+                    No submission attempts recorded yet.
+                  </div>
+                ) : (
+                  selectedAssignment.attempts.map((att: any, idx: number) => (
                     <div
+                      key={idx}
                       style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        marginBottom: '6px',
-                      }}
-                    >
-                      <span style={{ fontWeight: 700, color: '#0f172a' }}>
-                        Attempt #{selectedAssignment.attempts.length - idx}
-                      </span>
-                      <span
-                        style={{ fontWeight: 800, color: att.score > 95 ? '#059669' : '#0284c7' }}
-                      >
-                        Score: {att.score}%
-                      </span>
-                    </div>
-                    <div style={{ fontSize: '11px', color: '#64748b', marginBottom: '6px' }}>
-                      Submitted: {new Date(att.submittedAt).toLocaleString()} • Duration:{' '}
-                      {att.timeTakenSeconds || 0}s
-                    </div>
-                    <div
-                      style={{
-                        padding: '8px',
-                        borderRadius: '4px',
-                        backgroundColor: '#ffffff',
-                        border: '1px solid #cbd5e1',
+                        padding: '10px',
+                        borderRadius: '6px',
+                        backgroundColor: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                        border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                        marginBottom: '8px',
                         fontSize: '12px',
-                        whiteSpace: 'pre-wrap',
-                        maxHeight: '120px',
-                        overflowY: 'auto',
-                        color: '#1e293b',
                       }}
                     >
-                      {att.submittedAnswer}
-                    </div>
-                    {att.overallFeedback && (
                       <div
                         style={{
-                          marginTop: '6px',
-                          fontSize: '11.5px',
-                          color: '#475569',
-                          fontStyle: 'italic',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          marginBottom: '6px',
                         }}
                       >
-                        Feedback: {att.overallFeedback}
+                        <span
+                          style={{ fontWeight: 700, color: 'var(--aiims-text-heading, #0f172a)' }}
+                        >
+                          Attempt #{selectedAssignment.attempts.length - idx}
+                        </span>
+                        <span
+                          style={{
+                            fontWeight: 800,
+                            color:
+                              att.score > 95
+                                ? 'var(--aiims-token-mint-accent, #059669)'
+                                : 'var(--aiims-token-sky-accent, #0284c7)',
+                          }}
+                        >
+                          Score: {att.score}%
+                        </span>
                       </div>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
+                      <div
+                        style={{
+                          fontSize: '11px',
+                          color: 'var(--aiims-text-muted, #64748b)',
+                          marginBottom: '6px',
+                        }}
+                      >
+                        Submitted: {formatDateTime(att.submittedAt)} • Duration:{' '}
+                        {att.timeTakenSeconds || 0}s
+                      </div>
+                      <div
+                        style={{
+                          padding: '8px',
+                          borderRadius: '4px',
+                          backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+                          border: '1px solid var(--aiims-input-border, #cbd5e1)',
+                          fontSize: '12px',
+                          whiteSpace: 'pre-wrap',
+                          maxHeight: '120px',
+                          overflowY: 'auto',
+                          color: 'var(--aiims-text-heading, #1e293b)',
+                        }}
+                      >
+                        {att.submittedAnswer}
+                      </div>
+                      {att.overallFeedback && (
+                        <div
+                          style={{
+                            marginTop: '6px',
+                            fontSize: '11.5px',
+                            color: 'var(--aiims-text-secondary, #475569)',
+                            fontStyle: 'italic',
+                          }}
+                        >
+                          Feedback: {att.overallFeedback}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
 
-            <Button
-              variant="secondary"
-              size="sm"
-              icon={<RotateCcw size={13} />}
-              onClick={() =>
-                handleOpenReassignModal({
-                  ...selectedAssignment,
-                  questionTitle: selectedAssignment.question?.title,
-                  learnerName: selectedAssignment.learner?.name,
-                })
-              }
-              style={{ marginTop: 'auto' }}
-            >
-              Reassign Question
-            </Button>
-          </Surface>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<RotateCcw size={13} />}
+                onClick={() =>
+                  handleOpenReassignModal({
+                    ...selectedAssignment,
+                    questionTitle: selectedAssignment.question?.title,
+                    learnerName: selectedAssignment.learner?.name,
+                  })
+                }
+                style={{ marginTop: 'auto' }}
+              >
+                Reassign Question
+              </Button>
+            </Surface>
+          </ModalOverlay>
         )}
       </div>
 
       {/* Reassign Confirmation Modal */}
       {showReassignModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.6)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: '20px',
-          }}
+        <ModalOverlay
+          onClose={() => setShowReassignModal(false)}
+          label={`Reassign Task: ${reassignQuestionId}`}
+          zIndex={1000}
+          busy={submittingReassign}
         >
           <div
             style={{
-              backgroundColor: '#ffffff',
+              backgroundColor: 'var(--aiims-bg-card, #ffffff)',
               borderRadius: '12px',
               maxWidth: '480px',
               width: '100%',
@@ -805,12 +959,26 @@ export const AdminAssignmentsView: React.FC = () => {
                 marginBottom: '16px',
               }}
             >
-              <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: '#0f172a' }}>
+              <h3
+                style={{
+                  margin: 0,
+                  fontSize: '17px',
+                  fontWeight: 800,
+                  color: 'var(--aiims-text-heading, #0f172a)',
+                }}
+              >
                 Reassign Task: {reassignQuestionId}
               </h3>
               <button
+                aria-label="Close"
                 onClick={() => setShowReassignModal(false)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}
+                disabled={submittingReassign}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  color: 'var(--aiims-text-muted, #94a3b8)',
+                }}
               >
                 <X size={18} />
               </button>
@@ -820,14 +988,15 @@ export const AdminAssignmentsView: React.FC = () => {
               onSubmit={handleExecuteReassign}
               style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}
             >
+              <InlineAlert message={reassignError} />
               <div
                 style={{
                   padding: '10px',
                   borderRadius: '6px',
-                  backgroundColor: '#eff6ff',
-                  border: '1px solid #bfdbfe',
+                  backgroundColor: 'var(--aiims-card-sky-bg, #eff6ff)',
+                  border: '1px solid var(--aiims-card-sky-border, #bfdbfe)',
                   fontSize: '12.5px',
-                  color: '#1e3a8a',
+                  color: 'var(--aiims-card-sky-text, #1e3a8a)',
                 }}
               >
                 Reassigning this question authorizes a fresh attempt for{' '}
@@ -837,17 +1006,19 @@ export const AdminAssignmentsView: React.FC = () => {
 
               <div>
                 <label
+                  htmlFor="admin-assignments-view-field-1"
                   style={{
                     display: 'block',
                     fontSize: '12px',
                     fontWeight: 700,
-                    color: '#334155',
+                    color: 'var(--aiims-text-body, #334155)',
                     marginBottom: '4px',
                   }}
                 >
                   Administrative Reason / Note *
                 </label>
                 <input
+                  id="admin-assignments-view-field-1"
                   type="text"
                   required
                   value={reassignReason}
@@ -856,7 +1027,7 @@ export const AdminAssignmentsView: React.FC = () => {
                     width: '100%',
                     padding: '8px 10px',
                     borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
+                    border: '1px solid var(--aiims-input-border, #cbd5e1)',
                     fontSize: '13px',
                   }}
                 />
@@ -870,7 +1041,12 @@ export const AdminAssignmentsView: React.FC = () => {
                   marginTop: '10px',
                 }}
               >
-                <Button type="button" variant="ghost" onClick={() => setShowReassignModal(false)}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={submittingReassign}
+                  onClick={() => setShowReassignModal(false)}
+                >
                   Cancel
                 </Button>
                 <Button type="submit" variant="primary" disabled={submittingReassign}>
@@ -879,7 +1055,7 @@ export const AdminAssignmentsView: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
+        </ModalOverlay>
       )}
     </div>
   );

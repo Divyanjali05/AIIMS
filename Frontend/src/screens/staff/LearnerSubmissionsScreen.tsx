@@ -19,12 +19,14 @@ import { SubmissionItem, LearnerSubmissionsResponse } from '../../types';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
+import { AppLink } from '../../components/common/AppLink';
+import { getLoadErrorMessage, isRetryableStatus } from '../../utils/evaluatorRoutes';
 
 interface LearnerSubmissionsScreenProps {
   learnerId: string;
-  onBack: () => void;
-  onReviewSubmission: (id: string) => void;
-  onNavigateToSection?: (path: string) => void;
+  /** Student list to return to, with the filters it had. */
+  studentsPath: string;
+  onNavigateToSection: (path: string) => void;
 }
 
 type ModuleFilter = 'ALL' | 'CLARITY' | 'FOCUS';
@@ -68,8 +70,8 @@ const getDifficultyBadge = (diff?: string) => {
           borderRadius: '6px',
           fontSize: '11px',
           fontWeight: 700,
-          backgroundColor: 'var(--aiims-emerald-subtle, #ecfdf5)',
-          color: 'var(--aiims-emerald-text, #047857)',
+          backgroundColor: 'var(--aiims-token-mint-bg, #ecfdf5)',
+          color: 'var(--aiims-token-mint-text, #047857)',
         }}
       >
         Easy
@@ -84,8 +86,8 @@ const getDifficultyBadge = (diff?: string) => {
           borderRadius: '6px',
           fontSize: '11px',
           fontWeight: 700,
-          backgroundColor: 'var(--aiims-rose-subtle, #fef2f2)',
-          color: 'var(--aiims-rose-text, #b91c1c)',
+          backgroundColor: 'var(--aiims-token-coral-bg, #fef2f2)',
+          color: 'var(--aiims-token-coral-text, #b91c1c)',
         }}
       >
         Hard
@@ -110,13 +112,13 @@ const getDifficultyBadge = (diff?: string) => {
 
 export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> = ({
   learnerId,
-  onBack,
-  onReviewSubmission,
+  studentsPath,
   onNavigateToSection,
 }) => {
   const [data, setData] = useState<LearnerSubmissionsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [canRetry, setCanRetry] = useState(true);
 
   const [moduleFilter, setModuleFilter] = useState<ModuleFilter>('ALL');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -145,10 +147,12 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
         setTotalPages(res.pagination?.totalPages ?? 1);
         setTotalFiltered(res.pagination?.total ?? (res.submissions || []).length);
       } else {
-        setErrorBanner(res.error || 'Failed to load student submissions.');
+        setErrorBanner(getLoadErrorMessage(res, 'This student'));
+        setCanRetry(isRetryableStatus(res.status));
       }
-    } catch (err: any) {
-      setErrorBanner(err.message || 'Network error fetching student submissions.');
+    } catch {
+      setErrorBanner(getLoadErrorMessage(null, 'This student'));
+      setCanRetry(true);
     } finally {
       setLoading(false);
     }
@@ -239,16 +243,42 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
       <div style={{ maxWidth: '1000px', margin: '32px auto', padding: '0 20px' }}>
         <Surface style={{ padding: '32px', textAlign: 'center' }}>
           <AlertCircle size={32} color="#ef4444" style={{ marginBottom: '12px' }} />
-          <p style={{ color: '#b91c1c', fontWeight: 600, marginBottom: '16px' }}>
-            {errorBanner || 'Student record not found.'}
+          <h1
+            style={{
+              margin: '0 0 6px',
+              fontSize: '19px',
+              fontWeight: 800,
+              color: 'var(--aiims-text-heading, #0f172a)',
+            }}
+          >
+            {canRetry ? 'Could not load this student' : 'Student not found'}
+          </h1>
+          <p
+            role="alert"
+            style={{
+              color: 'var(--aiims-text-secondary, #64748b)',
+              fontWeight: 600,
+              margin: '0 0 16px',
+            }}
+          >
+            {canRetry
+              ? errorBanner || 'Student record not found.'
+              : 'No student account matches this address, or it is not open to evaluators.'}
           </p>
           <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
-            <Button variant="outline" onClick={onBack} icon={<ArrowLeft size={14} />}>
-              Back to Users
+            <Button
+              variant="outline"
+              href={studentsPath}
+              onNavigate={onNavigateToSection}
+              icon={<ArrowLeft size={14} />}
+            >
+              Back to Students
             </Button>
-            <Button variant="primary" onClick={fetchLearnerData} icon={<RefreshCw size={14} />}>
-              Retry
-            </Button>
+            {canRetry && (
+              <Button variant="primary" onClick={fetchLearnerData} icon={<RefreshCw size={14} />}>
+                Retry
+              </Button>
+            )}
           </div>
         </Surface>
       </div>
@@ -362,56 +392,46 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          <Button variant="outline" size="sm" onClick={onBack} icon={<ArrowLeft size={14} />}>
-            Back to Users
+          <Button
+            variant="outline"
+            size="sm"
+            href={studentsPath}
+            onNavigate={onNavigateToSection}
+            icon={<ArrowLeft size={14} />}
+          >
+            Back to Students
           </Button>
-          {onNavigateToSection && (
-            <nav
-              aria-label="Breadcrumb"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                fontSize: '13px',
-                color: 'var(--aiims-text-secondary, #64748b)',
-                marginLeft: '4px',
-              }}
+          <nav
+            aria-label="Breadcrumb"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              fontSize: '13px',
+              color: 'var(--aiims-text-secondary, #64748b)',
+              marginLeft: '4px',
+            }}
+          >
+            <AppLink
+              href="/staff/queue?tab=dashboard"
+              onNavigate={onNavigateToSection}
+              style={{ color: 'var(--aiims-text-secondary, #64748b)', fontWeight: 600 }}
             >
-              <button
-                type="button"
-                onClick={() => onNavigateToSection('/staff/queue?tab=dashboard')}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  padding: 0,
-                  cursor: 'pointer',
-                  color: 'var(--aiims-text-secondary, #64748b)',
-                  fontWeight: 600,
-                }}
-              >
-                Dashboard
-              </button>
-              <ChevronRight size={13} />
-              <button
-                type="button"
-                onClick={() => onNavigateToSection('/staff/users')}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  padding: 0,
-                  cursor: 'pointer',
-                  color: 'var(--aiims-text-secondary, #64748b)',
-                  fontWeight: 600,
-                }}
-              >
-                Users
-              </button>
-              <ChevronRight size={13} />
-              <span style={{ color: 'var(--aiims-text-heading, #0f172a)', fontWeight: 700 }}>
-                {learner.name}
-              </span>
-            </nav>
-          )}
+              Dashboard
+            </AppLink>
+            <ChevronRight size={13} />
+            <AppLink
+              href={studentsPath}
+              onNavigate={onNavigateToSection}
+              style={{ color: 'var(--aiims-text-secondary, #64748b)', fontWeight: 600 }}
+            >
+              Students
+            </AppLink>
+            <ChevronRight size={13} />
+            <span style={{ color: 'var(--aiims-text-heading, #0f172a)', fontWeight: 700 }}>
+              {learner.name}
+            </span>
+          </nav>
         </div>
 
         <Button
@@ -454,7 +474,7 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
                 justifyContent: 'center',
                 fontWeight: 800,
                 fontSize: '21px',
-                border: '1px solid #bae6fd',
+                border: '1px solid var(--aiims-token-sky-border, #bae6fd)',
                 flexShrink: 0,
               }}
             >
@@ -520,6 +540,7 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
           <button
             key={card.key}
             type="button"
+            aria-pressed={card.isActiveCard}
             onClick={card.onClick}
             style={{
               textAlign: 'left',
@@ -577,13 +598,14 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))',
           gap: '16px',
           marginBottom: '24px',
         }}
       >
         <button
           type="button"
+          aria-pressed={moduleFilter === 'CLARITY'}
           onClick={() => {
             setPage(1);
             setModuleFilter((prev) => (prev === 'CLARITY' ? 'ALL' : 'CLARITY'));
@@ -620,8 +642,8 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
                   width: '38px',
                   height: '38px',
                   borderRadius: '10px',
-                  backgroundColor: '#e0f2fe',
-                  color: '#0284c7',
+                  backgroundColor: 'var(--aiims-token-sky-bg, #e0f2fe)',
+                  color: 'var(--aiims-token-sky-accent, #0284c7)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -644,16 +666,31 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
                 </div>
               </div>
             </div>
-            <ChevronRight size={18} color={moduleFilter === 'CLARITY' ? '#0284c7' : '#94a3b8'} />
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                fontSize: '12px',
+                fontWeight: 700,
+                color:
+                  moduleFilter === 'CLARITY'
+                    ? 'var(--aiims-token-sky-accent, #0284c7)'
+                    : 'var(--aiims-text-secondary, #64748b)',
+              }}
+            >
+              {moduleFilter === 'CLARITY' && <CheckCircle size={14} aria-hidden="true" />}
+              {moduleFilter === 'CLARITY' ? 'Filter active' : 'Filter list'}
+            </span>
           </div>
           <div style={{ display: 'flex', gap: '20px', fontSize: '13px', fontWeight: 600 }}>
             <span>
               Total: <strong>{stats.clarityStats.total}</strong>
             </span>
-            <span style={{ color: '#d97706' }}>
+            <span style={{ color: 'var(--aiims-token-sunshine-accent, #d97706)' }}>
               Pending: <strong>{stats.clarityStats.pending}</strong>
             </span>
-            <span style={{ color: '#059669' }}>
+            <span style={{ color: 'var(--aiims-token-mint-accent, #059669)' }}>
               Reviewed: <strong>{stats.clarityStats.completed}</strong>
             </span>
           </div>
@@ -661,6 +698,7 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
 
         <button
           type="button"
+          aria-pressed={moduleFilter === 'FOCUS'}
           onClick={() => {
             setPage(1);
             setModuleFilter((prev) => (prev === 'FOCUS' ? 'ALL' : 'FOCUS'));
@@ -697,8 +735,8 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
                   width: '38px',
                   height: '38px',
                   borderRadius: '10px',
-                  backgroundColor: '#ede9fe',
-                  color: '#7c3aed',
+                  backgroundColor: 'var(--aiims-token-lavender-bg, #ede9fe)',
+                  color: 'var(--aiims-token-lavender-accent, #7c3aed)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -721,16 +759,31 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
                 </div>
               </div>
             </div>
-            <ChevronRight size={18} color={moduleFilter === 'FOCUS' ? '#7c3aed' : '#94a3b8'} />
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                fontSize: '12px',
+                fontWeight: 700,
+                color:
+                  moduleFilter === 'FOCUS'
+                    ? 'var(--aiims-token-lavender-accent, #7c3aed)'
+                    : 'var(--aiims-text-secondary, #64748b)',
+              }}
+            >
+              {moduleFilter === 'FOCUS' && <CheckCircle size={14} aria-hidden="true" />}
+              {moduleFilter === 'FOCUS' ? 'Filter active' : 'Filter list'}
+            </span>
           </div>
           <div style={{ display: 'flex', gap: '20px', fontSize: '13px', fontWeight: 600 }}>
             <span>
               Total: <strong>{stats.focusStats.total}</strong>
             </span>
-            <span style={{ color: '#d97706' }}>
+            <span style={{ color: 'var(--aiims-token-sunshine-accent, #d97706)' }}>
               Pending: <strong>{stats.focusStats.pending}</strong>
             </span>
-            <span style={{ color: '#059669' }}>
+            <span style={{ color: 'var(--aiims-token-mint-accent, #059669)' }}>
               Reviewed: <strong>{stats.focusStats.completed}</strong>
             </span>
           </div>
@@ -782,9 +835,7 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
                       border: active
                         ? '1px solid var(--aiims-primary, #4f46e5)'
                         : '1px solid var(--aiims-border-card, #cbd5e1)',
-                      backgroundColor: active
-                        ? 'var(--aiims-primary, #4f46e5)'
-                        : 'var(--aiims-bg-card, #ffffff)',
+                      backgroundColor: active ? '#4f46e5' : 'var(--aiims-bg-card, #ffffff)',
                       color: active ? '#ffffff' : 'var(--aiims-text-body, #334155)',
                     }}
                   >
@@ -881,7 +932,9 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
             color: 'var(--aiims-text-secondary, #64748b)',
           }}
         >
-          No submissions match the selected filters for {learner.name}.
+          {stats.totalSubmissions === 0
+            ? `${learner.name} has not submitted any work yet.`
+            : `No submissions match the selected filters for ${learner.name}.`}
         </Surface>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -904,15 +957,7 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
             return (
               <div
                 key={subId}
-                role="button"
-                tabIndex={0}
-                onClick={() => onReviewSubmission(subId)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onReviewSubmission(subId);
-                  }
-                }}
+                onClick={() => onNavigateToSection(`/staff/review/${subId}`)}
                 style={{
                   backgroundColor: 'var(--aiims-bg-card, #ffffff)',
                   border: '1px solid var(--aiims-border-card, #e2e8f0)',
@@ -937,7 +982,7 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
                   e.currentTarget.style.transform = 'translateY(0)';
                 }}
               >
-                <div style={{ flex: '1 1 420px', minWidth: 0 }}>
+                <div style={{ flex: '1 1 min(420px, 100%)', minWidth: 0 }}>
                   <div
                     style={{
                       display: 'flex',
@@ -1001,8 +1046,8 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
                         gap: '6px',
                         padding: '6px 12px',
                         borderRadius: '8px',
-                        backgroundColor: 'var(--aiims-emerald-subtle, #ecfdf5)',
-                        color: 'var(--aiims-emerald-text, #047857)',
+                        backgroundColor: 'var(--aiims-token-mint-bg, #ecfdf5)',
+                        color: 'var(--aiims-token-mint-text, #047857)',
                         fontWeight: 800,
                         fontSize: '13px',
                       }}
@@ -1013,7 +1058,13 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
                   )}
 
                   {sub.rewardAwarded && (sub.rewardAmount || 0) > 0 && (
-                    <span style={{ fontSize: '12px', fontWeight: 700, color: '#b45309' }}>
+                    <span
+                      style={{
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        color: 'var(--aiims-token-sunshine-text, #b45309)',
+                      }}
+                    >
                       +{sub.rewardAmount} AC
                     </span>
                   )}
@@ -1021,10 +1072,8 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
                   <Button
                     variant={isEvaluated ? 'outline' : 'primary'}
                     size="sm"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onReviewSubmission(subId);
-                    }}
+                    href={`/staff/review/${subId}`}
+                    onNavigate={onNavigateToSection}
                     icon={isEvaluated ? <CheckCircle size={14} /> : <ChevronRight size={14} />}
                   >
                     {isEvaluated ? 'View Evaluation' : 'Open & Evaluate'}

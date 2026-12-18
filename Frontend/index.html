@@ -4,6 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>AIIMS — Unlock Your AI Potential</title>
+    <meta name="description" content="AIIMS (AI Intelligence &amp; Mentoring System) helps students discover their AI strengths through diagnostic evaluation, practise guided prompt engineering and build verified AI capabilities with personalised mentoring." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="AIIMS" />
+    <meta property="og:title" content="AIIMS — Unlock Your AI Potential" />
+    <meta property="og:description" content="Discover your AI strengths, practise guided prompt engineering and build verified AI capabilities with personalised mentoring." />
+    <meta property="og:image" content="https://aiims-frontend-black.vercel.app/icons/icon-512.png" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="AIIMS — Unlock Your AI Potential" />
+    <meta name="twitter:description" content="Discover your AI strengths, practise guided prompt engineering and build verified AI capabilities with personalised mentoring." />
     <link rel="manifest" href="/manifest.json" />
     <meta name="theme-color" content="#4f46e5" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -17,11 +26,27 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Nunito:wght@400;500;600;700;800;900&family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet">
     <script>
       if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.protocol === 'http:')) {
-        window.addEventListener('load', function() {
-          navigator.serviceWorker.register('/sw.js').catch(function(err) {
-            console.warn('[PWA] SW registration notice:', err);
+        var isLocalViteDev =
+          /^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname) &&
+          ['3000', '3001', '5173'].indexOf(window.location.port) !== -1;
+        if (isLocalViteDev) {
+          navigator.serviceWorker.getRegistrations().then(function(regs) {
+            regs.forEach(function(reg) { reg.unregister().catch(function() {}); });
+          }).catch(function() {});
+          if ('caches' in window) {
+            caches.keys().then(function(names) {
+              names.forEach(function(name) {
+                if (name.indexOf('aiims-static') === 0) caches.delete(name).catch(function() {});
+              });
+            }).catch(function() {});
+          }
+        } else {
+          window.addEventListener('load', function() {
+            navigator.serviceWorker.register('/sw.js').catch(function(err) {
+              console.warn('[PWA] SW registration notice:', err);
+            });
           });
-        });
+        }
       }
     </script>
     <script>

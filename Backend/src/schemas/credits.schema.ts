@@ -10,13 +10,22 @@ export const awardLevelSchema = z.object({
 
 export type AwardLevelInput = z.infer<typeof awardLevelSchema>;
 
+const SAFE_IDEMPOTENCY_KEY_REGEX = /^[^\s$`\u0000-\u001F\u007F]{1,128}$/;
+
 export const investCreditsSchema = z.object({
   amount: z.coerce
     .number()
     .positive('Valid positive investment amount is required')
-    .finite('Valid positive investment amount is required'),
+    .finite('Valid positive investment amount is required')
+    .refine((v) => Number.isInteger(v), 'Valid positive integer investment amount is required'),
   description: z.string().trim().max(250).optional(),
-  idempotencyKey: z.string().trim().min(1).max(128).optional(),
+  idempotencyKey: z
+    .string()
+    .trim()
+    .min(1, 'idempotencyKey cannot be empty')
+    .max(128, 'idempotencyKey cannot exceed 128 characters')
+    .regex(SAFE_IDEMPOTENCY_KEY_REGEX, 'Invalid idempotencyKey format')
+    .optional(),
 });
 
 export type InvestCreditsInput = z.infer<typeof investCreditsSchema>;

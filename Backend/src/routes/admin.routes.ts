@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { resetUserDevice } from '../controllers/auth.controller';
 import { adminCorrectSubmission } from '../controllers/evaluator.controller';
 import { requireAuth, requireRole } from '../middleware/auth.middleware';
-import { adminRateLimiter } from '../middleware/rateLimit.middleware';
+import { adminRateLimiter, adminReadRateLimiter } from '../middleware/rateLimit.middleware';
 import {
   createEvaluator,
   resendEvaluatorInvite,
@@ -67,7 +67,7 @@ import {
 const router = Router();
 
 // Rate limit all admin routes
-router.use('/admin', adminRateLimiter);
+router.use('/admin', adminReadRateLimiter, adminRateLimiter);
 
 // Admin Evaluator Management
 router.post('/admin/evaluators', requireAuth, requireRole('admin'), createEvaluator);

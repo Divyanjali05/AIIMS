@@ -23,6 +23,22 @@ import { apiClient } from '../../api/client';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
+import { sanitizeHttpUrl } from '../../utils/urlSecurity';
+import { ClarityLevelQuestionModal } from '../../components/staff/ClarityLevelQuestionModal';
+import {
+  ClarityPdfCopyField,
+  type ClarityPdfCopy,
+} from '../../components/staff/ClarityPdfCopyField';
+import { ClarityBulkMaterialUpload } from '../../components/staff/ClarityBulkMaterialUpload';
+import {
+  MAX_CLARITY_MATERIAL_UPLOAD_MB,
+  canHavePdfCopy,
+  getMaterialTypeFormatSpec,
+  isUploadFormatCompatibleWithType,
+  validateClarityMaterialFile,
+} from '../../utils/clarityMaterialFormats';
+import { ModalOverlay } from '../../components/common/ModalOverlay';
+import { InlineAlert } from '../../components/common/InlineAlert';
 
 interface AdminMaterialRow {
   id: string;
@@ -39,6 +55,8 @@ interface AdminMaterialRow {
   externalUrl?: string | null;
   contentBody?: string | null;
   isPublished?: boolean;
+  previewStorageKey?: string | null;
+  previewFileSizeBytes?: number | null;
 }
 
 interface AdminToolLinkRow {
@@ -54,6 +72,8 @@ interface AdminToolLinkRow {
     category: string;
     officialWebsite?: string | null;
     websiteUrl?: string | null;
+    shortDescription?: string | null;
+    description?: string | null;
   } | null;
 }
 
@@ -78,6 +98,7 @@ interface AdminStreamRow {
       slug: string;
       title: string;
       difficulty: string;
+      legacyTopic?: string | null;
       questionLinks: Array<{
         questionId: string;
         question: {
@@ -85,6 +106,7 @@ interface AdminStreamRow {
           title: string;
           topic: string;
           level: string;
+          questionType?: string;
           status: string;
         };
       }>;
@@ -109,7 +131,8 @@ interface DraftWorkflowMaterial {
   localKey: string;
   id?: string | null;
   title: string;
-  materialType: 'PDF' | 'PPT' | 'DOC' | 'NOTES' | 'SUMMARY' | 'LINK' | 'VIDEO';
+  materialType:
+    'PDF' | 'PPT' | 'DOC' | 'NOTES' | 'SUMMARY' | 'LINK' | 'VIDEO' | 'DOCUMENT' | 'HARDWARE_SPEC';
   fileFormat: string;
   description: string;
   externalUrl: string;
@@ -137,17 +160,6 @@ interface DraftWorkflowAiTool {
   isPublished: boolean;
 }
 
-const MAX_MATERIAL_UPLOAD_MB = 25;
-const MAX_MATERIAL_UPLOAD_BYTES = MAX_MATERIAL_UPLOAD_MB * 1024 * 1024;
-const ALLOWED_MATERIAL_EXTENSIONS = ['.pdf', '.doc', '.docx', '.ppt', '.pptx'];
-const ALLOWED_MATERIAL_MIME_MAP: Record<string, string[]> = {
-  '.pdf': ['application/pdf'],
-  '.doc': ['application/msword', 'application/vnd.ms-word'],
-  '.docx': ['application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
-  '.ppt': ['application/vnd.ms-powerpoint'],
-  '.pptx': ['application/vnd.openxmlformats-officedocument.presentationml.presentation'],
-};
-
 const fieldStyle: React.CSSProperties = {
   padding: '8px 10px',
   borderRadius: '8px',
@@ -166,6 +178,8 @@ function formatFileSize(bytes?: number | null): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+const STREAM_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
 function slugifyStreamTitle(title: string): string {
   return title
     .toLowerCase()
@@ -176,37 +190,7 @@ function slugifyStreamTitle(title: string): string {
 }
 
 function validateHttpUrl(rawUrl: string): string | null {
-  try {
-    const parsed = new URL(rawUrl.trim());
-    if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname) {
-      return null;
-    }
-    return parsed.toString();
-  } catch {
-    return null;
-  }
-}
-
-function validateSelectedFile(file: File): string | null {
-  const dotIdx = file.name.lastIndexOf('.');
-  const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : '';
-  if (!ALLOWED_MATERIAL_EXTENSIONS.includes(ext)) {
-    return `Unsupported file format "${ext || 'unknown'}". Allowed formats: PDF, DOC, DOCX, PPT, PPTX.`;
-  }
-  const allowedMimes = ALLOWED_MATERIAL_MIME_MAP[ext] || [];
-  const cleanMime = String(file.type || '')
-    .trim()
-    .toLowerCase();
-  if (!cleanMime || !allowedMimes.includes(cleanMime)) {
-    return `Unsupported or mismatched file MIME type "${cleanMime || 'unknown'}" for ${ext.toUpperCase()}.`;
-  }
-  if (file.size <= 0) {
-    return 'Selected file is empty (0 bytes).';
-  }
-  if (file.size > MAX_MATERIAL_UPLOAD_BYTES) {
-    return `File "${file.name}" (${formatFileSize(file.size)}) exceeds the ${MAX_MATERIAL_UPLOAD_MB} MB limit.`;
-  }
-  return null;
+  return sanitizeHttpUrl(rawUrl);
 }
 
 function createEmptyWorkflowMaterial(): DraftWorkflowMaterial {
@@ -250,6 +234,7 @@ export const AdminClarityCoursesView: React.FC = () => {
   const [selectedStreamId, setSelectedStreamId] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [expandedLevelIds, setExpandedLevelIds] = useState<string[]>([]);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   // Full Create / Edit Stream Workflow State
@@ -285,7 +270,8 @@ export const AdminClarityCoursesView: React.FC = () => {
   const [editingSingleMaterial, setEditingSingleMaterial] = useState<{
     id: string;
     title: string;
-    materialType: 'PDF' | 'PPT' | 'DOC' | 'VIDEO' | 'NOTES' | 'SUMMARY' | 'LINK';
+    materialType:
+      'PDF' | 'PPT' | 'DOC' | 'VIDEO' | 'NOTES' | 'SUMMARY' | 'LINK' | 'DOCUMENT' | 'HARDWARE_SPEC';
     description: string;
     externalUrl: string;
     contentBody: string;
@@ -298,6 +284,10 @@ export const AdminClarityCoursesView: React.FC = () => {
     isUploading: boolean;
     uploadProgress: number;
     uploadError: string | null;
+    previewStorageKey: string | null;
+    previewFileSizeBytes: number | null;
+    previewNew: ClarityPdfCopy | null;
+    isUploadingPreview: boolean;
   } | null>(null);
 
   // Quick Add Material form
@@ -320,6 +310,11 @@ export const AdminClarityCoursesView: React.FC = () => {
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadedFile, setUploadedFile] = useState<PendingClarityUpload | null>(null);
+  const [matPdfCopy, setMatPdfCopy] = useState<ClarityPdfCopy | null>(null);
+  const [isUploadingPdfCopy, setIsUploadingPdfCopy] = useState(false);
+  /** The server's real per-file limit (lower when files are kept in the database) */
+  const [serverMaxUploadMb, setServerMaxUploadMb] = useState<number | null>(null);
+  const maxUploadMb = serverMaxUploadMb ?? MAX_CLARITY_MATERIAL_UPLOAD_MB;
 
   // Quick Link AI Tool form
   const [toolCourseId, setToolCourseId] = useState('');
@@ -327,6 +322,9 @@ export const AdminClarityCoursesView: React.FC = () => {
   const [toolUrlInput, setToolUrlInput] = useState('');
   const [toolNotesInput, setToolNotesInput] = useState('');
   const [isLinkingTool, setIsLinkingTool] = useState(false);
+
+  // Scoped Learning-Level Question Editor modal
+  const [activeQuestionLevelId, setActiveQuestionLevelId] = useState<string | null>(null);
 
   const loadAdminStreams = async () => {
     setLoading(true);
@@ -364,14 +362,14 @@ export const AdminClarityCoursesView: React.FC = () => {
   useEffect(() => {
     if (!workflowMode) return;
     const clean = wfSlug.trim().toLowerCase();
-    if (!clean || clean.length < 2 || !/^[a-z0-9-]+$/.test(clean)) {
+    if (clean.length < 2 || !STREAM_SLUG_PATTERN.test(clean)) {
       setSlugCheckState({
         checking: false,
         available: false,
         reason:
           clean.length === 0
             ? undefined
-            : 'Slug must contain at least 2 lowercase letters, numbers, or hyphens.',
+            : 'Use at least 2 lowercase letters or numbers, with single hyphens between words only.',
       });
       return;
     }
@@ -483,7 +481,9 @@ export const AdminClarityCoursesView: React.FC = () => {
   };
 
   const handleWorkflowMaterialFile = async (localKey: string, file: File) => {
-    const validationErr = validateSelectedFile(file);
+    const currentRow = wfMaterials.find((m) => m.localKey === localKey);
+    const matTypeForRow = currentRow?.materialType || 'PDF';
+    const validationErr = validateClarityMaterialFile(file, matTypeForRow);
     if (validationErr) {
       setWfMaterials((prev) =>
         prev.map((m) =>
@@ -500,9 +500,8 @@ export const AdminClarityCoursesView: React.FC = () => {
       return;
     }
 
-    const existingRow = wfMaterials.find((m) => m.localKey === localKey);
-    if (existingRow?.previewObjectUrl) {
-      URL.revokeObjectURL(existingRow.previewObjectUrl);
+    if (currentRow?.previewObjectUrl) {
+      URL.revokeObjectURL(currentRow.previewObjectUrl);
     }
     const localPreviewUrl = file.type === 'application/pdf' ? URL.createObjectURL(file) : null;
 
@@ -523,6 +522,7 @@ export const AdminClarityCoursesView: React.FC = () => {
     try {
       const targetCourseId = workflowMode === 'edit' ? activeCourse?.id : undefined;
       const res = await apiClient.adminUploadClarityMaterialFile(file, targetCourseId, {
+        materialType: matTypeForRow,
         onProgress: (pct) => {
           setWfMaterials((prev) =>
             prev.map((m) => (m.localKey === localKey ? { ...m, uploadProgress: pct } : m))
@@ -542,12 +542,6 @@ export const AdminClarityCoursesView: React.FC = () => {
             return {
               ...m,
               title: autoTitle,
-              materialType:
-                res.upload.fileFormat === 'PDF'
-                  ? 'PDF'
-                  : res.upload.fileFormat === 'PPT' || res.upload.fileFormat === 'PPTX'
-                    ? 'PPT'
-                    : 'DOC',
               fileFormat: res.upload.fileFormat,
               storageKey: res.upload.storageKey,
               originalFileName: res.upload.originalFileName,
@@ -597,8 +591,10 @@ export const AdminClarityCoursesView: React.FC = () => {
       issues.push('Stream Name must be at least 2 characters.');
     }
     const cleanSlug = wfSlug.trim().toLowerCase();
-    if (!cleanSlug || !/^[a-z0-9-]+$/.test(cleanSlug)) {
-      issues.push('Stream Slug must use lowercase letters, numbers, and hyphens only.');
+    if (!STREAM_SLUG_PATTERN.test(cleanSlug)) {
+      issues.push(
+        'Stream Slug must use lowercase letters and numbers, with single hyphens between words only.'
+      );
     } else if (slugCheckState.checking) {
       issues.push('Checking Stream Slug uniqueness...');
     } else if (!slugCheckState.available) {
@@ -791,7 +787,7 @@ export const AdminClarityCoursesView: React.FC = () => {
     setErrorMsg(null);
     setSuccessMsg(null);
 
-    const validationErr = validateSelectedFile(file);
+    const validationErr = validateClarityMaterialFile(file, matType);
     if (validationErr) {
       setSelectedFileMeta({ name: file.name, size: file.size });
       setUploadedFile(null);
@@ -819,9 +815,11 @@ export const AdminClarityCoursesView: React.FC = () => {
 
     try {
       const res = await apiClient.adminUploadClarityMaterialFile(file, targetCourseId, {
+        materialType: matType,
         onProgress: (pct) => setUploadProgress(pct),
         signal: controller.signal,
       });
+      if (typeof res?.maxUploadMb === 'number') setServerMaxUploadMb(res.maxUploadMb);
       if (res?.success && res.upload) {
         setUploadedFile(res.upload);
         setMatFormat(res.upload.fileFormat);
@@ -854,12 +852,17 @@ export const AdminClarityCoursesView: React.FC = () => {
       uploadAbortRef.current = null;
     }
     const keyToDelete = uploadedFile?.storageKey;
+    const copyKeyToDelete = matPdfCopy?.storageKey;
     setSelectedFileMeta(null);
     setUploadedFile(null);
+    setMatPdfCopy(null);
     setUploadProgress(0);
     setUploadError(null);
     setIsUploadingFile(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
+    if (copyKeyToDelete) {
+      apiClient.adminDeleteUploadedClarityFile(copyKeyToDelete).catch(() => {});
+    }
     if (keyToDelete) {
       await apiClient.adminDeleteUploadedClarityFile(keyToDelete).catch(() => {});
     }
@@ -872,7 +875,7 @@ export const AdminClarityCoursesView: React.FC = () => {
       setErrorMsg('Please select a Clarity course before adding study materials.');
       return;
     }
-    if (isUploadingFile) {
+    if (isUploadingFile || isUploadingPdfCopy) {
       setErrorMsg('Please wait until the file upload finishes before publishing.');
       return;
     }
@@ -881,14 +884,17 @@ export const AdminClarityCoursesView: React.FC = () => {
       return;
     }
     if (!uploadedFile && !matUrl.trim() && !matContent.trim()) {
+      const spec = getMaterialTypeFormatSpec(matType);
       setErrorMsg(
-        'Please upload a file (PDF, DOC, DOCX, PPT, PPTX), enter an external resource URL, or add inline Markdown content.'
+        `Please upload a file (${spec.label}), enter an external resource URL, or add inline Markdown content.`
       );
       return;
     }
     setErrorMsg(null);
     setSuccessMsg(null);
     setIsPublishingMat(true);
+    const pdfCopy =
+      uploadedFile && canHavePdfCopy(matType, uploadedFile.fileFormat) ? matPdfCopy : null;
     try {
       const res = await apiClient.adminCreateClarityMaterial({
         courseId: targetCourseId,
@@ -903,6 +909,8 @@ export const AdminClarityCoursesView: React.FC = () => {
         contentBody: matContent.trim() || null,
         externalUrl: matUrl.trim() || null,
         isPublished: matIsPublished,
+        previewStorageKey: pdfCopy?.storageKey ?? null,
+        previewFileSizeBytes: pdfCopy?.fileSizeBytes ?? null,
       });
       if (res?.success) {
         setSuccessMsg(
@@ -913,6 +921,7 @@ export const AdminClarityCoursesView: React.FC = () => {
         setMatUrl('');
         setSelectedFileMeta(null);
         setUploadedFile(null);
+        setMatPdfCopy(null);
         setUploadProgress(0);
         setUploadError(null);
         if (fileInputRef.current) fileInputRef.current.value = '';
@@ -999,10 +1008,15 @@ export const AdminClarityCoursesView: React.FC = () => {
   const handleSaveSingleMaterialEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingSingleMaterial) return;
-    if (editingSingleMaterial.isUploading) {
+    if (editingSingleMaterial.isUploading || editingSingleMaterial.isUploadingPreview) {
       setErrorMsg('Please wait for replacement file upload to finish.');
       return;
     }
+    // A PDF copy only makes sense next to a PPTX / DOCX / XLSX file
+    const keepsPdfCopy = canHavePdfCopy(
+      editingSingleMaterial.materialType,
+      editingSingleMaterial.fileFormat
+    );
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
@@ -1018,6 +1032,8 @@ export const AdminClarityCoursesView: React.FC = () => {
         fileFormat: editingSingleMaterial.fileFormat,
         mimeType: editingSingleMaterial.mimeType,
         fileSizeBytes: editingSingleMaterial.fileSizeBytes,
+        previewStorageKey: keepsPdfCopy ? editingSingleMaterial.previewStorageKey : null,
+        previewFileSizeBytes: keepsPdfCopy ? editingSingleMaterial.previewFileSizeBytes : null,
       });
       if (res?.success) {
         setSuccessMsg(`Updated study material "${res.material.title}".`);
@@ -1118,8 +1134,8 @@ export const AdminClarityCoursesView: React.FC = () => {
           style={{
             padding: '12px 14px',
             borderRadius: '10px',
-            backgroundColor: '#fee2e2',
-            color: '#991b1b',
+            backgroundColor: 'var(--aiims-card-rose-bg, #fee2e2)',
+            color: 'var(--aiims-card-rose-text, #991b1b)',
             fontSize: '13px',
             display: 'flex',
             gap: '8px',
@@ -1134,8 +1150,8 @@ export const AdminClarityCoursesView: React.FC = () => {
           style={{
             padding: '12px 14px',
             borderRadius: '10px',
-            backgroundColor: '#dcfce7',
-            color: '#166534',
+            backgroundColor: 'var(--aiims-card-mint-bg, #dcfce7)',
+            color: 'var(--aiims-card-mint-text, #166534)',
             fontSize: '13px',
             display: 'flex',
             gap: '8px',
@@ -1198,6 +1214,7 @@ export const AdminClarityCoursesView: React.FC = () => {
               >
                 <div>
                   <label
+                    htmlFor="admin-clarity-courses-view-field-1"
                     style={{
                       fontSize: '12px',
                       fontWeight: 700,
@@ -1208,6 +1225,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                     Stream Name *
                   </label>
                   <input
+                    id="admin-clarity-courses-view-field-1"
                     required
                     placeholder="e.g., Generative AI Engineering"
                     value={wfTitle}
@@ -1223,6 +1241,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                 </div>
                 <div>
                   <label
+                    htmlFor="admin-clarity-courses-view-field-2"
                     style={{
                       fontSize: '12px',
                       fontWeight: 700,
@@ -1233,13 +1252,21 @@ export const AdminClarityCoursesView: React.FC = () => {
                     Stream Slug *
                   </label>
                   <input
+                    id="admin-clarity-courses-view-field-2"
                     required
                     placeholder="e.g., generative-ai-engineering"
                     value={wfSlug}
                     onChange={(e) => {
                       setWfSlugTouched(true);
-                      setWfSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'));
+                      // A hyphen at the end may still be followed by a word, so it is trimmed on blur
+                      setWfSlug(
+                        e.target.value
+                          .toLowerCase()
+                          .replace(/[^a-z0-9]+/g, '-')
+                          .replace(/^-/, '')
+                      );
                     }}
+                    onBlur={() => setWfSlug((current) => slugifyStreamTitle(current))}
                     style={fieldStyle}
                   />
                   {wfSlug.trim().length > 0 && (
@@ -1248,10 +1275,10 @@ export const AdminClarityCoursesView: React.FC = () => {
                         marginTop: '4px',
                         fontSize: '11.5px',
                         color: slugCheckState.checking
-                          ? '#64748b'
+                          ? 'var(--aiims-text-muted, #64748b)'
                           : slugCheckState.available
-                            ? '#15803d'
-                            : '#dc2626',
+                            ? 'var(--aiims-card-mint-text, #15803d)'
+                            : 'var(--aiims-token-coral-accent, #dc2626)',
                       }}
                     >
                       {slugCheckState.checking
@@ -1264,6 +1291,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                 </div>
                 <div>
                   <label
+                    htmlFor="admin-clarity-courses-view-field-3"
                     style={{
                       fontSize: '12px',
                       fontWeight: 700,
@@ -1274,6 +1302,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                     Category / Domain *
                   </label>
                   <input
+                    id="admin-clarity-courses-view-field-3"
                     required
                     placeholder="e.g., AI Engineering, Prompt Design"
                     value={wfCategory}
@@ -1283,6 +1312,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                 </div>
                 <div>
                   <label
+                    htmlFor="admin-clarity-courses-view-field-4"
                     style={{
                       fontSize: '12px',
                       fontWeight: 700,
@@ -1293,6 +1323,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                     Estimated Hours
                   </label>
                   <input
+                    id="admin-clarity-courses-view-field-4"
                     type="number"
                     min={1}
                     max={200}
@@ -1311,6 +1342,7 @@ export const AdminClarityCoursesView: React.FC = () => {
               >
                 <div>
                   <label
+                    htmlFor="admin-clarity-courses-view-field-5"
                     style={{
                       fontSize: '12px',
                       fontWeight: 700,
@@ -1321,6 +1353,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                     Tagline
                   </label>
                   <input
+                    id="admin-clarity-courses-view-field-5"
                     placeholder="Concise subtitle shown on catalog card"
                     value={wfTagline}
                     onChange={(e) => setWfTagline(e.target.value)}
@@ -1329,6 +1362,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                 </div>
                 <div>
                   <label
+                    htmlFor="admin-clarity-courses-view-field-6"
                     style={{
                       fontSize: '12px',
                       fontWeight: 700,
@@ -1339,6 +1373,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                     Description
                   </label>
                   <textarea
+                    id="admin-clarity-courses-view-field-6"
                     rows={2}
                     placeholder="Detailed learning outcomes and overview for students"
                     value={wfDescription}
@@ -1442,7 +1477,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                         style={{
                           border: 'none',
                           background: 'none',
-                          color: '#dc2626',
+                          color: 'var(--aiims-token-coral-accent, #dc2626)',
                           fontSize: '12px',
                           fontWeight: 600,
                           cursor: 'pointer',
@@ -1463,6 +1498,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                       }}
                     >
                       <input
+                        aria-label="Material Title *"
                         placeholder="Material Title *"
                         value={mat.title}
                         onChange={(e) =>
@@ -1477,6 +1513,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                         style={fieldStyle}
                       />
                       <select
+                        aria-label="Material type"
                         value={mat.materialType}
                         onChange={(e) =>
                           setWfMaterials((prev) =>
@@ -1530,7 +1567,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                             <div
                               style={{
                                 height: '6px',
-                                backgroundColor: '#e2e8f0',
+                                backgroundColor: 'var(--aiims-border-card, #e2e8f0)',
                                 borderRadius: '999px',
                                 overflow: 'hidden',
                                 marginTop: '4px',
@@ -1554,11 +1591,14 @@ export const AdminClarityCoursesView: React.FC = () => {
                               flexWrap: 'wrap',
                             }}
                           >
-                            <CheckCircle2 size={14} style={{ color: '#16a34a' }} />
+                            <CheckCircle2
+                              size={14}
+                              style={{ color: 'var(--aiims-token-mint-accent, #16a34a)' }}
+                            />
                             <strong>
                               {mat.originalFileName || `${mat.title}.${mat.fileFormat}`}
                             </strong>
-                            <span style={{ color: '#64748b' }}>
+                            <span style={{ color: 'var(--aiims-text-muted, #64748b)' }}>
                               ({mat.fileFormat} · {formatFileSize(mat.fileSizeBytes)})
                             </span>
                             {(mat.previewObjectUrl || (mat.id && mat.fileUrl)) && (
@@ -1573,7 +1613,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 style={{
-                                  color: '#2563eb',
+                                  color: 'var(--aiims-token-sky-accent, #2563eb)',
                                   fontWeight: 600,
                                   display: 'inline-flex',
                                   alignItems: 'center',
@@ -1586,12 +1626,19 @@ export const AdminClarityCoursesView: React.FC = () => {
                             )}
                           </div>
                         ) : (
-                          <span style={{ color: '#64748b' }}>
-                            Drag and drop PDF, DOC, DOCX, PPT, PPTX here or Browse Files (max 25 MB)
+                          <span style={{ color: 'var(--aiims-text-muted, #64748b)' }}>
+                            Drag and drop {getMaterialTypeFormatSpec(mat.materialType).label} here
+                            or Browse Files (max {maxUploadMb} MB)
                           </span>
                         )}
                         {mat.uploadError && (
-                          <div style={{ color: '#dc2626', fontSize: '12px', marginTop: '4px' }}>
+                          <div
+                            style={{
+                              color: 'var(--aiims-token-coral-accent, #dc2626)',
+                              fontSize: '12px',
+                              marginTop: '4px',
+                            }}
+                          >
                             {mat.uploadError}
                           </div>
                         )}
@@ -1601,7 +1648,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                         style={{
                           padding: '6px 12px',
                           borderRadius: '8px',
-                          border: '1px solid #cbd5e1',
+                          border: '1px solid var(--aiims-input-border, #cbd5e1)',
                           fontSize: '12px',
                           fontWeight: 700,
                           cursor: 'pointer',
@@ -1611,7 +1658,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                         {mat.storageKey ? 'Replace File' : 'Upload File'}
                         <input
                           type="file"
-                          accept=".pdf,.doc,.docx,.ppt,.pptx"
+                          accept={getMaterialTypeFormatSpec(mat.materialType).accept}
                           style={{ display: 'none' }}
                           onChange={(e) => {
                             const f = e.target.files?.[0];
@@ -1630,6 +1677,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                       }}
                     >
                       <input
+                        aria-label="Optional External Resource URL (https://...)"
                         placeholder="Optional External Resource URL (https://...)"
                         value={mat.externalUrl}
                         onChange={(e) =>
@@ -1644,6 +1692,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                         style={fieldStyle}
                       />
                       <textarea
+                        aria-label="Optional Description / Markdown Summary"
                         rows={2}
                         placeholder="Optional Description / Markdown Summary"
                         value={mat.contentBody || mat.description}
@@ -1747,6 +1796,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                     >
                       <div>
                         <input
+                          aria-label={`Tool Name #${idx + 1} (e.g., ChatGPT) *`}
                           placeholder={`Tool Name #${idx + 1} (e.g., ChatGPT) *`}
                           value={tool.toolName}
                           onChange={(e) =>
@@ -1763,6 +1813,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                       </div>
                       <div>
                         <input
+                          aria-label="https://example.com *"
                           type="url"
                           placeholder="https://example.com *"
                           value={tool.toolUrl}
@@ -1781,12 +1832,19 @@ export const AdminClarityCoursesView: React.FC = () => {
                           }}
                         />
                         {!isUrlValid && (
-                          <div style={{ color: '#dc2626', fontSize: '11px', marginTop: '3px' }}>
+                          <div
+                            style={{
+                              color: 'var(--aiims-token-coral-accent, #dc2626)',
+                              fontSize: '11px',
+                              marginTop: '3px',
+                            }}
+                          >
                             Enter a valid http:// or https:// URL.
                           </div>
                         )}
                       </div>
                       <input
+                        aria-label="Purpose or notes (optional)"
                         placeholder="Optional Purpose / Notes"
                         value={tool.usageNotes}
                         onChange={(e) =>
@@ -1935,8 +1993,18 @@ export const AdminClarityCoursesView: React.FC = () => {
                 <strong style={{ fontSize: '15px', color: 'var(--text-primary, #0f172a)' }}>
                   {s.title}
                 </strong>
-                <Badge variant={s.isPublished ? 'success' : 'neutral'} size="sm">
-                  {s.isPublished ? 'Published' : 'Draft'}
+                {/* A published stream with no course is not shown to students (BUG-026) */}
+                <Badge
+                  variant={
+                    s.isPublished ? (s.courses.length === 0 ? 'warning' : 'success') : 'neutral'
+                  }
+                  size="sm"
+                >
+                  {s.isPublished
+                    ? s.courses.length === 0
+                      ? 'Published · hidden (no courses)'
+                      : 'Published'
+                    : 'Draft'}
                 </Badge>
               </div>
               <div
@@ -1976,7 +2044,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                   <Badge variant={selectedStream.isPublished ? 'success' : 'neutral'} size="sm">
                     {selectedStream.isPublished ? 'Published on Student Portal' : 'Draft (Hidden)'}
                   </Badge>
-                  <span style={{ fontSize: '12px', color: '#64748b' }}>
+                  <span style={{ fontSize: '12px', color: 'var(--aiims-text-muted, #64748b)' }}>
                     slug: <code>{selectedStream.slug}</code>
                   </span>
                 </div>
@@ -1984,7 +2052,13 @@ export const AdminClarityCoursesView: React.FC = () => {
                   {selectedStream.title}
                 </h3>
                 {selectedStream.tagline && (
-                  <p style={{ margin: '2px 0 0', fontSize: '13px', color: '#64748b' }}>
+                  <p
+                    style={{
+                      margin: '2px 0 0',
+                      fontSize: '13px',
+                      color: 'var(--aiims-text-muted, #64748b)',
+                    }}
+                  >
                     {selectedStream.tagline}
                   </p>
                 )}
@@ -2083,11 +2157,11 @@ export const AdminClarityCoursesView: React.FC = () => {
                   assignments
                 </div>
 
-                {/* Level Question Counts */}
+                {/* Level Question Counts & Scoped Level Question Management */}
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
                     gap: '10px',
                   }}
                 >
@@ -2095,15 +2169,120 @@ export const AdminClarityCoursesView: React.FC = () => {
                     <div
                       key={lvl.id}
                       style={{
-                        padding: '10px 12px',
+                        padding: '12px',
                         borderRadius: '10px',
                         border: '1px solid var(--border-color, #e2e8f0)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        gap: '8px',
                       }}
                     >
-                      <div style={{ fontWeight: 700, fontSize: '13.5px' }}>{lvl.title}</div>
-                      <div style={{ fontSize: '12px', color: 'var(--text-secondary, #64748b)' }}>
-                        Difficulty: {lvl.difficulty} · {lvl.questionLinks.length} linked questions
+                      <div>
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: '8px',
+                          }}
+                        >
+                          <div style={{ fontWeight: 700, fontSize: '13.5px' }}>{lvl.title}</div>
+                          <Badge
+                            variant={lvl.questionLinks.length > 0 ? 'sky' : 'neutral'}
+                            size="sm"
+                          >
+                            {lvl.difficulty}
+                          </Badge>
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '12px',
+                            color: 'var(--text-secondary, #64748b)',
+                            marginTop: '2px',
+                          }}
+                        >
+                          {lvl.questionLinks.length} linked question
+                          {lvl.questionLinks.length === 1 ? '' : 's'}
+                        </div>
+                        {lvl.questionLinks.length > 0 ? (
+                          <div
+                            style={{
+                              marginTop: '6px',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '3px',
+                              fontSize: '11.5px',
+                              color: 'var(--text-secondary, #475569)',
+                            }}
+                          >
+                            {(expandedLevelIds.includes(lvl.id)
+                              ? lvl.questionLinks
+                              : lvl.questionLinks.slice(0, 3)
+                            ).map((link) => (
+                              <div
+                                key={link.questionId}
+                                title={link.question.title}
+                                style={{
+                                  whiteSpace: 'nowrap',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                }}
+                              >
+                                • [{link.question.questionType || 'PROMPT'} · {link.question.status}
+                                ] {link.question.title}
+                              </div>
+                            ))}
+                            {lvl.questionLinks.length > 3 && (
+                              <button
+                                type="button"
+                                aria-expanded={expandedLevelIds.includes(lvl.id)}
+                                onClick={() =>
+                                  setExpandedLevelIds((current) =>
+                                    current.includes(lvl.id)
+                                      ? current.filter((id) => id !== lvl.id)
+                                      : [...current, lvl.id]
+                                  )
+                                }
+                                style={{
+                                  alignSelf: 'flex-start',
+                                  padding: '4px 0',
+                                  border: 'none',
+                                  background: 'none',
+                                  fontSize: '11.5px',
+                                  fontWeight: 700,
+                                  textDecoration: 'underline',
+                                  color: 'var(--aiims-token-sky-accent, #2563eb)',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                {expandedLevelIds.includes(lvl.id)
+                                  ? 'Show fewer'
+                                  : `+${lvl.questionLinks.length - 3} more in ${lvl.title}`}
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <div
+                            style={{
+                              marginTop: '6px',
+                              fontSize: '11.5px',
+                              color: 'var(--text-secondary, #64748b)',
+                            }}
+                          >
+                            No questions mapped yet.
+                          </div>
+                        )}
                       </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        icon={<Plus size={13} />}
+                        onClick={() => setActiveQuestionLevelId(lvl.id)}
+                      >
+                        {lvl.title} / {lvl.difficulty} — Add Questions
+                      </Button>
                     </div>
                   ))}
                 </div>
@@ -2195,7 +2374,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                               rel="noopener noreferrer"
                               title={m.fileFormat === 'PDF' ? 'Preview PDF' : 'Download File'}
                               style={{
-                                color: '#2563eb',
+                                color: 'var(--aiims-token-sky-accent, #2563eb)',
                                 display: 'inline-flex',
                                 alignItems: 'center',
                               }}
@@ -2235,12 +2414,16 @@ export const AdminClarityCoursesView: React.FC = () => {
                                 isUploading: false,
                                 uploadProgress: 0,
                                 uploadError: null,
+                                previewStorageKey: m.previewStorageKey || null,
+                                previewFileSizeBytes: m.previewFileSizeBytes ?? null,
+                                previewNew: null,
+                                isUploadingPreview: false,
                               })
                             }
                             style={{
                               border: 'none',
                               background: 'none',
-                              color: '#2563eb',
+                              color: 'var(--aiims-token-sky-accent, #2563eb)',
                               cursor: 'pointer',
                             }}
                           >
@@ -2310,7 +2493,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                             style={{
                               border: 'none',
                               background: 'none',
-                              color: '#dc2626',
+                              color: 'var(--aiims-token-coral-accent, #dc2626)',
                               cursor: 'pointer',
                             }}
                           >
@@ -2362,7 +2545,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 style={{
-                                  color: '#2563eb',
+                                  color: 'var(--aiims-token-sky-accent, #2563eb)',
                                   fontWeight: 700,
                                   textDecoration: 'none',
                                   display: 'inline-flex',
@@ -2377,13 +2560,18 @@ export const AdminClarityCoursesView: React.FC = () => {
                             ) : (
                               <span style={{ fontWeight: 600 }}>{displayName}</span>
                             )}
-                            {t.usageNotes && (
-                              <div
-                                style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}
-                              >
-                                {t.usageNotes}
-                              </div>
-                            )}
+                            <div
+                              style={{
+                                fontSize: '11.5px',
+                                color: 'var(--aiims-text-muted, #64748b)',
+                                marginTop: '2px',
+                              }}
+                            >
+                              {t.usageNotes ||
+                                t.tool?.shortDescription ||
+                                t.tool?.description ||
+                                'No usage notes yet. Use Edit to describe how learners should use this tool.'}
+                            </div>
                           </div>
                           <div
                             style={{
@@ -2394,6 +2582,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                             }}
                           >
                             <button
+                              aria-label="Edit AI tool name or URL"
                               type="button"
                               title="Edit AI tool name or URL"
                               onClick={() =>
@@ -2408,7 +2597,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                               style={{
                                 border: 'none',
                                 background: 'none',
-                                color: '#2563eb',
+                                color: 'var(--aiims-token-sky-accent, #2563eb)',
                                 cursor: 'pointer',
                               }}
                             >
@@ -2443,7 +2632,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                               style={{
                                 border: 'none',
                                 background: 'none',
-                                color: '#dc2626',
+                                color: 'var(--aiims-token-coral-accent, #dc2626)',
                                 cursor: 'pointer',
                               }}
                             >
@@ -2514,7 +2703,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                             style={{
                               border: 'none',
                               background: 'none',
-                              color: '#dc2626',
+                              color: 'var(--aiims-token-coral-accent, #dc2626)',
                               cursor: 'pointer',
                             }}
                           >
@@ -2556,10 +2745,35 @@ export const AdminClarityCoursesView: React.FC = () => {
               <BookOpen size={15} /> Add Course Study Material
             </div>
             <select
+              aria-label="Material type"
               value={matType}
-              onChange={(e) =>
-                setMatType(e.target.value as 'PPT' | 'DOCUMENT' | 'HARDWARE_SPEC' | 'VIDEO')
-              }
+              onChange={(e) => {
+                const nextType = e.target.value as 'PPT' | 'DOCUMENT' | 'HARDWARE_SPEC' | 'VIDEO';
+                setMatType(nextType);
+                const spec = getMaterialTypeFormatSpec(nextType);
+                if (!uploadedFile) {
+                  setMatFormat(spec.defaultFormat);
+                } else if (
+                  !isUploadFormatCompatibleWithType(
+                    nextType,
+                    uploadedFile.originalFileName || uploadedFile.fileFormat
+                  )
+                ) {
+                  const keyToDelete = uploadedFile.storageKey;
+                  setUploadedFile(null);
+                  setSelectedFileMeta(null);
+                  setUploadProgress(0);
+                  if (fileInputRef.current) fileInputRef.current.value = '';
+                  if (keyToDelete) {
+                    apiClient.adminDeleteUploadedClarityFile(keyToDelete).catch(() => {});
+                  }
+                  setUploadError(
+                    `Previous file "${uploadedFile.originalFileName}" is not valid for ${nextType}. Supported formats: ${spec.label}.`
+                  );
+                } else {
+                  setUploadError(null);
+                }
+              }}
               style={fieldStyle}
             >
               <option value="PPT">PPT Presentation</option>
@@ -2568,6 +2782,7 @@ export const AdminClarityCoursesView: React.FC = () => {
               <option value="VIDEO">Video Session</option>
             </select>
             <input
+              aria-label="Material title"
               required
               placeholder="Material Title"
               value={matTitle}
@@ -2591,7 +2806,9 @@ export const AdminClarityCoursesView: React.FC = () => {
               style={{
                 padding: '14px',
                 borderRadius: '10px',
-                border: isDraggingFile ? '2px dashed #2563eb' : '1.5px dashed #cbd5e1',
+                border: isDraggingFile
+                  ? '2px dashed #2563eb'
+                  : '1.5px dashed var(--aiims-input-border, #cbd5e1)',
                 backgroundColor: isDraggingFile ? 'rgba(37, 99, 235, 0.06)' : 'transparent',
                 display: 'flex',
                 flexDirection: 'column',
@@ -2600,7 +2817,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                 textAlign: 'center',
               }}
             >
-              <UploadCloud size={22} style={{ color: '#2563eb' }} />
+              <UploadCloud size={22} style={{ color: 'var(--aiims-token-sky-accent, #2563eb)' }} />
               <div style={{ fontSize: '12.5px', fontWeight: 600 }}>
                 Drag and drop your file here or{' '}
                 <button
@@ -2609,7 +2826,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                   style={{
                     border: 'none',
                     background: 'none',
-                    color: '#2563eb',
+                    color: 'var(--aiims-token-sky-accent, #2563eb)',
                     fontWeight: 700,
                     cursor: 'pointer',
                     textDecoration: 'underline',
@@ -2619,13 +2836,30 @@ export const AdminClarityCoursesView: React.FC = () => {
                   Browse Files
                 </button>
               </div>
-              <div style={{ fontSize: '11.5px', color: '#64748b' }}>
-                Supported formats: PDF, DOC, DOCX, PPT, PPTX (Max {MAX_MATERIAL_UPLOAD_MB} MB)
+              <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-muted, #64748b)' }}>
+                Supported formats: {getMaterialTypeFormatSpec(matType).label} (Max {maxUploadMb} MB)
               </div>
+              {getMaterialTypeFormatSpec(matType).note && (
+                <div
+                  style={{
+                    fontSize: '11px',
+                    color: 'var(--aiims-card-amber-text, #92400e)',
+                    backgroundColor: 'rgba(245, 158, 11, 0.1)',
+                    border: '1px solid rgba(245, 158, 11, 0.35)',
+                    borderRadius: '6px',
+                    padding: '6px 8px',
+                    width: '100%',
+                    boxSizing: 'border-box',
+                  }}
+                >
+                  {getMaterialTypeFormatSpec(matType).note}
+                </div>
+              )}
               <input
+                aria-label="Choose a material file"
                 ref={fileInputRef}
                 type="file"
-                accept=".pdf,.doc,.docx,.ppt,.pptx"
+                accept={getMaterialTypeFormatSpec(matType).accept}
                 style={{ display: 'none' }}
                 onChange={(e) => {
                   const file = e.target.files?.[0];
@@ -2658,7 +2892,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                       style={{
                         border: 'none',
                         background: 'none',
-                        color: '#dc2626',
+                        color: 'var(--aiims-token-coral-accent, #dc2626)',
                         fontSize: '11px',
                         cursor: 'pointer',
                       }}
@@ -2666,7 +2900,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                       Remove
                     </button>
                   </div>
-                  <div style={{ fontSize: '11px', color: '#64748b' }}>
+                  <div style={{ fontSize: '11px', color: 'var(--aiims-text-muted, #64748b)' }}>
                     {formatFileSize(selectedFileMeta.size)}
                     {isUploadingFile && ` · Uploading ${uploadProgress}%`}
                     {uploadedFile && ' · Uploaded'}
@@ -2674,17 +2908,46 @@ export const AdminClarityCoursesView: React.FC = () => {
                 </div>
               )}
               {uploadError && (
-                <div style={{ fontSize: '12px', color: '#dc2626' }}>{uploadError}</div>
+                <div
+                  style={{ fontSize: '12px', color: 'var(--aiims-token-coral-accent, #dc2626)' }}
+                >
+                  {uploadError}
+                </div>
               )}
             </div>
 
+            {uploadedFile && canHavePdfCopy(matType, uploadedFile.fileFormat) && (
+              <ClarityPdfCopyField
+                courseId={matCourseId || activeCourse?.id}
+                materialType={matType}
+                value={matPdfCopy}
+                onChange={setMatPdfCopy}
+                onBusyChange={setIsUploadingPdfCopy}
+              />
+            )}
+
+            <ClarityBulkMaterialUpload
+              courseId={matCourseId || activeCourse?.id}
+              materialType={matType}
+              isPublished={matIsPublished}
+              onMaxUploadMb={setServerMaxUploadMb}
+              onFinished={async (count) => {
+                setSuccessMsg(
+                  `${count} material${count === 1 ? '' : 's'} ${matIsPublished ? 'published' : 'saved as drafts'}.`
+                );
+                await loadAdminStreams();
+              }}
+            />
+
             <input
+              aria-label="External / Resource URL (optional)"
               placeholder="External / Resource URL (optional)"
               value={matUrl}
               onChange={(e) => setMatUrl(e.target.value)}
               style={fieldStyle}
             />
             <textarea
+              aria-label="Inline Markdown / Summary Content (optional)"
               rows={2}
               placeholder="Inline Markdown / Summary Content (optional)"
               value={matContent}
@@ -2713,7 +2976,10 @@ export const AdminClarityCoursesView: React.FC = () => {
               variant="sky"
               size="sm"
               disabled={
-                isUploadingFile || isPublishingMat || Boolean(selectedFileMeta && !uploadedFile)
+                isUploadingFile ||
+                isUploadingPdfCopy ||
+                isPublishingMat ||
+                Boolean(selectedFileMeta && !uploadedFile)
               }
               icon={<Plus size={14} />}
             >
@@ -2745,6 +3011,7 @@ export const AdminClarityCoursesView: React.FC = () => {
               <Wrench size={15} /> Link Catalog AI Tool
             </div>
             <input
+              aria-label="AI tool name"
               required
               placeholder="Enter AI Tool Name (e.g., ChatGPT)"
               value={toolNameInput}
@@ -2752,6 +3019,7 @@ export const AdminClarityCoursesView: React.FC = () => {
               style={fieldStyle}
             />
             <input
+              aria-label="AI tool URL"
               required
               type="url"
               placeholder="https://example.com"
@@ -2760,6 +3028,7 @@ export const AdminClarityCoursesView: React.FC = () => {
               style={fieldStyle}
             />
             <input
+              aria-label="Purpose or role (optional)"
               placeholder="Optional Purpose / Role Description"
               value={toolNotesInput}
               onChange={(e) => setToolNotesInput(e.target.value)}
@@ -2780,19 +3049,10 @@ export const AdminClarityCoursesView: React.FC = () => {
 
       {/* Preview Stream Modal */}
       {showPreviewModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.6)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-            zIndex: 1000,
-          }}
+        <ModalOverlay
+          onClose={() => setShowPreviewModal(false)}
+          label={wfTitle || 'Untitled Stream'}
+          zIndex={1000}
         >
           <div
             style={{
@@ -2814,6 +3074,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                 Student Portal Stream Preview
               </Badge>
               <button
+                aria-label="Close"
                 type="button"
                 onClick={() => setShowPreviewModal(false)}
                 style={{ border: 'none', background: 'none', cursor: 'pointer' }}
@@ -2822,7 +3083,7 @@ export const AdminClarityCoursesView: React.FC = () => {
               </button>
             </div>
             <div>
-              <div style={{ fontSize: '12px', color: '#64748b' }}>
+              <div style={{ fontSize: '12px', color: 'var(--aiims-text-muted, #64748b)' }}>
                 {wfCategory || 'Category'} · {wfEstimatedHours} hrs · slug:{' '}
                 <code>{wfSlug || 'stream-slug'}</code>
               </div>
@@ -2830,12 +3091,24 @@ export const AdminClarityCoursesView: React.FC = () => {
                 {wfTitle || 'Untitled Stream'}
               </h3>
               {wfTagline && (
-                <div style={{ fontSize: '14px', fontWeight: 600, color: '#475569' }}>
+                <div
+                  style={{
+                    fontSize: '14px',
+                    fontWeight: 600,
+                    color: 'var(--aiims-text-secondary, #475569)',
+                  }}
+                >
                   {wfTagline}
                 </div>
               )}
               {wfDescription && (
-                <p style={{ fontSize: '13px', color: '#475569', marginTop: '8px' }}>
+                <p
+                  style={{
+                    fontSize: '13px',
+                    color: 'var(--aiims-text-secondary, #475569)',
+                    marginTop: '8px',
+                  }}
+                >
                   {wfDescription}
                 </p>
               )}
@@ -2844,7 +3117,13 @@ export const AdminClarityCoursesView: React.FC = () => {
             <div>
               <strong style={{ fontSize: '13px' }}>Study Materials ({wfMaterials.length})</strong>
               {wfMaterials.length === 0 ? (
-                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '4px' }}>
+                <div
+                  style={{
+                    fontSize: '12px',
+                    color: 'var(--aiims-text-muted, #64748b)',
+                    marginTop: '4px',
+                  }}
+                >
                   No study materials attached.
                 </div>
               ) : (
@@ -2869,7 +3148,13 @@ export const AdminClarityCoursesView: React.FC = () => {
             <div>
               <strong style={{ fontSize: '13px' }}>Linked AI Tools ({wfAiTools.length})</strong>
               {wfAiTools.length === 0 ? (
-                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '4px' }}>
+                <div
+                  style={{
+                    fontSize: '12px',
+                    color: 'var(--aiims-text-muted, #64748b)',
+                    marginTop: '4px',
+                  }}
+                >
                   No AI tools linked.
                 </div>
               ) : (
@@ -2891,7 +3176,10 @@ export const AdminClarityCoursesView: React.FC = () => {
                           href={href}
                           target="_blank"
                           rel="noopener noreferrer"
-                          style={{ color: '#2563eb', fontWeight: 700 }}
+                          style={{
+                            color: 'var(--aiims-token-sky-accent, #2563eb)',
+                            fontWeight: 700,
+                          }}
                         >
                           {t.toolName || 'AI Tool'}
                         </a>
@@ -2899,7 +3187,11 @@ export const AdminClarityCoursesView: React.FC = () => {
                         <strong>{t.toolName || 'AI Tool'}</strong>
                       )}
                       {t.usageNotes && (
-                        <div style={{ fontSize: '12px', color: '#64748b' }}>{t.usageNotes}</div>
+                        <div
+                          style={{ fontSize: '12px', color: 'var(--aiims-text-muted, #64748b)' }}
+                        >
+                          {t.usageNotes}
+                        </div>
                       )}
                     </div>
                   );
@@ -2913,24 +3205,16 @@ export const AdminClarityCoursesView: React.FC = () => {
               </Button>
             </div>
           </div>
-        </div>
+        </ModalOverlay>
       )}
 
       {/* Soft Delete Stream Confirmation Modal */}
       {confirmDeleteStream && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.6)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-            zIndex: 1000,
-          }}
+        <ModalOverlay
+          onClose={() => setConfirmDeleteStream(null)}
+          label="Move Clarity Stream to Recycle Bin?"
+          busy={isDeletingStream}
+          zIndex={1000}
         >
           <div
             style={{
@@ -2948,7 +3232,9 @@ export const AdminClarityCoursesView: React.FC = () => {
             <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800 }}>
               Move Clarity Stream to Recycle Bin?
             </h3>
-            <p style={{ margin: 0, fontSize: '13px', color: '#475569' }}>
+            <p
+              style={{ margin: 0, fontSize: '13px', color: 'var(--aiims-text-secondary, #475569)' }}
+            >
               <strong>{confirmDeleteStream.title}</strong> and its linked materials/AI tools will be
               hidden immediately from the Student Portal and moved to the{' '}
               <strong>Permanent Recycle Bin</strong>. Files and historical student data remain
@@ -2974,24 +3260,15 @@ export const AdminClarityCoursesView: React.FC = () => {
               </Button>
             </div>
           </div>
-        </div>
+        </ModalOverlay>
       )}
 
       {/* Edit Single Material Modal */}
       {editingSingleMaterial && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.6)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-            zIndex: 1000,
-          }}
+        <ModalOverlay
+          onClose={() => setEditingSingleMaterial(null)}
+          label="Edit / Replace Study Material"
+          zIndex={1000}
         >
           <form
             onSubmit={handleSaveSingleMaterialEdit}
@@ -3010,7 +3287,9 @@ export const AdminClarityCoursesView: React.FC = () => {
             <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800 }}>
               Edit / Replace Study Material
             </h3>
+            <InlineAlert message={errorMsg} />
             <input
+              aria-label="Material title"
               required
               value={editingSingleMaterial.title}
               onChange={(e) =>
@@ -3021,14 +3300,15 @@ export const AdminClarityCoursesView: React.FC = () => {
               style={fieldStyle}
             />
             <label style={{ fontSize: '12px', fontWeight: 700 }}>
-              Replace Document (PDF, DOC, DOCX, PPT, PPTX)
+              Replace File ({getMaterialTypeFormatSpec(editingSingleMaterial.materialType).label} ·
+              Max {maxUploadMb} MB)
               <input
                 type="file"
-                accept=".pdf,.doc,.docx,.ppt,.pptx"
+                accept={getMaterialTypeFormatSpec(editingSingleMaterial.materialType).accept}
                 onChange={async (e) => {
                   const f = e.target.files?.[0];
                   if (!f) return;
-                  const valErr = validateSelectedFile(f);
+                  const valErr = validateClarityMaterialFile(f, editingSingleMaterial.materialType);
                   if (valErr) {
                     setEditingSingleMaterial((prev) =>
                       prev ? { ...prev, uploadError: valErr } : null
@@ -3045,6 +3325,7 @@ export const AdminClarityCoursesView: React.FC = () => {
                       f,
                       activeCourse?.id,
                       {
+                        materialType: editingSingleMaterial.materialType,
                         onProgress: (pct) =>
                           setEditingSingleMaterial((prev) =>
                             prev ? { ...prev, uploadProgress: pct } : null
@@ -3083,17 +3364,49 @@ export const AdminClarityCoursesView: React.FC = () => {
               />
             </label>
             {editingSingleMaterial.originalFileName && (
-              <div style={{ fontSize: '12px', color: '#475569' }}>
+              <div style={{ fontSize: '12px', color: 'var(--aiims-text-secondary, #475569)' }}>
                 Current File: <strong>{editingSingleMaterial.originalFileName}</strong> (
                 {editingSingleMaterial.fileFormat})
               </div>
             )}
             {editingSingleMaterial.uploadError && (
-              <div style={{ fontSize: '12px', color: '#dc2626' }}>
+              <div style={{ fontSize: '12px', color: 'var(--aiims-token-coral-accent, #dc2626)' }}>
                 {editingSingleMaterial.uploadError}
               </div>
             )}
+            {editingSingleMaterial.storageKey &&
+              canHavePdfCopy(
+                editingSingleMaterial.materialType,
+                editingSingleMaterial.fileFormat
+              ) && (
+                <ClarityPdfCopyField
+                  courseId={activeCourse?.id}
+                  materialType={editingSingleMaterial.materialType}
+                  value={editingSingleMaterial.previewNew}
+                  hasSavedCopy={Boolean(
+                    editingSingleMaterial.previewStorageKey && !editingSingleMaterial.previewNew
+                  )}
+                  onChange={(next) =>
+                    setEditingSingleMaterial((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            previewNew: next,
+                            previewStorageKey: next?.storageKey ?? null,
+                            previewFileSizeBytes: next?.fileSizeBytes ?? null,
+                          }
+                        : null
+                    )
+                  }
+                  onBusyChange={(busy) =>
+                    setEditingSingleMaterial((prev) =>
+                      prev ? { ...prev, isUploadingPreview: busy } : null
+                    )
+                  }
+                />
+              )}
             <input
+              aria-label="External URL (optional)"
               placeholder="External URL (optional)"
               value={editingSingleMaterial.externalUrl}
               onChange={(e) =>
@@ -3104,6 +3417,7 @@ export const AdminClarityCoursesView: React.FC = () => {
               style={fieldStyle}
             />
             <textarea
+              aria-label="Markdown or summary content"
               rows={3}
               placeholder="Markdown / Summary Content"
               value={editingSingleMaterial.contentBody}
@@ -3127,30 +3441,23 @@ export const AdminClarityCoursesView: React.FC = () => {
                 type="submit"
                 variant="primary"
                 size="sm"
-                disabled={editingSingleMaterial.isUploading}
+                disabled={
+                  editingSingleMaterial.isUploading || editingSingleMaterial.isUploadingPreview
+                }
               >
                 Save Changes
               </Button>
             </div>
           </form>
-        </div>
+        </ModalOverlay>
       )}
 
       {/* Edit Single AI Tool Modal */}
       {editingSingleTool && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.6)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-            zIndex: 1000,
-          }}
+        <ModalOverlay
+          onClose={() => setEditingSingleTool(null)}
+          label="Edit Linked AI Tool"
+          zIndex={1000}
         >
           <form
             onSubmit={handleSaveSingleToolEdit}
@@ -3167,7 +3474,9 @@ export const AdminClarityCoursesView: React.FC = () => {
             }}
           >
             <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800 }}>Edit Linked AI Tool</h3>
+            <InlineAlert message={errorMsg} />
             <input
+              aria-label="AI tool name"
               required
               placeholder="Tool Name"
               value={editingSingleTool.toolName}
@@ -3179,6 +3488,7 @@ export const AdminClarityCoursesView: React.FC = () => {
               style={fieldStyle}
             />
             <input
+              aria-label="AI tool URL"
               required
               type="url"
               placeholder="https://example.com"
@@ -3189,6 +3499,7 @@ export const AdminClarityCoursesView: React.FC = () => {
               style={fieldStyle}
             />
             <input
+              aria-label="Purpose or notes (optional)"
               placeholder="Optional Purpose / Notes"
               value={editingSingleTool.usageNotes}
               onChange={(e) =>
@@ -3212,8 +3523,25 @@ export const AdminClarityCoursesView: React.FC = () => {
               </Button>
             </div>
           </form>
-        </div>
+        </ModalOverlay>
       )}
+      {/* Scoped Learning-Level Question Management Modal */}
+      {(() => {
+        const activeQuestionLevel =
+          selectedStream && activeCourse && activeQuestionLevelId
+            ? activeCourse.levels.find((l) => l.id === activeQuestionLevelId) || null
+            : null;
+        if (!selectedStream || !activeCourse || !activeQuestionLevel) return null;
+        return (
+          <ClarityLevelQuestionModal
+            streamTitle={selectedStream.title}
+            courseTitle={activeCourse.title}
+            level={activeQuestionLevel}
+            onClose={() => setActiveQuestionLevelId(null)}
+            onChanged={loadAdminStreams}
+          />
+        );
+      })()}
     </div>
   );
 };

@@ -15,6 +15,7 @@ import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 import { apiClient } from '../../api/client';
 import { AITool, TaskCategory } from '../../types';
+import { sanitizeExternalNavigationUrl } from '../../utils/urlSecurity';
 
 interface MatchedToolItem {
   toolId: string;
@@ -74,21 +75,25 @@ const PROMPT_SUGGESTIONS = {
       title: 'Academic Literature Review',
       task: 'Review 50-page PDF academic papers and summarize key methodology, citations, and findings.',
       output: 'Document / Report',
+      input: 'Document / PDF',
     },
     {
       title: 'Statistical Dataset Analysis',
       task: 'Clean tabular CSV experimental data and generate summary statistics and charts.',
       output: 'Spreadsheet / Data',
+      input: 'Tabular / CSV',
     },
     {
       title: 'Full-Stack Web App Scaffolding',
       task: 'Generate React and TypeScript components with accessible UI tokens.',
       output: 'Code / App Scaffolding',
+      input: 'Text Prompt',
     },
     {
       title: 'Seminar Presentation Deck',
       task: 'Create a clean 10-slide visual presentation from research notes.',
       output: 'Presentation / Slides',
+      input: 'Document / PDF',
     },
   ],
   entrepreneur: [
@@ -96,21 +101,25 @@ const PROMPT_SUGGESTIONS = {
       title: 'MVP Prototype Scaffolding',
       task: 'Build interactive frontend wireframes and rapid React prototype for investor demo.',
       output: 'Code / App Scaffolding',
+      input: 'Text Prompt',
     },
     {
       title: 'Customer Interview Synthesis',
       task: 'Extract customer pain points, quotes, and feature requests from 10 user interview transcripts.',
       output: 'Document / Report',
+      input: 'Document / PDF',
     },
     {
       title: 'Investor Pitch Deck',
       task: 'Generate high-impact investor pitch deck with market sizing and business model graphics.',
       output: 'Presentation / Slides',
+      input: 'Text Prompt',
     },
     {
       title: 'Automated Lead Qualification',
       task: 'Connect CRM webhook to automated outbound email generation and lead scoring.',
       output: 'Workflow Automation',
+      input: 'Text Prompt',
     },
   ],
 };
@@ -134,13 +143,19 @@ export const IntelligentToolMatchingSection: React.FC<IntelligentToolMatchingSec
   const [hasSearched, setHasSearched] = useState<boolean>(false);
   const [addedToolId, setAddedToolId] = useState<string | null>(null);
 
-  const handleRunMatch = async (customTask?: string, customOutput?: string) => {
+  const handleRunMatch = async (
+    customTask?: string,
+    customOutput?: string,
+    customInput?: string
+  ) => {
     const task = (customTask !== undefined ? customTask : taskDescription).trim();
     if (!task || task.length < 3 || isMatching) return;
 
     if (customTask) setTaskDescription(customTask);
     const outputParam = customOutput !== undefined ? customOutput : desiredOutput;
     if (customOutput) setDesiredOutput(customOutput);
+    const inputParam = customInput ?? inputFormat;
+    if (customInput) setInputFormat(customInput);
 
     setIsMatching(true);
     setHasSearched(true);
@@ -149,7 +164,7 @@ export const IntelligentToolMatchingSection: React.FC<IntelligentToolMatchingSec
       const res = await apiClient.matchTools({
         taskDescription: task,
         desiredOutput: outputParam !== 'All Outputs' ? outputParam : undefined,
-        inputFormat: inputFormat || undefined,
+        inputFormat: inputParam || undefined,
         freeOnly,
       });
 
@@ -240,7 +255,7 @@ export const IntelligentToolMatchingSection: React.FC<IntelligentToolMatchingSec
               <button
                 key={idx}
                 type="button"
-                onClick={() => handleRunMatch(p.task, p.output)}
+                onClick={() => handleRunMatch(p.task, p.output, p.input)}
                 style={{
                   padding: '5px 10px',
                   borderRadius: '8px',
@@ -396,6 +411,11 @@ export const IntelligentToolMatchingSection: React.FC<IntelligentToolMatchingSec
               </label>
             </div>
 
+            {taskDescription.trim().length < 3 && (
+              <span style={{ fontSize: '12px', color: 'var(--aiims-text-secondary)' }}>
+                Describe your task in at least 3 characters to match tools.
+              </span>
+            )}
             <Button
               variant="primary"
               size="md"
@@ -690,9 +710,9 @@ export const IntelligentToolMatchingSection: React.FC<IntelligentToolMatchingSec
                           )}
                         </div>
 
-                        {m.officialWebsite && (
+                        {sanitizeExternalNavigationUrl(m.officialWebsite) && (
                           <a
-                            href={m.officialWebsite}
+                            href={sanitizeExternalNavigationUrl(m.officialWebsite)!}
                             target="_blank"
                             rel="noopener noreferrer"
                             style={{

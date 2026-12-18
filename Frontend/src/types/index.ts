@@ -801,6 +801,9 @@ export interface RequirementToolComparison {
     }
   >;
   overallSynthesis: string;
+  containsUnverifiedTools?: boolean;
+  isAIAssessed?: boolean;
+  aiProviderUsed?: string;
 }
 
 export interface ComparisonPoint {
@@ -1133,9 +1136,11 @@ export interface AuditLogItem {
   _id?: string;
   actor: string;
   actorName?: string;
+  actorEmail?: string | null;
   actorRole: string;
   action: string;
   target?: string;
+  targetLabel?: string | null;
   targetType?: string;
   time: string;
   details?: Record<string, any>;
@@ -1276,6 +1281,7 @@ export interface ClarityQuestionSummary {
   version: number;
   userStatus: 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED';
   lastScore?: number | null;
+  reviewStage?: 'awaiting_review' | 'revision_requested' | 'evaluated';
   attemptId?: string | null;
   assignmentId?: string | null;
   isLocked: boolean;
@@ -1353,7 +1359,12 @@ export interface ClarityCourseMaterialItem {
   externalUrl?: string | null;
   contentBody?: string | null;
   durationLabel?: string | null;
+  /** PDF copy of a PPTX/DOCX/XLSX upload, shown page by page; null when there is none */
+  previewUrl?: string | null;
+  previewFileSizeBytes?: number | null;
   isCompleted: boolean;
+  /** Opened at least once (completion still needs "Mark as completed"). */
+  isOpened?: boolean;
 }
 
 export interface ClarityCourseAiToolItem {
@@ -1498,6 +1509,8 @@ export interface ClarityStreamsListResponse {
     levelId: string | null;
     levelTitle: string | null;
     lastAccessedAt: string;
+    /** False when the course was only opened and nothing in it has been studied yet. */
+    hasActivity?: boolean;
   } | null;
 }
 
@@ -1630,12 +1643,31 @@ export interface FocusDifficultySummary {
   durationSeconds: number;
 }
 
+export interface FocusDomainSummary {
+  category: string;
+  title: string;
+  description: string;
+  whyThisMatters?: string;
+  suggestedTool?: string | null;
+  publishedSetCount: number;
+  totalQuestions: number;
+  completedSets: number;
+  completedQuestions: number;
+  progressPct: number;
+  avgAccuracy: number | null;
+  easySetCount: number;
+  mediumSetCount: number;
+  hardSetCount: number;
+  hasActiveAttempt?: boolean;
+}
+
 export interface FocusSetAttemptSummary {
   attemptId: string;
   setId: string;
   setNumber: number;
   setTitle: string;
   difficulty: FocusChallengeTier;
+  category?: string;
   attemptNumber: number;
   status: 'in_progress' | 'submitted' | 'expired' | string;
   score: number;
@@ -1652,6 +1684,8 @@ export interface FocusSetAttemptSummary {
 
 export interface FocusOverviewResponse {
   success: boolean;
+  selectedCategory?: string | null;
+  domains?: FocusDomainSummary[];
   totalQuestionsCompleted: number;
   totalPublishedQuestions: number;
   totalSetsCompleted: number;
@@ -1668,6 +1702,7 @@ export interface FocusOverviewResponse {
     setNumber: number;
     setTitle: string;
     difficulty: FocusChallengeTier;
+    category?: string;
     remainingSeconds: number;
   } | null;
   recentAttempts: FocusSetAttemptSummary[];
@@ -1687,9 +1722,12 @@ export interface FocusPracticeSetCard {
   questionCount: number;
   targetQuestionCount: number;
   isCompleteSet: boolean;
-  completionStatus: 'not_started' | 'in_progress' | 'completed';
+  /** `attempted`: started before, but no attempt was submitted in time. */
+  completionStatus: 'not_started' | 'attempted' | 'in_progress' | 'completed';
   bestScore: number | null;
   previousAttemptsCount: number;
+  /** Every attempt, including expired and running ones. */
+  totalAttemptsCount?: number;
   activeAttemptId: string | null;
   latestAttemptId: string | null;
 }
@@ -1728,6 +1766,7 @@ export interface FocusSetActiveSessionResponse {
     slug: string;
     setNumber: number;
     difficulty: FocusChallengeTier;
+    category?: string;
     title: string;
     description: string;
     questionCount: number;
@@ -1782,6 +1821,7 @@ export interface FocusSetResultsResponse {
     slug: string;
     setNumber: number;
     difficulty: FocusChallengeTier;
+    category?: string;
     title: string;
     passingScore: number;
     durationSeconds: number;

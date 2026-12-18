@@ -591,8 +591,8 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
               }}
             >
               Upload question documents (.pdf, .doc, .docx, .ppt, .pptx) or CSV/JSON files, review
-              and edit extracted questions in the interactive preview, detect duplicates against
-              PostgreSQL, and insert inside an atomic transaction.
+              and edit extracted questions in the interactive preview, detect duplicates against the
+              question bank, and insert inside an atomic transaction.
             </p>
           </div>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -676,6 +676,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
           }}
         >
           <input
+            aria-label="Choose a question file"
             ref={fileInputRef}
             type="file"
             accept=".pdf,.doc,.docx,.ppt,.pptx,.csv,.json"
@@ -685,7 +686,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
           <div
             style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}
           >
-            <Upload size={26} color="#7c3aed" />
+            <Upload size={26} color="var(--aiims-token-lavender-accent, #7c3aed)" />
             <div
               style={{
                 fontSize: '14px',
@@ -749,7 +750,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                 <div
                   style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}
                 >
-                  <FileText size={16} color="#7c3aed" />
+                  <FileText size={16} color="var(--aiims-token-lavender-accent, #7c3aed)" />
                   <strong>{selectedFile.name}</strong>
                   <Badge variant="neutral" size="sm">
                     {formatBytes(selectedFile.size)}
@@ -758,7 +759,13 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                     {(getFileExt(selectedFile.name).replace('.', '') || sourceMode).toUpperCase()}
                   </Badge>
                 </div>
-                <span style={{ fontSize: '12px', fontWeight: 700, color: '#7c3aed' }}>
+                <span
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    color: 'var(--aiims-token-lavender-accent, #7c3aed)',
+                  }}
+                >
                   {loadingPreview
                     ? `Uploading & Extracting (${uploadProgress}%)...`
                     : `${uploadProgress}% Complete`}
@@ -790,6 +797,11 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
         {sourceMode !== 'document' && (
           <>
             <textarea
+              aria-label={
+                sourceMode === 'csv'
+                  ? 'Paste CSV rows or upload a .csv file above...'
+                  : 'Paste JSON array of question objects or upload a .json file above...'
+              }
               rows={8}
               value={rawContent}
               onChange={(e) => {
@@ -836,8 +848,8 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
               marginTop: '12px',
               padding: '10px 14px',
               borderRadius: '8px',
-              backgroundColor: '#fef3c7',
-              color: '#92400e',
+              backgroundColor: 'var(--aiims-card-amber-bg, #fef3c7)',
+              color: 'var(--aiims-card-amber-text, #92400e)',
               fontSize: '12.5px',
               display: 'flex',
               flexDirection: 'column',
@@ -860,8 +872,8 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
               marginTop: '12px',
               padding: '10px 14px',
               borderRadius: '8px',
-              backgroundColor: '#fee2e2',
-              color: '#991b1b',
+              backgroundColor: 'var(--aiims-card-rose-bg, #fee2e2)',
+              color: 'var(--aiims-card-rose-text, #991b1b)',
               fontSize: '13px',
               display: 'flex',
               gap: '8px',
@@ -879,8 +891,8 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
               marginTop: '12px',
               padding: '12px 14px',
               borderRadius: '10px',
-              backgroundColor: '#dcfce7',
-              color: '#166534',
+              backgroundColor: 'var(--aiims-card-mint-bg, #dcfce7)',
+              color: 'var(--aiims-card-mint-text, #166534)',
               fontSize: '13px',
               display: 'flex',
               alignItems: 'center',
@@ -944,6 +956,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
 
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
               <select
+                aria-label="Target practice set"
                 value={targetSetId}
                 onChange={(e) => setTargetSetId(e.target.value)}
                 style={selectStyle}
@@ -965,7 +978,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                 onClick={handleConfirmImport}
               >
                 {confirming
-                  ? 'Saving to PostgreSQL...'
+                  ? 'Saving questions...'
                   : `Confirm & Import Selected (${counts.selectedValid})`}
               </Button>
             </div>
@@ -1034,6 +1047,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
 
             <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
               <select
+                aria-label="Default domain"
                 value={bulkDefaultDomain}
                 onChange={(e) => setBulkDefaultDomain(e.target.value)}
                 style={selectStyle}
@@ -1093,6 +1107,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                       }}
                     >
                       <input
+                        aria-label="Include this question"
                         type="checkbox"
                         checked={item.selected}
                         disabled={item.status !== 'VALID'}
@@ -1111,7 +1126,13 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                           )
                         }
                       />
-                      <span style={{ fontSize: '12px', fontWeight: 800, color: '#64748b' }}>
+                      <span
+                        style={{
+                          fontSize: '12px',
+                          fontWeight: 800,
+                          color: 'var(--aiims-text-muted, #64748b)',
+                        }}
+                      >
                         #{idx + 1}
                       </span>
                       <Badge
@@ -1175,13 +1196,14 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                         {item.expanded ? 'Hide Editor' : 'Edit Question'}
                       </Button>
                       <button
+                        aria-label="Remove question from import batch"
                         type="button"
                         onClick={() => handleRemoveItem(item.localId)}
                         title="Remove question from import batch"
                         style={{
                           border: 'none',
                           background: 'none',
-                          color: '#dc2626',
+                          color: 'var(--aiims-token-coral-accent, #dc2626)',
                           cursor: 'pointer',
                           padding: '5px',
                         }}
@@ -1198,8 +1220,8 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                         marginTop: '8px',
                         padding: '8px 10px',
                         borderRadius: '8px',
-                        backgroundColor: '#fef2f2',
-                        color: '#b91c1c',
+                        backgroundColor: 'var(--aiims-card-rose-bg, #fef2f2)',
+                        color: 'var(--aiims-card-rose-text, #b91c1c)',
                         fontSize: '12px',
                       }}
                     >
@@ -1215,8 +1237,8 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                         marginTop: '6px',
                         padding: '7px 10px',
                         borderRadius: '8px',
-                        backgroundColor: '#fffbeb',
-                        color: '#92400e',
+                        backgroundColor: 'var(--aiims-card-amber-bg, #fffbeb)',
+                        color: 'var(--aiims-card-amber-text, #92400e)',
                         fontSize: '12px',
                       }}
                     >
@@ -1250,6 +1272,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                             Question Title
                           </div>
                           <input
+                            aria-label="Question Title"
                             value={item.data.title}
                             onChange={(e) =>
                               updateItemData(item.localId, (d) => ({ ...d, title: e.target.value }))
@@ -1263,6 +1286,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                             Difficulty
                           </div>
                           <select
+                            aria-label="Difficulty"
                             value={item.data.difficulty}
                             onChange={(e) =>
                               updateItemData(item.localId, (d) => ({
@@ -1283,6 +1307,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                             Domain
                           </div>
                           <input
+                            aria-label="Domain"
                             list="aiims-focus-domain-list"
                             value={item.data.domain}
                             onChange={(e) =>
@@ -1300,6 +1325,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                             Type
                           </div>
                           <select
+                            aria-label="Type"
                             value={item.data.questionType}
                             onChange={(e) =>
                               updateItemData(item.localId, (d) => ({
@@ -1318,6 +1344,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                             Status
                           </div>
                           <select
+                            aria-label="Status"
                             value={item.data.status}
                             onChange={(e) =>
                               updateItemData(item.localId, (d) => ({
@@ -1339,6 +1366,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                           Question Content / Prompt Description
                         </div>
                         <textarea
+                          aria-label="Question Content / Prompt Description"
                           rows={2}
                           value={item.data.description}
                           onChange={(e) =>
@@ -1357,6 +1385,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                           Instructions / Scenario (Optional)
                         </div>
                         <input
+                          aria-label="Instructions / Scenario (Optional)"
                           value={item.data.instructions}
                           onChange={(e) =>
                             updateItemData(item.localId, (d) => ({
@@ -1405,6 +1434,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                               style={{ display: 'flex', gap: '8px', alignItems: 'center' }}
                             >
                               <input
+                                aria-label={`Mark option ${opt.id} as correct`}
                                 type="radio"
                                 name={`correct-${item.localId}`}
                                 checked={
@@ -1419,6 +1449,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                                 title="Mark as correct option"
                               />
                               <input
+                                aria-label="Option letter"
                                 value={opt.id}
                                 onChange={(e) => {
                                   const newId = e.target.value.toUpperCase();
@@ -1441,6 +1472,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                                 }}
                               />
                               <input
+                                aria-label={`Option ${opt.id} text...`}
                                 value={opt.label}
                                 onChange={(e) =>
                                   updateItemData(item.localId, (d) => ({
@@ -1454,6 +1486,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                                 style={{ ...inputStyle, flex: 1 }}
                               />
                               <button
+                                aria-label="Delete"
                                 type="button"
                                 onClick={() =>
                                   updateItemData(item.localId, (d) => ({
@@ -1466,7 +1499,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                                 style={{
                                   border: 'none',
                                   background: 'none',
-                                  color: '#dc2626',
+                                  color: 'var(--aiims-token-coral-accent, #dc2626)',
                                   cursor: 'pointer',
                                 }}
                               >
@@ -1479,6 +1512,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                               Explanation / Answer Rationale
                             </div>
                             <input
+                              aria-label="Explanation / Answer Rationale"
                               value={item.data.explanation}
                               onChange={(e) =>
                                 updateItemData(item.localId, (d) => ({
@@ -1497,6 +1531,7 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
                             Expected Evaluation Criteria (one per line)
                           </div>
                           <textarea
+                            aria-label="Expected Evaluation Criteria (one per line)"
                             rows={2}
                             value={item.data.expectedCriteria.join('\n')}
                             onChange={(e) =>
@@ -1520,7 +1555,12 @@ export const AdminFocusBulkImportView: React.FC<AdminFocusBulkImportViewProps> =
             })}
             {editableItems.length === 0 && (
               <div
-                style={{ padding: '18px', textAlign: 'center', color: '#64748b', fontSize: '13px' }}
+                style={{
+                  padding: '18px',
+                  textAlign: 'center',
+                  color: 'var(--aiims-text-muted, #64748b)',
+                  fontSize: '13px',
+                }}
               >
                 No questions remain in the preview list. Upload a document or CSV/JSON file above.
               </div>

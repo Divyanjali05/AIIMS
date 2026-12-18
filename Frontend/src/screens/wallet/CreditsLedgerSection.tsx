@@ -16,6 +16,8 @@ import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 import { apiClient } from '../../api/client';
+import { formatDateTime } from '../../utils/formatDate';
+import { describeLedgerReason, splitLedgerTotals } from '../../utils/ledgerText';
 
 interface LedgerItem {
   id?: string;
@@ -101,7 +103,7 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [ledgerError, setLedgerError] = useState<string | null>(null);
-  const [_creditCosts, setCreditCosts] = useState<CreditCostsResponse | null>(null);
+  const [creditCosts, setCreditCosts] = useState<CreditCostsResponse | null>(null);
 
   // Filter & Pagination State
   const [filterType, setFilterType] = useState<string>('ALL');
@@ -131,9 +133,10 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
 
         if (ledgerRes && Array.isArray(ledgerRes.transactions)) {
           setBalance(ledgerRes.balance ?? 0);
-          setTotalEarned(ledgerRes.totalEarned ?? 0);
-          setTotalSpent(ledgerRes.totalSpent ?? 0);
-          setTotalRefunded(ledgerRes.totalRefunded ?? 0);
+          const totals = splitLedgerTotals(ledgerRes);
+          setTotalEarned(totals.earned);
+          setTotalSpent(totals.spent);
+          setTotalRefunded(totals.refunded);
           setTransactions(ledgerRes.transactions || []);
           setTotalCount(ledgerRes.total ?? ledgerRes.transactions.length);
         } else {
@@ -157,22 +160,6 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
   useEffect(() => {
     fetchLedger();
   }, [fetchLedger]);
-
-  const formatDate = (dateVal?: string | Date) => {
-    if (!dateVal) return '—';
-    try {
-      const d = new Date(dateVal);
-      return d.toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-    } catch {
-      return String(dateVal);
-    }
-  };
 
   const getTransactionBadge = (type?: string) => {
     switch (type) {
@@ -205,6 +192,8 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
 
   const totalPages = Math.ceil(totalCount / limit);
   const isLowBalance = balance < 10;
+  const clarityPrice = `${creditCosts?.costs.clarityTaskCompletion?.cost ?? '...'} AC`;
+  const focusPrice = `${creditCosts?.costs.focusChallenge?.cost ?? '...'} AC`;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
@@ -270,8 +259,8 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                 maxWidth: '600px',
               }}
             >
-              Authoritative balance managed strictly via backend transactional ledger. Negative
-              balances are mathematically prevented via atomic PostgreSQL transactions.
+              Every credit you receive or spend is recorded here. Your balance can never go below
+              zero.
             </p>
           </div>
 
@@ -425,8 +414,9 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
               Low AI Credits Balance ({balance} AC Available)
             </div>
             <div style={{ fontSize: '13px', lineHeight: '1.5', opacity: 0.9 }}>
-              Subsequent submissions after your first free question per Clarity/Focus level require{' '}
-              <strong>15 AC</strong>. Current platform credit rules:
+              Subsequent submissions after your first free question require{' '}
+              <strong>{clarityPrice}</strong> for Clarity or <strong>{focusPrice}</strong> for
+              Focus. Current platform credit rules:
               <ul style={{ margin: '6px 0 2px 20px', padding: 0 }}>
                 <li>
                   First Question in Clarity &amp; Focus (Levels 1–3): <strong>Free (0 AC)</strong>
@@ -551,7 +541,7 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                     color: 'var(--aiims-text-heading)',
                   }}
                 >
-                  0 AC / -15 AC (+50 XP)
+                  0 AC / -{focusPrice} (+50 XP)
                 </td>
                 <td
                   style={{
@@ -560,8 +550,8 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                     fontSize: '12px',
                   }}
                 >
-                  First question per level is Free (0 AC). Subsequent submissions deduct 15 AC.
-                  Evaluator bonus: +10 AC when score &gt; 95.
+                  First question per level is Free (0 AC). Subsequent submissions deduct{' '}
+                  {focusPrice}. Evaluator bonus: +10 AC when score &gt; 95.
                 </td>
               </tr>
               <tr style={{ borderBottom: '1px solid var(--aiims-border-card)' }}>
@@ -572,7 +562,7 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                     color: 'var(--aiims-text-heading)',
                   }}
                 >
-                  Focus Challenge Timer & Breaks
+                  Focus Set Timer
                 </td>
                 <td style={{ padding: '10px 12px' }}>
                   <Badge variant="mint" size="sm">
@@ -595,8 +585,7 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                     fontSize: '12px',
                   }}
                 >
-                  Distraction-free challenge timer, ambient audio, and interval tracking are 100%
-                  free.
+                  The timer that runs while you work through a Focus set is free.
                 </td>
               </tr>
               <tr style={{ borderBottom: '1px solid var(--aiims-border-card)' }}>
@@ -1007,7 +996,7 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        {formatDate(tx.createdAt)}
+                        {formatDateTime(tx.createdAt)}
                       </td>
                       <td style={{ padding: '10px' }}>{getTransactionBadge(tx.type)}</td>
                       <td
@@ -1052,7 +1041,7 @@ export const CreditsLedgerSection: React.FC<CreditsLedgerSectionProps> = ({
                             whiteSpace: 'nowrap',
                           }}
                         >
-                          {tx.reason || tx.description || 'System credit transaction'}
+                          {describeLedgerReason(tx)}
                         </div>
                       </td>
                       <td

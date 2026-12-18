@@ -10,6 +10,8 @@ export interface LivePreviewProps {
   onRefresh?: () => void;
 }
 
+export const LIVE_PREVIEW_SANDBOX_POLICY = 'allow-scripts allow-modals allow-forms';
+
 export const LivePreview: React.FC<LivePreviewProps> = ({
   htmlContent,
   viewport,
@@ -227,7 +229,8 @@ export const LivePreview: React.FC<LivePreviewProps> = ({
             ref={iframeRef}
             srcDoc={htmlContent}
             title="AIIMS Clarity Live Website Preview"
-            sandbox="allow-scripts allow-modals allow-forms"
+            sandbox={LIVE_PREVIEW_SANDBOX_POLICY}
+            referrerPolicy="no-referrer"
             onLoad={handleIframeLoad}
             onError={handleIframeError}
             style={{

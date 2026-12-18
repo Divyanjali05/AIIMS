@@ -1,4 +1,5 @@
 import React from 'react';
+import { AppLink } from './AppLink';
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?:
@@ -27,6 +28,9 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
   icon?: React.ReactNode;
   iconPosition?: 'left' | 'right';
   fullWidth?: boolean;
+  /** Renders a real link with the look of a button. Use together with `onNavigate`. */
+  href?: string;
+  onNavigate?: (href: string) => void;
 }
 
 export const Button: React.FC<ButtonProps> = ({
@@ -39,6 +43,8 @@ export const Button: React.FC<ButtonProps> = ({
   disabled,
   style,
   className = '',
+  href,
+  onNavigate,
   ...props
 }) => {
   const getVariantStyles = (): React.CSSProperties => {
@@ -164,6 +170,16 @@ export const Button: React.FC<ButtonProps> = ({
     ...getSizeStyles(),
     ...style,
   };
+
+  if (href && onNavigate) {
+    return (
+      <AppLink href={href} onNavigate={onNavigate} style={baseStyle} className={className}>
+        {icon && iconPosition === 'left' && <span style={{ display: 'inline-flex' }}>{icon}</span>}
+        <span>{children}</span>
+        {icon && iconPosition === 'right' && <span style={{ display: 'inline-flex' }}>{icon}</span>}
+      </AppLink>
+    );
+  }
 
   return (
     <button

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.middleware';
-import { evaluatorRateLimiter } from '../middleware/rateLimit.middleware';
+import { evaluatorRateLimiter, evaluatorReadRateLimiter } from '../middleware/rateLimit.middleware';
 import {
   getEvaluationQueue,
   getSubmissionById,
@@ -19,8 +19,8 @@ import {
 
 const router = Router();
 
-// Rate limit all evaluator endpoints
-router.use('/evaluator', evaluatorRateLimiter);
+// Rate limit all evaluator endpoints (reads and changes have separate budgets)
+router.use('/evaluator', evaluatorReadRateLimiter, evaluatorRateLimiter);
 
 // Evaluator endpoints (guarded strictly by requireRole('evaluator'))
 router.get(

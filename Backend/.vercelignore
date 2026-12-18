@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+node_modules
+dist
+uploads
+public
+Dockerfile
+.dockerignore
+api-tests.http
+AIIMS_MARKET_TOOLS_IMPORT_PREVIEW.json

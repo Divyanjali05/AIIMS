@@ -11,7 +11,14 @@ import { questionLookupService } from '../services/questionLookup.service';
 import { isValidId, toArray, toRecord, withLegacyId } from '../utils/id';
 import { adminCorrectSubmissionSchema } from '../schemas/submission.schema';
 import { toJsonInput } from '../utils/userMapper';
+import { isFeedbackStoredAsOutput } from '../utils/submissionStage';
 import { CREDIT_ECONOMY_CONFIG } from '../config/creditEconomy.config';
+import {
+  escapeLikePattern,
+  normalizeSearchTerm,
+  parsePagination,
+  validateFilterValues,
+} from '../utils/queryParams';
 
 /** Lock duration: 30 minutes */
 const CLAIM_LOCK_DURATION_MS = 30 * 60 * 1000;
@@ -134,6 +141,9 @@ function submissionToDTO(row: any, dbLevelOrMeta?: string | null | DbQuestionMet
   const meta = toRecord(row.rubricScores);
   const numericScore = getSubmissionNumericScore(row);
   const rewardFlag = getSubmissionRewardAwarded(row);
+  // Legacy rows stored the AI grading feedback in aiOutput; never present it as model output.
+  const recordedOutput =
+    typeof meta.aiOutput === 'string' && !isFeedbackStoredAsOutput(meta) ? meta.aiOutput : '';
 
   const dbMeta: DbQuestionMeta | null =
     typeof dbLevelOrMeta === 'string'
@@ -199,8 +209,8 @@ function submissionToDTO(row: any, dbLevelOrMeta?: string | null | DbQuestionMet
       dbDeliverables ||
       qDetails.expectedDeliverables,
     userPrompt: typeof meta.userPrompt === 'string' ? meta.userPrompt : '',
-    aiOutput: typeof meta.aiOutput === 'string' ? meta.aiOutput : '',
-    generatedOutput: typeof meta.aiOutput === 'string' ? meta.aiOutput : '',
+    aiOutput: recordedOutput,
+    generatedOutput: recordedOutput,
     percentage: numericScore,
     rewardAmount: typeof meta.rewardAmount === 'number' ? meta.rewardAmount : undefined,
     evaluatedAt: row.reviewedAt || row.evaluatedAt || undefined,
@@ -231,6 +241,35 @@ function formatWaitingTime(ms: number): string {
   return `${seconds}s`;
 }
 
+const SUBMISSION_FILTERS = {
+  module: ['all', 'clarity', 'focus'],
+  status: [
+    'all',
+    'pending',
+    'reviewed',
+    'in_review',
+    'in_progress',
+    'evaluated',
+    'finalized',
+    'accepted',
+    'revision_requested',
+  ],
+};
+
+/** Filter and sort values accepted by GET /evaluator/learners/:learnerId/submissions. */
+const LEARNER_SUBMISSION_FILTERS = {
+  ...SUBMISSION_FILTERS,
+  difficulty: ['all', 'easy', 'medium', 'hard'],
+};
+
+/** Filter and sort values accepted by GET /evaluator/learners. */
+const LEARNER_LIST_FILTERS = {
+  ...LEARNER_SUBMISSION_FILTERS,
+  accountStatus: ['all', 'active', 'inactive', 'disabled'],
+  includeAllStudents: ['true', 'false', '1', '0'],
+  sortBy: ['newest', 'oldest', 'name', 'pending', 'highest_pending', 'most_submissions'],
+};
+
 /**
  * GET /evaluator/queue
  * Enhanced Multi-Evaluator Queue Dashboard with 8 Executive Metrics,
@@ -256,9 +295,11 @@ export const getEvaluationQueue = async (req: AuthenticatedRequest, res: Respons
     limit = '25',
   } = req.query as Record<string, string>;
 
-  const pageNum = Math.max(1, parseInt(page, 10) || 1);
-  const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 25));
-  const skip = (pageNum - 1) * limitNum;
+  const pagination = parsePagination({ page, limit });
+  if (pagination.error) {
+    return res.status(400).json({ error: pagination.error, code: 'VALIDATION_ERROR' });
+  }
+  const { page: pageNum, limit: limitNum, skip } = pagination;
 
   try {
     // 1. Build Query Filter (enforces evaluator assignment scope + Student-only users)
@@ -277,15 +318,15 @@ export const getEvaluationQueue = async (req: AuthenticatedRequest, res: Respons
       }
     }
 
-    if (search && search.trim()) {
-      const q = search.trim();
+    const q = normalizeSearchTerm(search);
+    if (q) {
       andClauses.push({
         OR: [
-          { taskId: { contains: q, mode: 'insensitive' } },
-          { taskTitle: { contains: q, mode: 'insensitive' } },
-          { learnerName: { contains: q, mode: 'insensitive' } },
-          { learnerEmail: { contains: q, mode: 'insensitive' } },
-          { id: { contains: q, mode: 'insensitive' } },
+          { taskId: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+          { taskTitle: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+          { learnerName: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+          { learnerEmail: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+          { id: { contains: escapeLikePattern(q), mode: 'insensitive' } },
         ],
       });
     }
@@ -482,9 +523,12 @@ export const getLearnersList = async (req: AuthenticatedRequest, res: Response) 
     endDate = '',
   } = req.query as Record<string, string>;
 
-  const pageNum = Math.max(1, parseInt(page, 10) || 1);
-  const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 25));
-  const skip = (pageNum - 1) * limitNum;
+  const pagination = parsePagination({ page, limit });
+  const queryError = pagination.error || validateFilterValues(req.query, LEARNER_LIST_FILTERS);
+  if (queryError) {
+    return res.status(400).json({ error: queryError, code: 'VALIDATION_ERROR' });
+  }
+  const { page: pageNum, limit: limitNum, skip } = pagination;
   const currentEvaluatorId = getEvaluatorId(req);
 
   try {
@@ -493,7 +537,7 @@ export const getLearnersList = async (req: AuthenticatedRequest, res: Response) 
     const cleanDifficulty = (difficultyFilter || 'all').trim().toLowerCase();
     const cleanAccountStatus = (accountStatus || 'all').trim().toLowerCase();
     const includeAll = includeAllStudents === 'true' || includeAllStudents === '1';
-    const cleanSearch = (search || '').trim();
+    const cleanSearch = normalizeSearchTerm(search);
 
     const startParsed = startDate ? new Date(startDate) : null;
     const endParsed = endDate ? new Date(endDate) : null;
@@ -501,7 +545,7 @@ export const getLearnersList = async (req: AuthenticatedRequest, res: Response) 
     const validEnd =
       endParsed && !isNaN(endParsed.getTime()) ? new Date(endParsed.getTime() + 86400000) : null;
 
-    const searchPattern = cleanSearch ? `%${cleanSearch}%` : null;
+    const searchPattern = cleanSearch ? `%${escapeLikePattern(cleanSearch)}%` : null;
 
     const accountStatusSql =
       cleanAccountStatus === 'active'
@@ -867,8 +911,13 @@ export const getLearnerSubmissions = async (req: AuthenticatedRequest, res: Resp
     limit = '50',
   } = req.query as Record<string, string>;
 
-  const pageNum = Math.max(1, parseInt(page, 10) || 1);
-  const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 50));
+  const pagination = parsePagination({ page, limit }, { defaultLimit: 50 });
+  const queryError =
+    pagination.error || validateFilterValues(req.query, LEARNER_SUBMISSION_FILTERS);
+  if (queryError) {
+    return res.status(400).json({ error: queryError, code: 'VALIDATION_ERROR' });
+  }
+  const { page: pageNum, limit: limitNum } = pagination;
   const accessWhere = getEvaluatorAccessWhere(req);
 
   try {
@@ -2696,9 +2745,11 @@ export const getSubmittedPromptsList = async (req: AuthenticatedRequest, res: Re
     sort = 'newest',
   } = req.query as Record<string, string>;
 
-  const pageNum = Math.max(1, parseInt(page, 10) || 1);
-  const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 25));
-  const skip = (pageNum - 1) * limitNum;
+  const pagination = parsePagination({ page, limit });
+  if (pagination.error) {
+    return res.status(400).json({ error: pagination.error, code: 'VALIDATION_ERROR' });
+  }
+  const { page: pageNum, limit: limitNum, skip } = pagination;
 
   try {
     const accessWhere = await getStudentScopedSubmissionWhere(req);
@@ -2715,15 +2766,15 @@ export const getSubmittedPromptsList = async (req: AuthenticatedRequest, res: Re
       }
     }
 
-    if (search && search.trim()) {
-      const q = search.trim();
+    const q = normalizeSearchTerm(search);
+    if (q) {
       andClauses.push({
         OR: [
-          { learnerName: { contains: q, mode: 'insensitive' } },
-          { learnerEmail: { contains: q, mode: 'insensitive' } },
-          { learnerId: { contains: q, mode: 'insensitive' } },
-          { taskTitle: { contains: q, mode: 'insensitive' } },
-          { answerContent: { contains: q, mode: 'insensitive' } },
+          { learnerName: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+          { learnerEmail: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+          { learnerId: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+          { taskTitle: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+          { answerContent: { contains: escapeLikePattern(q), mode: 'insensitive' } },
         ],
       });
     }
@@ -2834,9 +2885,11 @@ export const getReviewHistoryList = async (req: AuthenticatedRequest, res: Respo
     limit = '25',
   } = req.query as Record<string, string>;
 
-  const pageNum = Math.max(1, parseInt(page, 10) || 1);
-  const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 25));
-  const skip = (pageNum - 1) * limitNum;
+  const pagination = parsePagination({ page, limit });
+  if (pagination.error) {
+    return res.status(400).json({ error: pagination.error, code: 'VALIDATION_ERROR' });
+  }
+  const { page: pageNum, limit: limitNum, skip } = pagination;
 
   try {
     const accessWhere = await getStudentScopedSubmissionWhere(req);
@@ -2854,16 +2907,16 @@ export const getReviewHistoryList = async (req: AuthenticatedRequest, res: Respo
 
     const andClauses: Prisma.SubmissionWhereInput[] = [accessWhere, statusClause];
 
-    if (search && search.trim()) {
-      const q = search.trim();
+    const q = normalizeSearchTerm(search);
+    if (q) {
       andClauses.push({
         OR: [
-          { learnerName: { contains: q, mode: 'insensitive' } },
-          { learnerEmail: { contains: q, mode: 'insensitive' } },
-          { learnerId: { contains: q, mode: 'insensitive' } },
-          { taskTitle: { contains: q, mode: 'insensitive' } },
-          { answerContent: { contains: q, mode: 'insensitive' } },
-          { writtenFeedback: { contains: q, mode: 'insensitive' } },
+          { learnerName: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+          { learnerEmail: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+          { learnerId: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+          { taskTitle: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+          { answerContent: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+          { writtenFeedback: { contains: escapeLikePattern(q), mode: 'insensitive' } },
         ],
       });
     }

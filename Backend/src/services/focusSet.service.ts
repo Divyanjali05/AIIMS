@@ -3,7 +3,7 @@ import { creditsLedgerService } from './creditsLedger.service';
 import { FreeQuestionsService } from './freeQuestions.service';
 import { CREDIT_ECONOMY_CONFIG } from '../config/creditEconomy.config';
 import { rubricEvaluatorService, RubricCriterionInput } from './rubricEvaluator.service';
-import { FOCUS_TIER_DURATIONS } from './focusTask.service';
+import { CANONICAL_FOCUS_CATEGORIES, FOCUS_TIER_DURATIONS } from './focusTask.service';
 import { toJsonInput, userRecordToIUser } from '../utils/userMapper';
 import { isValidId, toArray, toRecord } from '../utils/id';
 import { requireAdminEmail, validateQuestionFields } from './focusAdminCms.service';
@@ -11,14 +11,119 @@ import { writeAuditLog } from './auditLog.service';
 
 const TARGET_QUESTIONS_PER_SET = 10;
 const TIMER_GRACE_MS = 15_000;
+
+/** Learners only see sets that meet the same size rule admins must meet to publish. */
+const isCompleteSet = (set: { questions: unknown[] }): boolean =>
+  set.questions.length >= TARGET_QUESTIONS_PER_SET;
 const FOCUS_TOPICS = ['Prompt Engineering', 'Evaluation & Auditing', 'Agentic Systems'];
+
+function normalizeFocusCategory(raw?: string | null): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  return trimmed || 'General Practice';
+}
+
+function getFocusDomainMeta(category: string) {
+  const lower = category.toLowerCase();
+  const canonical = CANONICAL_FOCUS_CATEGORIES.find((c) => c.category.toLowerCase() === lower);
+  if (canonical) {
+    return {
+      category: canonical.category,
+      title: canonical.displayName,
+      description: canonical.description,
+      whyThisMatters: canonical.whyThisMatters,
+      suggestedTool: canonical.suggestedTool as string | null,
+    };
+  }
+  if (lower === 'general practice') {
+    return {
+      category: 'General Practice',
+      title: 'General AI Practice',
+      description:
+        'Curated timed practice sets spanning Prompt Engineering, Evaluation & Auditing, and Agentic Systems.',
+      whyThisMatters:
+        'Cross-domain timed sets build balanced speed and accuracy across core AI workflows.',
+      suggestedTool: 'Claude 3.5 Sonnet / ChatGPT',
+    };
+  }
+  return {
+    category,
+    title: category,
+    description: `Published Focus timed practice sets in ${category}.`,
+    whyThisMatters: `Build practical speed and precision across ${category}.`,
+    suggestedTool: null as string | null,
+  };
+}
+
+function extractAnsweredQuestionKeys(
+  submittedRows: Array<{
+    setId: string;
+    set: { difficulty: string; category?: string | null };
+    questionResults: unknown;
+  }>
+) {
+  const keys = new Set<string>();
+  const byDifficulty: Record<'Easy' | 'Medium' | 'Hard', Set<string>> = {
+    Easy: new Set<string>(),
+    Medium: new Set<string>(),
+    Hard: new Set<string>(),
+  };
+  for (const sa of submittedRows) {
+    const results = toArray(sa.questionResults) as Array<{
+      setQuestionId?: string;
+      questionId?: string | null;
+      isAnswered?: boolean;
+    }>;
+    for (const item of results) {
+      if (!item.isAnswered) continue;
+      const key = item.questionId || item.setQuestionId;
+      if (!key) continue;
+      keys.add(key);
+      const diff = sa.set.difficulty as 'Easy' | 'Medium' | 'Hard';
+      if (byDifficulty[diff]) {
+        byDifficulty[diff].add(key);
+      }
+    }
+  }
+  return { keys, byDifficulty };
+}
+
+interface FocusAttemptTiming {
+  status: string;
+  startedAt: Date | string;
+  targetEndTime: Date | string;
+  durationSeconds: number;
+}
+
+/**
+ * Status a learner should see. Matches startOrResumeSet, which treats an in-progress attempt
+ * whose timer has ended as expired, so "Resume" is never offered for one it would replace.
+ */
+export function getFocusAttemptDisplayStatus(attempt: FocusAttemptTiming, now: Date): string {
+  if (
+    attempt.status === 'in_progress' &&
+    now.getTime() >= new Date(attempt.targetEndTime).getTime()
+  ) {
+    return 'expired';
+  }
+  return attempt.status;
+}
+
+/** Seconds the set timer has run for an attempt, capped at the set duration. */
+export function getFocusAttemptElapsedSeconds(attempt: FocusAttemptTiming, now: Date): number {
+  const started = new Date(attempt.startedAt).getTime();
+  if (!Number.isFinite(started)) return 0;
+  const elapsed = Math.floor((now.getTime() - started) / 1000);
+  return Math.max(0, Math.min(attempt.durationSeconds || 0, elapsed));
+}
 
 export class FocusSetService {
   /**
    * Returns real student progress, performance metrics, active/recent attempts,
-   * and Easy/Medium/Hard difficulty summaries from PostgreSQL.
+   * domain summaries, and Easy/Medium/Hard difficulty summaries from PostgreSQL.
+   * When `selectedCategory` is provided, difficulty cards, continuePractice, and scoped
+   * overview totals filter strictly to that domain.
    */
-  public static async getOverview(learnerId: string) {
+  public static async getOverview(learnerId: string, selectedCategory?: string) {
     if (!isDatabaseConnected()) {
       const err: Error & { code?: string; status?: number } = new Error('DATABASE_UNAVAILABLE');
       err.code = 'DATABASE_UNAVAILABLE';
@@ -27,7 +132,7 @@ export class FocusSetService {
     }
 
     const now = new Date();
-    const [publishedSets, setAttempts, legacyQuestionAttempts] = await Promise.all([
+    const [allPublishedSets, setAttempts, legacyQuestionAttempts] = await Promise.all([
       prisma.focusQuestionSet.findMany({
         where: { isPublished: true, isActive: true, deletedAt: null },
         orderBy: [{ difficulty: 'asc' }, { setNumber: 'asc' }],
@@ -50,6 +155,7 @@ export class FocusSetService {
                   setNumber: true,
                   title: true,
                   difficulty: true,
+                  category: true,
                   durationSeconds: true,
                 },
               },
@@ -67,85 +173,176 @@ export class FocusSetService {
         : Promise.resolve([]),
     ]);
 
-    // Track completed question IDs across both Set Attempts & QuestionAttempts cleanly
-    const completedKeySet = new Set<string>();
-    const difficultyCompletedKeys: Record<'Easy' | 'Medium' | 'Hard', Set<string>> = {
-      Easy: new Set<string>(),
-      Medium: new Set<string>(),
-      Hard: new Set<string>(),
-    };
+    const publishedSets = allPublishedSets.filter(isCompleteSet);
 
-    for (const att of legacyQuestionAttempts) {
-      completedKeySet.add(att.questionId);
-      if (att.level === 'Easy' || att.level === 'Medium' || att.level === 'Hard') {
-        difficultyCompletedKeys[att.level].add(att.questionId);
+    // Discover domains from real published sets + canonical Focus domains (zero fake counts)
+    const domainNamesMap = new Map<string, string>();
+    for (const s of publishedSets) {
+      const cat = normalizeFocusCategory(s.category);
+      if (!domainNamesMap.has(cat.toLowerCase())) {
+        domainNamesMap.set(cat.toLowerCase(), cat);
+      }
+    }
+    for (const canon of CANONICAL_FOCUS_CATEGORIES) {
+      if (!domainNamesMap.has(canon.category.toLowerCase())) {
+        domainNamesMap.set(canon.category.toLowerCase(), canon.category);
       }
     }
 
-    const submittedSetIds = new Set<string>();
-    let totalSubmittedAccuracySum = 0;
-    let totalSubmittedTimeSpent = 0;
-    let totalAnsweredAcrossSets = 0;
+    const domains = Array.from(domainNamesMap.values())
+      .map((domainCat) => {
+        const domainLower = domainCat.toLowerCase();
+        const domainSets = publishedSets.filter(
+          (s) => normalizeFocusCategory(s.category).toLowerCase() === domainLower
+        );
+        const domainAttempts = setAttempts.filter(
+          (a) => normalizeFocusCategory(a.set.category).toLowerCase() === domainLower
+        );
+        const domainSubmitted = domainAttempts.filter((a) => a.status === 'submitted');
+        const domainSubmittedSetIds = new Set(domainSubmitted.map((a) => a.setId));
+        const { keys: domainAnsweredKeys } = extractAnsweredQuestionKeys(domainSubmitted);
+        const totalQuestions = domainSets.reduce((sum, s) => sum + s.questions.length, 0);
+        const completedQuestions = Math.min(totalQuestions, domainAnsweredKeys.size);
+        const avgAccuracy =
+          domainSubmitted.length > 0
+            ? Math.round(
+                domainSubmitted.reduce((sum, a) => sum + a.accuracyPct, 0) / domainSubmitted.length
+              )
+            : null;
+        const hasActiveAttempt = domainAttempts.some(
+          (a) => a.status === 'in_progress' && new Date(a.targetEndTime).getTime() > now.getTime()
+        );
+        const meta = getFocusDomainMeta(domainCat);
 
-    const submittedAttempts = setAttempts.filter((a) => a.status === 'submitted');
-    for (const sa of submittedAttempts) {
-      submittedSetIds.add(sa.setId);
-      totalSubmittedAccuracySum += sa.accuracyPct;
-      totalSubmittedTimeSpent += sa.timeSpentSeconds;
-      const results = toArray(sa.questionResults) as Array<{
-        setQuestionId?: string;
-        questionId?: string | null;
-        isAnswered?: boolean;
-      }>;
-      for (const item of results) {
-        if (item.isAnswered) {
-          totalAnsweredAcrossSets++;
-          const key = item.questionId || item.setQuestionId;
-          if (key) {
-            completedKeySet.add(key);
-            const diff = sa.set.difficulty as 'Easy' | 'Medium' | 'Hard';
-            if (difficultyCompletedKeys[diff]) {
-              difficultyCompletedKeys[diff].add(key);
-            }
-          }
+        return {
+          category: meta.category,
+          title: meta.title,
+          description: meta.description,
+          whyThisMatters: meta.whyThisMatters,
+          suggestedTool: meta.suggestedTool,
+          publishedSetCount: domainSets.length,
+          totalQuestions,
+          completedSets: domainSubmittedSetIds.size,
+          completedQuestions,
+          progressPct:
+            totalQuestions > 0
+              ? Math.min(100, Math.round((completedQuestions / totalQuestions) * 100))
+              : 0,
+          avgAccuracy,
+          easySetCount: domainSets.filter((s) => s.difficulty === 'Easy').length,
+          mediumSetCount: domainSets.filter((s) => s.difficulty === 'Medium').length,
+          hardSetCount: domainSets.filter((s) => s.difficulty === 'Hard').length,
+          hasActiveAttempt,
+        };
+      })
+      .sort((a, b) => {
+        if (a.publishedSetCount > 0 && b.publishedSetCount === 0) return -1;
+        if (a.publishedSetCount === 0 && b.publishedSetCount > 0) return 1;
+        if (a.category === 'General Practice' && b.category !== 'General Practice') return -1;
+        if (b.category === 'General Practice' && a.category !== 'General Practice') return 1;
+        return 0;
+      });
+
+    const cleanCategoryFilter =
+      typeof selectedCategory === 'string' && selectedCategory.trim()
+        ? selectedCategory.trim()
+        : null;
+    const matchedDomain = cleanCategoryFilter
+      ? domains.find((d) => d.category.toLowerCase() === cleanCategoryFilter.toLowerCase())
+      : null;
+    const effectiveCategory = cleanCategoryFilter
+      ? matchedDomain?.category || cleanCategoryFilter
+      : null;
+
+    const scopedPublishedSets = effectiveCategory
+      ? publishedSets.filter(
+          (s) =>
+            normalizeFocusCategory(s.category).toLowerCase() === effectiveCategory.toLowerCase()
+        )
+      : publishedSets;
+    const scopedSetAttempts = effectiveCategory
+      ? setAttempts.filter(
+          (a) =>
+            normalizeFocusCategory(a.set.category).toLowerCase() === effectiveCategory.toLowerCase()
+        )
+      : setAttempts;
+    const scopedLegacyAttempts = effectiveCategory
+      ? legacyQuestionAttempts.filter(
+          (a) => (a.topic || '').trim().toLowerCase() === effectiveCategory.toLowerCase()
+        )
+      : legacyQuestionAttempts;
+
+    const scopedSubmittedAttempts = scopedSetAttempts.filter((a) => a.status === 'submitted');
+    const { keys: completedKeySet, byDifficulty: difficultyCompletedKeys } =
+      extractAnsweredQuestionKeys(scopedSubmittedAttempts);
+
+    if (!effectiveCategory) {
+      for (const att of scopedLegacyAttempts) {
+        completedKeySet.add(att.questionId);
+        if (att.level === 'Easy' || att.level === 'Medium' || att.level === 'Hard') {
+          difficultyCompletedKeys[att.level].add(att.questionId);
         }
       }
     }
 
-    // Include legacy time/accuracy if learner only completed legacy individual challenges
-    let totalTimeSpentSeconds = totalSubmittedTimeSpent;
+    const submittedSetIds = new Set<string>(scopedSubmittedAttempts.map((sa) => sa.setId));
+    const totalSubmittedAccuracySum = scopedSubmittedAttempts.reduce(
+      (sum, sa) => sum + sa.accuracyPct,
+      0
+    );
+    const totalSubmittedTimeSpent = scopedSubmittedAttempts.reduce(
+      (sum, sa) => sum + sa.timeSpentSeconds,
+      0
+    );
+    // The set timer keeps running once started, so unsubmitted attempts also count (BUG-008)
+    const totalUnsubmittedTimeSpent = scopedSetAttempts
+      .filter((a) => a.status !== 'submitted')
+      .reduce((sum, a) => sum + getFocusAttemptElapsedSeconds(a, now), 0);
+    const totalAnsweredAcrossSets = scopedSubmittedAttempts.reduce((sum, sa) => {
+      const results = toArray(sa.questionResults) as Array<{ isAnswered?: boolean }>;
+      return sum + results.filter((item) => item.isAnswered).length;
+    }, 0);
+
+    // Include legacy time/accuracy only when global overview or matching domain has no set attempts
+    let totalTimeSpentSeconds = totalSubmittedTimeSpent + totalUnsubmittedTimeSpent;
     let averageAccuracy = 0;
-    if (submittedAttempts.length > 0) {
-      averageAccuracy = Math.round(totalSubmittedAccuracySum / submittedAttempts.length);
-    } else if (legacyQuestionAttempts.length > 0) {
+    if (scopedSubmittedAttempts.length > 0) {
+      averageAccuracy = Math.round(totalSubmittedAccuracySum / scopedSubmittedAttempts.length);
+    } else if (scopedLegacyAttempts.length > 0) {
       averageAccuracy = Math.round(
-        legacyQuestionAttempts.reduce((acc, a) => acc + a.score, 0) / legacyQuestionAttempts.length
+        scopedLegacyAttempts.reduce((acc, a) => acc + a.score, 0) / scopedLegacyAttempts.length
       );
-      totalTimeSpentSeconds = legacyQuestionAttempts.reduce(
+      totalTimeSpentSeconds += scopedLegacyAttempts.reduce(
         (acc, a) => acc + (a.timeTakenSeconds || 0),
         0
       );
     }
 
     const totalAnsweredCount =
-      totalAnsweredAcrossSets > 0 ? totalAnsweredAcrossSets : legacyQuestionAttempts.length;
+      totalAnsweredAcrossSets > 0 ? totalAnsweredAcrossSets : scopedLegacyAttempts.length;
+    const answeredTimeSeconds =
+      scopedSubmittedAttempts.length > 0
+        ? totalSubmittedTimeSpent
+        : totalTimeSpentSeconds - totalUnsubmittedTimeSpent;
     const averageTimePerQuestionSeconds =
-      totalAnsweredCount > 0 ? Math.round(totalTimeSpentSeconds / totalAnsweredCount) : 0;
+      totalAnsweredCount > 0 ? Math.round(answeredTimeSeconds / totalAnsweredCount) : 0;
 
     // Published totals & difficulty breakdown
-    const totalPublishedQuestions = publishedSets.reduce(
+    const totalPublishedQuestions = scopedPublishedSets.reduce(
       (s, setRow) => s + setRow.questions.length,
       0
     );
-    const totalQuestionsCompleted = completedKeySet.size;
+    const totalQuestionsCompleted = effectiveCategory
+      ? Math.min(totalPublishedQuestions, completedKeySet.size)
+      : completedKeySet.size;
     const currentProgressPct =
       totalPublishedQuestions > 0
         ? Math.min(100, Math.round((totalQuestionsCompleted / totalPublishedQuestions) * 100))
         : 0;
 
     const difficulties = (['Easy', 'Medium', 'Hard'] as const).map((diff) => {
-      const tierSets = publishedSets.filter((s) => s.difficulty === diff);
-      const tierSubmitted = submittedAttempts.filter((a) => a.set.difficulty === diff);
+      const tierSets = scopedPublishedSets.filter((s) => s.difficulty === diff);
+      const tierSubmitted = scopedSubmittedAttempts.filter((a) => a.set.difficulty === diff);
       const totalQ = tierSets.reduce((s, setRow) => s + setRow.questions.length, 0);
       const completedSetIdsInTier = new Set(tierSubmitted.map((a) => a.setId));
       const avgAcc =
@@ -165,12 +362,12 @@ export class FocusSetService {
     });
 
     // Continue Practice target: active in-progress non-expired attempt, else first uncompleted set
-    const activeAttempt = setAttempts.find(
+    const activeAttempt = scopedSetAttempts.find(
       (a) => a.status === 'in_progress' && new Date(a.targetEndTime).getTime() > now.getTime()
     );
     const nextUncompletedSet =
-      publishedSets.find((s) => !submittedSetIds.has(s.id) && s.questions.length > 0) ||
-      publishedSets.find((s) => s.questions.length > 0) ||
+      scopedPublishedSets.find((s) => !submittedSetIds.has(s.id) && s.questions.length > 0) ||
+      scopedPublishedSets.find((s) => s.questions.length > 0) ||
       null;
 
     const continuePractice = activeAttempt
@@ -181,6 +378,7 @@ export class FocusSetService {
           setNumber: activeAttempt.set.setNumber,
           setTitle: activeAttempt.set.title,
           difficulty: activeAttempt.set.difficulty,
+          category: normalizeFocusCategory(activeAttempt.set.category),
           remainingSeconds: Math.max(
             0,
             Math.floor((new Date(activeAttempt.targetEndTime).getTime() - now.getTime()) / 1000)
@@ -194,39 +392,46 @@ export class FocusSetService {
             setNumber: nextUncompletedSet.setNumber,
             setTitle: nextUncompletedSet.title,
             difficulty: nextUncompletedSet.difficulty,
+            category: normalizeFocusCategory(nextUncompletedSet.category),
             remainingSeconds: nextUncompletedSet.durationSeconds,
           }
         : null;
 
-    const recentAttempts = setAttempts.slice(0, 8).map((a) => ({
+    const recentAttempts = scopedSetAttempts.slice(0, 8).map((a) => ({
       attemptId: a.id,
       setId: a.setId,
       setNumber: a.set.setNumber,
       setTitle: a.set.title,
       difficulty: a.set.difficulty,
+      category: normalizeFocusCategory(a.set.category),
       attemptNumber: a.attemptNumber,
-      status: a.status,
+      // An in-progress row whose timer has run out is shown as expired, never resumable (BUG-006)
+      status: getFocusAttemptDisplayStatus(a, now),
       score: Math.round(a.score),
       accuracyPct: Math.round(a.accuracyPct),
       correctCount: a.correctCount,
       incorrectCount: a.incorrectCount,
       unansweredCount: a.unansweredCount,
       totalQuestions: a.totalQuestions,
-      timeSpentSeconds: a.timeSpentSeconds,
+      timeSpentSeconds:
+        a.status === 'submitted' ? a.timeSpentSeconds : getFocusAttemptElapsedSeconds(a, now),
       creditsCharged: a.creditsCharged,
       startedAt: a.startedAt,
       submittedAt: a.submittedAt,
     }));
 
     return {
+      selectedCategory: effectiveCategory,
+      domains,
       totalQuestionsCompleted,
       totalPublishedQuestions,
       totalSetsCompleted: submittedSetIds.size,
-      totalPublishedSets: publishedSets.length,
+      totalPublishedSets: scopedPublishedSets.length,
       averageAccuracy,
       averageTimePerQuestionSeconds,
       totalTimeSpentSeconds,
-      totalAttempts: setAttempts.length > 0 ? setAttempts.length : legacyQuestionAttempts.length,
+      totalAttempts:
+        scopedSetAttempts.length > 0 ? scopedSetAttempts.length : scopedLegacyAttempts.length,
       currentProgressPct,
       continuePractice,
       recentAttempts,
@@ -235,11 +440,13 @@ export class FocusSetService {
   }
 
   /**
-   * Lists published question sets for a difficulty with real learner completion metrics.
+   * Lists published question sets for a difficulty (optionally scoped by domain category)
+   * with real learner completion metrics.
    */
   public static async listSetsByDifficulty(
     learnerId: string,
-    difficulty: 'Easy' | 'Medium' | 'Hard'
+    difficulty: 'Easy' | 'Medium' | 'Hard',
+    category?: string
   ) {
     if (!isDatabaseConnected()) {
       const err: Error & { code?: string; status?: number } = new Error('DATABASE_UNAVAILABLE');
@@ -248,6 +455,7 @@ export class FocusSetService {
       throw err;
     }
 
+    const cleanCategory = typeof category === 'string' && category.trim() ? category.trim() : null;
     const now = new Date();
     const [sets, attempts, pricing] = await Promise.all([
       prisma.focusQuestionSet.findMany({
@@ -271,7 +479,17 @@ export class FocusSetService {
         : Promise.resolve({ isFree: true, costAC: 0, level: difficulty }),
     ]);
 
-    const mappedSets = sets.map((s) => {
+    const categoryMatchedSets = cleanCategory
+      ? sets.filter(
+          (s) => normalizeFocusCategory(s.category).toLowerCase() === cleanCategory.toLowerCase()
+        )
+      : sets;
+
+    // Partial sets stay visible only to learners who already have an attempt on them
+    const visibleSets = categoryMatchedSets.filter(
+      (s) => isCompleteSet(s) || attempts.some((a) => a.setId === s.id)
+    );
+    const mappedSets = visibleSets.map((s) => {
       const setAttempts = attempts.filter((a) => a.setId === s.id);
       const active = setAttempts.find(
         (a) => a.status === 'in_progress' && new Date(a.targetEndTime).getTime() > now.getTime()
@@ -280,16 +498,18 @@ export class FocusSetService {
       const bestScore =
         submitted.length > 0 ? Math.round(Math.max(...submitted.map((a) => a.score))) : null;
 
-      let completionStatus: 'not_started' | 'in_progress' | 'completed' = 'not_started';
+      let completionStatus: 'not_started' | 'in_progress' | 'attempted' | 'completed' =
+        'not_started';
       if (active) completionStatus = 'in_progress';
       else if (submitted.length > 0) completionStatus = 'completed';
+      else if (setAttempts.length > 0) completionStatus = 'attempted';
 
       return {
         id: s.id,
         slug: s.slug,
         setNumber: s.setNumber,
         difficulty: s.difficulty,
-        category: s.category || 'General Practice',
+        category: normalizeFocusCategory(s.category),
         title: s.title,
         description: s.description,
         durationSeconds: s.durationSeconds,
@@ -300,6 +520,8 @@ export class FocusSetService {
         completionStatus,
         bestScore,
         previousAttemptsCount: submitted.length,
+        // Same attempts as the Recent Attempts list, including expired and running ones
+        totalAttemptsCount: setAttempts.length,
         activeAttemptId: active?.id || null,
         latestAttemptId: submitted[0]?.id || null,
       };
@@ -307,9 +529,10 @@ export class FocusSetService {
 
     return {
       difficulty,
+      category: cleanCategory,
       publishedSetCount: mappedSets.length,
       isFirstQuestionFree: pricing.isFree,
-      paidQuestionCostAC: CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE,
+      paidQuestionCostAC: CREDIT_ECONOMY_CONFIG.FOCUS_PAID_SUBMISSION_CHARGE,
       sets: mappedSets,
     };
   }
@@ -383,6 +606,14 @@ export class FocusSetService {
     }
 
     if (!activeAttempt) {
+      if (!isCompleteSet(setRow)) {
+        const err: Error & { status?: number; code?: string } = new Error(
+          'This practice set is still being prepared. Please choose another set.'
+        );
+        err.status = 409;
+        err.code = 'INCOMPLETE_SET';
+        throw err;
+      }
       const priorCount = await prisma.focusSetAttempt.count({
         where: { learnerId, setId: setRow.id },
       });
@@ -446,6 +677,7 @@ export class FocusSetService {
         slug: setRow.slug,
         setNumber: setRow.setNumber,
         difficulty: setRow.difficulty,
+        category: normalizeFocusCategory(setRow.category),
         title: setRow.title,
         description: setRow.description,
         questionCount: sanitizedQuestions.length,
@@ -453,7 +685,7 @@ export class FocusSetService {
       },
       pricing: {
         isFirstQuestionFree: isFirstFree,
-        paidQuestionCostAC: CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE,
+        paidQuestionCostAC: CREDIT_ECONOMY_CONFIG.FOCUS_PAID_SUBMISSION_CHARGE,
       },
       questions: sanitizedQuestions,
     };
@@ -522,7 +754,7 @@ export class FocusSetService {
   /**
    * Submits and evaluates a Focus Set attempt atomically, enforcing Phase 6 wallet rules:
    * - First answered Focus question in the level is FREE (0 AC)
-   * - Every subsequent answered question costs 15 AC via creditsLedgerService
+   * - Every subsequent answered question costs FOCUS_PAID_SUBMISSION_CHARGE via creditsLedgerService
    * - Never charges twice (idempotencyKey per attempt+question)
    * - Overdraft checked before committing any balance deduction (HTTP 402)
    * - No automatic completion AC rewards
@@ -682,7 +914,7 @@ export class FocusSetService {
           freeRemainingInLevel = false;
           return 0;
         }
-        return CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE;
+        return CREDIT_ECONOMY_CONFIG.FOCUS_PAID_SUBMISSION_CHARGE;
       });
       const totalRequiredAC = perQuestionCosts.reduce((sum, c) => sum + c, 0);
 
@@ -699,7 +931,7 @@ export class FocusSetService {
             requiredCredits?: number;
             currentBalance?: number;
           } = new Error(
-            `Insufficient AIIMS Credits. Submitting ${answeredQuestions.length} question(s) requires ${totalRequiredAC} AC (15 AC per paid submission). Current balance: ${currentBalance} AC.`
+            `Insufficient AIIMS Credits. Submitting ${answeredQuestions.length} question(s) requires ${totalRequiredAC} AC (${CREDIT_ECONOMY_CONFIG.FOCUS_PAID_SUBMISSION_CHARGE} AC per paid submission). Current balance: ${currentBalance} AC.`
           );
           err.status = 402;
           err.code = 'INSUFFICIENT_CREDITS';
@@ -742,53 +974,53 @@ export class FocusSetService {
         }
 
         const costAC =
-          perQuestionCosts[answeredIdx] ?? CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE;
-        const isFreeThisQ = costAC === 0;
+          perQuestionCosts[answeredIdx] ?? CREDIT_ECONOMY_CONFIG.FOCUS_PAID_SUBMISSION_CHARGE;
         answeredIdx++;
+        let qCreditTxId: string | null = null;
 
-        const idempKey = `focus-set-${attempt.id}-q-${q.id}`;
-        const spendRes = await creditsLedgerService.executeTransactionWithClient(tx, {
-          userId: learnerId,
-          type: 'SPEND',
-          category: 'TASK_USAGE',
-          amount: costAC,
-          allowZeroAmount: costAC === 0,
-          reason: isFreeThisQ
-            ? `First Focus Question (${attempt.set.difficulty}) — Free`
-            : `Focus Practice Question (${attempt.set.title})`,
-          source: 'FOCUS',
-          sourceId: attempt.id,
-          idempotencyKey: idempKey,
-          relatedTaskId: attempt.setId,
-          metadata: {
-            setId: attempt.setId,
-            attemptId: attempt.id,
-            setQuestionId: q.id,
-            questionId: q.questionId,
-            difficulty: attempt.set.difficulty,
-            isFree: isFreeThisQ,
-          },
-        });
+        if (costAC > 0) {
+          const idempKey = `focus-set-${attempt.id}-q-${q.id}`;
+          const spendRes = await creditsLedgerService.executeTransactionWithClient(tx, {
+            userId: learnerId,
+            type: 'SPEND',
+            category: 'TASK_USAGE',
+            amount: costAC,
+            reason: `Focus Practice Question (${attempt.set.title})`,
+            source: 'FOCUS',
+            sourceId: attempt.id,
+            idempotencyKey: idempKey,
+            relatedTaskId: attempt.setId,
+            metadata: {
+              setId: attempt.setId,
+              attemptId: attempt.id,
+              setQuestionId: q.id,
+              questionId: q.questionId,
+              difficulty: attempt.set.difficulty,
+              isFree: false,
+            },
+          });
 
-        if (spendRes.conflict) {
-          const conflictErr: Error & { status?: number } = new Error(
-            'Duplicate credit transaction blocked.'
-          );
-          conflictErr.status = 409;
-          throw conflictErr;
-        }
-        if (!spendRes.success) {
-          const payErr: Error & { status?: number; code?: string } = new Error(
-            spendRes.error || 'Credit deduction failed.'
-          );
-          payErr.status = 402;
-          payErr.code = spendRes.code || 'INSUFFICIENT_CREDITS';
-          throw payErr;
-        }
+          if (spendRes.conflict) {
+            const conflictErr: Error & { status?: number } = new Error(
+              'Duplicate credit transaction blocked.'
+            );
+            conflictErr.status = 409;
+            throw conflictErr;
+          }
+          if (!spendRes.success) {
+            const payErr: Error & { status?: number; code?: string } = new Error(
+              spendRes.error || 'Credit deduction failed.'
+            );
+            payErr.status = 402;
+            payErr.code = spendRes.code || 'INSUFFICIENT_CREDITS';
+            throw payErr;
+          }
 
-        creditsCharged += costAC;
-        if (spendRes.transaction?.id) {
-          creditTxIds.push(String(spendRes.transaction.id));
+          creditsCharged += costAC;
+          qCreditTxId = String(spendRes.transaction?.id || idempKey);
+          if (spendRes.transaction?.id) {
+            creditTxIds.push(String(spendRes.transaction.id));
+          }
         }
 
         let qScore = 0;
@@ -867,7 +1099,7 @@ export class FocusSetService {
               overallFeedback: feedbackText,
               evaluationStatus: 'EVALUATED',
               timeTakenSeconds: perQuestionElapsed,
-              creditTransactionId: String(spendRes.transaction?.id || idempKey),
+              creditTransactionId: qCreditTxId,
             },
           });
 
@@ -999,6 +1231,7 @@ export class FocusSetService {
             slug: true,
             setNumber: true,
             difficulty: true,
+            category: true,
             title: true,
             passingScore: true,
             durationSeconds: true,

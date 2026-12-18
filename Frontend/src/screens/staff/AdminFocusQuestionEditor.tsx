@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, AlertCircle, Plus, Trash2, Save, RotateCcw } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { FocusAdminQuestionBankItem, FocusChallengeTier } from '../../types';
@@ -19,10 +19,13 @@ interface AdminFocusQuestionEditorProps {
   editingQuestion: FocusAdminQuestionBankItem | null;
   availableDomains: string[];
   availableSets: AdminFocusSetOption[];
-  defaultSetId?: string;
   onSaved: (message: string) => void;
+  /** Called when the admin starts editing again, so earlier status messages can be cleared. */
+  onDirty?: () => void;
   onCancelEdit: () => void;
 }
+
+const QUESTIONS_PER_SET = 10;
 
 const DEFAULT_RUBRIC = [
   {
@@ -46,8 +49,8 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
   editingQuestion,
   availableDomains,
   availableSets,
-  defaultSetId = '',
   onSaved,
+  onDirty,
   onCancelEdit,
 }) => {
   const [title, setTitle] = useState('');
@@ -67,17 +70,46 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
   const [explanation, setExplanation] = useState('');
   const [criteriaText, setCriteriaText] = useState('');
   const [rubric, setRubric] = useState(DEFAULT_RUBRIC);
-  const [attachSetId, setAttachSetId] = useState(defaultSetId);
+  const [attachSetId, setAttachSetId] = useState('');
 
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const submitLockRef = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
 
   const domainOptions = Array.from(
     new Set(['Prompt Engineering', 'Evaluation & Auditing', 'Agentic Systems', ...availableDomains])
   );
 
-  useEffect(() => {
+  const clearErrors = () => {
     setErrorMsg(null);
+    setFieldErrors({});
+  };
+
+  const resetForm = () => {
+    setTitle('');
+    setDescription('');
+    setInstructions('');
+    setDifficulty('Easy');
+    setDomain('Prompt Engineering');
+    setCustomDomain('');
+    setQuestionType('MCQ');
+    setStatus('DRAFT');
+    setHint('');
+    setOptA('');
+    setOptB('');
+    setOptC('');
+    setOptD('');
+    setCorrectOptionId('A');
+    setExplanation('');
+    setCriteriaText('');
+    setRubric(DEFAULT_RUBRIC);
+    setAttachSetId('');
+  };
+
+  useEffect(() => {
+    clearErrors();
     if (editingQuestion) {
       setTitle(editingQuestion.title || '');
       setDescription(editingQuestion.description || '');
@@ -111,46 +143,68 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
       );
       setAttachSetId('');
     } else {
-      setTitle('');
-      setDescription('');
-      setInstructions('');
-      setDifficulty('Easy');
-      setDomain('Prompt Engineering');
-      setCustomDomain('');
-      setQuestionType('MCQ');
-      setStatus('DRAFT');
-      setHint('');
-      setOptA('');
-      setOptB('');
-      setOptC('');
-      setOptD('');
-      setCorrectOptionId('A');
-      setExplanation('');
-      setCriteriaText('');
-      setRubric(DEFAULT_RUBRIC);
-      setAttachSetId(defaultSetId);
+      resetForm();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingQuestion]);
 
   const effectiveDomain = domain === '__CUSTOM__' ? customDomain.trim() : domain.trim();
 
+  // Only sets this question can be added to: same difficulty, a free slot, and live sets only
+  // once the question is approved.
+  const eligibleSets = availableSets.filter(
+    (s) =>
+      s.difficulty === difficulty &&
+      s.questionCount < QUESTIONS_PER_SET &&
+      (!s.isPublished || status === 'APPROVED')
+  );
+  const selectedAttachSetId = eligibleSets.some((s) => s.id === attachSetId) ? attachSetId : '';
+
+  const fieldProps = (field: string) => ({
+    'data-field': field,
+    'aria-invalid': fieldErrors[field] ? true : undefined,
+    'aria-describedby': fieldErrors[field] ? `admin-focus-question-${field}-error` : undefined,
+  });
+
+  const fieldError = (field: string) =>
+    fieldErrors[field] ? (
+      <div
+        id={`admin-focus-question-${field}-error`}
+        style={{
+          marginTop: '4px',
+          fontSize: '12px',
+          color: 'var(--aiims-card-rose-text, #991b1b)',
+        }}
+      >
+        {fieldErrors[field]}
+      </div>
+    ) : null;
+
+  const handleFormChange = (e: React.FormEvent<HTMLFormElement>) => {
+    setErrorMsg(null);
+    onDirty?.();
+    const field = (e.target as HTMLElement).dataset.field;
+    if (!field || !fieldErrors[field]) return;
+    const { [field]: _cleared, ...rest } = fieldErrors;
+    setFieldErrors(rest);
+  };
+
   const handleSubmit = async (e: React.FormEvent, overrideStatus?: 'DRAFT' | 'APPROVED') => {
     e.preventDefault();
-    setErrorMsg(null);
+    if (submitLockRef.current) return;
+    clearErrors();
+    onDirty?.();
     const targetStatus = overrideStatus || status;
+    const errors: Record<string, string> = {};
 
     if (title.trim().length < 3) {
-      setErrorMsg('Question title must be at least 3 characters.');
-      return;
+      errors.title = 'Question title must be at least 3 characters.';
     }
     if (description.trim().length < 5) {
-      setErrorMsg('Question description must be at least 5 characters.');
-      return;
+      errors.description = 'Question description must be at least 5 characters.';
     }
     if (effectiveDomain.length < 2) {
-      setErrorMsg('Please select or enter a valid Focus domain/category.');
-      return;
+      errors.domain = 'Please select or enter a valid Focus domain/category.';
     }
 
     const options =
@@ -164,17 +218,24 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
         : [];
 
     if (questionType === 'MCQ') {
-      if (options.length < 2) {
-        setErrorMsg('MCQ requires at least Option A and Option B.');
-        return;
-      }
-      if (!options.some((o) => o.id === correctOptionId)) {
-        setErrorMsg(`Selected correct option (${correctOptionId}) is empty.`);
-        return;
+      if (!optA.trim()) errors.optA = 'Option A is required.';
+      if (!optB.trim()) errors.optB = 'Option B is required.';
+      const seenLabels = new Map<string, string>();
+      options.forEach((o) => {
+        const key = o.label.replace(/\s+/g, ' ').toLowerCase();
+        const firstId = seenLabels.get(key);
+        if (firstId) {
+          errors[`opt${o.id}`] =
+            `Option ${o.id} repeats Option ${firstId}. Each option must be different.`;
+        } else {
+          seenLabels.set(key, o.id);
+        }
+      });
+      if (!options.some((o) => o.id === correctOptionId) && !errors[`opt${correctOptionId}`]) {
+        errors.correctOptionId = `Selected correct option (${correctOptionId}) is empty.`;
       }
       if (targetStatus === 'APPROVED' && explanation.trim().length < 3) {
-        setErrorMsg('Answer explanation is required before approving an MCQ question.');
-        return;
+        errors.explanation = 'Answer explanation is required before approving an MCQ question.';
       }
     }
 
@@ -189,10 +250,26 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
       expectedCriteria.length === 0 &&
       rubric.length === 0
     ) {
-      setErrorMsg('Prompt tasks require expected criteria or evaluation rubric before approval.');
+      errors.criteria =
+        'Prompt tasks require expected criteria or evaluation rubric before approval.';
+    }
+
+    const errorCount = Object.keys(errors).length;
+    if (errorCount > 0) {
+      setFieldErrors(errors);
+      setErrorMsg(
+        errorCount === 1
+          ? Object.values(errors)[0]
+          : `Please correct the ${errorCount} highlighted fields.`
+      );
+      const form = formRef.current;
+      window.requestAnimationFrame(() =>
+        form?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
+      );
       return;
     }
 
+    submitLockRef.current = true;
     setSaving(true);
     try {
       const res = await apiClient.adminSaveFocusQuestionBank({
@@ -210,10 +287,11 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
         scoringRubric: questionType === 'PROMPT' ? rubric : [],
         hint: hint.trim() || null,
         status: targetStatus,
-        ...(!editingQuestion?.id && attachSetId ? { setId: attachSetId } : {}),
+        ...(!editingQuestion?.id && selectedAttachSetId ? { setId: selectedAttachSetId } : {}),
       });
 
       if (res?.success) {
+        if (!editingQuestion?.id) resetForm();
         onSaved(
           editingQuestion?.id
             ? `Updated question "${res.question?.title || title}" (${targetStatus}).`
@@ -229,6 +307,7 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Network error saving question.');
     } finally {
+      submitLockRef.current = false;
       setSaving(false);
     }
   };
@@ -255,7 +334,10 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
   return (
     <Surface variant="bordered" radius="lg" padding="lg">
       <form
+        ref={formRef}
+        noValidate
         onSubmit={(e) => handleSubmit(e)}
+        onChange={handleFormChange}
         style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}
       >
         <div
@@ -308,11 +390,12 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
 
         {errorMsg && (
           <div
+            role="alert"
             style={{
               padding: '10px 14px',
               borderRadius: '8px',
-              backgroundColor: '#fee2e2',
-              color: '#991b1b',
+              backgroundColor: 'var(--aiims-card-rose-bg, #fee2e2)',
+              color: 'var(--aiims-card-rose-text, #991b1b)',
               fontSize: '13px',
               display: 'flex',
               alignItems: 'center',
@@ -331,10 +414,16 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
           }}
         >
           <div>
-            <label style={labelStyle}>Question Type *</label>
+            <label htmlFor="admin-focus-question-editor-field-1" style={labelStyle}>
+              Question Type *
+            </label>
             <select
+              id="admin-focus-question-editor-field-1"
               value={questionType}
-              onChange={(e) => setQuestionType(e.target.value as 'MCQ' | 'PROMPT')}
+              onChange={(e) => {
+                setQuestionType(e.target.value as 'MCQ' | 'PROMPT');
+                setFieldErrors({});
+              }}
               style={inputStyle}
             >
               <option value="MCQ">MCQ (Multiple Choice)</option>
@@ -342,8 +431,11 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
             </select>
           </div>
           <div>
-            <label style={labelStyle}>Difficulty *</label>
+            <label htmlFor="admin-focus-question-editor-field-2" style={labelStyle}>
+              Difficulty *
+            </label>
             <select
+              id="admin-focus-question-editor-field-2"
               value={difficulty}
               onChange={(e) => setDifficulty(e.target.value as FocusChallengeTier)}
               style={inputStyle}
@@ -354,8 +446,15 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
             </select>
           </div>
           <div>
-            <label style={labelStyle}>Domain / Category *</label>
-            <select value={domain} onChange={(e) => setDomain(e.target.value)} style={inputStyle}>
+            <label htmlFor="admin-focus-question-editor-field-3" style={labelStyle}>
+              Domain / Category *
+            </label>
+            <select
+              id="admin-focus-question-editor-field-3"
+              value={domain}
+              onChange={(e) => setDomain(e.target.value)}
+              style={inputStyle}
+            >
               {domainOptions.map((d) => (
                 <option key={d} value={d}>
                   {d}
@@ -365,17 +464,20 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
             </select>
           </div>
           <div>
-            <label style={labelStyle}>Publication Status *</label>
+            <label htmlFor="admin-focus-question-editor-field-4" style={labelStyle}>
+              Publication Status *
+            </label>
             <select
+              id="admin-focus-question-editor-field-4"
               value={status}
               onChange={(e) =>
                 setStatus(e.target.value as 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED')
               }
               style={inputStyle}
             >
-              <option value="DRAFT">DRAFT (Editable, not publishable)</option>
+              <option value="DRAFT">DRAFT</option>
               <option value="PENDING">PENDING REVIEW</option>
-              <option value="APPROVED">APPROVED (Ready for Sets)</option>
+              <option value="APPROVED">APPROVED</option>
               <option value="REJECTED">REJECTED</option>
             </select>
           </div>
@@ -383,26 +485,36 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
 
         {domain === '__CUSTOM__' && (
           <div>
-            <label style={labelStyle}>Custom Domain Name *</label>
+            <label htmlFor="admin-focus-question-editor-field-5" style={labelStyle}>
+              Custom Domain Name *
+            </label>
             <input
+              id="admin-focus-question-editor-field-5"
+              {...fieldProps('domain')}
               required
               placeholder="e.g., AI Governance & Compliance"
               value={customDomain}
               onChange={(e) => setCustomDomain(e.target.value)}
               style={inputStyle}
             />
+            {fieldError('domain')}
           </div>
         )}
 
         <div>
-          <label style={labelStyle}>Question Title *</label>
+          <label htmlFor="admin-focus-question-editor-field-6" style={labelStyle}>
+            Question Title *
+          </label>
           <input
+            id="admin-focus-question-editor-field-6"
+            {...fieldProps('title')}
             required
             placeholder="Concise descriptive question title"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             style={inputStyle}
           />
+          {fieldError('title')}
         </div>
 
         <div
@@ -413,8 +525,12 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
           }}
         >
           <div>
-            <label style={labelStyle}>Question Description / Prompt *</label>
+            <label htmlFor="admin-focus-question-editor-field-7" style={labelStyle}>
+              Question Description / Prompt *
+            </label>
             <textarea
+              id="admin-focus-question-editor-field-7"
+              {...fieldProps('description')}
               required
               rows={4}
               placeholder="Core question statement shown to the learner..."
@@ -422,12 +538,14 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
               onChange={(e) => setDescription(e.target.value)}
               style={inputStyle}
             />
+            {fieldError('description')}
           </div>
           <div>
-            <label style={labelStyle}>
+            <label htmlFor="admin-focus-question-editor-field-8" style={labelStyle}>
               Instructions / Scenario {questionType === 'PROMPT' ? '*' : '(optional)'}
             </label>
             <textarea
+              id="admin-focus-question-editor-field-8"
               rows={4}
               placeholder="Constraints, scenario context, expected format..."
               value={instructions}
@@ -458,48 +576,78 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
               }}
             >
               <div>
-                <label style={labelStyle}>Option A *</label>
+                <label htmlFor="admin-focus-question-editor-field-9" style={labelStyle}>
+                  Option A *
+                </label>
                 <input
+                  id="admin-focus-question-editor-field-9"
+                  {...fieldProps('optA')}
                   required
                   placeholder="Option A text"
                   value={optA}
                   onChange={(e) => setOptA(e.target.value)}
                   style={inputStyle}
                 />
+                {fieldError('optA')}
               </div>
               <div>
-                <label style={labelStyle}>Option B *</label>
+                <label htmlFor="admin-focus-question-editor-field-10" style={labelStyle}>
+                  Option B *
+                </label>
                 <input
+                  id="admin-focus-question-editor-field-10"
+                  {...fieldProps('optB')}
                   required
                   placeholder="Option B text"
                   value={optB}
                   onChange={(e) => setOptB(e.target.value)}
                   style={inputStyle}
                 />
+                {fieldError('optB')}
               </div>
               <div>
-                <label style={labelStyle}>Option C</label>
+                <label htmlFor="admin-focus-question-editor-field-11" style={labelStyle}>
+                  Option C
+                </label>
                 <input
+                  id="admin-focus-question-editor-field-11"
+                  {...fieldProps('optC')}
                   placeholder="Option C text (optional)"
                   value={optC}
                   onChange={(e) => setOptC(e.target.value)}
                   style={inputStyle}
                 />
+                {fieldError('optC')}
               </div>
               <div>
-                <label style={labelStyle}>Option D</label>
+                <label htmlFor="admin-focus-question-editor-field-12" style={labelStyle}>
+                  Option D
+                </label>
                 <input
+                  id="admin-focus-question-editor-field-12"
+                  {...fieldProps('optD')}
                   placeholder="Option D text (optional)"
                   value={optD}
                   onChange={(e) => setOptD(e.target.value)}
                   style={inputStyle}
                 />
+                {fieldError('optD')}
               </div>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '200px 1fr', gap: '12px' }}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                gap: '12px',
+              }}
+            >
               <div>
-                <label style={labelStyle}>Correct Answer *</label>
+                <label htmlFor="admin-focus-question-editor-field-13" style={labelStyle}>
+                  Correct Answer *
+                </label>
                 <select
+                  id="admin-focus-question-editor-field-13"
+                  {...fieldProps('correctOptionId')}
                   value={correctOptionId}
                   onChange={(e) => setCorrectOptionId(e.target.value)}
                   style={inputStyle}
@@ -509,17 +657,21 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
                   <option value="C">Option C</option>
                   <option value="D">Option D</option>
                 </select>
+                {fieldError('correctOptionId')}
               </div>
               <div>
-                <label style={labelStyle}>
+                <label htmlFor="admin-focus-question-editor-field-14" style={labelStyle}>
                   Answer Explanation {status === 'APPROVED' ? '*' : '(Required before Approved)'}
                 </label>
                 <input
+                  id="admin-focus-question-editor-field-14"
+                  {...fieldProps('explanation')}
                   placeholder="Why the correct option is right (shown only after submission)"
                   value={explanation}
                   onChange={(e) => setExplanation(e.target.value)}
                   style={inputStyle}
                 />
+                {fieldError('explanation')}
               </div>
             </div>
           </div>
@@ -552,8 +704,12 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
               </Button>
             </div>
             <div>
-              <label style={labelStyle}>Expected Criteria (one per line)</label>
+              <label htmlFor="admin-focus-question-editor-field-15" style={labelStyle}>
+                Expected Criteria (one per line)
+              </label>
               <textarea
+                id="admin-focus-question-editor-field-15"
+                {...fieldProps('criteria')}
                 rows={3}
                 placeholder={
                   'Specifies strict JSON output\nAvoids PII leakage\nIncludes deterministic fallback'
@@ -562,6 +718,7 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
                 onChange={(e) => setCriteriaText(e.target.value)}
                 style={inputStyle}
               />
+              {fieldError('criteria')}
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {rubric.map((r, idx) => (
@@ -575,6 +732,7 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
                   }}
                 >
                   <input
+                    aria-label="Criterion name"
                     placeholder="Criterion name"
                     value={r.criterion}
                     onChange={(e) => {
@@ -585,6 +743,7 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
                     style={inputStyle}
                   />
                   <input
+                    aria-label="Maximum score"
                     type="number"
                     min={1}
                     max={100}
@@ -597,6 +756,7 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
                     style={inputStyle}
                   />
                   <input
+                    aria-label="Evaluator guidance description"
                     placeholder="Evaluator guidance description"
                     value={r.description}
                     onChange={(e) => {
@@ -607,12 +767,13 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
                     style={inputStyle}
                   />
                   <button
+                    aria-label="Remove criterion"
                     type="button"
                     onClick={() => setRubric(rubric.filter((_, i) => i !== idx))}
                     style={{
                       border: 'none',
                       background: 'none',
-                      color: '#dc2626',
+                      color: 'var(--aiims-token-coral-accent, #dc2626)',
                       cursor: 'pointer',
                     }}
                     title="Remove criterion"
@@ -623,8 +784,11 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
               ))}
             </div>
             <div>
-              <label style={labelStyle}>Post-Submission Reference Explanation (optional)</label>
+              <label htmlFor="admin-focus-question-editor-field-16" style={labelStyle}>
+                Post-Submission Reference Explanation (optional)
+              </label>
               <input
+                id="admin-focus-question-editor-field-16"
                 placeholder="Model solution guidance shown only in evaluation summary"
                 value={explanation}
                 onChange={(e) => setExplanation(e.target.value)}
@@ -637,13 +801,18 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: editingQuestion ? '1fr' : '1fr 1fr',
+            gridTemplateColumns: editingQuestion
+              ? '1fr'
+              : 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))',
             gap: '12px',
           }}
         >
           <div>
-            <label style={labelStyle}>Learner Hint (optional)</label>
+            <label htmlFor="admin-focus-question-editor-field-17" style={labelStyle}>
+              Learner Hint (optional)
+            </label>
             <input
+              id="admin-focus-question-editor-field-17"
               placeholder="Optional conceptual nudge for learners"
               value={hint}
               onChange={(e) => setHint(e.target.value)}
@@ -652,19 +821,35 @@ export const AdminFocusQuestionEditor: React.FC<AdminFocusQuestionEditorProps> =
           </div>
           {!editingQuestion && (
             <div>
-              <label style={labelStyle}>Also Map Immediately Into Practice Set (optional)</label>
+              <label htmlFor="admin-focus-question-editor-field-18" style={labelStyle}>
+                Also Map Immediately Into Practice Set (optional)
+              </label>
               <select
-                value={attachSetId}
+                id="admin-focus-question-editor-field-18"
+                value={selectedAttachSetId}
                 onChange={(e) => setAttachSetId(e.target.value)}
                 style={inputStyle}
               >
                 <option value="">Save to Question Bank Only (Unmapped)</option>
-                {availableSets.map((s) => (
+                {eligibleSets.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.difficulty} · #{s.setNumber} — {s.title} ({s.questionCount}/10)
+                    {s.difficulty} · #{s.setNumber} — {s.title} ({s.questionCount}/
+                    {QUESTIONS_PER_SET})
                   </option>
                 ))}
               </select>
+              <div
+                style={{
+                  marginTop: '4px',
+                  fontSize: '12px',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                }}
+              >
+                {eligibleSets.length === 0
+                  ? `No ${difficulty} set can take this question right now. `
+                  : `Showing ${difficulty} sets with free slots. `}
+                {status !== 'APPROVED' && 'Published sets accept approved questions only.'}
+              </div>
             </div>
           )}
         </div>

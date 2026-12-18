@@ -11,15 +11,25 @@ import type { CapacitorConfig } from '@capacitor/cli';
  * - When testing against local development emulator (http://10.0.2.2:5001) or LAN IP,
  *   cleartext is enabled so the WebView can access the development API server.
  */
+export function shouldEnableDevCleartext(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  const nodeEnv = (env.NODE_ENV || '').trim().toLowerCase();
+  return nodeEnv !== 'production' && env.CAPACITOR_DEV_CLEARTEXT === 'true';
+}
+
+const enableDevCleartext = shouldEnableDevCleartext();
+
 const config: CapacitorConfig = {
   appId: 'com.aiims.app',
   appName: 'AIIMS',
   webDir: 'dist',
   server: {
     // Production security baseline: cleartext: false
-    // Cleartext is permitted for local emulator & dev testing (http://10.0.2.2:5001)
-    cleartext: true,
-    androidScheme: 'https'
+    // Cleartext is enabled ONLY when NODE_ENV !== 'production' and CAPACITOR_DEV_CLEARTEXT === 'true'
+    cleartext: false,
+    ...(enableDevCleartext ? { cleartext: true } : {}),
+    androidScheme: 'https',
   },
   plugins: {
     CapacitorHttp: {

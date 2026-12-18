@@ -6,6 +6,7 @@ export default defineConfig({
   server: {
     host: true,
     port: 3000,
+    strictPort: true,
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:5001',
@@ -31,10 +32,20 @@ export default defineConfig({
     chunkSizeWarningLimit: 1200,
     rollupOptions: {
       output: {
-        manualChunks: {
-          'vendor-react': ['react', 'react-dom'],
-          'vendor-icons': ['lucide-react'],
-          'vendor-three': ['three', '@react-three/fiber', '@react-three/drei']
+        // Function form assigns only the listed packages to each vendor chunk. The previous object
+        // form pulled React (a dependency of @react-three/fiber) into vendor-three, which forced the
+        // entry chunk to modulepreload all of three.js on every page (QA BUG-017). three.js is only
+        // reached through React.lazy 3D scenes, so it now loads on demand.
+        manualChunks(id: string) {
+          const normalized = id.replace(/\\/g, '/');
+          // Shared build helpers must not land in a lazily-used chunk, or the entry has to preload it.
+          if (normalized.includes('vite/preload-helper') || normalized.includes('commonjsHelpers'))
+            return 'vendor-react';
+          if (!normalized.includes('/node_modules/')) return undefined;
+          if (/\/node_modules\/(react|react-dom|scheduler)\//.test(normalized)) return 'vendor-react';
+          if (normalized.includes('/node_modules/lucide-react/')) return 'vendor-icons';
+          if (/\/node_modules\/(three|@react-three)\//.test(normalized)) return 'vendor-three';
+          return undefined;
         }
       }
     }

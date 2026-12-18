@@ -180,12 +180,12 @@ describe('LearnerSubmissionsSection Redesign & Evaluator Feedback Isolation', ()
       expect(revision.variant).toBe('coral');
 
       const inReview = getSubmissionStatusInfo('in_review');
-      expect(inReview.label).toBe('In Review');
+      expect(inReview.label).toBe('Awaiting Review');
       expect(inReview.variant).toBe('warning');
 
       const submitted = getSubmissionStatusInfo('submitted');
-      expect(submitted.label).toBe('Submitted');
-      expect(submitted.variant).toBe('neutral');
+      expect(submitted.label).toBe('Awaiting Review');
+      expect(submitted.variant).toBe('warning');
     });
   });
 });

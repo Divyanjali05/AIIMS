@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Brain,
   Shield,
@@ -34,6 +34,7 @@ import { ClarityCourseWorkspace } from '../../components/clarity/ClarityCourseWo
 import { ClarityQuestionListView } from '../../components/clarity/ClarityQuestionListView';
 import { ClarityQuestionDetailView } from '../../components/clarity/ClarityQuestionDetailView';
 import { LearnerSubmissionsSection } from '../../components/clarity/LearnerSubmissionsSection';
+import { pushViewParams, readViewParams } from '../../utils/viewParams';
 
 interface ClarityScreenProps {
   setActiveTab?: (tab: string) => void;
@@ -69,6 +70,7 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
   const [viewMode, setViewMode] = useState<ClarityViewMode>('home');
 
   // Stream catalog state
+  const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [page, setPage] = useState(1);
@@ -93,28 +95,45 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
   const [selectedQuestion, setSelectedQuestion] = useState<ClarityQuestionSummary | null>(null);
   const [submissionsRefreshTick, setSubmissionsRefreshTick] = useState(0);
 
+  // Wait for a pause in typing, so a search is one request instead of one per letter
+  useEffect(() => {
+    const next = searchInput.trim();
+    if (next === searchQuery) return;
+    const timer = setTimeout(() => {
+      setSearchQuery(next);
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchInput, searchQuery]);
+
+  // Only the newest streams request may update the list
+  const streamsSeqRef = useRef(0);
+
   const loadStreams = useCallback(async () => {
     if (!isAssessmentCompleted || !isAnalysisViewed) return;
+    const seq = ++streamsSeqRef.current;
     setLoadingStreams(true);
     setStreamsError(null);
     try {
       const res = await apiClient.getClarityStreams({
-        search: searchQuery.trim() || undefined,
+        search: searchQuery || undefined,
         category: selectedCategory !== 'All' ? selectedCategory : undefined,
         page,
         limit: 9,
       });
+      if (seq !== streamsSeqRef.current) return;
       if (res?.success && Array.isArray(res.streams)) {
         setStreamsData(res);
       } else {
         setStreamsError(res?.error || 'Unable to load Clarity learning streams.');
       }
     } catch (err: unknown) {
+      if (seq !== streamsSeqRef.current) return;
       setStreamsError(
         err instanceof Error ? err.message : 'Network error loading Clarity learning streams.'
       );
     } finally {
-      setLoadingStreams(false);
+      if (seq === streamsSeqRef.current) setLoadingStreams(false);
     }
   }, [isAssessmentCompleted, isAnalysisViewed, searchQuery, selectedCategory, page]);
 
@@ -122,77 +141,156 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
     loadStreams();
   }, [loadStreams, isAuthenticated, state.profile?.id]);
 
+  const streamDetailRef = useRef<ClarityStreamDetailResponse | null>(null);
+  const levelQuestionsRef = useRef<{ levelId: string; questions: ClarityQuestionSummary[] } | null>(
+    null
+  );
+  // Incremented on every navigation so a slow response can't overwrite a newer view
+  const navSeqRef = useRef(0);
+
   const loadStreamDetail = useCallback(async (slug: string, preferredCourseId?: string) => {
+    const seq = navSeqRef.current;
     setLoadingStreamDetail(true);
     setStreamDetailError(null);
     try {
       const res = (await apiClient.getClarityStreamDetail(slug)) as ClarityStreamDetailResponse & {
         error?: string;
       };
+      if (seq !== navSeqRef.current) return null;
       if (res?.success && res.stream) {
+        streamDetailRef.current = res;
         setStreamDetail(res);
         const targetCourse = res.courses.find((c) => c.id === preferredCourseId) || res.courses[0];
         if (targetCourse) {
           setSelectedCourseId(targetCourse.id);
-          apiClient
-            .recordClarityCourseProgress({
-              streamId: res.stream.id,
-              courseId: targetCourse.id,
-            })
-            .catch(() => {});
         }
-      } else {
-        setStreamDetailError(res?.error || 'Unable to load selected stream.');
+        return res;
       }
+      setStreamDetailError(res?.error || 'Unable to load selected stream.');
     } catch (err: unknown) {
+      if (seq !== navSeqRef.current) return null;
       setStreamDetailError(err instanceof Error ? err.message : 'Network error loading stream.');
     } finally {
-      setLoadingStreamDetail(false);
+      if (seq === navSeqRef.current) setLoadingStreamDetail(false);
     }
+    return null;
   }, []);
 
-  const handleOpenStream = async (slug: string, preferredCourseId?: string) => {
-    setActiveStreamSlug(slug);
-    setViewMode('stream');
-    await loadStreamDetail(slug, preferredCourseId);
-  };
-
   const loadLevelQuestions = useCallback(async (lvl: ClarityCourseLevelSummary) => {
+    const seq = navSeqRef.current;
     setLoadingLevelQuestions(true);
     setLevelQuestionsError(null);
     try {
       const res = await apiClient.getClarityLevelQuestionsById(lvl.id);
+      if (seq !== navSeqRef.current) return null;
       if (res?.success && Array.isArray(res.questions)) {
-        setLevelQuestions(res.questions);
-      } else {
-        setLevelQuestions([]);
-        setLevelQuestionsError(res?.error || `Unable to load questions for ${lvl.title}.`);
+        const questions: ClarityQuestionSummary[] = res.questions;
+        levelQuestionsRef.current = { levelId: lvl.id, questions };
+        setLevelQuestions(questions);
+        return questions;
       }
+      setLevelQuestions([]);
+      setLevelQuestionsError(res?.error || `Unable to load questions for ${lvl.title}.`);
     } catch (err: unknown) {
+      if (seq !== navSeqRef.current) return null;
       setLevelQuestions([]);
       setLevelQuestionsError(
         err instanceof Error ? err.message : `Failed to load ${lvl.title} questions.`
       );
     } finally {
-      setLoadingLevelQuestions(false);
+      if (seq === navSeqRef.current) setLoadingLevelQuestions(false);
     }
+    return null;
   }, []);
 
-  const handleOpenLevel = async (lvl: ClarityCourseLevelSummary) => {
-    setActiveLevel(lvl);
-    setSelectedQuestion(null);
-    setViewMode('level');
-    if (streamDetail?.stream && selectedCourseId) {
-      apiClient
-        .recordClarityCourseProgress({
-          streamId: streamDetail.stream.id,
-          courseId: selectedCourseId,
-          levelId: lvl.id,
-        })
-        .catch(() => {});
+  // The URL query is the source of truth for which Clarity view is open, so refresh,
+  // Back/Forward and shared links all restore the same stream, level or question.
+  const applyUrl = useCallback(async () => {
+    if (!isAssessmentCompleted || !isAnalysisViewed) return;
+    if (!window.location.pathname.toLowerCase().startsWith('/clarity')) return;
+    const seq = ++navSeqRef.current;
+    setLoadingStreamDetail(false);
+    setLoadingLevelQuestions(false);
+    const params = readViewParams();
+
+    setActiveStreamSlug(params.stream || null);
+    if (params.view === 'submissions') {
+      setViewMode('submissions');
+      return;
     }
-    await loadLevelQuestions(lvl);
+    if (!params.stream) {
+      setViewMode('home');
+      return;
+    }
+
+    let detail = streamDetailRef.current;
+    if (detail?.stream.slug !== params.stream) {
+      streamDetailRef.current = null;
+      setStreamDetail(null);
+      setViewMode('stream');
+      detail = await loadStreamDetail(params.stream, params.course);
+      if (seq !== navSeqRef.current || !detail) return;
+    } else {
+      setStreamDetailError(null);
+    }
+
+    const course = detail.courses.find((c) => c.id === params.course) || detail.courses[0];
+    if (course) setSelectedCourseId(course.id);
+    const level = params.level ? course?.levels.find((l) => l.id === params.level) : undefined;
+    if (!course || !level) {
+      setViewMode('stream');
+      return;
+    }
+
+    setActiveLevel(level);
+    let questions =
+      levelQuestionsRef.current?.levelId === level.id ? levelQuestionsRef.current.questions : null;
+    if (!questions || !params.question) {
+      setSelectedQuestion(null);
+      setLevelQuestions(questions || []);
+      setViewMode('level');
+      questions = await loadLevelQuestions(level);
+      if (seq !== navSeqRef.current) return;
+    } else {
+      setLevelQuestions(questions);
+    }
+
+    const question = params.question
+      ? questions?.find((q) => q.questionId === params.question)
+      : undefined;
+    setSelectedQuestion(question || null);
+    setViewMode(question ? 'question' : 'level');
+  }, [isAssessmentCompleted, isAnalysisViewed, loadStreamDetail, loadLevelQuestions]);
+
+  useEffect(() => {
+    applyUrl();
+    window.addEventListener('popstate', applyUrl);
+    return () => window.removeEventListener('popstate', applyUrl);
+  }, [applyUrl]);
+
+  const goTo = (params: Record<string, string | null | undefined>) => {
+    pushViewParams(params);
+    applyUrl();
   };
+  const goToStreams = () => {
+    goTo({});
+    loadStreams();
+  };
+  const goToStream = (slug: string | null, courseId?: string) =>
+    goTo({ stream: slug, course: courseId });
+  const goToLevel = (levelId: string, questionId?: string) =>
+    goTo({
+      stream: activeStreamSlug,
+      course: selectedCourseId,
+      level: levelId,
+      question: questionId,
+    });
+  const goToSubmissions = () =>
+    goTo({
+      stream: activeStreamSlug,
+      course: activeStreamSlug ? selectedCourseId : undefined,
+      view: 'submissions',
+    });
 
   // Gating Guard 1: Assessment must be completed (preserved)
   if (!isAssessmentCompleted) {
@@ -330,7 +428,9 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
             variant="outline"
             size="sm"
             icon={<ArrowLeft size={15} />}
-            onClick={() => setViewMode(activeStreamSlug ? 'stream' : 'home')}
+            onClick={() =>
+              activeStreamSlug ? goToStream(activeStreamSlug, selectedCourseId) : goToStreams()
+            }
           >
             {activeStreamSlug ? 'Back to Course Workspace' : 'Back to Clarity Streams'}
           </Button>
@@ -381,10 +481,11 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
             <span
               style={{ fontSize: '13px', fontWeight: 700, color: 'var(--aiims-card-sky-text)' }}
             >
-              {streamDetail?.stream.title || 'Clarity'} · {activeLevel.title} ({levelTopic})
+              {streamDetail?.stream.title || 'Clarity'} · {activeLevel.title}
+              {activeLevel.legacyTopic ? ` (${activeLevel.legacyTopic})` : ''}
             </span>
           </div>
-          <Button variant="outline" size="sm" onClick={() => setViewMode('level')}>
+          <Button variant="outline" size="sm" onClick={() => goToLevel(activeLevel.id)}>
             Back to {activeLevel.title} Questions
           </Button>
         </div>
@@ -395,7 +496,19 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
           levelTopic={levelTopic}
           questionNumber={qIndex >= 0 ? qIndex + 1 : 1}
           totalInLevel={levelQuestions.length || activeLevel.questionCount || 10}
-          onBackToQuestions={() => setViewMode('level')}
+          onBackToQuestions={() => goToLevel(activeLevel.id)}
+          onStarted={() => {
+            // Progress starts with a challenge, not with opening a stream or level to look at it
+            if (!streamDetail || !selectedCourseId) return;
+            apiClient
+              .recordClarityCourseProgress({
+                streamId: streamDetail.stream.id,
+                courseId: selectedCourseId,
+                levelId: activeLevel.id,
+                lastQuestionId: selectedQuestion.questionId,
+              })
+              .catch(() => {});
+          }}
           onSubmitSuccess={async () => {
             await loadLevelQuestions(activeLevel);
             if (activeStreamSlug) {
@@ -405,10 +518,14 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
             setSubmissionsRefreshTick((n) => n + 1);
           }}
           onPrevQuestion={
-            hasPrev ? () => setSelectedQuestion(levelQuestions[qIndex - 1]) : undefined
+            hasPrev
+              ? () => goToLevel(activeLevel.id, levelQuestions[qIndex - 1].questionId)
+              : undefined
           }
           onNextQuestion={
-            hasNext ? () => setSelectedQuestion(levelQuestions[qIndex + 1]) : undefined
+            hasNext
+              ? () => goToLevel(activeLevel.id, levelQuestions[qIndex + 1].questionId)
+              : undefined
           }
         />
       </div>
@@ -441,23 +558,22 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
             variant="outline"
             size="sm"
             icon={<ArrowLeft size={15} />}
-            onClick={() => setViewMode('stream')}
+            onClick={() => goToStream(activeStreamSlug, selectedCourseId)}
           >
             Back to {streamDetail?.stream.title || 'Course'}
           </Button>
           <Badge variant="sky" size="sm">
-            {activeLevel.title} · {levelQuestions.length} Questions
+            {activeLevel.title} · {levelQuestions.length} Question
+            {levelQuestions.length === 1 ? '' : 's'}
           </Badge>
         </div>
 
         <ClarityQuestionListView
           levelTopic={levelTopic}
+          levelDetails={activeLevel}
           questions={levelQuestions}
-          onSelectQuestion={(q) => {
-            setSelectedQuestion(q);
-            setViewMode('question');
-          }}
-          onBackToDashboard={() => setViewMode('stream')}
+          onSelectQuestion={(q) => goToLevel(activeLevel.id, q.questionId)}
+          onBackToDashboard={() => goToStream(activeStreamSlug, selectedCourseId)}
           userId={state.profile?.id || 'learner'}
           isLoading={loadingLevelQuestions}
           error={levelQuestionsError}
@@ -480,7 +596,7 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
                 color: 'var(--aiims-text-secondary)',
               }}
             >
-              Loading stream curriculum, study materials, AI tools, and levels from PostgreSQL...
+              Loading course materials, AI tools, and levels...
             </div>
           </Surface>
         ) : streamDetailError ? (
@@ -504,7 +620,7 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
                 <AlertCircle size={18} /> {streamDetailError}
               </div>
               <div style={{ display: 'flex', gap: '8px' }}>
-                <Button variant="outline" size="sm" onClick={() => setViewMode('home')}>
+                <Button variant="outline" size="sm" onClick={goToStreams}>
                   Back to Streams
                 </Button>
                 <Button
@@ -522,14 +638,14 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
             stream={streamDetail.stream}
             courses={streamDetail.courses}
             selectedCourseId={selectedCourseId}
-            onSelectCourse={(courseId) => setSelectedCourseId(courseId)}
-            onBackToStreams={() => {
-              setViewMode('home');
-              loadStreams();
+            onSelectCourse={(courseId) => goToStream(activeStreamSlug, courseId)}
+            onBackToStreams={goToStreams}
+            onOpenLevelQuestions={(lvl) => goToLevel(lvl.id)}
+            onOpenSubmissions={goToSubmissions}
+            onRefreshCourse={async () => {
+              await loadStreamDetail(activeStreamSlug, selectedCourseId);
             }}
-            onOpenLevelQuestions={handleOpenLevel}
-            onOpenSubmissions={() => setViewMode('submissions')}
-            onRefreshCourse={() => loadStreamDetail(activeStreamSlug, selectedCourseId)}
+            onOpenFocus={setActiveTab ? () => setActiveTab('focus') : undefined}
           />
         ) : null}
       </div>
@@ -541,6 +657,7 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
   const categories = ['All', ...(streamsData?.categories || [])];
   const summary = streamsData?.summary;
   const continueLearning = streamsData?.continueLearning;
+  const hasStudied = continueLearning?.hasActivity !== false;
   const pagination = streamsData?.pagination;
 
   return (
@@ -619,9 +736,9 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
                 maxWidth: '660px',
               }}
             >
-              Explore published learning streams curated from PostgreSQL. Study structured course
-              materials, inspect ecosystem AI tools, take optional concept quizzes, and complete
-              Beginner, Intermediate, and Advanced prompt labs.
+              Explore our published learning streams. Study structured course materials, inspect
+              ecosystem AI tools, take optional concept quizzes, and complete Beginner,
+              Intermediate, and Advanced prompt labs.
             </p>
 
             <div
@@ -638,18 +755,16 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
                   variant="sky"
                   size="sm"
                   icon={<PlayCircle size={15} />}
-                  onClick={() =>
-                    handleOpenStream(continueLearning.streamSlug, continueLearning.courseId)
-                  }
+                  onClick={() => goToStream(continueLearning.streamSlug, continueLearning.courseId)}
                 >
-                  Continue: {continueLearning.streamTitle}
+                  {hasStudied ? 'Continue' : 'Start'}: {continueLearning.streamTitle}
                 </Button>
               )}
               <Button
                 variant="outline"
                 size="sm"
                 icon={<Award size={15} />}
-                onClick={() => setViewMode('submissions')}
+                onClick={goToSubmissions}
               >
                 My Clarity Submissions
               </Button>
@@ -804,7 +919,7 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
                     textTransform: 'uppercase',
                   }}
                 >
-                  Continue Learning
+                  {hasStudied ? 'Continue Learning' : 'Start Learning'}
                 </div>
                 <div
                   style={{ fontSize: '15px', fontWeight: 800, color: 'var(--aiims-text-heading)' }}
@@ -819,11 +934,9 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
               variant="sky"
               size="sm"
               icon={<ArrowRight size={14} />}
-              onClick={() =>
-                handleOpenStream(continueLearning.streamSlug, continueLearning.courseId)
-              }
+              onClick={() => goToStream(continueLearning.streamSlug, continueLearning.courseId)}
             >
-              Resume Course
+              {hasStudied ? 'Resume Course' : 'Start Course'}
             </Button>
           </div>
         </Surface>
@@ -853,12 +966,11 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
             />
             <input
               type="text"
-              placeholder="Search streams (e.g., AI / ML, Cybersecurity, IoT)..."
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setPage(1);
-              }}
+              placeholder="Search streams (e.g., Cybersecurity, IoT)..."
+              aria-label="Search streams"
+              maxLength={100}
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
               style={{
                 width: '100%',
                 padding: '9px 12px 9px 36px',
@@ -917,7 +1029,7 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
           <div
             style={{ textAlign: 'center', padding: '32px', color: 'var(--aiims-text-secondary)' }}
           >
-            Loading published Clarity learning streams from PostgreSQL...
+            Loading Clarity learning streams...
           </div>
         </Surface>
       ) : streamsError ? (
@@ -951,14 +1063,28 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
           <div
             style={{ textAlign: 'center', padding: '28px', color: 'var(--aiims-text-secondary)' }}
           >
-            No published Clarity streams match your filter.
+            <div>No published Clarity streams match your filter.</div>
+            {(searchInput || selectedCategory !== 'All') && (
+              <div style={{ marginTop: '12px' }}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setSearchInput('');
+                    setSelectedCategory('All');
+                  }}
+                >
+                  Clear Search and Filters
+                </Button>
+              </div>
+            )}
           </div>
         </Surface>
       ) : (
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 330px), 1fr))',
             gap: '18px',
           }}
         >
@@ -1025,7 +1151,7 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
                       </div>
                     </div>
                     <Badge variant={stream.questionCount > 0 ? 'sky' : 'neutral'} size="sm">
-                      {stream.questionCount} Questions
+                      {stream.questionCount} Question{stream.questionCount === 1 ? '' : 's'}
                     </Badge>
                   </div>
 
@@ -1060,19 +1186,22 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <Layers size={14} style={{ color: '#0284c7' }} />
                       <span>
-                        <strong>{stream.materialCount}</strong> Materials
+                        <strong>{stream.materialCount}</strong> Material
+                        {stream.materialCount === 1 ? '' : 's'}
                       </span>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <HelpCircle size={14} style={{ color: '#059669' }} />
                       <span>
-                        <strong>{stream.quizCount}</strong> Quizzes
+                        <strong>{stream.quizCount}</strong>{' '}
+                        {stream.quizCount === 1 ? 'Quiz' : 'Quizzes'}
                       </span>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <Award size={14} style={{ color: '#4f46e5' }} />
                       <span>
-                        <strong>{stream.assignmentCount}</strong> Assignments
+                        <strong>{stream.assignmentCount}</strong> Assignment
+                        {stream.assignmentCount === 1 ? '' : 's'}
                       </span>
                     </div>
                   </div>
@@ -1116,7 +1245,7 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
                     size="sm"
                     fullWidth
                     icon={<ArrowRight size={15} />}
-                    onClick={() => handleOpenStream(stream.slug)}
+                    onClick={() => goToStream(stream.slug)}
                   >
                     Open {stream.title} Stream
                   </Button>

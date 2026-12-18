@@ -32,7 +32,16 @@ import {
 import { useLearner } from '../../context/LearnerContext';
 import { useTheme } from '../../context/ThemeContext';
 import { buildLearnerProfileContext } from '../../services/learnerProfileContext';
-import { MentorService } from '../../services/mentorProvider';
+import { MentorResponse, MentorService } from '../../services/mentorProvider';
+import { getFeatureAccess } from '../../services/featureAccessService';
+import { FEATURE_NAMES, getBreadcrumb } from '../../config/featureNames';
+import { formatNotificationTime } from '../../utils/notificationTime';
+import { rankPaletteItems } from '../../utils/paletteSearch';
+import { Button } from './Button';
+import { TabLink } from './TabLink';
+
+/** Other screens dispatch this window event to open the notifications panel. */
+export const OPEN_NOTIFICATIONS_EVENT = 'aiims:open-notifications';
 
 export interface HeaderProps {
   activeTab: string;
@@ -70,7 +79,7 @@ export const Header: React.FC<HeaderProps> = ({
   const [selectedIndex, setSelectedIndex] = useState(0);
 
   // Mentor Observation in Command Palette
-  const [mentorTurn, setMentorTurn] = useState<any | null>(null);
+  const [mentorTurn, setMentorTurn] = useState<MentorResponse | null>(null);
   const [isAskingMentor, setIsAskingMentor] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -94,150 +103,125 @@ export const Header: React.FC<HeaderProps> = ({
   const isMac = typeof window !== 'undefined' && /Mac|iPod|iPhone|iPad/.test(navigator.platform);
   const shortcutSymbol = isMac ? '⌘K' : 'Ctrl+K';
 
-  // Breadcrumb mapping
-  const breadcrumbMap: Record<string, { section: string; title: string }> = {
-    home: { section: 'Workspace', title: 'Home' },
-    journey: { section: 'Workspace', title: 'My AI Journey' },
-    assessment: { section: 'Understand', title: 'Baseline Assessment' },
-    analysis: { section: 'Understand', title: 'My AI Profile' },
-    wallet: { section: 'Develop', title: 'AI Wallet' },
-    clarity: { section: 'Develop', title: 'Clarity' },
-    focus: { section: 'Develop', title: 'Focus' },
-    radar: { section: 'Discover', title: 'AI Radar' },
-    relevance: { section: 'Discover', title: 'AI Relevance' },
-    investigation: { section: 'Discover', title: 'Investigation Lab' },
-    solver: { section: 'Build', title: 'Problem Solver' },
-    build: { section: 'Build', title: 'Projects' },
-    mentor: { section: 'Support', title: 'Improve' },
-    submissions: { section: 'Account', title: 'My Submissions' },
-    results: { section: 'Account', title: 'My Results & Feedback' },
-    credits: { section: 'Account', title: 'AI Wallet / Credits' },
-    settings: { section: 'Account', title: 'Profile & Settings' },
-  };
+  const currentBreadcrumb = getBreadcrumb(activeTab);
+  const mentorAccess = getFeatureAccess('mentor', state);
 
-  const currentBreadcrumb = breadcrumbMap[activeTab] || { section: 'Workspace', title: 'Home' };
+  // The last quick link opens the first practice page the learner can use, and carries its name
+  const developTab =
+    (['clarity', 'focus', 'wallet'] as const).find((id) => getFeatureAccess(id, state).unlocked) ||
+    'clarity';
 
   // Searchable feature registry for Command Palette
   const searchableFeatures: SearchableItem[] = useMemo(
-    () => [
-      {
-        id: 'home',
-        title: 'Home Dashboard',
-        category: 'Workspace',
-        desc: 'Daily focus, progress, and stage overview',
-        icon: Home,
-      },
-      {
-        id: 'journey',
-        title: 'My AI Journey',
-        category: 'Workspace',
-        desc: '10-stage canonical development timeline',
-        icon: Route,
-      },
-      {
-        id: 'assessment',
-        title: 'Baseline Assessment',
-        category: 'Understand',
-        desc: '25-question multidimensional diagnostic',
-        icon: ClipboardCheck,
-      },
-      {
-        id: 'analysis',
-        title: 'My AI Profile',
-        category: 'Understand',
-        desc: 'Strengths, gap radar, and capability analysis',
-        icon: BarChart3,
-      },
-      {
-        id: 'wallet',
-        title: 'AI Wallet',
-        category: 'Develop',
-        desc: 'Personalized AI toolkit & prompt suggestions',
-        icon: Wallet,
-      },
-      {
-        id: 'clarity',
-        title: 'Clarity & Prompts',
-        category: 'Develop',
-        desc: 'Systematic prompt engineering & task derivation',
-        icon: Compass,
-      },
-      {
-        id: 'focus',
-        title: 'Focus Workspace',
-        category: 'Develop',
-        desc: 'Pomodoro timer with session history',
-        icon: Target,
-      },
-      {
-        id: 'radar',
-        title: 'AI Radar',
-        category: 'Discover',
-        desc: 'Market shifts & breakthrough model releases',
-        icon: Radar,
-        locked: true,
-      },
-      {
-        id: 'relevance',
-        title: 'AI Relevance',
-        category: 'Discover',
-        desc: 'Impact synthesis & practical utility',
-        icon: Sparkles,
-        locked: true,
-      },
-      {
-        id: 'solver',
-        title: 'Problem Solver',
-        category: 'Build',
-        desc: 'Real-task derivation & workflow generator',
-        icon: Wrench,
-        locked: true,
-      },
-      {
-        id: 'build',
-        title: 'Projects Workspace',
-        category: 'Build',
-        desc: 'Production-ready reusable project templates',
-        icon: Layers,
-        locked: true,
-      },
-      {
-        id: 'mentor',
-        title: 'Mentor Workspace',
-        category: 'Support',
-        desc: 'Adaptive AI mentorship and guidance',
-        icon: MessageCircle,
-        locked: true,
-      },
-      {
-        id: 'credits',
-        title: 'Credits & Ledger',
-        category: 'Support',
-        desc: 'Transaction history and earned AIIMS credits',
-        icon: Coins,
-      },
-      {
-        id: 'settings',
-        title: 'Account Settings',
-        category: 'Support',
-        desc: 'Learner profile, academic stream, and preferences',
-        icon: Settings,
-      },
-    ],
-    []
+    () =>
+      [
+        {
+          id: 'home',
+          title: FEATURE_NAMES.home,
+          category: 'Workspace',
+          desc: 'Daily focus, progress, and stage overview',
+          icon: Home,
+        },
+        {
+          id: 'journey',
+          title: FEATURE_NAMES.journey,
+          category: 'Workspace',
+          desc: 'Your 10-stage development timeline',
+          icon: Route,
+        },
+        {
+          id: 'assessment',
+          title: FEATURE_NAMES.assessment,
+          category: 'Understand',
+          desc: '25-question multidimensional diagnostic',
+          icon: ClipboardCheck,
+        },
+        {
+          id: 'analysis',
+          title: FEATURE_NAMES.analysis,
+          category: 'Understand',
+          desc: 'Strengths, gap radar, and capability analysis',
+          icon: BarChart3,
+        },
+        {
+          id: 'wallet',
+          title: FEATURE_NAMES.wallet,
+          category: 'Develop',
+          desc: 'Personalized AI toolkit & prompt suggestions',
+          icon: Wallet,
+        },
+        {
+          id: 'clarity',
+          title: FEATURE_NAMES.clarity,
+          category: 'Develop',
+          desc: 'Systematic prompt engineering & task derivation',
+          icon: Compass,
+        },
+        {
+          id: 'focus',
+          title: FEATURE_NAMES.focus,
+          category: 'Develop',
+          desc: 'Timed question sets at Easy, Medium and Hard levels',
+          icon: Target,
+        },
+        {
+          id: 'radar',
+          title: FEATURE_NAMES.radar,
+          category: 'Discover',
+          desc: 'Market shifts & breakthrough model releases',
+          icon: Radar,
+        },
+        {
+          id: 'relevance',
+          title: FEATURE_NAMES.relevance,
+          category: 'Discover',
+          desc: 'Impact synthesis & practical utility',
+          icon: Sparkles,
+        },
+        {
+          id: 'solver',
+          title: FEATURE_NAMES.solver,
+          category: 'Build',
+          desc: 'Real-task derivation & workflow generator',
+          icon: Wrench,
+        },
+        {
+          id: 'build',
+          title: FEATURE_NAMES.build,
+          category: 'Build',
+          desc: 'Production-ready reusable project templates',
+          icon: Layers,
+        },
+        {
+          id: 'mentor',
+          title: FEATURE_NAMES.mentor,
+          category: 'Support',
+          desc: 'Adaptive AI mentorship and guidance',
+          icon: MessageCircle,
+        },
+        {
+          id: 'credits',
+          title: FEATURE_NAMES.credits,
+          category: 'Account',
+          desc: 'Transaction history and earned AIIMS credits',
+          icon: Coins,
+        },
+        {
+          id: 'settings',
+          title: FEATURE_NAMES.settings,
+          category: 'Account',
+          desc: 'Learner profile, academic stream, and preferences',
+          icon: Settings,
+        },
+      ].map((item) => ({ ...item, locked: !getFeatureAccess(item.id, state).unlocked })),
+    [state]
   );
 
   // Filtered command palette items
-  const filteredItems = useMemo(() => {
-    if (!paletteQuery.trim()) return searchableFeatures;
-    const q = paletteQuery.toLowerCase().trim();
-    return searchableFeatures.filter(
-      (item) =>
-        item.title.toLowerCase().includes(q) ||
-        item.desc.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q)
-    );
-  }, [paletteQuery, searchableFeatures]);
+  const filteredItems = useMemo(
+    () => rankPaletteItems(searchableFeatures, paletteQuery),
+    [paletteQuery, searchableFeatures]
+  );
 
   // Global keyboard shortcut: Cmd+K / Ctrl+K & Escape
   useEffect(() => {
@@ -300,7 +284,7 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   const handleAskMentor = async (question: string) => {
-    if (!question.trim()) return;
+    if (!question.trim() || !mentorAccess.unlocked) return;
     setIsAskingMentor(true);
     try {
       const learnerContext = buildLearnerProfileContext(state);
@@ -320,6 +304,13 @@ export const Header: React.FC<HeaderProps> = ({
     }
     setShowNotifications(false);
   };
+
+  // Home's "Alerts" tile opens this same panel
+  useEffect(() => {
+    const openPanel = () => setShowNotifications(true);
+    window.addEventListener(OPEN_NOTIFICATIONS_EVENT, openPanel);
+    return () => window.removeEventListener(OPEN_NOTIFICATIONS_EVENT, openPanel);
+  }, []);
 
   // Close menus on outside click
   useEffect(() => {
@@ -344,9 +335,10 @@ export const Header: React.FC<HeaderProps> = ({
           height: 'var(--aiims-header-height, calc(60px + env(safe-area-inset-top, 0px)))',
           backgroundColor: 'var(--aiims-bg-card, #ffffff)',
           borderBottom: '1px solid var(--aiims-border-card, #ede9fe)',
-          display: 'flex',
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)',
+          columnGap: '12px',
           alignItems: 'center',
-          justifyContent: 'space-between',
           paddingTop: 'env(safe-area-inset-top, 0px)',
           paddingBottom: 0,
           paddingLeft: '20px',
@@ -431,10 +423,19 @@ export const Header: React.FC<HeaderProps> = ({
           <nav
             aria-label="Breadcrumb"
             className="aiims-breadcrumb"
-            style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              fontSize: '13px',
+              minWidth: 0,
+              overflow: 'hidden',
+              whiteSpace: 'nowrap',
+            }}
           >
-            <span
-              onClick={() => setActiveTab('home')}
+            <TabLink
+              tab="home"
+              onNavigate={() => setActiveTab('home')}
               style={{
                 color: 'var(--aiims-text-muted, #94a3b8)',
                 cursor: 'pointer',
@@ -447,13 +448,21 @@ export const Header: React.FC<HeaderProps> = ({
               }
             >
               AIIMS
-            </span>
+            </TabLink>
             <ChevronRight size={13} color="var(--aiims-text-subtle, #cbd5e1)" />
             <span style={{ color: 'var(--aiims-text-muted, #94a3b8)', fontWeight: 500 }}>
               {currentBreadcrumb.section}
             </span>
             <ChevronRight size={13} color="var(--aiims-text-subtle, #cbd5e1)" />
-            <span style={{ color: 'var(--aiims-text-heading, #0f172a)', fontWeight: 700 }}>
+            <span
+              aria-current="page"
+              style={{
+                color: 'var(--aiims-text-heading, #0f172a)',
+                fontWeight: 700,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
               {currentBreadcrumb.title}
             </span>
           </nav>
@@ -477,17 +486,18 @@ export const Header: React.FC<HeaderProps> = ({
         >
           {[
             { id: 'home', label: 'Home', isMatch: activeTab === 'home' },
-            { id: 'journey', label: 'My Journey', isMatch: activeTab === 'journey' },
+            { id: 'journey', label: FEATURE_NAMES.journey, isMatch: activeTab === 'journey' },
             {
-              id: 'wallet',
-              label: 'Develop',
-              isMatch: ['wallet', 'clarity', 'focus'].includes(activeTab),
+              id: developTab,
+              label: FEATURE_NAMES[developTab],
+              isMatch: activeTab === developTab,
             },
           ].map((item) => (
-            <button
+            <TabLink
               key={item.id}
-              type="button"
-              onClick={() => setActiveTab(item.id)}
+              tab={item.id}
+              onNavigate={() => setActiveTab(item.id)}
+              aria-current={item.isMatch ? 'page' : undefined}
               style={{
                 border: 'none',
                 borderRadius: '6px',
@@ -514,17 +524,27 @@ export const Header: React.FC<HeaderProps> = ({
               }}
             >
               {item.label}
-            </button>
+            </TabLink>
           ))}
         </nav>
 
         {/* ======================================================== */}
         {/* C. GLOBAL SEARCH BUTTON & D. RIGHT-SIDE UTILITIES       */}
         {/* ======================================================== */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        <div
+          className="aiims-header-utilities"
+          style={{
+            gridColumn: 3,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            gap: '10px',
+          }}
+        >
           {/* Global Search Field (Opens Command Palette) */}
           <button
             type="button"
+            className="aiims-header-search"
             onClick={() => setShowCommandPalette(true)}
             aria-label="Search or open command palette"
             style={{
@@ -554,7 +574,12 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
               <Search size={14} color="var(--aiims-primary, #6366f1)" />
-              <span style={{ color: 'var(--aiims-text-secondary, #64748b)' }}>Search...</span>
+              <span
+                className="aiims-header-search-label"
+                style={{ color: 'var(--aiims-text-secondary, #64748b)' }}
+              >
+                Search...
+              </span>
             </div>
             <kbd
               style={{
@@ -637,6 +662,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={() => setShowNotifications(!showNotifications)}
+              aria-expanded={showNotifications}
               title="Notifications"
               aria-label="View notifications"
               style={{
@@ -689,7 +715,7 @@ export const Header: React.FC<HeaderProps> = ({
                   position: 'absolute',
                   top: '42px',
                   right: 0,
-                  width: '320px',
+                  width: 'min(320px, calc(100vw - 32px))',
                   backgroundColor: 'var(--aiims-modal-bg, #ffffff)',
                   borderRadius: '12px',
                   boxShadow: 'var(--aiims-shadow-dropdown, 0 10px 30px rgba(0, 0, 0, 0.15))',
@@ -798,7 +824,7 @@ export const Header: React.FC<HeaderProps> = ({
                               fontWeight: 500,
                             }}
                           >
-                            {notif.timestamp}
+                            {formatNotificationTime(notif.timestamp, notif.id)}
                           </span>
                         </div>
                         <div
@@ -874,6 +900,7 @@ export const Header: React.FC<HeaderProps> = ({
                 {userName.charAt(0)}
               </div>
               <span
+                className="aiims-header-user-name"
                 style={{
                   fontSize: '13px',
                   fontWeight: 700,
@@ -882,7 +909,11 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 {userName}
               </span>
-              <ChevronDown size={14} color="var(--aiims-text-secondary, #64748b)" />
+              <ChevronDown
+                className="aiims-header-user-name"
+                size={14}
+                color="var(--aiims-text-secondary, #64748b)"
+              />
             </button>
 
             {/* Account Menu Dropdown */}
@@ -951,7 +982,7 @@ export const Header: React.FC<HeaderProps> = ({
                   onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                 >
                   <Settings size={14} color="var(--aiims-text-secondary, #64748b)" />
-                  Account Settings
+                  {FEATURE_NAMES.settings}
                 </div>
 
                 <div
@@ -976,7 +1007,7 @@ export const Header: React.FC<HeaderProps> = ({
                   onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                 >
                   <Coins size={14} color="var(--aiims-card-amber-text, #b45309)" />
-                  AIIMS Wallet ({creditsDisplay})
+                  {FEATURE_NAMES.credits} ({creditsDisplay})
                 </div>
 
                 <div
@@ -1067,7 +1098,10 @@ export const Header: React.FC<HeaderProps> = ({
               <input
                 ref={searchInputRef}
                 type="text"
-                placeholder="Search workspaces, diagnostics, tools, or ask mentor..."
+                placeholder={
+                  mentorAccess.unlocked ? 'Search pages or ask the mentor...' : 'Search pages...'
+                }
+                aria-label="Search pages"
                 value={paletteQuery}
                 onChange={(e) => {
                   setPaletteQuery(e.target.value);
@@ -1149,8 +1183,38 @@ export const Header: React.FC<HeaderProps> = ({
                       lineHeight: 1.5,
                     }}
                   >
-                    {mentorTurn.observation || mentorTurn.guidance || JSON.stringify(mentorTurn)}
+                    {mentorTurn.message}
                   </p>
+                  {mentorTurn.questionPrompt && (
+                    <p
+                      style={{
+                        margin: '8px 0 0',
+                        fontSize: '12.5px',
+                        fontStyle: 'italic',
+                        color: 'var(--aiims-text-secondary, #475569)',
+                        lineHeight: 1.5,
+                      }}
+                    >
+                      {mentorTurn.questionPrompt}
+                    </p>
+                  )}
+                  {mentorTurn.suggestedAction && (
+                    <div style={{ marginTop: '10px' }}>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => {
+                          if (mentorTurn.suggestedAction) {
+                            setActiveTab(mentorTurn.suggestedAction.targetTab);
+                          }
+                          setShowCommandPalette(false);
+                          setPaletteQuery('');
+                        }}
+                      >
+                        {mentorTurn.suggestedAction.text}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1248,7 +1312,11 @@ export const Header: React.FC<HeaderProps> = ({
                             {item.category}
                           </span>
                           {item.locked && (
-                            <Lock size={12} color="var(--aiims-text-muted, #94a3b8)" />
+                            <Lock
+                              size={12}
+                              color="var(--aiims-text-muted, #94a3b8)"
+                              aria-label="Locked"
+                            />
                           )}
                           {isSelected && (
                             <CornerDownLeft size={14} color="var(--aiims-primary, #6366f1)" />
@@ -1272,7 +1340,7 @@ export const Header: React.FC<HeaderProps> = ({
                       color: 'var(--aiims-text-heading, #0f172a)',
                     }}
                   >
-                    No matching workspace found
+                    No matching page found
                   </div>
                   <p
                     style={{
@@ -1281,9 +1349,11 @@ export const Header: React.FC<HeaderProps> = ({
                       margin: '4px 0 14px',
                     }}
                   >
-                    Try searching for Assessment, Wallet, Focus, Credits, or ask the AIIMS Mentor.
+                    This search finds pages such as Assessment, AI Wallet, Focus or Credits. To find
+                    a course topic, use the search on the Clarity page
+                    {mentorAccess.unlocked ? ', or ask the AIIMS Mentor.' : '.'}
                   </p>
-                  {paletteQuery.trim() && (
+                  {paletteQuery.trim() && mentorAccess.unlocked && (
                     <button
                       type="button"
                       disabled={isAskingMentor}

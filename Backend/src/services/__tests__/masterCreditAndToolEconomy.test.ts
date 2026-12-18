@@ -8,6 +8,8 @@ import { promptEfficiencyService } from '../promptEfficiency.service';
 import { toolInferenceService } from '../toolInference.service';
 import { DomainExplorerService } from '../wallet/domainExplorer.service';
 import { ToolComparisonService } from '../wallet/toolComparison.service';
+import { compareToolsSchema, compareCustomToolsSchema } from '../../schemas/wallet.schema';
+import type { AIProvider } from '../wallet/aiProvider.service';
 
 describe('AIIMS Master Credit Economy & AI Tool Discovery Pipeline', () => {
   describe('1. Free Questions Service & Credit Economy Config', () => {
@@ -59,16 +61,17 @@ describe('AIIMS Master Credit Economy & AI Tool Discovery Pipeline', () => {
       ).toBe(true);
     });
 
-    it('should charge 0 AC for free questions and 15 AC / 0 AC paste for paid questions', () => {
-      // Free question
+    it('should charge 0 AC for free questions, 15 AC for Clarity paid questions, and 25 AC for Focus paid questions', () => {
+      // Free questions
       expect(
         FreeQuestionsService.getSubmissionCharge('CLARITY', 'Understanding', 'clarity-und-01')
       ).toBe(0);
+      expect(FreeQuestionsService.getSubmissionCharge('FOCUS', 'Easy', 'focus-pe-easy-01')).toBe(0);
       expect(
         FreeQuestionsService.getPasteCharge('CLARITY', 'Understanding', 'clarity-und-01')
       ).toBe(0);
 
-      // Paid question
+      // Paid Clarity question (15 AC)
       expect(
         FreeQuestionsService.getSubmissionCharge('CLARITY', 'Understanding', 'clarity-und-02')
       ).toBe(CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE); // 15 AC
@@ -76,7 +79,13 @@ describe('AIIMS Master Credit Economy & AI Tool Discovery Pipeline', () => {
         FreeQuestionsService.getPasteCharge('CLARITY', 'Understanding', 'clarity-und-02')
       ).toBe(0);
 
+      // Paid Focus question (25 AC)
+      expect(FreeQuestionsService.getSubmissionCharge('FOCUS', 'Easy', 'focus-pe-easy-02')).toBe(
+        CREDIT_ECONOMY_CONFIG.FOCUS_PAID_SUBMISSION_CHARGE
+      ); // 25 AC
+
       expect(CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE).toBe(15);
+      expect(CREDIT_ECONOMY_CONFIG.FOCUS_PAID_SUBMISSION_CHARGE).toBe(25);
       expect(CREDIT_ECONOMY_CONFIG.PROMPT_PASTE_CHARGE).toBe(0);
       expect(CREDIT_ECONOMY_CONFIG.INITIAL_WALLET_GRANT).toBe(500);
       expect(CREDIT_ECONOMY_CONFIG.HIGH_SCORE_THRESHOLD).toBe(95);
@@ -219,6 +228,188 @@ View sources for model latency.
       expect(criteriaNames.some((c) => c.includes('Pricing'))).toBe(true);
       expect(criteriaNames.some((c) => c.includes('Data Privacy'))).toBe(true);
       expect(criteriaNames.some((c) => c.includes('Learning Scenarios'))).toBe(true);
+    });
+
+    it('should preserve userRequirement and legacy toolAId/toolBId in compareToolsSchema and tailor synthesis', () => {
+      const parsedReq = compareToolsSchema.safeParse({
+        toolIds: ['tool-copilot', 'tool-gemini-pro'],
+        userRequirement: 'IDE code completion inside VS Code',
+      });
+      expect(parsedReq.success).toBe(true);
+      if (parsedReq.success) {
+        expect(parsedReq.data.userRequirement).toBe('IDE code completion inside VS Code');
+      }
+
+      const parsedLegacy = compareToolsSchema.safeParse({
+        toolAId: 'tool-cursor',
+        toolBId: 'tool-copilot',
+        task: 'Coding assistance',
+      });
+      expect(parsedLegacy.success).toBe(true);
+      if (parsedLegacy.success) {
+        expect(parsedLegacy.data.task).toBe('Coding assistance');
+      }
+
+      const invalidSingle = compareToolsSchema.safeParse({ toolIds: ['tool-copilot'] });
+      expect(invalidSingle.success).toBe(false);
+
+      const comparison = ToolComparisonService.compareToolsForRequirement(
+        ['tool-copilot', 'tool-gemini-pro'],
+        'IDE code completion inside VS Code'
+      );
+      expect(comparison.userRequirement).toBe('IDE code completion inside VS Code');
+      expect(comparison.overallSynthesis).toContain('IDE code completion inside VS Code');
+      expect(comparison.overallSynthesis).toContain('GitHub Copilot');
+      expect(comparison.fitAnalysis['tool-copilot'].whyItFits).toContain(
+        'IDE code completion inside VS Code'
+      );
+
+      const msCopilotComparison = ToolComparisonService.compareToolsForRequirement(
+        ['tool-gemini-pro', 'tool-microsoft-copilot'],
+        'Microsoft 365 office productivity and web citations'
+      );
+      expect(msCopilotComparison.tools.map((t) => t.id)).toEqual([
+        'tool-gemini-pro',
+        'tool-microsoft-copilot',
+      ]);
+      expect(msCopilotComparison.overallSynthesis).toContain('Microsoft Copilot');
+    });
+
+    it('should validate compareCustomToolsSchema and compare unlisted custom tools safely with or without AI', async () => {
+      expect(
+        compareCustomToolsSchema.safeParse({
+          customTools: [{ name: 'Antigravity' }],
+        }).success
+      ).toBe(false);
+
+      expect(
+        compareCustomToolsSchema.safeParse({
+          toolIds: ['tool-gemini-pro'],
+          customTools: [{ name: 'Antigravity' }, { name: 'Readdy AI' }],
+          userRequirement: 'Build interactive React apps',
+        }).success
+      ).toBe(true);
+
+      const mockLiveAiProvider: AIProvider = {
+        name: 'Mock Gemini',
+        isAvailable: () => true,
+        getStatus: () => 'READY',
+        assessToolCandidate: async () => ({
+          rawResponse: '{}',
+          modelUsed: 'mock-model',
+          providerName: 'Mock Gemini',
+          status: 'SUCCESS',
+          isAIAssessed: true,
+        }),
+        generateStructuredJson: async () => ({
+          rawResponse: '{}',
+          modelUsed: 'mock-model',
+          providerName: 'Mock Gemini',
+          status: 'SUCCESS',
+          isAIAssessed: true,
+          parsedJson: {
+            taskDomain: 'Software & Technology',
+            customTools: [
+              {
+                inputId: 'custom-antigravity-1',
+                displayName: 'Antigravity',
+                provider: 'Google',
+                category: 'Agentic Coding',
+                shortDescription: 'Agentic IDE and autonomous coding assistant.',
+                pricingSummary: 'Check vendor site (unverified)',
+                freePlan: 'Check vendor site',
+                domains: ['Software & Technology'],
+                skillLevel: 'Intermediate',
+                capabilities: ['Agentic coding', 'Workspace edits'],
+                strengths: ['Full-stack orchestration'],
+                limitations: ['Preview release'],
+                modelArchitecture: 'Gemini Frontier',
+                bestScenario: 'Multi-file repository refactoring',
+              },
+              {
+                inputId: 'custom-ready-ai-2',
+                displayName: 'Readdy AI',
+                provider: 'Readdy',
+                category: 'Reasoning & Writing',
+                shortDescription: 'AI-assisted UI and web prototype builder.',
+                pricingSummary: 'Freemium (unverified)',
+                freePlan: 'Check vendor site',
+                domains: ['Design & Creative'],
+                skillLevel: 'Beginner',
+                capabilities: ['UI generation', 'Wireframe scaffolding'],
+                strengths: ['Rapid UI mockups'],
+                limitations: ['Limited custom backend control'],
+                modelArchitecture: 'Proprietary UI generator',
+                bestScenario: 'Quick marketing & landing page prototypes',
+              },
+            ],
+            fitAnalysis: {
+              'custom-antigravity-1': {
+                whyItFits: 'Handles full-stack code edits.',
+                bestSuitedScenario: 'End-to-end engineering',
+                keyTradeoff: 'Higher setup complexity',
+              },
+              'custom-ready-ai-2': {
+                whyItFits: 'Fast UI prototyping.',
+                bestSuitedScenario: 'Initial visual mockups',
+                keyTradeoff: 'Less suited for custom backend APIs',
+              },
+            },
+            overallSynthesis:
+              'For "Build interactive React apps", Antigravity leads on full-stack code workflows while Readdy AI excels at rapid UI prototyping.',
+          },
+        }),
+      };
+
+      const aiResult = await ToolComparisonService.compareWithCustomToolsAsync({
+        customTools: [{ name: 'Antigravity' }, { name: 'Ready AI' }],
+        userRequirement: 'Build interactive React apps',
+        aiProviderOverride: mockLiveAiProvider,
+      });
+
+      expect(aiResult.containsUnverifiedTools).toBe(true);
+      expect(aiResult.isAIAssessed).toBe(true);
+      expect(aiResult.aiProviderUsed).toBe('Mock Gemini');
+      expect(aiResult.tools.length).toBe(2);
+      expect(aiResult.tools[0].verificationStatus).toBe('UNVERIFIED');
+      expect(aiResult.tools[0].officialWebsite).toBe('');
+      expect(aiResult.comparisonCriteria.length).toBe(10);
+      expect(aiResult.overallSynthesis).toContain('Antigravity');
+
+      const offlineProvider: AIProvider = {
+        name: 'Offline Rule Engine',
+        isAvailable: () => false,
+        getStatus: () => 'CONFIG_ERROR',
+        assessToolCandidate: async () => ({
+          rawResponse: '',
+          modelUsed: 'none',
+          providerName: 'Offline Rule Engine',
+          status: 'CONFIG_ERROR',
+          isAIAssessed: false,
+        }),
+      };
+
+      const offlineResult = await ToolComparisonService.compareWithCustomToolsAsync({
+        customTools: [{ name: 'Antigravity' }, { name: 'Ready AI' }],
+        userRequirement: 'Build interactive React apps',
+        aiProviderOverride: offlineProvider,
+      });
+
+      expect(offlineResult.containsUnverifiedTools).toBe(true);
+      expect(offlineResult.isAIAssessed).toBe(false);
+      expect(offlineResult.tools[0].pricingDetails.type).toBe('UNKNOWN');
+      expect(offlineResult.overallSynthesis).toContain('not yet in the verified');
+
+      const promotedResult = await ToolComparisonService.compareWithCustomToolsAsync({
+        customTools: [{ name: 'Gemini 1.5 Pro' }, { name: 'Microsoft Copilot' }],
+        userRequirement: 'Web research',
+        aiProviderOverride: offlineProvider,
+      });
+      expect(promotedResult.containsUnverifiedTools).toBe(false);
+      expect(promotedResult.tools.map((t) => t.id)).toEqual([
+        'tool-gemini-pro',
+        'tool-microsoft-copilot',
+      ]);
     });
   });
 });

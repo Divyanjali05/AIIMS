@@ -19,8 +19,12 @@ describe('Startup Configuration Validation (Production Safeguards)', () => {
   const validBaseEnv: NodeJS.ProcessEnv = {
     NODE_ENV: 'production',
     JWT_SECRET: 'a_very_strong_production_jwt_secret_with_more_than_32_characters_12345',
+    TOTP_ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
     DATABASE_URL: 'postgresql://user:pass@localhost:5432/aiims_prod',
     ALLOWED_ORIGINS: 'https://aiims.edu,https://app.aiims.edu',
+    SMTP_HOST: 'smtp.example.com',
+    SMTP_USER: 'mailer@aiims.edu',
+    SMTP_PASS: 'strong-smtp-app-password-for-tests',
   };
 
   it('passes cleanly when all production variables are valid', () => {

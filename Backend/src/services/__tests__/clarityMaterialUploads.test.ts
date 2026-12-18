@@ -12,6 +12,7 @@ import { config } from '../../config/env';
 import { hashPassword } from '../../utils/userMapper';
 import { resetPrismaTestDouble, uninstallPrismaTestDouble } from './helpers/prismaTestDouble';
 import { ClarityMaterialStorageService } from '../clarityMaterialStorage.service';
+import { parseByteRange } from '../../utils/byteRange';
 
 interface RequestOptions {
   method: string;
@@ -228,6 +229,8 @@ describe('Clarity Course Study Materials — File Upload, Security & Student Por
           mimeType: data.mimeType ?? null,
           fileSizeBytes: data.fileSizeBytes ?? null,
           uploadedAt: data.uploadedAt ?? null,
+          previewStorageKey: data.previewStorageKey ?? null,
+          previewFileSizeBytes: data.previewFileSizeBytes ?? null,
           externalUrl: data.externalUrl ?? null,
           contentBody: data.contentBody ?? null,
           durationLabel: data.durationLabel ?? null,
@@ -987,5 +990,190 @@ describe('Clarity Course Study Materials — File Upload, Security & Student Por
     expect(unlinkCustomRes.status).toBe(200);
     expect(unlinkCustomRes.json?.movedToRecycleBin).toBe(true);
     expect(Array.from(toolLinkStore.values()).filter((l) => !l.deletedAt).length).toBe(1);
+  });
+
+  it('keeps uploads in Postgres in database mode, serves byte ranges, and serves the PDF copy of a PPTX', async () => {
+    const prevMode = process.env.CLARITY_STORAGE_MODE;
+    process.env.CLARITY_STORAGE_MODE = 'database';
+    type StoredFileRow = { storageKey: string; data: Uint8Array; mimeType: string };
+    type KeyWhere = { where: { storageKey: string } };
+    const fileStore = new Map<string, StoredFileRow>();
+    (prisma as unknown as Record<string, unknown>).clarityMaterialFile = {
+      create: vi.fn(async ({ data }: { data: StoredFileRow }) => {
+        fileStore.set(data.storageKey, { ...data });
+        return data;
+      }),
+      findUnique: vi.fn(async ({ where }: KeyWhere) => fileStore.get(where.storageKey) || null),
+      deleteMany: vi.fn(async ({ where }: KeyWhere) => ({
+        count: fileStore.delete(where.storageKey) ? 1 : 0,
+      })),
+    };
+    try {
+      // Vercel's 4.5 MB request limit caps database uploads at 4 MB
+      process.env.MAX_CLARITY_MATERIAL_UPLOAD_MB = '25';
+      expect(ClarityMaterialStorageService.getMaxUploadMb()).toBe(4);
+      delete process.env.MAX_CLARITY_MATERIAL_UPLOAD_MB;
+
+      server = http.createServer(app);
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+      const { adminToken, unlockedLearnerToken, stream, course } = await seedActorAndTokens();
+
+      const upload = async (fileName: string, mimeType: string, content: Buffer) => {
+        const boundary = `----AiimsDb${crypto.randomBytes(4).toString('hex')}`;
+        return sendHttp(server, {
+          method: 'POST',
+          path: '/api/clarity/admin/materials/upload',
+          headers: {
+            Authorization: `Bearer ${adminToken}`,
+            'Content-Type': `multipart/form-data; boundary=${boundary}`,
+          },
+          body: buildMultipartBody({
+            boundary,
+            fileName,
+            mimeType,
+            content,
+            fields: { courseId: course.id },
+          }),
+        });
+      };
+
+      const pptx = await upload(
+        'Security Deck.pptx',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        ZIP_OFFICE_SAMPLE
+      );
+      const pdfCopy = await upload('Security Deck.pdf', 'application/pdf', PDF_SAMPLE);
+      expect(pptx.status).toBe(201);
+      expect(pdfCopy.status).toBe(201);
+      // Bytes are in the database, not on the (temporary) disk
+      expect(fileStore.get(pptx.json.upload.storageKey)?.fileSizeBytes).toBe(
+        ZIP_OFFICE_SAMPLE.length
+      );
+      expect(
+        ClarityMaterialStorageService.getExistingFilePath(pptx.json.upload.storageKey)
+      ).toBeNull();
+      expect(
+        await ClarityMaterialStorageService.storedFileExists(pptx.json.upload.storageKey)
+      ).toBe(true);
+
+      const createMaterial = (previewStorageKey: string) =>
+        sendHttp(server, {
+          method: 'POST',
+          path: '/api/clarity/admin/materials',
+          headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            courseId: course.id,
+            materialType: 'PPT',
+            title: 'Security Deck',
+            fileFormat: 'PPTX',
+            storageKey: pptx.json.upload.storageKey,
+            originalFileName: pptx.json.upload.originalFileName,
+            mimeType: pptx.json.upload.mimeType,
+            fileSizeBytes: pptx.json.upload.fileSizeBytes,
+            previewStorageKey,
+            previewFileSizeBytes: PDF_SAMPLE.length,
+            isPublished: true,
+          }),
+        });
+
+      // The slide view copy must be a PDF
+      const notPdf = await createMaterial(pptx.json.upload.storageKey);
+      expect(notPdf.status).toBe(400);
+      expect(notPdf.json?.code).toBe('PREVIEW_NOT_PDF');
+      const missing = await createMaterial(`${course.id}/1-missing.pdf`);
+      expect(missing.json?.code).toBe('UPLOAD_FILE_MISSING');
+
+      const created = await createMaterial(pdfCopy.json.upload.storageKey);
+      expect(created.status).toBe(201);
+      const mat = created.json.material;
+      expect(mat.previewStorageKey).toBe(pdfCopy.json.upload.storageKey);
+
+      const streamRes = await sendHttp(server, {
+        method: 'GET',
+        path: `/api/clarity/streams/${stream.slug}`,
+        headers: { Authorization: `Bearer ${unlockedLearnerToken}` },
+      });
+      const item = (
+        streamRes.json.courses[0].materials as Array<{ id: string; [key: string]: unknown }>
+      ).find((m) => m.id === mat.id);
+      expect(item.previewUrl).toBe(`/api/clarity/materials/${mat.id}/file?variant=preview`);
+      expect(item.previewStorageKey).toBeUndefined();
+
+      const preview = await sendHttp(server, {
+        method: 'GET',
+        path: `/api/clarity/materials/${mat.id}/file?variant=preview`,
+        headers: { Authorization: `Bearer ${unlockedLearnerToken}` },
+      });
+      expect(preview.status).toBe(200);
+      expect(preview.headers['content-type']).toContain('application/pdf');
+      expect(preview.headers['content-disposition']).toContain(
+        'inline; filename="Security Deck.pdf"'
+      );
+      expect(preview.headers['accept-ranges']).toBe('bytes');
+      expect(preview.rawBody.equals(PDF_SAMPLE)).toBe(true);
+
+      const part = await sendHttp(server, {
+        method: 'GET',
+        path: `/api/clarity/materials/${mat.id}/file?variant=preview`,
+        headers: { Authorization: `Bearer ${unlockedLearnerToken}`, Range: 'bytes=0-3' },
+      });
+      expect(part.status).toBe(206);
+      expect(part.headers['content-range']).toBe(`bytes 0-3/${PDF_SAMPLE.length}`);
+      expect(part.rawBody.toString('latin1')).toBe('%PDF');
+
+      const outside = await sendHttp(server, {
+        method: 'GET',
+        path: `/api/clarity/materials/${mat.id}/file`,
+        headers: { Authorization: `Bearer ${unlockedLearnerToken}`, Range: 'bytes=99999-' },
+      });
+      expect(outside.status).toBe(416);
+
+      const original = await sendHttp(server, {
+        method: 'GET',
+        path: `/api/clarity/materials/${mat.id}/file`,
+        headers: { Authorization: `Bearer ${unlockedLearnerToken}` },
+      });
+      expect(original.status).toBe(200);
+      expect(original.headers['content-disposition']).toContain('attachment');
+      expect(original.rawBody.equals(ZIP_OFFICE_SAMPLE)).toBe(true);
+
+      // A material without a PDF copy has no preview
+      const noPreview = await sendHttp(server, {
+        method: 'PATCH',
+        path: `/api/clarity/admin/materials/${mat.id}`,
+        headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ previewStorageKey: null }),
+      });
+      expect(noPreview.status).toBe(200);
+      const gone = await sendHttp(server, {
+        method: 'GET',
+        path: `/api/clarity/materials/${mat.id}/file?variant=preview`,
+        headers: { Authorization: `Bearer ${unlockedLearnerToken}` },
+      });
+      expect(gone.status).toBe(404);
+
+      expect(
+        await ClarityMaterialStorageService.deleteByStorageKey(pdfCopy.json.upload.storageKey)
+      ).toBe(true);
+      expect(fileStore.has(pdfCopy.json.upload.storageKey)).toBe(false);
+    } finally {
+      if (prevMode === undefined) delete process.env.CLARITY_STORAGE_MODE;
+      else process.env.CLARITY_STORAGE_MODE = prevMode;
+    }
+  });
+});
+
+describe('parseByteRange', () => {
+  it('reads single byte ranges and rejects ones outside the file', () => {
+    expect(parseByteRange(undefined, 100)).toBeNull();
+    expect(parseByteRange('bytes=0-9', 100)).toEqual({ start: 0, end: 9 });
+    expect(parseByteRange('bytes=90-', 100)).toEqual({ start: 90, end: 99 });
+    expect(parseByteRange('bytes=-10', 100)).toEqual({ start: 90, end: 99 });
+    expect(parseByteRange('bytes=50-500', 100)).toEqual({ start: 50, end: 99 });
+    expect(parseByteRange('bytes=100-', 100)).toBe('unsatisfiable');
+    expect(parseByteRange('bytes=9-2', 100)).toBe('unsatisfiable');
+    // Several ranges or other units: send the whole file
+    expect(parseByteRange('bytes=0-1,5-6', 100)).toBeNull();
+    expect(parseByteRange('items=0-1', 100)).toBeNull();
   });
 });

@@ -15,6 +15,8 @@ import { RecycleBinEntry } from '../../types';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
+import { ModalOverlay } from '../../components/common/ModalOverlay';
+import { formatDateTime } from '../../utils/formatDate';
 
 const ITEM_TYPE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'ALL', label: 'All Item Types' },
@@ -156,7 +158,10 @@ export const AdminRecycleBinView: React.FC = () => {
           color: 'var(--text-primary, #0f172a)',
         }}
       >
-        <ShieldCheck size={18} style={{ color: '#0284c7', flexShrink: 0 }} />
+        <ShieldCheck
+          size={18}
+          style={{ color: 'var(--aiims-token-sky-accent, #0284c7)', flexShrink: 0 }}
+        />
         <div>
           <strong>Lifetime Data Retention Enabled:</strong> Records and uploaded files moved to the
           Recycle Bin never expire automatically and remain restorable indefinitely with original
@@ -169,8 +174,8 @@ export const AdminRecycleBinView: React.FC = () => {
           style={{
             padding: '12px 14px',
             borderRadius: '10px',
-            backgroundColor: '#fee2e2',
-            color: '#991b1b',
+            backgroundColor: 'var(--aiims-card-rose-bg, #fee2e2)',
+            color: 'var(--aiims-card-rose-text, #991b1b)',
             fontSize: '13px',
             display: 'flex',
             gap: '8px',
@@ -186,8 +191,8 @@ export const AdminRecycleBinView: React.FC = () => {
           style={{
             padding: '12px 14px',
             borderRadius: '10px',
-            backgroundColor: '#dcfce7',
-            color: '#166534',
+            backgroundColor: 'var(--aiims-card-mint-bg, #dcfce7)',
+            color: 'var(--aiims-card-mint-text, #166534)',
             fontSize: '13px',
             display: 'flex',
             gap: '8px',
@@ -221,6 +226,7 @@ export const AdminRecycleBinView: React.FC = () => {
               }}
             />
             <input
+              aria-label="Search deleted items, location, or admin email..."
               type="text"
               placeholder="Search deleted items, location, or admin email..."
               value={searchInput}
@@ -400,7 +406,7 @@ export const AdminRecycleBinView: React.FC = () => {
                           color: 'var(--text-secondary, #475569)',
                         }}
                       >
-                        {new Date(entry.deletedAt).toLocaleString()}
+                        {formatDateTime(entry.deletedAt)}
                       </td>
                       <td style={{ padding: '10px 8px', whiteSpace: 'nowrap' }}>
                         <Badge variant="warning" size="sm">
@@ -447,19 +453,10 @@ export const AdminRecycleBinView: React.FC = () => {
 
       {/* Item Inspection Modal */}
       {detailEntry && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.6)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-            zIndex: 1000,
-          }}
+        <ModalOverlay
+          onClose={() => setDetailEntry(null)}
+          label={detailEntry.itemName}
+          zIndex={1000}
         >
           <div
             style={{
@@ -532,7 +529,7 @@ export const AdminRecycleBinView: React.FC = () => {
                 <strong>Deleted By:</strong> {detailEntry.deletedBy}
               </div>
               <div>
-                <strong>Deleted At:</strong> {new Date(detailEntry.deletedAt).toLocaleString()}
+                <strong>Deleted At:</strong> {formatDateTime(detailEntry.deletedAt)}
               </div>
               <div>
                 <strong>Previous Status:</strong> {detailEntry.originalStatus}
@@ -582,7 +579,7 @@ export const AdminRecycleBinView: React.FC = () => {
               </Button>
             </div>
           </div>
-        </div>
+        </ModalOverlay>
       )}
     </div>
   );

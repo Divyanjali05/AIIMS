@@ -60,20 +60,37 @@ export const ServerConfigModal: React.FC<ServerConfigModalProps> = ({
 
   const handleSave = () => {
     const trimmed = currentUrl.trim();
-    if (trimmed) {
+    if (!trimmed) {
+      setTestStatus('error');
+      setTestMessage('Please enter a valid Backend API URL or click Reset Default.');
+      return;
+    }
+    try {
       setCustomApiBaseUrl(trimmed);
       if (onSaved) onSaved(trimmed);
+      onClose();
+    } catch (err: unknown) {
+      setTestStatus('error');
+      setTestMessage(
+        err instanceof Error && err.message ? err.message : 'Failed to save server configuration.'
+      );
     }
-    onClose();
   };
 
   const handleReset = () => {
-    setCustomApiBaseUrl(null);
-    const defaultUrl = getApiBaseUrl();
-    setCurrentUrl(defaultUrl);
-    if (onSaved) onSaved(defaultUrl);
-    setTestStatus('idle');
-    setTestMessage('');
+    try {
+      setCustomApiBaseUrl(null);
+      const defaultUrl = getApiBaseUrl();
+      setCurrentUrl(defaultUrl);
+      if (onSaved) onSaved(defaultUrl);
+      setTestStatus('idle');
+      setTestMessage('');
+    } catch (err: unknown) {
+      setTestStatus('error');
+      setTestMessage(
+        err instanceof Error && err.message ? err.message : 'Failed to reset server configuration.'
+      );
+    }
   };
 
   return (
@@ -123,6 +140,7 @@ export const ServerConfigModal: React.FC<ServerConfigModalProps> = ({
               onChange={(e) => {
                 setCurrentUrl(e.target.value);
                 setTestStatus('idle');
+                setTestMessage('');
               }}
               placeholder="e.g. http://10.0.2.2:5001/api"
               style={{

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Bell,
   Send,
@@ -16,6 +16,9 @@ import { apiClient } from '../../api/client';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
+import { ModalOverlay } from '../../components/common/ModalOverlay';
+import { InlineAlert } from '../../components/common/InlineAlert';
+import { formatDateTime } from '../../utils/formatDate';
 
 export interface AnnouncementItem {
   id: string;
@@ -39,6 +42,8 @@ export const AdminNotificationsView: React.FC = () => {
   const [message, setMessage] = useState<string>('');
   const [targetTrack, setTargetTrack] = useState<string>('All');
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const submitLockRef = useRef(false);
 
   const fetchAnnouncements = async () => {
     setLoading(true);
@@ -63,13 +68,21 @@ export const AdminNotificationsView: React.FC = () => {
 
   const handleBroadcast = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current) return;
     if (!title.trim() || !message.trim()) {
-      setErrorBanner('Title and message are required.');
+      setFormError('Title and message are required.');
+      return;
+    }
+    // The server applies the same minimums, so test text cannot reach students
+    if (title.trim().length < 5 || message.trim().length < 15) {
+      setFormError('Use a title of at least 5 characters and a message of at least 15 characters.');
       return;
     }
 
+    submitLockRef.current = true;
     setSubmitting(true);
-    setErrorBanner(null);
+    setFormError(null);
+    setSuccessBanner(null);
 
     try {
       const res = await apiClient.adminBroadcastNotification({
@@ -85,11 +98,12 @@ export const AdminNotificationsView: React.FC = () => {
         setShowModal(false);
         fetchAnnouncements();
       } else {
-        setErrorBanner(res?.error || 'Failed to broadcast announcement.');
+        setFormError(res?.error || 'Failed to broadcast announcement.');
       }
     } catch (err: any) {
-      setErrorBanner(err?.message || 'Error broadcasting notification.');
+      setFormError(err?.message || 'Error broadcasting notification.');
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
@@ -119,7 +133,8 @@ export const AdminNotificationsView: React.FC = () => {
           </h2>
           <p style={{ color: 'var(--text-secondary, #64748b)', fontSize: 13, margin: '4px 0 0' }}>
             Broadcast platform-wide updates, curriculum announcements, and targeted notifications to
-            active learners.
+            active learners. Delivery counts are recorded when an announcement is sent and do not
+            change when accounts are added or removed later.
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
@@ -147,9 +162,9 @@ export const AdminNotificationsView: React.FC = () => {
             justifyContent: 'space-between',
             padding: '12px 16px',
             borderRadius: 8,
-            background: '#fee2e2',
-            border: '1px solid #fecaca',
-            color: '#991b1b',
+            background: 'var(--aiims-card-rose-bg, #fee2e2)',
+            border: '1px solid var(--aiims-card-rose-border, #fecaca)',
+            color: 'var(--aiims-card-rose-text, #991b1b)',
             fontSize: 13,
           }}
         >
@@ -158,8 +173,14 @@ export const AdminNotificationsView: React.FC = () => {
             <span>{errorBanner}</span>
           </div>
           <button
+            aria-label="Close"
             onClick={() => setErrorBanner(null)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#991b1b' }}
+            style={{
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--aiims-card-rose-text, #991b1b)',
+            }}
           >
             <X size={14} />
           </button>
@@ -174,9 +195,9 @@ export const AdminNotificationsView: React.FC = () => {
             justifyContent: 'space-between',
             padding: '12px 16px',
             borderRadius: 8,
-            background: '#dcfce7',
-            border: '1px solid #bbf7d0',
-            color: '#166534',
+            background: 'var(--aiims-card-mint-bg, #dcfce7)',
+            border: '1px solid var(--aiims-card-mint-border, #bbf7d0)',
+            color: 'var(--aiims-card-mint-text, #166534)',
             fontSize: 13,
           }}
         >
@@ -185,8 +206,14 @@ export const AdminNotificationsView: React.FC = () => {
             <span>{successBanner}</span>
           </div>
           <button
+            aria-label="Close"
             onClick={() => setSuccessBanner(null)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#166534' }}
+            style={{
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--aiims-card-mint-text, #166534)',
+            }}
           >
             <X size={14} />
           </button>
@@ -276,7 +303,11 @@ export const AdminNotificationsView: React.FC = () => {
                       Sent by: <strong>{item.sentBy}</strong>
                     </span>
                     <span>
-                      Delivered to: <strong>{item.recipientsCount} learners</strong>
+                      Delivered to:{' '}
+                      <strong>
+                        {item.recipientsCount} learner{item.recipientsCount === 1 ? '' : 's'}
+                      </strong>{' '}
+                      at send time
                     </span>
                   </div>
                 </div>
@@ -287,7 +318,7 @@ export const AdminNotificationsView: React.FC = () => {
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  {new Date(item.sentAt).toLocaleString()}
+                  {formatDateTime(item.sentAt)}
                 </div>
               </div>
             ))
@@ -297,17 +328,10 @@ export const AdminNotificationsView: React.FC = () => {
 
       {/* Broadcast Announcement Modal */}
       {showModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1100,
-            padding: 16,
-          }}
+        <ModalOverlay
+          onClose={() => setShowModal(false)}
+          label="Broadcast Platform Announcement"
+          busy={submitting}
         >
           <Surface style={{ width: '100%', maxWidth: 500, borderRadius: 12, padding: 24 }}>
             <div
@@ -329,7 +353,9 @@ export const AdminNotificationsView: React.FC = () => {
                 Broadcast Platform Announcement
               </h3>
               <button
+                aria-label="Close"
                 onClick={() => setShowModal(false)}
+                disabled={submitting}
                 style={{
                   background: 'none',
                   border: 'none',
@@ -343,13 +369,19 @@ export const AdminNotificationsView: React.FC = () => {
 
             <form
               onSubmit={handleBroadcast}
+              onChange={() => setFormError(null)}
               style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
             >
+              <InlineAlert message={formError} />
               <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                <label
+                  htmlFor="admin-notifications-view-field-1"
+                  style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+                >
                   Announcement Title *
                 </label>
                 <input
+                  id="admin-notifications-view-field-1"
                   type="text"
                   required
                   placeholder="e.g. New Focus Execution Challenges Live"
@@ -366,10 +398,14 @@ export const AdminNotificationsView: React.FC = () => {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                <label
+                  htmlFor="admin-notifications-view-field-2"
+                  style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+                >
                   Target Audience
                 </label>
                 <select
+                  id="admin-notifications-view-field-2"
                   value={targetTrack}
                   onChange={(e) => setTargetTrack(e.target.value)}
                   style={{
@@ -386,10 +422,14 @@ export const AdminNotificationsView: React.FC = () => {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                <label
+                  htmlFor="admin-notifications-view-field-3"
+                  style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+                >
                   Announcement Message *
                 </label>
                 <textarea
+                  id="admin-notifications-view-field-3"
                   required
                   rows={4}
                   placeholder="Compose your message here..."
@@ -408,6 +448,7 @@ export const AdminNotificationsView: React.FC = () => {
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
                 <Button
                   onClick={() => setShowModal(false)}
+                  disabled={submitting}
                   type="button"
                   variant="secondary"
                   size="sm"
@@ -420,7 +461,7 @@ export const AdminNotificationsView: React.FC = () => {
               </div>
             </form>
           </Surface>
-        </div>
+        </ModalOverlay>
       )}
     </div>
   );

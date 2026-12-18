@@ -124,7 +124,7 @@ describe('AIIMS Post-Implementation Audit & End-to-End Validation', () => {
       expect(finalBal).toBe(500);
     });
 
-    it('1.3 Paid question submissions deduct exactly 15 AC and paste events deduct 0 AC', async () => {
+    it('1.3 Paid question submissions deduct 15 AC for Clarity, 25 AC for Focus, and 0 AC for paste', async () => {
       const userId = 'user-paid-audit-01';
       await seedUser(userId, 500);
 
@@ -144,12 +144,12 @@ describe('AIIMS Post-Implementation Audit & End-to-End Validation', () => {
       expect(claritySub.success).toBe(true);
       expect(claritySub.newBalance).toBe(485);
 
-      // Paid Focus submission (15 AC)
+      // Paid Focus submission (25 AC)
       const focusSub = await creditsLedgerService.executeTransaction({
         userId,
         type: 'SPEND',
         category: 'TASK_USAGE',
-        amount: CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE,
+        amount: CREDIT_ECONOMY_CONFIG.FOCUS_PAID_SUBMISSION_CHARGE,
         reason: 'Focus Question Submission',
         source: 'FOCUS',
         sourceId: 'focus-pe-easy-02',
@@ -158,7 +158,7 @@ describe('AIIMS Post-Implementation Audit & End-to-End Validation', () => {
       });
 
       expect(focusSub.success).toBe(true);
-      expect(focusSub.newBalance).toBe(470);
+      expect(focusSub.newBalance).toBe(460);
 
       // Prompt paste event is completely FREE (0 AC)
       const pasteRes = await creditsLedgerService.processPasteEvent({
@@ -173,10 +173,10 @@ describe('AIIMS Post-Implementation Audit & End-to-End Validation', () => {
       expect(pasteRes.success).toBe(true);
       expect(pasteRes.isFree).toBe(true);
       expect(pasteRes.creditsDeducted).toBe(0);
-      expect(pasteRes.balance).toBe(470);
+      expect(pasteRes.balance).toBe(460);
 
       const bal = await creditsLedgerService.getBalance(userId);
-      expect(bal).toBe(470);
+      expect(bal).toBe(460);
     });
 
     it('1.4 High-performance Clarity/Focus reward (+10 AC) requires score >= 95% and Admin approval', async () => {

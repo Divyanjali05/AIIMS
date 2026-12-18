@@ -10,6 +10,8 @@
  * ============================================================================
  */
 
+import { sanitizeImageSrc } from './urlSecurity';
+
 export type OutputType = 'image' | 'svg' | 'website' | 'code' | 'markdown' | 'text';
 
 export interface ExtractedWebsite {
@@ -58,7 +60,15 @@ export const detectOutputType = (rawOutput: string, expectedOutputType?: string)
   // 0. Explicit task metadata check (direct classification, do not guess)
   if (expectedOutputType) {
     const normExpected = expectedOutputType.toLowerCase().trim();
-    if (normExpected === 'image') return 'image';
+    if (normExpected === 'image') {
+      if (text && /^(?:javascript|vbscript|file):/i.test(text)) {
+        return 'text';
+      }
+      if (text && /^data:/i.test(text) && !sanitizeImageSrc(text)) {
+        return 'text';
+      }
+      return 'image';
+    }
     if (normExpected === 'svg') return 'svg';
     if (normExpected === 'website' || normExpected === 'html') return 'website';
     if (normExpected === 'code') return 'code';
@@ -86,11 +96,11 @@ export const detectOutputType = (rawOutput: string, expectedOutputType?: string)
     return 'markdown';
   }
 
-  // 1. Direct Image URL or Data URI Check
+  // 1. Direct Image URL or Raster Data URI Check (never SVG data URIs)
   const isDirectImageUrl =
-    /^https?:\/\/[^\s]+?\.(?:png|jpe?g|webp|gif|svg|avif)(?:\?[^\s]*)?$/i.test(text) ||
+    /^https?:\/\/[^\s]+?\.(?:png|jpe?g|webp|gif|avif)(?:\?[^\s]*)?$/i.test(text) ||
     /^https?:\/\/images\.unsplash\.com\/[^\s]+$/i.test(text) ||
-    /^data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(text);
+    /^data:image\/(?:png|jpeg|jpg|webp|gif|avif);base64,[A-Za-z0-9+/=]+$/i.test(text);
 
   if (isDirectImageUrl) {
     return 'image';

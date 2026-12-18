@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Users,
   CheckCircle2,
@@ -44,41 +44,72 @@ import { AdminClarityCoursesView } from './AdminClarityCoursesView';
 import { AdminFocusSetsView } from './AdminFocusSetsView';
 import { AdminRecycleBinView } from './AdminRecycleBinView';
 import { useTheme } from '../../context/ThemeContext';
+import { useCreditPrices } from '../../hooks/useCreditPrices';
 import { useLearner } from '../../context/LearnerContext';
+import { useAdminRoute, type AdminTab } from '../../utils/adminRoutes';
+import { formatPageTitle } from '../../utils/pageTitle';
+import { ModalOverlay } from '../../components/common/ModalOverlay';
+import { formatDateTime } from '../../utils/formatDate';
 
-export type AdminTab =
-  | 'overview'
-  | 'learners'
-  | 'evaluators'
-  | 'clarityCourses'
-  | 'focusSets'
-  | 'assignments'
-  | 'questionBank'
-  | 'tasks'
-  | 'submissions'
-  | 'tools'
-  | 'notifications'
-  | 'settings'
-  | 'staff'
-  | 'audit'
-  | 'recycleBin';
+const MOBILE_QUERY = '(max-width: 767px)';
+const STAFF_NAME_MAX_LENGTH = 100;
+
+const isMobileViewport = (): boolean =>
+  typeof window.matchMedia === 'function' && window.matchMedia(MOBILE_QUERY).matches;
+
+interface FormError {
+  message: string;
+  field?: string;
+}
+
+const formErrorStyle: React.CSSProperties = {
+  padding: '10px 12px',
+  borderRadius: 8,
+  background: 'var(--aiims-card-rose-bg, #fee2e2)',
+  border: '1px solid var(--aiims-card-rose-border, #fecaca)',
+  color: 'var(--aiims-card-rose-text, #991b1b)',
+  fontSize: 13,
+};
 
 export const AdminDashboardScreen: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const { tab: activeTab, subTab, navigate } = useAdminRoute();
+  const creditPrices = useCreditPrices();
   const [submissionFilterStatus, setSubmissionFilterStatus] = useState<string>('all');
   const [loading, setLoading] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => !isMobileViewport());
 
   const { theme, toggleTheme, isDarkMode } = useTheme();
   const { state, logout } = useLearner();
   const currentUser = state?.profile;
 
-  const [assignmentSubTab, setAssignmentSubTab] = useState<
-    'assignments' | 'questionBank' | 'tasks'
-  >('assignments');
-  const [settingsSubTab, setSettingsSubTab] = useState<'general' | 'staff' | 'audit'>('general');
+  const assignmentSubTab = activeTab === 'assignments' ? subTab : 'assignments';
+  const settingsSubTab = activeTab === 'settings' ? subTab : 'general';
+  const setAssignmentSubTab = (next: string) => navigate('assignments', next);
+  const setSettingsSubTab = (next: string) => navigate('settings', next);
+
+  const goToSection = (tab: AdminTab) => {
+    navigate(tab);
+    if (isMobileViewport()) setSidebarOpen(false);
+  };
+
+  // The sidebar is a drawer on phones: start closed there and open on wider screens
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia(MOBILE_QUERY);
+    const handleChange = () => setSidebarOpen(!query.matches);
+    query.addEventListener?.('change', handleChange);
+    return () => query.removeEventListener?.('change', handleChange);
+  }, []);
+
+  useEffect(() => {
+    const closeDrawer = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isMobileViewport()) setSidebarOpen(false);
+    };
+    window.addEventListener('keydown', closeDrawer);
+    return () => window.removeEventListener('keydown', closeDrawer);
+  }, []);
 
   // Platform Settings State
   const [discoveryStatus, setDiscoveryStatus] = useState<Record<string, any> | null>(null);
@@ -90,6 +121,8 @@ export const AdminDashboardScreen: React.FC = () => {
   const [showCreateEvalModal, setShowCreateEvalModal] = useState(false);
   const [evalName, setEvalName] = useState('');
   const [evalEmail, setEvalEmail] = useState('');
+  const [evalFormError, setEvalFormError] = useState<FormError | null>(null);
+  const [invitingEvaluator, setInvitingEvaluator] = useState(false);
   const [resendingEvalId, setResendingEvalId] = useState<string | null>(null);
   const [deleteEvaluatorTarget, setDeleteEvaluatorTarget] = useState<EvaluatorItem | null>(null);
   const [createdInviteInfo, setCreatedInviteInfo] = useState<{
@@ -108,6 +141,10 @@ export const AdminDashboardScreen: React.FC = () => {
   const [taskFormDesc, setTaskFormDesc] = useState('');
   const [taskFormCategory, setTaskFormCategory] = useState('General AI');
   const [taskFormLevel, setTaskFormLevel] = useState(1);
+  const [taskFormError, setTaskFormError] = useState<FormError | null>(null);
+  const [savingTask, setSavingTask] = useState(false);
+  // Blocks a second submit fired before React has re-rendered the disabled button
+  const submitLockRef = useRef(false);
 
   // 4. Audit Logs Data
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
@@ -161,17 +198,25 @@ export const AdminDashboardScreen: React.FC = () => {
   };
 
   useEffect(() => {
+    setSuccessBanner(null);
     fetchData();
   }, [activeTab, assignmentSubTab, settingsSubTab]);
 
   // Evaluator Actions
   const handleCreateEvaluator = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current) return;
     if (!evalName.trim() || !evalEmail.trim()) {
-      setErrorBanner('Name and email are required.');
+      setEvalFormError({
+        message: 'Name and email are required.',
+        field: evalName.trim() ? 'email' : 'name',
+      });
       return;
     }
 
+    submitLockRef.current = true;
+    setInvitingEvaluator(true);
+    setEvalFormError(null);
     try {
       const res = await apiClient.createEvaluator({
         name: evalName.trim(),
@@ -187,22 +232,23 @@ export const AdminDashboardScreen: React.FC = () => {
         });
         if (res.emailSent) {
           setSuccessBanner(res.message || `Evaluator ${res.evaluator?.name} invited via email.`);
-        } else {
-          setErrorBanner(
-            res.emailError
-              ? `Evaluator account created, but email delivery failed: ${res.emailError}`
-              : 'Evaluator account created, but activation email delivery failed.'
-          );
         }
         setEvalName('');
         setEvalEmail('');
         const updated = await apiClient.getEvaluators();
         if (updated?.evaluators) setEvaluators(updated.evaluators);
       } else {
-        setErrorBanner(res?.error || 'Failed to create evaluator.');
+        const message = res?.error || 'Failed to create evaluator.';
+        setEvalFormError({
+          message,
+          field: res?.field || (/email/i.test(message) ? 'email' : undefined),
+        });
       }
     } catch (err: any) {
-      setErrorBanner(err.message || 'Failed to create evaluator.');
+      setEvalFormError({ message: err.message || 'Failed to create evaluator.' });
+    } finally {
+      submitLockRef.current = false;
+      setInvitingEvaluator(false);
     }
   };
 
@@ -281,8 +327,20 @@ export const AdminDashboardScreen: React.FC = () => {
     }
   };
 
+  const openInviteModal = () => {
+    setEvalFormError(null);
+    setCreatedInviteInfo(null);
+    setShowCreateEvalModal(true);
+  };
+
+  const closeInviteModal = () => {
+    setShowCreateEvalModal(false);
+    setCreatedInviteInfo(null);
+  };
+
   // Task Actions
   const openCreateTaskModal = () => {
+    setTaskFormError(null);
     setEditingTaskId(null);
     setTaskFormId(`task-${Date.now().toString().slice(-4)}`);
     setTaskFormTitle('');
@@ -293,6 +351,7 @@ export const AdminDashboardScreen: React.FC = () => {
   };
 
   const openEditTaskModal = (task: TaskItem) => {
+    setTaskFormError(null);
     setEditingTaskId(task.taskId || task.id || task._id || null);
     setTaskFormId(task.taskId);
     setTaskFormTitle(task.title);
@@ -304,11 +363,18 @@ export const AdminDashboardScreen: React.FC = () => {
 
   const handleSaveTask = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current) return;
     if (!taskFormTitle.trim() || !taskFormDesc.trim()) {
-      setErrorBanner('Title and description are required.');
+      setTaskFormError({
+        message: 'Title and description are required.',
+        field: taskFormTitle.trim() ? 'description' : 'title',
+      });
       return;
     }
 
+    submitLockRef.current = true;
+    setSavingTask(true);
+    setTaskFormError(null);
     try {
       if (editingTaskId) {
         const res = await apiClient.updateAdminTask(editingTaskId, {
@@ -323,7 +389,7 @@ export const AdminDashboardScreen: React.FC = () => {
           const updated = await apiClient.getAdminTasks();
           if (updated?.tasks) setTasks(updated.tasks);
         } else {
-          setErrorBanner(res?.error || 'Failed to update task.');
+          setTaskFormError({ message: res?.error || 'Failed to update task.' });
         }
       } else {
         const res = await apiClient.createAdminTask({
@@ -339,11 +405,15 @@ export const AdminDashboardScreen: React.FC = () => {
           const updated = await apiClient.getAdminTasks();
           if (updated?.tasks) setTasks(updated.tasks);
         } else {
-          setErrorBanner(res?.error || 'Failed to create task.');
+          const message = res?.error || 'Failed to create task.';
+          setTaskFormError({ message, field: /\bid\b/i.test(message) ? 'id' : undefined });
         }
       }
     } catch (err: any) {
-      setErrorBanner(err.message || 'Failed to save task.');
+      setTaskFormError({ message: err.message || 'Failed to save task.' });
+    } finally {
+      submitLockRef.current = false;
+      setSavingTask(false);
     }
   };
 
@@ -371,9 +441,11 @@ export const AdminDashboardScreen: React.FC = () => {
     }
     if (auditSearchQuery.trim()) {
       const q = auditSearchQuery.toLowerCase();
-      const matchActor = (log.actorName || '').toLowerCase().includes(q);
+      const matchActor = `${log.actorName || ''} ${log.actorEmail || ''} ${log.actor}`
+        .toLowerCase()
+        .includes(q);
       const matchAction = (log.action || '').toLowerCase().includes(q);
-      const matchTarget = (log.target || '').toLowerCase().includes(q);
+      const matchTarget = `${log.target || ''} ${log.targetLabel || ''}`.toLowerCase().includes(q);
       return matchActor || matchAction || matchTarget;
     }
     return true;
@@ -414,7 +486,7 @@ export const AdminDashboardScreen: React.FC = () => {
 
   const handleAdminLogout = async () => {
     await logout();
-    window.location.href = '/login';
+    window.location.href = '/staff/login';
   };
 
   const tabTitles: Record<AdminTab, string> = {
@@ -434,9 +506,15 @@ export const AdminDashboardScreen: React.FC = () => {
     staff: 'Roles & Access',
     audit: 'System Audit Logs',
   };
+  const sectionTitle = tabTitles[activeTab];
+
+  useEffect(() => {
+    document.title = formatPageTitle(`${sectionTitle} · Admin Console`);
+  }, [sectionTitle]);
 
   return (
     <div
+      className="aiims-admin-console"
       style={{
         display: 'flex',
         minHeight: '100vh',
@@ -447,8 +525,12 @@ export const AdminDashboardScreen: React.FC = () => {
     >
       {/* 1. Collapsible Responsive Sidebar */}
       <aside
+        id="admin-sidebar"
+        aria-label="Admin navigation"
+        className={`aiims-admin-sidebar${sidebarOpen ? ' is-open' : ''}`}
         style={{
           width: sidebarOpen ? 260 : 72,
+          flexShrink: 0,
           backgroundColor: 'var(--surface-primary, #ffffff)',
           borderRight: '1px solid var(--border-color, #e2e8f0)',
           display: 'flex',
@@ -542,6 +624,8 @@ export const AdminDashboardScreen: React.FC = () => {
               padding: 4,
               display: sidebarOpen ? 'block' : 'none',
             }}
+            aria-expanded={sidebarOpen}
+            aria-controls="admin-sidebar"
             title={sidebarOpen ? 'Collapse Sidebar' : 'Expand Sidebar'}
           >
             <Menu size={18} />
@@ -582,7 +666,9 @@ export const AdminDashboardScreen: React.FC = () => {
                   return (
                     <button
                       key={item.id}
-                      onClick={() => setActiveTab(item.id as AdminTab)}
+                      onClick={() => goToSection(item.id as AdminTab)}
+                      aria-label={item.label}
+                      aria-current={isActive ? 'page' : undefined}
                       style={{
                         display: 'flex',
                         alignItems: 'center',
@@ -682,7 +768,7 @@ export const AdminDashboardScreen: React.FC = () => {
                   borderRadius: 8,
                   border: '1px solid var(--border-color, #e2e8f0)',
                   background: 'rgba(239, 68, 68, 0.06)',
-                  color: '#dc2626',
+                  color: 'var(--aiims-token-coral-accent, #dc2626)',
                   fontSize: 12.5,
                   fontWeight: 700,
                   cursor: 'pointer',
@@ -694,6 +780,7 @@ export const AdminDashboardScreen: React.FC = () => {
             </>
           ) : (
             <button
+              aria-label="Logout"
               type="button"
               onClick={handleAdminLogout}
               title="Logout"
@@ -703,7 +790,7 @@ export const AdminDashboardScreen: React.FC = () => {
                 borderRadius: 8,
                 border: '1px solid var(--border-color, #e2e8f0)',
                 background: 'rgba(239, 68, 68, 0.06)',
-                color: '#dc2626',
+                color: 'var(--aiims-token-coral-accent, #dc2626)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -716,6 +803,12 @@ export const AdminDashboardScreen: React.FC = () => {
           )}
         </div>
       </aside>
+      <button
+        type="button"
+        className="aiims-admin-sidebar-backdrop"
+        aria-label="Close navigation menu"
+        onClick={() => setSidebarOpen(false)}
+      />
 
       {/* 2. Main Content Canvas */}
       <div
@@ -736,16 +829,18 @@ export const AdminDashboardScreen: React.FC = () => {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: '0 24px',
+            gap: 12,
+            padding: '0 clamp(12px, 3vw, 24px)',
             position: 'sticky',
             top: 0,
             zIndex: 30,
           }}
         >
           {/* Left Title / Breadcrumbs */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
             {!sidebarOpen && (
               <button
+                aria-label="Open navigation menu"
                 onClick={() => setSidebarOpen(true)}
                 style={{
                   background: 'none',
@@ -765,19 +860,37 @@ export const AdminDashboardScreen: React.FC = () => {
                 display: 'flex',
                 alignItems: 'center',
                 gap: 6,
+                minWidth: 0,
               }}
             >
-              <span>AIIMS Super Admin</span>
-              <ChevronRight size={14} />
-              <span style={{ fontWeight: 700, color: 'var(--text-primary, #0f172a)' }}>
-                {tabTitles[activeTab] || activeTab}
+              <span className="aiims-staff-header-extra" style={{ whiteSpace: 'nowrap' }}>
+                AIIMS Super Admin
+              </span>
+              <ChevronRight
+                size={14}
+                className="aiims-staff-header-extra"
+                style={{ flexShrink: 0 }}
+                aria-hidden="true"
+              />
+              <span
+                style={{
+                  fontWeight: 700,
+                  color: 'var(--text-primary, #0f172a)',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {sectionTitle}
               </span>
             </div>
           </div>
 
           {/* Right Header Actions */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <Badge variant="primary">Super Admin (admin)</Badge>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 }}>
+            <span className="aiims-staff-header-extra">
+              <Badge variant="primary">Super Admin (admin)</Badge>
+            </span>
 
             {/* Dark/Light Theme Toggle */}
             <button
@@ -801,22 +914,25 @@ export const AdminDashboardScreen: React.FC = () => {
             <button
               type="button"
               onClick={handleAdminLogout}
+              aria-label="Sign Out"
               style={{
                 display: 'flex',
                 alignItems: 'center',
                 gap: 6,
+                minHeight: 36,
                 fontSize: 13,
                 fontWeight: 700,
-                color: '#dc2626',
+                color: 'var(--aiims-token-coral-accent, #dc2626)',
                 border: '1px solid rgba(239, 68, 68, 0.25)',
                 padding: '7px 12px',
                 borderRadius: 8,
                 background: 'rgba(239, 68, 68, 0.06)',
                 cursor: 'pointer',
+                whiteSpace: 'nowrap',
               }}
             >
               <LogOut size={14} />
-              Sign Out
+              <span className="aiims-admin-wide-only">Sign Out</span>
             </button>
           </div>
         </header>
@@ -831,9 +947,9 @@ export const AdminDashboardScreen: React.FC = () => {
               justifyContent: 'space-between',
               padding: '12px 16px',
               borderRadius: 8,
-              background: '#fee2e2',
-              border: '1px solid #fecaca',
-              color: '#991b1b',
+              background: 'var(--aiims-card-rose-bg, #fee2e2)',
+              border: '1px solid var(--aiims-card-rose-border, #fecaca)',
+              color: 'var(--aiims-card-rose-text, #991b1b)',
               fontSize: 13,
             }}
           >
@@ -842,8 +958,14 @@ export const AdminDashboardScreen: React.FC = () => {
               <span>{errorBanner}</span>
             </div>
             <button
+              aria-label="Close"
               onClick={() => setErrorBanner(null)}
-              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#991b1b' }}
+              style={{
+                background: 'none',
+                border: 'none',
+                cursor: 'pointer',
+                color: 'var(--aiims-card-rose-text, #991b1b)',
+              }}
             >
               <X size={14} />
             </button>
@@ -859,9 +981,9 @@ export const AdminDashboardScreen: React.FC = () => {
               justifyContent: 'space-between',
               padding: '12px 16px',
               borderRadius: 8,
-              background: '#dcfce7',
-              border: '1px solid #bbf7d0',
-              color: '#166534',
+              background: 'var(--aiims-card-mint-bg, #dcfce7)',
+              border: '1px solid var(--aiims-card-mint-border, #bbf7d0)',
+              color: 'var(--aiims-card-mint-text, #166534)',
               fontSize: 13,
             }}
           >
@@ -870,8 +992,14 @@ export const AdminDashboardScreen: React.FC = () => {
               <span>{successBanner}</span>
             </div>
             <button
+              aria-label="Close"
               onClick={() => setSuccessBanner(null)}
-              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#166534' }}
+              style={{
+                background: 'none',
+                border: 'none',
+                cursor: 'pointer',
+                color: 'var(--aiims-card-mint-text, #166534)',
+              }}
             >
               <X size={14} />
             </button>
@@ -879,7 +1007,7 @@ export const AdminDashboardScreen: React.FC = () => {
         )}
 
         {/* Tab Content Views */}
-        <main style={{ flex: 1, padding: 24 }}>
+        <main style={{ flex: 1, padding: 'clamp(12px, 3vw, 24px)' }}>
           {/* TAB: DASHBOARD OVERVIEW */}
           {activeTab === 'overview' && (
             <AdminOverviewDashboardView
@@ -887,7 +1015,7 @@ export const AdminDashboardScreen: React.FC = () => {
                 if (tab === 'submissions') {
                   setSubmissionFilterStatus(filter?.submissionStatus || 'all');
                 }
-                setActiveTab(tab as AdminTab);
+                navigate(tab as AdminTab);
               }}
             />
           )}
@@ -981,7 +1109,7 @@ export const AdminDashboardScreen: React.FC = () => {
                       Create Task
                     </Button>
                   </div>
-                  <Surface style={{ padding: 0, overflow: 'hidden' }}>
+                  <Surface style={{ padding: 0, overflowX: 'auto' }}>
                     <table
                       style={{
                         width: '100%',
@@ -1052,6 +1180,7 @@ export const AdminDashboardScreen: React.FC = () => {
                                     <Edit2 size={13} style={{ marginRight: 4 }} /> Edit
                                   </Button>
                                   <Button
+                                    aria-label="Delete"
                                     onClick={() => handleDeleteTask(task.taskId)}
                                     variant="danger"
                                     size="sm"
@@ -1134,16 +1263,25 @@ export const AdminDashboardScreen: React.FC = () => {
                     </p>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
                       <div>
-                        <strong>Super Admin (`admin`):</strong> Platform management console
-                        (`/staff/admin`), read-only submission monitoring.
+                        <strong>
+                          Super Admin (<code>admin</code>):
+                        </strong>{' '}
+                        Platform management console (<code>/staff/admin</code>), read-only
+                        submission monitoring.
                       </div>
                       <div>
-                        <strong>Evaluator (`evaluator`):</strong> Review queue, student directory,
-                        prompt execution, rubric scoring (`/staff/queue`).
+                        <strong>
+                          Evaluator (<code>evaluator</code>):
+                        </strong>{' '}
+                        Review queue, student directory, prompt execution, rubric scoring (
+                        <code>/staff/queue</code>).
                       </div>
                       <div>
-                        <strong>Student (`learner`):</strong> Learning journey, baseline assessment,
-                        Clarity/Focus, wallet &amp; results (`/home`).
+                        <strong>
+                          Student (<code>learner</code>):
+                        </strong>{' '}
+                        Learning journey, baseline assessment, Clarity/Focus, wallet &amp; results (
+                        <code>/home</code>).
                       </div>
                     </div>
                   </Surface>
@@ -1160,7 +1298,12 @@ export const AdminDashboardScreen: React.FC = () => {
                         First Clarity / Focus Question per Level: <strong>Free (0 AC)</strong>
                       </div>
                       <div>
-                        Subsequent Clarity / Focus Questions: <strong>-15 AC each</strong>
+                        Subsequent Clarity / Focus Questions:{' '}
+                        <strong>
+                          {creditPrices
+                            ? `-${creditPrices.clarity} AC / -${creditPrices.focus} AC each`
+                            : 'Loading...'}
+                        </strong>
                       </div>
                       <div>
                         High Score Reward (&gt;95/100): <strong>+10 AC (once)</strong>
@@ -1234,6 +1377,7 @@ export const AdminDashboardScreen: React.FC = () => {
                     </h3>
                     <div style={{ display: 'flex', gap: 8 }}>
                       <input
+                        aria-label="Search logs..."
                         type="text"
                         placeholder="Search logs..."
                         value={auditSearchQuery}
@@ -1250,7 +1394,7 @@ export const AdminDashboardScreen: React.FC = () => {
                       </Button>
                     </div>
                   </div>
-                  <Surface style={{ padding: 0, overflow: 'hidden' }}>
+                  <Surface style={{ padding: 0, overflowX: 'auto' }}>
                     <table
                       style={{
                         width: '100%',
@@ -1301,10 +1445,21 @@ export const AdminDashboardScreen: React.FC = () => {
                                   color: 'var(--text-secondary, #64748b)',
                                 }}
                               >
-                                {new Date(log.time).toLocaleString()}
+                                {formatDateTime(log.time)}
                               </td>
                               <td style={{ padding: '10px 14px', fontWeight: 600 }}>
                                 {log.actorName || log.actor}
+                                {log.actorEmail && (
+                                  <div
+                                    style={{
+                                      fontSize: 11,
+                                      fontWeight: 400,
+                                      color: 'var(--text-secondary, #64748b)',
+                                    }}
+                                  >
+                                    {log.actorEmail}
+                                  </div>
+                                )}
                               </td>
                               <td style={{ padding: '10px 14px' }}>
                                 <Badge variant="primary">{log.action}</Badge>
@@ -1313,9 +1468,11 @@ export const AdminDashboardScreen: React.FC = () => {
                                 style={{
                                   padding: '10px 14px',
                                   color: 'var(--text-secondary, #64748b)',
+                                  overflowWrap: 'anywhere',
                                 }}
+                                title={log.target || undefined}
                               >
-                                {log.target || '—'}
+                                {log.targetLabel || log.target || '—'}
                               </td>
                             </tr>
                           ))
@@ -1361,16 +1518,16 @@ export const AdminDashboardScreen: React.FC = () => {
                     }}
                   >
                     Invite evaluators via secure activation email and manage existing evaluator
-                    accounts in PostgreSQL.
+                    accounts.
                   </p>
                 </div>
-                <Button onClick={() => setShowCreateEvalModal(true)} variant="primary" size="sm">
+                <Button onClick={openInviteModal} variant="primary" size="sm">
                   <Plus size={14} style={{ marginRight: 6 }} />
                   Invite Evaluator
                 </Button>
               </div>
 
-              <Surface style={{ padding: 0, overflow: 'hidden' }}>
+              <Surface style={{ padding: 0, overflowX: 'auto' }}>
                 <table
                   style={{
                     width: '100%',
@@ -1415,11 +1572,24 @@ export const AdminDashboardScreen: React.FC = () => {
                           key={ev.id || ev._id}
                           style={{ borderBottom: '1px solid var(--border-color, #e2e8f0)' }}
                         >
-                          <td style={{ padding: '12px 16px', fontWeight: 600 }}>{ev.name}</td>
+                          <td
+                            title={ev.name}
+                            style={{
+                              padding: '12px 16px',
+                              fontWeight: 600,
+                              maxWidth: 260,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {ev.name}
+                          </td>
                           <td
                             style={{
                               padding: '12px 16px',
                               color: 'var(--text-secondary, #64748b)',
+                              overflowWrap: 'anywhere',
                             }}
                           >
                             {ev.email}
@@ -1428,13 +1598,25 @@ export const AdminDashboardScreen: React.FC = () => {
                             <Badge variant="primary">Evaluator</Badge>
                           </td>
                           <td style={{ padding: '12px 16px' }}>
-                            <Badge variant={ev.isActive ? 'success' : 'coral'}>
-                              {ev.isActive ? 'Active' : 'Disabled'}
+                            <Badge
+                              variant={
+                                !ev.isActive
+                                  ? 'coral'
+                                  : ev.mustChangePassword
+                                    ? 'warning'
+                                    : 'success'
+                              }
+                            >
+                              {!ev.isActive
+                                ? 'Disabled'
+                                : ev.mustChangePassword
+                                  ? 'Pending Activation'
+                                  : 'Active'}
                             </Badge>
                           </td>
                           <td style={{ padding: '12px 16px', textAlign: 'right' }}>
                             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-                              {ev.isActive && (
+                              {ev.isActive && ev.mustChangePassword && (
                                 <Button
                                   onClick={() =>
                                     handleResendEvaluatorInvite(String(ev.id || ev._id), ev.email)
@@ -1458,6 +1640,7 @@ export const AdminDashboardScreen: React.FC = () => {
                                 {ev.isActive ? 'Deactivate' : 'Activate'}
                               </Button>
                               <Button
+                                aria-label="Delete / Deactivate Evaluator"
                                 onClick={() => setDeleteEvaluatorTarget(ev)}
                                 variant="danger"
                                 size="sm"
@@ -1514,7 +1697,7 @@ export const AdminDashboardScreen: React.FC = () => {
                 </Button>
               </div>
 
-              <Surface style={{ padding: 0, overflow: 'hidden' }}>
+              <Surface style={{ padding: 0, overflowX: 'auto' }}>
                 <table
                   style={{
                     width: '100%',
@@ -1581,6 +1764,7 @@ export const AdminDashboardScreen: React.FC = () => {
                                 <Edit2 size={13} style={{ marginRight: 4 }} /> Edit
                               </Button>
                               <Button
+                                aria-label="Delete"
                                 onClick={() => handleDeleteTask(task.taskId)}
                                 variant="danger"
                                 size="sm"
@@ -1675,6 +1859,7 @@ export const AdminDashboardScreen: React.FC = () => {
                     Refresh
                   </Button>
                   <input
+                    aria-label="Search audit logs"
                     type="text"
                     placeholder="Search logs by actor, action..."
                     value={auditSearchQuery}
@@ -1687,6 +1872,7 @@ export const AdminDashboardScreen: React.FC = () => {
                     }}
                   />
                   <select
+                    aria-label="Filter by action"
                     value={auditFilterAction}
                     onChange={(e) => setAuditFilterAction(e.target.value)}
                     style={{
@@ -1728,7 +1914,7 @@ export const AdminDashboardScreen: React.FC = () => {
                 </div>
               </div>
 
-              <Surface style={{ padding: 0, overflow: 'hidden' }}>
+              <Surface style={{ padding: 0, overflowX: 'auto' }}>
                 <table
                   style={{
                     width: '100%',
@@ -1780,12 +1966,12 @@ export const AdminDashboardScreen: React.FC = () => {
                               color: 'var(--text-secondary, #64748b)',
                             }}
                           >
-                            {new Date(log.time).toLocaleString()}
+                            {formatDateTime(log.time)}
                           </td>
                           <td style={{ padding: '12px 16px' }}>
                             <div style={{ fontWeight: 600 }}>{log.actorName || log.actor}</div>
                             <div style={{ fontSize: 11, color: 'var(--text-secondary, #64748b)' }}>
-                              {log.actorRole}
+                              {[log.actorEmail, log.actorRole].filter(Boolean).join(' · ')}
                             </div>
                           </td>
                           <td style={{ padding: '12px 16px' }}>
@@ -1795,9 +1981,11 @@ export const AdminDashboardScreen: React.FC = () => {
                             style={{
                               padding: '12px 16px',
                               color: 'var(--text-secondary, #64748b)',
+                              overflowWrap: 'anywhere',
                             }}
+                            title={log.target || undefined}
                           >
-                            {log.target || '—'}
+                            {log.targetLabel || log.target || '—'}
                           </td>
                           <td
                             style={{
@@ -1824,17 +2012,10 @@ export const AdminDashboardScreen: React.FC = () => {
 
       {/* Task Create / Edit Modal */}
       {showTaskModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1100,
-            padding: 16,
-          }}
+        <ModalOverlay
+          onClose={() => setShowTaskModal(false)}
+          busy={savingTask}
+          label={editingTaskId ? 'Edit Task' : 'Create New Task'}
         >
           <Surface style={{ width: '100%', maxWidth: 500, borderRadius: 12, padding: 24 }}>
             <div
@@ -1849,6 +2030,7 @@ export const AdminDashboardScreen: React.FC = () => {
                 {editingTaskId ? 'Edit Task' : 'Create New Task'}
               </h3>
               <button
+                aria-label="Close"
                 onClick={() => setShowTaskModal(false)}
                 style={{ background: 'none', border: 'none', cursor: 'pointer' }}
               >
@@ -1860,17 +2042,25 @@ export const AdminDashboardScreen: React.FC = () => {
               onSubmit={handleSaveTask}
               style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
             >
+              {taskFormError && (
+                <div role="alert" style={formErrorStyle}>
+                  {taskFormError.message}
+                </div>
+              )}
               {!editingTaskId && (
                 <div>
                   <label
+                    htmlFor="admin-dashboard-screen-field-1"
                     style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
                   >
                     Task ID *
                   </label>
                   <input
+                    id="admin-dashboard-screen-field-1"
                     type="text"
                     required
                     value={taskFormId}
+                    aria-invalid={taskFormError?.field === 'id' || undefined}
                     onChange={(e) => setTaskFormId(e.target.value)}
                     style={{
                       width: '100%',
@@ -1884,13 +2074,18 @@ export const AdminDashboardScreen: React.FC = () => {
               )}
 
               <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                <label
+                  htmlFor="admin-dashboard-screen-field-2"
+                  style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+                >
                   Task Title *
                 </label>
                 <input
+                  id="admin-dashboard-screen-field-2"
                   type="text"
                   required
                   value={taskFormTitle}
+                  aria-invalid={taskFormError?.field === 'title' || undefined}
                   onChange={(e) => setTaskFormTitle(e.target.value)}
                   style={{
                     width: '100%',
@@ -1903,10 +2098,14 @@ export const AdminDashboardScreen: React.FC = () => {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                <label
+                  htmlFor="admin-dashboard-screen-field-3"
+                  style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+                >
                   Category
                 </label>
                 <input
+                  id="admin-dashboard-screen-field-3"
                   type="text"
                   value={taskFormCategory}
                   onChange={(e) => setTaskFormCategory(e.target.value)}
@@ -1921,10 +2120,14 @@ export const AdminDashboardScreen: React.FC = () => {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                <label
+                  htmlFor="admin-dashboard-screen-field-4"
+                  style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+                >
                   Difficulty Level
                 </label>
                 <select
+                  id="admin-dashboard-screen-field-4"
                   value={taskFormLevel}
                   onChange={(e) => setTaskFormLevel(Number(e.target.value))}
                   style={{
@@ -1942,13 +2145,18 @@ export const AdminDashboardScreen: React.FC = () => {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                <label
+                  htmlFor="admin-dashboard-screen-field-5"
+                  style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+                >
                   Description *
                 </label>
                 <textarea
+                  id="admin-dashboard-screen-field-5"
                   required
                   rows={3}
                   value={taskFormDesc}
+                  aria-invalid={taskFormError?.field === 'description' || undefined}
                   onChange={(e) => setTaskFormDesc(e.target.value)}
                   style={{
                     width: '100%',
@@ -1969,28 +2177,21 @@ export const AdminDashboardScreen: React.FC = () => {
                 >
                   Cancel
                 </Button>
-                <Button type="submit" variant="primary" size="sm">
-                  {editingTaskId ? 'Save Changes' : 'Create Task'}
+                <Button type="submit" variant="primary" size="sm" disabled={savingTask}>
+                  {savingTask ? 'Saving...' : editingTaskId ? 'Save Changes' : 'Create Task'}
                 </Button>
               </div>
             </form>
           </Surface>
-        </div>
+        </ModalOverlay>
       )}
 
       {/* Evaluator Invite Modal */}
       {showCreateEvalModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1100,
-            padding: 16,
-          }}
+        <ModalOverlay
+          onClose={closeInviteModal}
+          busy={invitingEvaluator}
+          label="Invite New Evaluator"
         >
           <Surface style={{ width: '100%', maxWidth: 460, borderRadius: 12, padding: 24 }}>
             <div
@@ -2003,8 +2204,16 @@ export const AdminDashboardScreen: React.FC = () => {
             >
               <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>Invite New Evaluator</h3>
               <button
-                onClick={() => setShowCreateEvalModal(false)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer' }}
+                aria-label="Close"
+                type="button"
+                onClick={closeInviteModal}
+                disabled={invitingEvaluator}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  color: 'var(--text-secondary, #64748b)',
+                }}
               >
                 <X size={18} />
               </button>
@@ -2014,10 +2223,16 @@ export const AdminDashboardScreen: React.FC = () => {
               <div
                 style={{
                   padding: 16,
-                  background: createdInviteInfo.emailSent ? '#ecfdf5' : '#fef2f2',
+                  background: createdInviteInfo.emailSent
+                    ? 'var(--aiims-card-mint-bg, #ecfdf5)'
+                    : 'var(--aiims-card-rose-bg, #fef2f2)',
                   borderRadius: 8,
-                  border: createdInviteInfo.emailSent ? '1px solid #d1fae5' : '1px solid #fecaca',
-                  color: createdInviteInfo.emailSent ? '#065f46' : '#991b1b',
+                  border: createdInviteInfo.emailSent
+                    ? '1px solid #d1fae5'
+                    : '1px solid var(--aiims-card-rose-border, #fecaca)',
+                  color: createdInviteInfo.emailSent
+                    ? 'var(--aiims-card-mint-text, #065f46)'
+                    : 'var(--aiims-card-rose-text, #991b1b)',
                 }}
               >
                 <div
@@ -2042,7 +2257,7 @@ export const AdminDashboardScreen: React.FC = () => {
                 <p style={{ fontSize: 13, margin: '0 0 10px' }}>
                   {createdInviteInfo.emailSent
                     ? `Activation email delivered to ${createdInviteInfo.evaluatorEmail} so the evaluator can set their password securely.`
-                    : `Activation email could not be sent to ${createdInviteInfo.evaluatorEmail}: ${createdInviteInfo.emailError || 'SMTP service is not configured.'}. Once SMTP is configured, use Resend Activation Email.`}
+                    : `Activation email could not be sent to ${createdInviteInfo.evaluatorEmail}: ${createdInviteInfo.emailError?.replace(/\.+$/, '') || 'SMTP service is not configured'}. Once SMTP is configured, use Resend Activation Email.`}
                 </p>
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
                   {!createdInviteInfo.emailSent && createdInviteInfo.evaluatorId && (
@@ -2063,14 +2278,7 @@ export const AdminDashboardScreen: React.FC = () => {
                         : 'Resend Activation Email'}
                     </Button>
                   )}
-                  <Button
-                    onClick={() => {
-                      setShowCreateEvalModal(false);
-                      setCreatedInviteInfo(null);
-                    }}
-                    variant="primary"
-                    size="sm"
-                  >
+                  <Button onClick={closeInviteModal} variant="primary" size="sm">
                     Done
                   </Button>
                 </div>
@@ -2080,16 +2288,26 @@ export const AdminDashboardScreen: React.FC = () => {
                 onSubmit={handleCreateEvaluator}
                 style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
               >
+                {evalFormError && (
+                  <div id="admin-invite-error" role="alert" style={formErrorStyle}>
+                    {evalFormError.message}
+                  </div>
+                )}
                 <div>
                   <label
+                    htmlFor="admin-dashboard-screen-field-6"
                     style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
                   >
                     Evaluator Name *
                   </label>
                   <input
+                    id="admin-dashboard-screen-field-6"
                     type="text"
                     required
+                    maxLength={STAFF_NAME_MAX_LENGTH}
                     value={evalName}
+                    aria-invalid={evalFormError?.field === 'name' || undefined}
+                    aria-describedby={evalFormError ? 'admin-invite-error' : undefined}
                     onChange={(e) => setEvalName(e.target.value)}
                     style={{
                       width: '100%',
@@ -2103,14 +2321,18 @@ export const AdminDashboardScreen: React.FC = () => {
 
                 <div>
                   <label
+                    htmlFor="admin-dashboard-screen-field-7"
                     style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
                   >
                     Evaluator Email *
                   </label>
                   <input
+                    id="admin-dashboard-screen-field-7"
                     type="email"
                     required
                     value={evalEmail}
+                    aria-invalid={evalFormError?.field === 'email' || undefined}
+                    aria-describedby={evalFormError ? 'admin-invite-error' : undefined}
                     onChange={(e) => setEvalEmail(e.target.value)}
                     style={{
                       width: '100%',
@@ -2139,36 +2361,29 @@ export const AdminDashboardScreen: React.FC = () => {
                   style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}
                 >
                   <Button
-                    onClick={() => setShowCreateEvalModal(false)}
+                    onClick={closeInviteModal}
+                    disabled={invitingEvaluator}
                     type="button"
                     variant="secondary"
                     size="sm"
                   >
                     Cancel
                   </Button>
-                  <Button type="submit" variant="primary" size="sm">
-                    Send Invitation
+                  <Button type="submit" variant="primary" size="sm" disabled={invitingEvaluator}>
+                    {invitingEvaluator ? 'Sending...' : 'Send Invitation'}
                   </Button>
                 </div>
               </form>
             )}
           </Surface>
-        </div>
+        </ModalOverlay>
       )}
 
       {/* Delete Evaluator Confirmation Modal */}
       {deleteEvaluatorTarget && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1100,
-            padding: 16,
-          }}
+        <ModalOverlay
+          onClose={() => setDeleteEvaluatorTarget(null)}
+          label="Confirm Evaluator Removal"
         >
           <Surface style={{ width: '100%', maxWidth: 420, borderRadius: 12, padding: 24 }}>
             <h3 style={{ fontSize: 18, fontWeight: 700, margin: '0 0 8px' }}>
@@ -2188,7 +2403,7 @@ export const AdminDashboardScreen: React.FC = () => {
               </Button>
             </div>
           </Surface>
-        </div>
+        </ModalOverlay>
       )}
     </div>
   );

@@ -14,6 +14,7 @@ import {
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
+import { formatDate } from '../../utils/formatDate';
 import { TaskCategory, ToolFamiliarity, UserToolItem } from '../../types';
 import {
   AssessmentToolInsights,
@@ -33,6 +34,11 @@ interface AssessmentPromptSuggestionsProps {
   onOpenToolDetail?: (toolId: string) => void;
 }
 
+const previewPrompt = (prompt: string): string =>
+  prompt
+    ? `"${prompt.slice(0, 140)}${prompt.length > 140 ? '...' : ''}"`
+    : 'You did not write a prompt for this challenge.';
+
 export const AssessmentPromptSuggestions: React.FC<AssessmentPromptSuggestionsProps> = ({
   insights,
   userTools,
@@ -48,18 +54,25 @@ export const AssessmentPromptSuggestions: React.FC<AssessmentPromptSuggestionsPr
 
   const userToolIdSet = new Set(userTools.map((t) => t.toolId));
 
-  // Determine unadded tools from suggested list
-  const unaddedCandidates = insights.autoAddTools.filter((t) => !userToolIdSet.has(t.toolId));
+  const addedNote = (item: AssessmentPromptMatch) =>
+    `Added from Assessment: ${item.sourceChallengeTitle} (${item.reason.slice(0, 60)}...)`;
+
+  // Exactly the cards below that are not in the wallet, so the button count matches what is shown
+  const unaddedCandidates: UserToolItem[] = insights.suggestedTools
+    .filter((item) => !userToolIdSet.has(item.toolId))
+    .map((item) => ({
+      toolId: item.toolId,
+      addedAt: formatDate(new Date()),
+      familiarity: item.recommendedFamiliarity,
+      primaryCategory: item.category,
+      userNotes: addedNote(item),
+      customTags: ['assessment-prompt'],
+    }));
 
   const handleAddSingle = (item: AssessmentPromptMatch) => {
     if (userToolIdSet.has(item.toolId) || addingCandidateId === item.toolId) return;
     setAddingCandidateId(item.toolId);
-    onAddTool(
-      item.toolId,
-      item.category,
-      item.recommendedFamiliarity,
-      `Auto-added from Assessment: Matched ${item.sourceChallengeTitle} (${item.reason.slice(0, 60)}...)`
-    );
+    onAddTool(item.toolId, item.category, item.recommendedFamiliarity, addedNote(item));
     setJustAddedId(item.toolId);
     setTimeout(() => {
       setAddingCandidateId(null);
@@ -151,9 +164,9 @@ export const AssessmentPromptSuggestions: React.FC<AssessmentPromptSuggestionsPr
                 lineHeight: 1.5,
               }}
             >
-              AIIMS analyzed your prompts from <strong>Challenge 11 (Software Architecture)</strong>{' '}
-              and <strong>Challenge 12 (MVP Prototype)</strong> to identify and auto-provision the
-              optimal AI toolkit for your workflow.
+              Based on your answers to <strong>Challenge 11 (Software Architecture)</strong> and{' '}
+              <strong>Challenge 12 (MVP Prototype)</strong>. A match percentage appears only when
+              your prompt has enough detail to compare; other tools are general suggestions.
             </p>
           </div>
         </div>
@@ -172,7 +185,7 @@ export const AssessmentPromptSuggestions: React.FC<AssessmentPromptSuggestionsPr
                 ? '✓ All Added!'
                 : isAddingAll
                   ? 'Adding All...'
-                  : `⚡ Auto-Add All (${unaddedCandidates.length}) to Wallet`}
+                  : `Add All (${unaddedCandidates.length}) to Wallet`}
             </Button>
           ) : (
             <Badge variant="success" size="sm" icon={<CheckCircle2 size={13} />}>
@@ -230,8 +243,7 @@ export const AssessmentPromptSuggestions: React.FC<AssessmentPromptSuggestionsPr
                 border: '1px solid var(--aiims-border-subtle)',
               }}
             >
-              "{insights.architecturePrompt.slice(0, 140)}
-              {insights.architecturePrompt.length > 140 ? '...' : ''}"
+              {previewPrompt(insights.architecturePrompt)}
             </div>
           </div>
 
@@ -260,8 +272,7 @@ export const AssessmentPromptSuggestions: React.FC<AssessmentPromptSuggestionsPr
                 border: '1px solid var(--aiims-border-subtle)',
               }}
             >
-              "{insights.prototypePrompt.slice(0, 140)}
-              {insights.prototypePrompt.length > 140 ? '...' : ''}"
+              {previewPrompt(insights.prototypePrompt)}
             </div>
           </div>
         </div>
@@ -339,7 +350,11 @@ export const AssessmentPromptSuggestions: React.FC<AssessmentPromptSuggestionsPr
                       borderRadius: '6px',
                     }}
                   >
-                    {item.matchScore}% Match
+                    {item.matchScore !== null
+                      ? `${item.matchScore}% Match`
+                      : item.sourceChallengeId === 2
+                        ? 'You use this'
+                        : 'Suggested'}
                   </span>
                 </div>
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Shield,
   UserPlus,
@@ -15,6 +15,9 @@ import { apiClient } from '../../api/client';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
+import { ModalOverlay } from '../../components/common/ModalOverlay';
+import { InlineAlert } from '../../components/common/InlineAlert';
+import { formatDate } from '../../utils/formatDate';
 
 export interface StaffItem {
   id: string;
@@ -27,6 +30,8 @@ export interface StaffItem {
   updatedAt: string;
 }
 
+const MAX_NAME_LENGTH = 100;
+
 export const AdminStaffRolesView: React.FC = () => {
   const [staff, setStaff] = useState<StaffItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -38,6 +43,9 @@ export const AdminStaffRolesView: React.FC = () => {
   const [name, setName] = useState<string>('');
   const [email, setEmail] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const submitLockRef = useRef(false);
   const [resendingId, setResendingId] = useState<string | null>(null);
   const [createdResult, setCreatedResult] = useState<{
     evaluatorId?: string;
@@ -78,13 +86,17 @@ export const AdminStaffRolesView: React.FC = () => {
 
   const handleCreateEvaluator = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current) return;
     if (!name.trim() || !email.trim()) {
-      setErrorBanner('Name and email are required.');
+      setFormError('Name and email are required.');
       return;
     }
 
+    submitLockRef.current = true;
     setSubmitting(true);
+    setFormError(null);
     setErrorBanner(null);
+    setSuccessBanner(null);
 
     try {
       const res = await apiClient.adminCreateStaff({
@@ -106,7 +118,7 @@ export const AdminStaffRolesView: React.FC = () => {
         } else {
           setErrorBanner(
             res.emailError
-              ? `Account created, but email delivery failed: ${res.emailError}`
+              ? `Account created, but email delivery failed: ${res.emailError.replace(/\.$/, '')}.`
               : 'Account created, but activation email delivery failed.'
           );
         }
@@ -114,11 +126,12 @@ export const AdminStaffRolesView: React.FC = () => {
         setEmail('');
         fetchStaff();
       } else {
-        setErrorBanner(res?.error || 'Failed to invite evaluator.');
+        setFormError(res?.error || 'Failed to invite evaluator.');
       }
     } catch (err: any) {
-      setErrorBanner(err?.message || 'Error creating evaluator.');
+      setFormError(err?.message || 'Error creating evaluator.');
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
@@ -199,7 +212,7 @@ export const AdminStaffRolesView: React.FC = () => {
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
-    setErrorBanner(null);
+    setDeleteError(null);
     try {
       const res = await apiClient.adminDeleteUser(deleteTarget.id);
       if (res && res.success) {
@@ -207,10 +220,10 @@ export const AdminStaffRolesView: React.FC = () => {
         setDeleteTarget(null);
         fetchStaff();
       } else {
-        setErrorBanner(res?.error || 'Failed to deactivate account.');
+        setDeleteError(res?.error || 'Failed to deactivate account.');
       }
     } catch (err: any) {
-      setErrorBanner(err?.message || 'Error deleting account.');
+      setDeleteError(err?.message || 'Error deleting account.');
     } finally {
       setDeleting(false);
     }
@@ -260,6 +273,7 @@ export const AdminStaffRolesView: React.FC = () => {
             onClick={() => {
               setShowCreateModal(true);
               setCreatedResult(null);
+              setFormError(null);
             }}
             variant="primary"
             size="sm"
@@ -291,7 +305,7 @@ export const AdminStaffRolesView: React.FC = () => {
 
         <Surface style={{ padding: 16 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-            <CheckCircle2 size={16} color="#0284c7" />
+            <CheckCircle2 size={16} color="var(--aiims-token-sky-accent, #0284c7)" />
             <strong style={{ fontSize: 14 }}>2. Evaluator</strong>
           </div>
           <p style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', margin: 0 }}>
@@ -302,7 +316,7 @@ export const AdminStaffRolesView: React.FC = () => {
 
         <Surface style={{ padding: 16 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-            <Mail size={16} color="#059669" />
+            <Mail size={16} color="var(--aiims-token-mint-accent, #059669)" />
             <strong style={{ fontSize: 14 }}>3. User (Student)</strong>
           </div>
           <p style={{ fontSize: 12, color: 'var(--text-secondary, #64748b)', margin: 0 }}>
@@ -321,9 +335,9 @@ export const AdminStaffRolesView: React.FC = () => {
             justifyContent: 'space-between',
             padding: '12px 16px',
             borderRadius: 8,
-            background: '#fee2e2',
-            border: '1px solid #fecaca',
-            color: '#991b1b',
+            background: 'var(--aiims-card-rose-bg, #fee2e2)',
+            border: '1px solid var(--aiims-card-rose-border, #fecaca)',
+            color: 'var(--aiims-card-rose-text, #991b1b)',
             fontSize: 13,
           }}
         >
@@ -332,8 +346,14 @@ export const AdminStaffRolesView: React.FC = () => {
             <span>{errorBanner}</span>
           </div>
           <button
+            aria-label="Close"
             onClick={() => setErrorBanner(null)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#991b1b' }}
+            style={{
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--aiims-card-rose-text, #991b1b)',
+            }}
           >
             <X size={14} />
           </button>
@@ -348,9 +368,9 @@ export const AdminStaffRolesView: React.FC = () => {
             justifyContent: 'space-between',
             padding: '12px 16px',
             borderRadius: 8,
-            background: '#dcfce7',
-            border: '1px solid #bbf7d0',
-            color: '#166534',
+            background: 'var(--aiims-card-mint-bg, #dcfce7)',
+            border: '1px solid var(--aiims-card-mint-border, #bbf7d0)',
+            color: 'var(--aiims-card-mint-text, #166534)',
             fontSize: 13,
           }}
         >
@@ -359,8 +379,14 @@ export const AdminStaffRolesView: React.FC = () => {
             <span>{successBanner}</span>
           </div>
           <button
+            aria-label="Close"
             onClick={() => setSuccessBanner(null)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#166534' }}
+            style={{
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--aiims-card-mint-text, #166534)',
+            }}
           >
             <X size={14} />
           </button>
@@ -428,8 +454,17 @@ export const AdminStaffRolesView: React.FC = () => {
                     key={member.id}
                     style={{ borderBottom: '1px solid var(--border-color, #e2e8f0)' }}
                   >
-                    <td style={{ padding: '14px 16px' }}>
-                      <div style={{ fontWeight: 600, color: 'var(--text-primary, #0f172a)' }}>
+                    <td style={{ padding: '14px 16px', maxWidth: 260, overflowWrap: 'anywhere' }}>
+                      <div
+                        title={member.name}
+                        style={{
+                          fontWeight: 600,
+                          color: 'var(--text-primary, #0f172a)',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
                         {member.name}
                       </div>
                       <div
@@ -462,8 +497,20 @@ export const AdminStaffRolesView: React.FC = () => {
                     </td>
 
                     <td style={{ padding: '14px 16px' }}>
-                      <Badge variant={member.isActive ? 'success' : 'coral'}>
-                        {member.isActive ? 'Active' : 'Disabled'}
+                      <Badge
+                        variant={
+                          !member.isActive
+                            ? 'coral'
+                            : member.mustChangePassword
+                              ? 'warning'
+                              : 'success'
+                        }
+                      >
+                        {!member.isActive
+                          ? 'Disabled'
+                          : member.mustChangePassword
+                            ? 'Pending Activation'
+                            : 'Active'}
                       </Badge>
                     </td>
 
@@ -474,23 +521,25 @@ export const AdminStaffRolesView: React.FC = () => {
                         color: 'var(--text-secondary, #64748b)',
                       }}
                     >
-                      {new Date(member.createdAt).toLocaleDateString()}
+                      {formatDate(member.createdAt)}
                     </td>
 
                     <td style={{ padding: '14px 16px', textAlign: 'right' }}>
                       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-                        {member.role === 'evaluator' && member.isActive && (
-                          <Button
-                            onClick={() => handleResendInvite(member)}
-                            variant="secondary"
-                            size="sm"
-                            title="Resend Activation Email"
-                            disabled={resendingId === member.id}
-                          >
-                            <Mail size={13} style={{ marginRight: 4 }} />
-                            {resendingId === member.id ? 'Sending...' : 'Resend Invite'}
-                          </Button>
-                        )}
+                        {member.role === 'evaluator' &&
+                          member.isActive &&
+                          member.mustChangePassword && (
+                            <Button
+                              onClick={() => handleResendInvite(member)}
+                              variant="secondary"
+                              size="sm"
+                              title="Resend Activation Email"
+                              disabled={resendingId === member.id}
+                            >
+                              <Mail size={13} style={{ marginRight: 4 }} />
+                              {resendingId === member.id ? 'Sending...' : 'Resend Invite'}
+                            </Button>
+                          )}
                         <Button
                           onClick={() => handleRevokeSessions(member)}
                           variant="secondary"
@@ -506,11 +555,16 @@ export const AdminStaffRolesView: React.FC = () => {
                           variant={member.isActive ? 'secondary' : 'primary'}
                           size="sm"
                           title={member.isActive ? 'Disable' : 'Activate'}
+                          aria-label={`${member.isActive ? 'Disable' : 'Activate'} ${member.name}`}
                         >
                           {member.isActive ? <XCircle size={13} /> : <CheckCircle2 size={13} />}
                         </Button>
                         <Button
-                          onClick={() => setDeleteTarget(member)}
+                          aria-label="Remove / Deactivate Account"
+                          onClick={() => {
+                            setDeleteError(null);
+                            setDeleteTarget(member);
+                          }}
                           variant="danger"
                           size="sm"
                           title="Remove / Deactivate Account"
@@ -529,17 +583,10 @@ export const AdminStaffRolesView: React.FC = () => {
 
       {/* Invite Evaluator Modal (Email Invitation Link, Zero Plaintext Passwords) */}
       {showCreateModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1100,
-            padding: 16,
-          }}
+        <ModalOverlay
+          onClose={() => setShowCreateModal(false)}
+          label="Invite Evaluator Account"
+          busy={submitting}
         >
           <Surface style={{ width: '100%', maxWidth: 480, borderRadius: 12, padding: 24 }}>
             <div
@@ -561,7 +608,9 @@ export const AdminStaffRolesView: React.FC = () => {
                 Invite Evaluator Account
               </h3>
               <button
+                aria-label="Close"
                 onClick={() => setShowCreateModal(false)}
+                disabled={submitting}
                 style={{
                   background: 'none',
                   border: 'none',
@@ -577,10 +626,16 @@ export const AdminStaffRolesView: React.FC = () => {
               <div
                 style={{
                   padding: 16,
-                  background: createdResult.emailSent ? '#ecfdf5' : '#fef2f2',
+                  background: createdResult.emailSent
+                    ? 'var(--aiims-card-mint-bg, #ecfdf5)'
+                    : 'var(--aiims-card-rose-bg, #fef2f2)',
                   borderRadius: 8,
-                  border: createdResult.emailSent ? '1px solid #d1fae5' : '1px solid #fecaca',
-                  color: createdResult.emailSent ? '#065f46' : '#991b1b',
+                  border: createdResult.emailSent
+                    ? '1px solid var(--aiims-card-mint-border, #bbf7d0)'
+                    : '1px solid var(--aiims-card-rose-border, #fecaca)',
+                  color: createdResult.emailSent
+                    ? 'var(--aiims-card-mint-text, #065f46)'
+                    : 'var(--aiims-card-rose-text, #991b1b)',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 12,
@@ -608,7 +663,7 @@ export const AdminStaffRolesView: React.FC = () => {
                 <p style={{ fontSize: 13, margin: 0 }}>
                   {createdResult.emailSent
                     ? `An activation link (${createdResult.expiresIn || '48 hours'} validity) has been sent to ${createdResult.evaluatorEmail}. Passwords are never shown in Admin UI.`
-                    : `Could not deliver activation email to ${createdResult.evaluatorEmail}: ${createdResult.emailError || 'Email service failed.'}. Fix SMTP configuration and click Resend Activation Email.`}
+                    : `Could not deliver activation email to ${createdResult.evaluatorEmail}: ${(createdResult.emailError || 'Email service failed').replace(/\.$/, '')}. Fix SMTP configuration and click Resend Activation Email.`}
                 </p>
 
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
@@ -643,17 +698,22 @@ export const AdminStaffRolesView: React.FC = () => {
             ) : (
               <form
                 onSubmit={handleCreateEvaluator}
+                onChange={() => setFormError(null)}
                 style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
               >
+                <InlineAlert message={formError} />
                 <div>
                   <label
+                    htmlFor="admin-staff-roles-view-field-1"
                     style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
                   >
                     Full Name *
                   </label>
                   <input
+                    id="admin-staff-roles-view-field-1"
                     type="text"
                     required
+                    maxLength={MAX_NAME_LENGTH}
                     placeholder="e.g. Dr. Jane Smith"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
@@ -669,11 +729,13 @@ export const AdminStaffRolesView: React.FC = () => {
 
                 <div>
                   <label
+                    htmlFor="admin-staff-roles-view-field-2"
                     style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
                   >
                     Official Email *
                   </label>
                   <input
+                    id="admin-staff-roles-view-field-2"
                     type="email"
                     required
                     placeholder="e.g. jane.smith@aiims.edu"
@@ -707,6 +769,7 @@ export const AdminStaffRolesView: React.FC = () => {
                 >
                   <Button
                     onClick={() => setShowCreateModal(false)}
+                    disabled={submitting}
                     type="button"
                     variant="secondary"
                     size="sm"
@@ -720,22 +783,15 @@ export const AdminStaffRolesView: React.FC = () => {
               </form>
             )}
           </Surface>
-        </div>
+        </ModalOverlay>
       )}
 
       {/* Delete Confirmation Modal */}
       {deleteTarget && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1100,
-            padding: 16,
-          }}
+        <ModalOverlay
+          onClose={() => setDeleteTarget(null)}
+          label="Confirm Account Removal"
+          busy={deleting}
         >
           <Surface style={{ width: '100%', maxWidth: 420, borderRadius: 12, padding: 24 }}>
             <h3 style={{ fontSize: 18, fontWeight: 700, margin: '0 0 8px' }}>
@@ -746,8 +802,14 @@ export const AdminStaffRolesView: React.FC = () => {
               {deleteTarget.email}) and revoke all active sessions? Historical evaluation records
               will be preserved.
             </p>
+            <InlineAlert message={deleteError} style={{ marginBottom: 14 }} />
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-              <Button onClick={() => setDeleteTarget(null)} variant="secondary" size="sm">
+              <Button
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+                variant="secondary"
+                size="sm"
+              >
                 Cancel
               </Button>
               <Button onClick={handleConfirmDelete} disabled={deleting} variant="danger" size="sm">
@@ -755,7 +817,7 @@ export const AdminStaffRolesView: React.FC = () => {
               </Button>
             </div>
           </Surface>
-        </div>
+        </ModalOverlay>
       )}
     </div>
   );

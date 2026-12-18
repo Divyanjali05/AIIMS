@@ -130,6 +130,13 @@ export function normalizeFeatureId(tabOrPath: string): FeatureId {
 }
 
 /**
+ * These workspaces have no unlock rule yet (see UNRESOLVED_UNLOCK_CONDITIONS), so the learner is
+ * told exactly that instead of being sent to look for a missing step.
+ */
+const notOpenYet = (name: string): string =>
+  `${name} ${name === 'Projects' ? 'are' : 'is'} not open to learners yet. No extra step or score is needed from you; it will open here when it is released.`;
+
+/**
  * Evaluates the single source of truth (LearnerState) to determine access,
  * lock state, human-readable explanations, and next actions for any feature.
  */
@@ -333,7 +340,7 @@ export function getFeatureAccess(rawFeatureId: string, state: LearnerState): Fea
         visible: true,
         unlocked: false,
         isUnresolved: true,
-        reason: 'AI Radar is locked for now. It will unlock based on your learning activities.',
+        reason: notOpenYet('AI Radar'),
         unlockAction: isFocusSelected ? 'Explore AI Wallet' : 'Choose Focus Track',
         targetTab: isFocusSelected ? 'wallet' : 'focus',
         requiredConditions: [
@@ -349,8 +356,7 @@ export function getFeatureAccess(rawFeatureId: string, state: LearnerState): Fea
         visible: true,
         unlocked: false,
         isUnresolved: true,
-        reason:
-          'Signal Investigation is locked for now. It will unlock based on your learning activities.',
+        reason: notOpenYet('Signal Investigation'),
         unlockAction: 'Explore AI Radar',
         targetTab: 'radar',
         requiredConditions: ['AI Radar signal selected'],
@@ -364,7 +370,7 @@ export function getFeatureAccess(rawFeatureId: string, state: LearnerState): Fea
         visible: true,
         unlocked: false,
         isUnresolved: true,
-        reason: 'AI Relevance is locked for now. It will unlock based on your learning activities.',
+        reason: notOpenYet('AI Relevance'),
         unlockAction: 'Explore AI Radar',
         targetTab: 'radar',
         requiredConditions: ['Signal Investigation completed'],
@@ -378,9 +384,8 @@ export function getFeatureAccess(rawFeatureId: string, state: LearnerState): Fea
         visible: true,
         unlocked: false,
         isUnresolved: true,
-        reason:
-          'Problem Solver is locked for now. It will unlock based on your learning activities.',
-        unlockAction: 'Advance through Level 2',
+        reason: notOpenYet('Problem Solver'),
+        unlockAction: 'Go to Home',
         targetTab: 'home',
         requiredConditions: ['Level 3 Specialist Entitlement (Pending Owner Confirmation)'],
       };
@@ -393,7 +398,7 @@ export function getFeatureAccess(rawFeatureId: string, state: LearnerState): Fea
         visible: true,
         unlocked: false,
         isUnresolved: true,
-        reason: 'Projects is locked for now. It will unlock based on your learning activities.',
+        reason: notOpenYet('Projects'),
         unlockAction: 'Solve a Workflow',
         targetTab: 'solver',
         requiredConditions: ['Workflow created in Problem Solver'],
@@ -407,9 +412,8 @@ export function getFeatureAccess(rawFeatureId: string, state: LearnerState): Fea
         visible: true,
         unlocked: false,
         isUnresolved: true,
-        reason:
-          'Mentor Workspace is locked for now. It will unlock based on your learning activities.',
-        unlockAction: 'Advance through Level 3',
+        reason: notOpenYet('Mentor Workspace'),
+        unlockAction: 'Go to Home',
         targetTab: 'home',
         requiredConditions: ['Level 4 Mastery Entitlement (Pending Owner Confirmation)'],
       };
@@ -439,7 +443,7 @@ export function getFeatureAccess(rawFeatureId: string, state: LearnerState): Fea
     case 'credits':
       return {
         featureId: 'credits',
-        name: 'Credits & Progress',
+        name: 'Credits',
         level: 'Other',
         visible: true,
         unlocked: true,
@@ -448,7 +452,7 @@ export function getFeatureAccess(rawFeatureId: string, state: LearnerState): Fea
     case 'settings':
       return {
         featureId: 'settings',
-        name: 'Settings',
+        name: 'Profile & Settings',
         level: 'Other',
         visible: true,
         unlocked: true,
@@ -457,7 +461,7 @@ export function getFeatureAccess(rawFeatureId: string, state: LearnerState): Fea
     case 'journey':
       return {
         featureId: 'journey',
-        name: 'AI Journey',
+        name: 'My AI Journey',
         level: 'Other',
         visible: true,
         unlocked: true,

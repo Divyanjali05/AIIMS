@@ -25,13 +25,9 @@ import {
   Rocket,
   Search,
   Lock,
-  TrendingUp,
-  TrendingDown,
-  Clock,
-  Receipt,
 } from 'lucide-react';
 import { useLearner, resolveAudienceMode } from '../../context/LearnerContext';
-import { ENTREPRENEUR_MODE_ENABLED } from '../../config/appConfig';
+import { sanitizeExternalNavigationUrl } from '../../utils/urlSecurity';
 import {
   MIN_COMPLETED_QUESTIONS_FOR_WALLET,
   isWalletUnlocked,
@@ -41,7 +37,6 @@ import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 import { PageHeader } from '../../components/common/PageHeader';
-import { MentorMessage } from '../../components/common/MentorMessage';
 import {
   AITool,
   AudienceMode,
@@ -55,6 +50,7 @@ import {
 import { apiClient } from '../../api/client';
 import { generateWalletRecommendations } from '../../services/recommendationEngine';
 import { trackLearningLoopEvent } from '../../services/learningLoop';
+import { ModalOverlay } from '../../components/common/ModalOverlay';
 import { getAssessmentToolInsights } from '../../services/assessmentToolMatcher';
 import { AssessmentPromptSuggestions } from './AssessmentPromptSuggestions';
 import { IntelligentToolMatchingSection } from './IntelligentToolMatchingSection';
@@ -66,8 +62,7 @@ import { MarketTierBadge } from '../../components/wallet/MarketTierBadge';
 import { ConfirmRemoveModal } from '../../components/wallet/ConfirmRemoveModal';
 import { ToolComparisonView } from '../../components/wallet/ToolComparisonView';
 import { PromptToolAnalysisSection } from './PromptToolAnalysisSection';
-import { CreditsLedgerSection } from './CreditsLedgerSection';
-import { WalletOperationCard } from './WalletOperationCard';
+import { formatDate } from '../../utils/formatDate';
 
 /**
  * Startup Toolkit Gaps — capability categories identified as essential
@@ -133,7 +128,6 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
     addMultipleToolsToWallet,
     removeToolFromWallet,
     updateToolFamiliarity,
-    setAudienceMode,
     refreshCredits,
     refreshLearnerState,
   } = useLearner();
@@ -147,7 +141,7 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
   );
 
   const [activeSection, setActiveSection] = useState<
-    'matching' | 'wallet' | 'transactions' | 'discover' | 'compare' | 'analyze' | 'admin'
+    'matching' | 'wallet' | 'discover' | 'compare' | 'analyze' | 'admin'
   >('matching');
 
   // Authoritative Wallet Ledger Dashboard State (from /api/credits/ledger)
@@ -330,7 +324,8 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
       apiClient.getWalletCatalog(),
       apiClient.getToolkitGaps(),
       apiClient.getDiscoveryStatus(),
-      apiClient.getAdminDashboard(),
+      // Admin only; learners are not allowed to read it
+      state.profile?.role === 'admin' ? apiClient.getAdminDashboard() : Promise.resolve(null),
       apiClient.getToolConfirmations(),
     ])
       .then(([catalogData, gaps, discStatus, dash, confRes]) => {
@@ -423,12 +418,15 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
 
   // Sync assessment recommendations with feedback
   const handleSyncPrompts = () => {
-    if (isSyncingPrompts || assessmentInsights.autoAddTools.length === 0) return;
+    const missingTools = assessmentInsights.autoAddTools.filter(
+      (t) => !userTools.some((u) => u.toolId === t.toolId)
+    );
+    if (isSyncingPrompts || missingTools.length === 0) return;
     setIsSyncingPrompts(true);
-    addMultipleToolsToWallet(assessmentInsights.autoAddTools);
+    addMultipleToolsToWallet(missingTools);
     setAddedBanner({
       id: 'bulk-sync',
-      name: `${assessmentInsights.autoAddTools.length} Assessment Suggested Tools`,
+      name: `${missingTools.length} Assessment Suggested ${missingTools.length === 1 ? 'Tool' : 'Tools'}`,
     });
     setTimeout(() => {
       setIsSyncingPrompts(false);
@@ -648,10 +646,9 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
               margin: 0,
             }}
           >
-            To unlock your personalized AI Tools workspace, complete at least{' '}
-            {MIN_COMPLETED_QUESTIONS_FOR_WALLET} question attempts across Clarity and Focus. Your AI
-            Credit Balance and Transaction Ledger remain accessible anytime under AI Wallet /
-            Credits.
+            To unlock your personalized AI Wallet, complete at least{' '}
+            {MIN_COMPLETED_QUESTIONS_FOR_WALLET} question attempts across Clarity and Focus. Your
+            credit balance and history are always available under Credits.
           </p>
         </div>
 
@@ -702,7 +699,7 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
 
           <p style={{ fontSize: '12px', color: 'var(--aiims-text-muted)', margin: 0 }}>
             {MIN_COMPLETED_QUESTIONS_FOR_WALLET - completedQuestionsCount > 0
-              ? `Complete ${MIN_COMPLETED_QUESTIONS_FOR_WALLET - completedQuestionsCount} more question attempt(s) to automatically unlock AI Wallet.`
+              ? `Complete ${MIN_COMPLETED_QUESTIONS_FOR_WALLET - completedQuestionsCount} more question ${MIN_COMPLETED_QUESTIONS_FOR_WALLET - completedQuestionsCount === 1 ? 'attempt' : 'attempts'} to automatically unlock AI Wallet.`
               : 'Threshold reached! Wallet is ready to unlock.'}
           </p>
         </Surface>
@@ -710,7 +707,7 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
         {/* Action CTAs */}
         <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'center' }}>
           <Button variant="primary" onClick={() => _setActiveTab('credits')}>
-            View AI Wallet &amp; Credits
+            View Credits
           </Button>
           <Button variant="outline" onClick={() => _setActiveTab('clarity')}>
             Go to Clarity
@@ -739,8 +736,8 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
       {/* Top Page Header */}
       <PageHeader
         icon={<Wallet style={{ width: '24px', height: '24px', color: 'var(--aiims-primary)' }} />}
-        title="AI Wallet & Tool Intelligence"
-        description="Authoritative AI credit balance, transaction activity, verified tool discovery, natural language requirement matching, and personal toolkit layer."
+        title="AI Wallet"
+        description="Discover verified AI tools, match them to what you need, and keep your personal toolkit in one place."
         action={
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
             <Badge variant="warning" icon={<Zap size={12} />}>
@@ -771,325 +768,6 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
           </div>
         }
       />
-
-      {/* Real-Time AI Wallet Financial & Activity Dashboard */}
-      <Surface variant="bordered" radius="lg" padding="md">
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '10px',
-            marginBottom: '14px',
-          }}
-        >
-          <div>
-            <div
-              style={{
-                fontSize: '11px',
-                fontWeight: 800,
-                color: 'var(--aiims-primary)',
-                letterSpacing: '0.6px',
-                textTransform: 'uppercase',
-              }}
-            >
-              AI WALLET OVERVIEW
-            </div>
-            <div style={{ fontSize: '15px', fontWeight: 800, color: 'var(--aiims-text-heading)' }}>
-              Credits, Activity &amp; Available Services
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={walletLedgerLoading}
-              icon={<RefreshCw size={13} className={walletLedgerLoading ? 'spin' : ''} />}
-              onClick={loadWalletSummary}
-            >
-              {walletLedgerLoading ? 'Syncing...' : 'Refresh Wallet'}
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              icon={<Receipt size={13} />}
-              onClick={() => setActiveSection('transactions')}
-            >
-              View Full Transactions ({walletLedgerSummary.totalTransactions})
-            </Button>
-          </div>
-        </div>
-
-        {walletLedgerError && (
-          <div
-            role="alert"
-            style={{
-              padding: '10px 14px',
-              borderRadius: '10px',
-              backgroundColor: 'var(--aiims-card-rose-bg, #fff1f2)',
-              border: '1px solid var(--aiims-card-rose-border, #fecdd3)',
-              color: 'var(--aiims-card-rose-text, #be123c)',
-              fontSize: '12.5px',
-              fontWeight: 700,
-              marginBottom: '12px',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: '10px',
-            }}
-          >
-            <span>{walletLedgerError}</span>
-            <Button variant="ghost" size="sm" onClick={loadWalletSummary}>
-              Retry
-            </Button>
-          </div>
-        )}
-
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-            gap: '12px',
-            marginBottom: '14px',
-          }}
-        >
-          <div
-            style={{
-              padding: '12px 14px',
-              borderRadius: '12px',
-              backgroundColor: 'var(--aiims-card-banner-bg)',
-              border: '1px solid var(--aiims-border-card)',
-            }}
-          >
-            <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--aiims-primary)' }}>
-              CURRENT BALANCE
-            </div>
-            <div
-              style={{
-                fontSize: '22px',
-                fontWeight: 800,
-                color: 'var(--aiims-text-heading)',
-                marginTop: '4px',
-              }}
-            >
-              {walletLedgerLoading && walletLedgerSummary.balance === null
-                ? 'Loading...'
-                : walletLedgerError && walletLedgerSummary.balance === null
-                  ? 'Unavailable'
-                  : `${(walletLedgerSummary.balance ?? 0).toLocaleString()} AC`}
-            </div>
-          </div>
-
-          <div
-            style={{
-              padding: '12px 14px',
-              borderRadius: '12px',
-              backgroundColor: 'var(--aiims-tint-emerald-bg)',
-              border: '1px solid var(--aiims-tint-emerald-border)',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                fontSize: '11px',
-                fontWeight: 800,
-                color: 'var(--aiims-tint-emerald-text)',
-              }}
-            >
-              <TrendingUp size={13} /> TOTAL CREDITS EARNED
-            </div>
-            <div
-              style={{
-                fontSize: '22px',
-                fontWeight: 800,
-                color: 'var(--aiims-tint-emerald-text)',
-                marginTop: '4px',
-              }}
-            >
-              {walletLedgerLoading && walletLedgerSummary.balance === null
-                ? 'Loading...'
-                : walletLedgerError && walletLedgerSummary.balance === null
-                  ? '—'
-                  : `+${walletLedgerSummary.totalEarned.toLocaleString()} AC`}
-            </div>
-          </div>
-
-          <div
-            style={{
-              padding: '12px 14px',
-              borderRadius: '12px',
-              backgroundColor: 'var(--aiims-tint-amber-bg)',
-              border: '1px solid var(--aiims-tint-amber-border)',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                fontSize: '11px',
-                fontWeight: 800,
-                color: 'var(--aiims-tint-amber-text)',
-              }}
-            >
-              <TrendingDown size={13} /> TOTAL CREDITS USED
-            </div>
-            <div
-              style={{
-                fontSize: '22px',
-                fontWeight: 800,
-                color: 'var(--aiims-tint-amber-text)',
-                marginTop: '4px',
-              }}
-            >
-              {walletLedgerLoading && walletLedgerSummary.balance === null
-                ? 'Loading...'
-                : walletLedgerError && walletLedgerSummary.balance === null
-                  ? '—'
-                  : `-${walletLedgerSummary.totalSpent.toLocaleString()} AC`}
-            </div>
-          </div>
-
-          <div
-            style={{
-              padding: '12px 14px',
-              borderRadius: '12px',
-              backgroundColor: 'var(--aiims-bg-card-subtle)',
-              border: '1px solid var(--aiims-border-card)',
-            }}
-          >
-            <div
-              style={{ fontSize: '11px', fontWeight: 800, color: 'var(--aiims-text-secondary)' }}
-            >
-              AVAILABLE TOOLS &amp; STACK
-            </div>
-            <div
-              style={{
-                fontSize: '22px',
-                fontWeight: 800,
-                color: 'var(--aiims-text-heading)',
-                marginTop: '4px',
-              }}
-            >
-              {catalog.length} Services
-            </div>
-            <div style={{ fontSize: '11px', color: 'var(--aiims-text-muted)' }}>
-              {userTools.length} saved in your wallet
-            </div>
-          </div>
-        </div>
-
-        {/* Recent Transactions Preview */}
-        <div
-          style={{
-            borderTop: '1px solid var(--aiims-border-card)',
-            paddingTop: '12px',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginBottom: '8px',
-            }}
-          >
-            <span
-              style={{
-                fontSize: '12px',
-                fontWeight: 800,
-                color: 'var(--aiims-text-heading)',
-              }}
-            >
-              Recent Transactions
-            </span>
-            <span style={{ fontSize: '11.5px', color: 'var(--aiims-text-muted)' }}>
-              Authoritative PostgreSQL ledger
-            </span>
-          </div>
-
-          {walletLedgerLoading && walletLedgerSummary.recentTransactions.length === 0 ? (
-            <div style={{ fontSize: '12.5px', color: 'var(--aiims-text-muted)', padding: '8px 0' }}>
-              Loading recent transactions...
-            </div>
-          ) : walletLedgerSummary.recentTransactions.length === 0 ? (
-            <div
-              style={{
-                fontSize: '12.5px',
-                color: 'var(--aiims-text-muted)',
-                padding: '10px 12px',
-                borderRadius: '8px',
-                backgroundColor: 'var(--aiims-bg-card-subtle)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-              }}
-            >
-              <Clock size={14} />
-              <span>No wallet transactions recorded yet.</span>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              {walletLedgerSummary.recentTransactions.slice(0, 4).map((tx, idx) => {
-                const isCredit = tx.type === 'EARN' || tx.type === 'REFUND';
-                const txLabel = tx.reason || tx.description || 'Credit transaction';
-                return (
-                  <div
-                    key={tx.id || idx}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: '10px',
-                      padding: '8px 12px',
-                      borderRadius: '8px',
-                      backgroundColor: 'var(--aiims-bg-card-subtle)',
-                      fontSize: '12.5px',
-                    }}
-                  >
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div
-                        style={{
-                          fontWeight: 700,
-                          color: 'var(--aiims-text-heading)',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {txLabel}
-                      </div>
-                      <div style={{ fontSize: '11px', color: 'var(--aiims-text-muted)' }}>
-                        {tx.type === 'SPEND' ? 'Debit' : 'Credit'} • {tx.status || 'COMPLETED'} •{' '}
-                        {tx.createdAt ? new Date(tx.createdAt).toLocaleDateString() : '—'}
-                        {tx.relatedTaskId || tx.sourceId
-                          ? ` • Ref: ${tx.relatedTaskId || tx.sourceId}`
-                          : ''}
-                      </div>
-                    </div>
-                    <span
-                      style={{
-                        fontWeight: 800,
-                        whiteSpace: 'nowrap',
-                        color: isCredit
-                          ? 'var(--aiims-tint-emerald-text)'
-                          : 'var(--aiims-tint-amber-text)',
-                      }}
-                    >
-                      {tx.amount === 0
-                        ? '0 AC'
-                        : `${tx.type === 'SPEND' ? '-' : '+'}${Math.abs(tx.amount)} AC`}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </Surface>
 
       {/* Transient Toast / Feedback Banner */}
       {addedBanner && (
@@ -1152,183 +830,13 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
         </div>
       )}
 
-      {/* Accessible Audience Mode Switcher Bar */}
-      <div
-        role="region"
-        aria-label="Audience Lens Switcher"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '12px',
-          backgroundColor: 'var(--aiims-bg-card)',
-          padding: '12px 18px',
-          borderRadius: '16px',
-          border: '1px solid var(--aiims-border-card)',
-          boxShadow: 'var(--aiims-shadow-card)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div
-            style={{
-              width: '38px',
-              height: '38px',
-              borderRadius: '10px',
-              backgroundColor:
-                currentAudienceMode === 'entrepreneur'
-                  ? 'var(--aiims-tint-emerald-bg)'
-                  : 'var(--aiims-primary-light)',
-              color:
-                currentAudienceMode === 'entrepreneur'
-                  ? 'var(--aiims-tint-emerald-text)'
-                  : 'var(--aiims-primary)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              boxShadow:
-                currentAudienceMode === 'entrepreneur'
-                  ? '0 2px 6px rgba(16, 185, 129, 0.2)'
-                  : '0 2px 6px rgba(99, 102, 241, 0.2)',
-            }}
-          >
-            {currentAudienceMode === 'entrepreneur' ? (
-              <Rocket size={20} />
-            ) : (
-              <GraduationCap size={20} />
-            )}
-          </div>
-          <div>
-            <div
-              style={{
-                fontSize: '11px',
-                fontWeight: 800,
-                color: 'var(--aiims-primary)',
-                letterSpacing: '0.6px',
-                textTransform: 'uppercase',
-              }}
-            >
-              AUDIENCE LENS
-            </div>
-            <div
-              style={{ fontSize: '13.5px', fontWeight: 800, color: 'var(--aiims-text-heading)' }}
-            >
-              {currentAudienceMode === 'entrepreneur'
-                ? 'Entrepreneur / Startup Track'
-                : 'Student / Academic Track'}
-              <span
-                style={{
-                  fontSize: '12px',
-                  color: 'var(--aiims-text-muted)',
-                  fontWeight: 500,
-                  marginLeft: '8px',
-                }}
-              >
-                {currentAudienceMode === 'entrepreneur'
-                  ? '— Prioritizing market validation, MVPs, client acquisition & venture ops'
-                  : '— Prioritizing coursework, academic projects, study efficiency & exam prep'}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div
-          role="radiogroup"
-          aria-label="Target audience lens"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            backgroundColor: 'var(--aiims-bg-card-subtle)',
-            padding: '4px',
-            borderRadius: '12px',
-            gap: '4px',
-          }}
-        >
-          <button
-            type="button"
-            role="radio"
-            aria-checked={currentAudienceMode === 'student'}
-            onClick={() => setAudienceMode('student')}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '8px 14px',
-              borderRadius: '8px',
-              border: 'none',
-              backgroundColor:
-                currentAudienceMode === 'student' ? 'var(--aiims-bg-card)' : 'transparent',
-              color:
-                currentAudienceMode === 'student'
-                  ? 'var(--aiims-primary)'
-                  : 'var(--aiims-text-muted)',
-              fontWeight: currentAudienceMode === 'student' ? 800 : 600,
-              fontSize: '12.5px',
-              fontFamily: "'Nunito', sans-serif",
-              cursor: 'pointer',
-              boxShadow: currentAudienceMode === 'student' ? 'var(--aiims-shadow-card)' : 'none',
-              transition: 'all 0.15s ease',
-            }}
-          >
-            <GraduationCap size={15} />
-            <span>Student</span>
-          </button>
-
-          {ENTREPRENEUR_MODE_ENABLED && (
-            <button
-              type="button"
-              role="radio"
-              aria-checked={currentAudienceMode === 'entrepreneur'}
-              onClick={() => setAudienceMode('entrepreneur')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '8px 14px',
-                borderRadius: '8px',
-                border: 'none',
-                backgroundColor:
-                  currentAudienceMode === 'entrepreneur' ? 'var(--aiims-bg-card)' : 'transparent',
-                color:
-                  currentAudienceMode === 'entrepreneur'
-                    ? 'var(--aiims-tint-emerald-text)'
-                    : 'var(--aiims-text-muted)',
-                fontWeight: currentAudienceMode === 'entrepreneur' ? 800 : 600,
-                fontSize: '12.5px',
-                fontFamily: "'Nunito', sans-serif",
-                cursor: 'pointer',
-                boxShadow:
-                  currentAudienceMode === 'entrepreneur' ? 'var(--aiims-shadow-card)' : 'none',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              <Rocket size={15} />
-              <span>Entrepreneur</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* AI Mentor Advice Banner */}
-      <MentorMessage
-        title={
-          currentAudienceMode === 'entrepreneur'
-            ? 'AIIMS VENTURE INTELLIGENCE'
-            : 'AIIMS TOOL INTELLIGENCE'
-        }
-        message={
-          currentAudienceMode === 'entrepreneur'
-            ? `"Describe your startup requirement in natural language below. AIIMS matches verified AI tools optimized for rapid market validation, MVP prototyping, customer discovery, and venture execution."`
-            : `"Describe what you want to accomplish in natural language below. AIIMS continuously discovers and verifies new tools across the AI ecosystem to match your coursework, projects, and research."`
-        }
-      />
-
       {/* Primary Section Navigation Tabs */}
       <div
+        className="aiims-tab-strip"
         style={{
           display: 'flex',
           alignItems: 'center',
-          flexWrap: 'wrap',
+          overflowX: 'auto',
           gap: '8px',
           backgroundColor: 'var(--aiims-bg-card)',
           padding: '6px',
@@ -1340,33 +848,24 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
         {[
           {
             id: 'matching',
-            label: '1. Personalized Tool Matching',
+            label: '1. Tool Matching',
             icon: Sparkles,
             badge: undefined,
           },
           { id: 'wallet', label: '2. My Tool Stack', icon: Wallet, badge: `${userTools.length}` },
           {
-            id: 'transactions',
-            label: '3. Credits & Transactions',
-            icon: Receipt,
-            badge: `${walletLedgerSummary.totalTransactions}`,
-          },
-          {
             id: 'discover',
-            label:
-              state.profile?.role === 'admin'
-                ? '4. 33 Domain Cards & Catalog'
-                : '4. 33 Domain Cards & Explorer',
+            label: state.profile?.role === 'admin' ? '3. Domains & Catalog' : '3. Domains',
             icon: Compass,
             badge: '33',
           },
-          { id: 'compare', label: '5. Task Comparison', icon: ArrowRightLeft, badge: undefined },
-          { id: 'analyze', label: '6. Prompt Analysis', icon: Sparkles, badge: undefined },
+          { id: 'compare', label: '4. Task Comparison', icon: ArrowRightLeft, badge: undefined },
+          { id: 'analyze', label: '5. Prompt Analysis', icon: Sparkles, badge: undefined },
           ...(state.profile?.role === 'admin'
             ? [
                 {
                   id: 'admin',
-                  label: '7. Pipeline',
+                  label: '6. Pipeline',
                   icon: ShieldCheck,
                   badge: adminDashboard ? `${adminDashboard.pendingCandidates || 0}` : undefined,
                 },
@@ -1380,12 +879,13 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
               key={tab.id}
               onClick={() => setActiveSection(tab.id as any)}
               style={{
-                flex: 1,
+                flex: '1 0 auto',
+                whiteSpace: 'nowrap',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: '8px',
-                padding: '10px 16px',
+                padding: '10px 14px',
                 borderRadius: '12px',
                 border: 'none',
                 backgroundColor: isActive ? 'var(--aiims-primary)' : 'transparent',
@@ -2556,8 +2056,8 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
                       style={{
                         display: 'flex',
                         alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '8px',
+                        flexWrap: 'wrap',
+                        gap: '4px 8px',
                         backgroundColor: 'var(--aiims-bg-subtle)',
                         padding: '6px 10px',
                         borderRadius: '10px',
@@ -2573,7 +2073,7 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
                       >
                         Familiarity:
                       </span>
-                      <div style={{ display: 'flex', gap: '4px' }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
                         {(
                           ['exploring', 'practicing', 'proficient', 'mastered'] as ToolFamiliarity[]
                         ).map((fam) => (
@@ -2581,6 +2081,7 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
                             key={fam}
                             onClick={() => updateToolFamiliarity(tool.toolId, fam)}
                             aria-label={`Set ${tool.name} familiarity to ${getFamiliarityLabel(fam)}`}
+                            aria-pressed={tool.familiarity === fam}
                             style={{
                               padding: '2px 8px',
                               borderRadius: '6px',
@@ -2629,9 +2130,9 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
                       >
                         View Details & Track
                       </Button>
-                      {tool.websiteUrl && tool.websiteUrl !== '#' && (
+                      {sanitizeExternalNavigationUrl(tool.websiteUrl) && (
                         <a
-                          href={tool.websiteUrl}
+                          href={sanitizeExternalNavigationUrl(tool.websiteUrl)!}
                           target="_blank"
                           rel="noreferrer"
                           style={{
@@ -2682,31 +2183,9 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
                 setSelectedCompareIds((prev) => [...prev, id]);
               }
             }}
+            onReplaceTools={(ids) => setSelectedCompareIds(ids.slice(0, 4))}
             onClearAll={() => setSelectedCompareIds([])}
           />
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* SECTION 3: CREDITS LEDGER, TRANSACTIONS & WALLET SERVICES */}
-      {/* ========================================================================= */}
-      {activeSection === 'transactions' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          <WalletOperationCard
-            balance={
-              walletLedgerSummary.balance ??
-              (typeof state.credits?.balance === 'number'
-                ? state.credits.balance
-                : state.profile?.aiimsCredits) ??
-              0
-            }
-            onOperationComplete={() => {
-              if (refreshCredits) refreshCredits().catch(() => {});
-              if (refreshLearnerState) refreshLearnerState().catch(() => {});
-              loadWalletSummary();
-            }}
-          />
-          <CreditsLedgerSection onNavigateToMatching={() => setActiveSection('matching')} />
         </div>
       )}
 
@@ -3141,21 +2620,9 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
       {/* IN-APP TOOL DETAILS & 5-LEVEL LEARNING TRACK MODAL */}
       {/* ========================================================================= */}
       {selectedDetailTool && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.65)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: '20px',
-          }}
+        <ModalOverlay
+          label={`${selectedDetailTool.name} details`}
+          onClose={() => setSelectedDetailTool(null)}
         >
           <div
             style={{
@@ -3172,6 +2639,8 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
             }}
           >
             <button
+              type="button"
+              aria-label="Close tool details"
               onClick={() => setSelectedDetailTool(null)}
               style={{
                 position: 'absolute',
@@ -3212,7 +2681,7 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
               </h2>
               <div style={{ fontSize: '13px', color: 'var(--aiims-text-muted)' }}>
                 by <strong>{selectedDetailTool.provider}</strong> • Verified at{' '}
-                {new Date(selectedDetailTool.lastVerifiedAt).toLocaleDateString()}
+                {formatDate(selectedDetailTool.lastVerifiedAt)}
               </div>
               {detailContextReason && (
                 <div
@@ -3318,9 +2787,9 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
                       <span>
                         <strong>• {ev.claim}:</strong> {ev.value}
                       </span>
-                      {ev.sourceUrl && (
+                      {sanitizeExternalNavigationUrl(ev.sourceUrl) && (
                         <a
-                          href={ev.sourceUrl}
+                          href={sanitizeExternalNavigationUrl(ev.sourceUrl)!}
                           target="_blank"
                           rel="noopener noreferrer"
                           style={{
@@ -3513,9 +2982,13 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
                 borderTop: '1px solid var(--aiims-border-subtle)',
               }}
             >
-              {selectedDetailTool.officialWebsite || selectedDetailTool.websiteUrl ? (
+              {sanitizeExternalNavigationUrl(
+                selectedDetailTool.officialWebsite || selectedDetailTool.websiteUrl
+              ) ? (
                 <a
-                  href={selectedDetailTool.officialWebsite || selectedDetailTool.websiteUrl}
+                  href={sanitizeExternalNavigationUrl(
+                    selectedDetailTool.officialWebsite || selectedDetailTool.websiteUrl
+                  )!}
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{
@@ -3574,7 +3047,7 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
               </div>
             </div>
           </div>
-        </div>
+        </ModalOverlay>
       )}
 
       {/* D6 Manual Usage Confirmation Modal */}

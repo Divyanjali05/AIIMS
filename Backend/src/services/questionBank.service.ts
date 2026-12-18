@@ -43,6 +43,63 @@ export interface QuestionBankCoverageRow {
   neededToTarget: number;
 }
 
+export type CanonicalClarityTopic = 'Understanding' | 'Workflow' | 'AI Agents';
+
+export const CANONICAL_CLARITY_LEVEL_BY_TOPIC: Readonly<
+  Record<CanonicalClarityTopic, QuestionLevel>
+> = {
+  Understanding: 'Easy',
+  Workflow: 'Medium',
+  'AI Agents': 'Hard',
+};
+
+/**
+ * Normalizes Clarity topic aliases to their canonical topic names while leaving
+ * unrelated legacy adaptive topics (e.g. 'Checking AI') unchanged.
+ */
+export function normalizeClarityTopic(input: string): string {
+  const clean = (input || '').toLowerCase().trim();
+  if (clean === 'understanding' || clean === 'und' || clean === '1') return 'Understanding';
+  if (clean === 'workflow' || clean === 'wf' || clean === '2') return 'Workflow';
+  if (
+    clean === 'ai-agents' ||
+    clean === 'ai_agents' ||
+    clean === 'ai agents' ||
+    clean === 'agents' ||
+    clean === '3'
+  ) {
+    return 'AI Agents';
+  }
+  return input;
+}
+
+/**
+ * Returns the canonical difficulty level for the three canonical Clarity topics,
+ * or null for unrelated legacy adaptive topics.
+ */
+export function getCanonicalClarityLevel(topic: string): QuestionLevel | null {
+  const normalized = normalizeClarityTopic(topic);
+  if (normalized === 'Understanding' || normalized === 'Workflow' || normalized === 'AI Agents') {
+    return CANONICAL_CLARITY_LEVEL_BY_TOPIC[normalized];
+  }
+  return null;
+}
+
+function createBankExhaustedError(
+  topic: string,
+  level: QuestionLevel
+): Error & {
+  code: 'BANK_EXHAUSTED';
+  status: 409;
+} {
+  const err = new Error(
+    `No eligible static questions remain for canonical Clarity topic "${topic}" (${level}).`
+  ) as Error & { code: 'BANK_EXHAUSTED'; status: 409 };
+  err.code = 'BANK_EXHAUSTED';
+  err.status = 409;
+  return err;
+}
+
 export class QuestionBankService {
   /**
    * Resolves learner's institutional identity from PostgreSQL database.
@@ -197,12 +254,14 @@ export class QuestionBankService {
     }
 
     const track = params.track || 'General'; // Non-Coder Default
+    const effectiveTopic = normalizeClarityTopic(params.topic);
+    const canonicalLevel = getCanonicalClarityLevel(effectiveTopic);
 
     // 1. Check if learner already has an ongoing assignment for this topic and level
     const existingOngoing = await this.getCurrentAssignment(params.learnerId);
     if (
       existingOngoing &&
-      existingOngoing.assignment.topic === params.topic &&
+      existingOngoing.assignment.topic === effectiveTopic &&
       existingOngoing.assignment.level === params.level
     ) {
       return {
@@ -243,7 +302,7 @@ export class QuestionBankService {
     // 4. Query eligible questions from QuestionBank
     const excludedArray = Array.from(excludedQuestionIds);
     let candidate = await this.findEligibleBankQuestion(
-      params.topic,
+      effectiveTopic,
       params.level,
       track,
       excludedArray
@@ -251,11 +310,14 @@ export class QuestionBankService {
 
     let source: 'BANK' | 'AI_GENERATED' = 'BANK';
 
-    // 5. If bank is exhausted, trigger backend AI generation
+    // 5. Canonical Clarity topics use static approved rows only (no AI fallback or auto-persistence)
     if (!candidate) {
-      const existingPool = await this.getAllQuestionsForTopic(params.topic);
+      if (canonicalLevel !== null) {
+        throw createBankExhaustedError(effectiveTopic, params.level);
+      }
+      const existingPool = await this.getAllQuestionsForTopic(effectiveTopic);
       const generated = await aiQuestionGeneratorService.generateQuestion({
-        topic: params.topic,
+        topic: effectiveTopic,
         level: params.level,
         track,
         existingQuestions: existingPool,

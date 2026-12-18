@@ -30,6 +30,8 @@ import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 import { AdminFocusQuestionEditor } from './AdminFocusQuestionEditor';
 import { AdminFocusBulkImportView } from './AdminFocusBulkImportView';
+import { ModalOverlay } from '../../components/common/ModalOverlay';
+import { useAdminRoute } from '../../utils/adminRoutes';
 
 interface AdminFocusSetRow {
   id: string;
@@ -65,8 +67,12 @@ interface AdminFocusSetRow {
 
 type AdminCmsTab = 'dashboard' | 'sets' | 'editor' | 'import';
 
+const QUESTIONS_PER_SET = 10;
+
 export const AdminFocusSetsView: React.FC = () => {
-  const [cmsTab, setCmsTab] = useState<AdminCmsTab>('dashboard');
+  const { subTab, navigate } = useAdminRoute();
+  const cmsTab = (subTab || 'dashboard') as AdminCmsTab;
+  const setCmsTab = useCallback((tab: AdminCmsTab) => navigate('focusSets', tab), [navigate]);
   const [dashboard, setDashboard] = useState<FocusAdminDashboardResponse | null>(null);
   const [sets, setSets] = useState<AdminFocusSetRow[]>([]);
   const [selectedSetId, setSelectedSetId] = useState<string>('');
@@ -101,7 +107,9 @@ export const AdminFocusSetsView: React.FC = () => {
   // Bank picker inside Set Editor
   const [bankPickerQuestions, setBankPickerQuestions] = useState<FocusAdminQuestionBankItem[]>([]);
   const [selectedAttachIds, setSelectedAttachIds] = useState<string[]>([]);
+  const [pickerInput, setPickerInput] = useState('');
   const [pickerSearch, setPickerSearch] = useState('');
+  const alertsRef = useRef<HTMLDivElement>(null);
   const loadSeqRef = useRef(0);
 
   const loadAll = useCallback(async () => {
@@ -130,16 +138,43 @@ export const AdminFocusSetsView: React.FC = () => {
       if (reqSeq !== loadSeqRef.current) return;
 
       if (dashRes?.success) {
-        setDashboard(dashRes);
+        const rawStats = (dashRes.stats ?? {}) as Partial<FocusAdminDashboardResponse['stats']>;
+        const rawQuestions = (dashRes.questions ?? {}) as Partial<
+          FocusAdminDashboardResponse['questions']
+        >;
+        setDashboard({
+          ...dashRes,
+          stats: {
+            totalFocusQuestions: rawStats.totalFocusQuestions ?? 0,
+            approvedQuestions: rawStats.approvedQuestions ?? 0,
+            draftQuestions: rawStats.draftQuestions ?? 0,
+            rejectedQuestions: rawStats.rejectedQuestions ?? 0,
+            easyQuestions: rawStats.easyQuestions ?? 0,
+            mediumQuestions: rawStats.mediumQuestions ?? 0,
+            hardQuestions: rawStats.hardQuestions ?? 0,
+            totalSets: rawStats.totalSets ?? 0,
+            publishedSets: rawStats.publishedSets ?? 0,
+            draftSets: rawStats.draftSets ?? 0,
+            assignedQuestionsCount: rawStats.assignedQuestionsCount ?? 0,
+            unassignedQuestionsCount: rawStats.unassignedQuestionsCount ?? 0,
+            activeMappedSlots: rawStats.activeMappedSlots ?? 0,
+          },
+          distribution: Array.isArray(dashRes.distribution) ? dashRes.distribution : [],
+          questions: {
+            items: Array.isArray(rawQuestions.items) ? rawQuestions.items : [],
+            total: rawQuestions.total ?? 0,
+            page: rawQuestions.page ?? 1,
+            limit: rawQuestions.limit ?? 8,
+            totalPages: rawQuestions.totalPages ?? 1,
+          },
+        });
       } else if (dashRes?.error) {
         setErrorMsg(dashRes.error);
       }
 
       if (setsRes?.success && Array.isArray(setsRes.sets)) {
         setSets(setsRes.sets);
-        if (!selectedSetId && setsRes.sets[0]) {
-          setSelectedSetId(setsRes.sets[0].id);
-        }
+        setSelectedSetId((current) => current || setsRes.sets[0]?.id || '');
       }
 
       if (bankPickerRes?.success && Array.isArray(bankPickerRes.questions?.items)) {
@@ -153,11 +188,29 @@ export const AdminFocusSetsView: React.FC = () => {
         setLoading(false);
       }
     }
-  }, [page, searchTerm, filterDifficulty, filterDomain, filterStatus, pickerSearch, selectedSetId]);
+  }, [page, searchTerm, filterDifficulty, filterDomain, filterStatus, pickerSearch]);
 
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  // Search the picker once typing pauses rather than on every key press
+  useEffect(() => {
+    const timer = window.setTimeout(() => setPickerSearch(pickerInput.trim()), 350);
+    return () => window.clearTimeout(timer);
+  }, [pickerInput]);
+
+  // Status messages belong to the tab they were raised on
+  useEffect(() => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+  }, [cmsTab]);
+
+  useEffect(() => {
+    if (successMsg || errorMsg) {
+      alertsRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [successMsg, errorMsg]);
 
   const selectedSet = sets.find((s) => s.id === selectedSetId) || sets[0] || null;
   const availableDomains = dashboard?.domains || [
@@ -401,9 +454,9 @@ export const AdminFocusSetsView: React.FC = () => {
               color: 'var(--aiims-text-secondary, #64748b)',
             }}
           >
-            Super Admin authoring console backed by PostgreSQL: manage unlimited Easy, Medium, and
-            Hard question banks, craft &amp; validate questions, organize 10-question sets, and
-            import PDF, Word, PowerPoint, CSV, or JSON files.
+            Super Admin authoring console: manage unlimited Easy, Medium, and Hard question banks,
+            craft &amp; validate questions, organize 10-question sets, and import PDF, Word,
+            PowerPoint, CSV, or JSON files.
           </p>
         </div>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -425,7 +478,7 @@ export const AdminFocusSetsView: React.FC = () => {
       </div>
 
       {/* KPI Metrics Row: Dynamic PostgreSQL Question Bank & Question Sets Statistics */}
-      {dashboard && (
+      {dashboard?.stats && (
         <div
           style={{
             display: 'grid',
@@ -444,7 +497,14 @@ export const AdminFocusSetsView: React.FC = () => {
             >
               Question Bank Total
             </div>
-            <div style={{ fontSize: '26px', fontWeight: 900, color: '#7c3aed', marginTop: '4px' }}>
+            <div
+              style={{
+                fontSize: '26px',
+                fontWeight: 900,
+                color: 'var(--aiims-token-lavender-accent, #7c3aed)',
+                marginTop: '4px',
+              }}
+            >
               {dashboard.stats.totalFocusQuestions}
             </div>
             <div
@@ -478,11 +538,17 @@ export const AdminFocusSetsView: React.FC = () => {
                 lineHeight: 1.35,
               }}
             >
-              <span style={{ color: '#059669' }}>{dashboard.stats.easyQuestions}E</span>
+              <span style={{ color: 'var(--aiims-token-mint-accent, #059669)' }}>
+                {dashboard.stats.easyQuestions}E
+              </span>
               {' · '}
-              <span style={{ color: '#d97706' }}>{dashboard.stats.mediumQuestions}M</span>
+              <span style={{ color: 'var(--aiims-token-sunshine-accent, #d97706)' }}>
+                {dashboard.stats.mediumQuestions}M
+              </span>
               {' · '}
-              <span style={{ color: '#dc2626' }}>{dashboard.stats.hardQuestions}H</span>
+              <span style={{ color: 'var(--aiims-token-coral-accent, #dc2626)' }}>
+                {dashboard.stats.hardQuestions}H
+              </span>
             </div>
             <div
               style={{
@@ -506,7 +572,14 @@ export const AdminFocusSetsView: React.FC = () => {
             >
               Question Sets
             </div>
-            <div style={{ fontSize: '26px', fontWeight: 900, color: '#059669', marginTop: '4px' }}>
+            <div
+              style={{
+                fontSize: '26px',
+                fontWeight: 900,
+                color: 'var(--aiims-token-mint-accent, #059669)',
+                marginTop: '4px',
+              }}
+            >
               {dashboard.stats.totalSets}
             </div>
             <div
@@ -531,7 +604,14 @@ export const AdminFocusSetsView: React.FC = () => {
             >
               Assigned To Sets
             </div>
-            <div style={{ fontSize: '26px', fontWeight: 900, color: '#2563eb', marginTop: '4px' }}>
+            <div
+              style={{
+                fontSize: '26px',
+                fontWeight: 900,
+                color: 'var(--aiims-token-sky-accent, #2563eb)',
+                marginTop: '4px',
+              }}
+            >
               {dashboard.stats.assignedQuestionsCount}
             </div>
             <div
@@ -556,7 +636,14 @@ export const AdminFocusSetsView: React.FC = () => {
             >
               Unmapped / Unassigned
             </div>
-            <div style={{ fontSize: '26px', fontWeight: 900, color: '#d97706', marginTop: '4px' }}>
+            <div
+              style={{
+                fontSize: '26px',
+                fontWeight: 900,
+                color: 'var(--aiims-token-sunshine-accent, #d97706)',
+                marginTop: '4px',
+              }}
+            >
               {dashboard.stats.unassignedQuestionsCount}
             </div>
             <div
@@ -573,7 +660,7 @@ export const AdminFocusSetsView: React.FC = () => {
       )}
 
       {/* Dynamic Easy / Medium / Hard Distribution Strip (No Fixed Caps) */}
-      {dashboard && (
+      {Array.isArray(dashboard?.distribution) && dashboard.distribution.length > 0 && (
         <div
           style={{
             display: 'grid',
@@ -608,7 +695,13 @@ export const AdminFocusSetsView: React.FC = () => {
                   >
                     {dist.difficulty.toUpperCase()} BANK
                   </Badge>
-                  <span style={{ fontSize: '12px', fontWeight: 700, color: '#64748b' }}>
+                  <span
+                    style={{
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      color: 'var(--aiims-text-muted, #64748b)',
+                    }}
+                  >
                     {dist.publishedSets} Published · {dist.draftSets} Draft Sets
                   </span>
                 </div>
@@ -667,38 +760,43 @@ export const AdminFocusSetsView: React.FC = () => {
       )}
 
       {/* Alerts */}
-      {errorMsg && (
-        <div
-          style={{
-            padding: '10px 14px',
-            borderRadius: '8px',
-            backgroundColor: '#fee2e2',
-            color: '#991b1b',
-            fontSize: '13px',
-            display: 'flex',
-            gap: '8px',
-            alignItems: 'center',
-          }}
-        >
-          <AlertCircle size={15} /> {errorMsg}
-        </div>
-      )}
-      {successMsg && (
-        <div
-          style={{
-            padding: '10px 14px',
-            borderRadius: '8px',
-            backgroundColor: '#dcfce7',
-            color: '#166534',
-            fontSize: '13px',
-            display: 'flex',
-            gap: '8px',
-            alignItems: 'center',
-          }}
-        >
-          <CheckCircle2 size={15} /> {successMsg}
-        </div>
-      )}
+      <div
+        ref={alertsRef}
+        style={{ display: errorMsg || successMsg ? 'grid' : 'none', gap: '10px' }}
+      >
+        {errorMsg && (
+          <div
+            style={{
+              padding: '10px 14px',
+              borderRadius: '8px',
+              backgroundColor: 'var(--aiims-card-rose-bg, #fee2e2)',
+              color: 'var(--aiims-card-rose-text, #991b1b)',
+              fontSize: '13px',
+              display: 'flex',
+              gap: '8px',
+              alignItems: 'center',
+            }}
+          >
+            <AlertCircle size={15} /> {errorMsg}
+          </div>
+        )}
+        {successMsg && (
+          <div
+            style={{
+              padding: '10px 14px',
+              borderRadius: '8px',
+              backgroundColor: 'var(--aiims-card-mint-bg, #dcfce7)',
+              color: 'var(--aiims-card-mint-text, #166534)',
+              fontSize: '13px',
+              display: 'flex',
+              gap: '8px',
+              alignItems: 'center',
+            }}
+          >
+            <CheckCircle2 size={15} /> {successMsg}
+          </div>
+        )}
+      </div>
 
       {/* Sub-Navigation Tabs */}
       <div
@@ -745,7 +843,7 @@ export const AdminFocusSetsView: React.FC = () => {
       </div>
 
       {/* TAB 1: QUESTION BANK DASHBOARD */}
-      {cmsTab === 'dashboard' && dashboard && (
+      {cmsTab === 'dashboard' && dashboard?.questions && (
         <Surface variant="bordered" radius="lg" padding="lg">
           <div
             style={{
@@ -760,6 +858,7 @@ export const AdminFocusSetsView: React.FC = () => {
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', flex: 1 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flex: '1 1 240px' }}>
                 <input
+                  aria-label="Search question title, description, or ID..."
                   placeholder="Search question title, description, or ID..."
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
@@ -784,6 +883,7 @@ export const AdminFocusSetsView: React.FC = () => {
                 </Button>
               </div>
               <select
+                aria-label="Filter by difficulty"
                 value={filterDifficulty}
                 onChange={(e) => {
                   setPage(1);
@@ -797,6 +897,7 @@ export const AdminFocusSetsView: React.FC = () => {
                 <option value="Hard">Hard</option>
               </select>
               <select
+                aria-label="Filter by domain"
                 value={filterDomain}
                 onChange={(e) => {
                   setPage(1);
@@ -812,6 +913,7 @@ export const AdminFocusSetsView: React.FC = () => {
                 ))}
               </select>
               <select
+                aria-label="Filter by status"
                 value={filterStatus}
                 onChange={(e) => {
                   setPage(1);
@@ -897,8 +999,14 @@ export const AdminFocusSetsView: React.FC = () => {
                       </Badge>
                     </td>
                     <td style={{ padding: '9px' }}>
-                      {q.mappedSets.length === 0 ? (
-                        <span style={{ fontSize: '12px', color: '#2563eb', fontWeight: 600 }}>
+                      {!Array.isArray(q.mappedSets) || q.mappedSets.length === 0 ? (
+                        <span
+                          style={{
+                            fontSize: '12px',
+                            color: 'var(--aiims-token-sky-accent, #2563eb)',
+                            fontWeight: 600,
+                          }}
+                        >
                           Unmapped
                         </span>
                       ) : (
@@ -952,7 +1060,11 @@ export const AdminFocusSetsView: React.FC = () => {
                   <tr>
                     <td
                       colSpan={7}
-                      style={{ padding: '24px', textAlign: 'center', color: '#64748b' }}
+                      style={{
+                        padding: '24px',
+                        textAlign: 'center',
+                        color: 'var(--aiims-text-muted, #64748b)',
+                      }}
                     >
                       No Focus questions matched the current search and filter criteria.
                     </td>
@@ -1058,7 +1170,7 @@ export const AdminFocusSetsView: React.FC = () => {
               )
               .map((s) => {
                 const isSel = s.id === selectedSet?.id;
-                const isComplete = s.questions.length === 10;
+                const isComplete = s.questions.length >= QUESTIONS_PER_SET;
                 return (
                   <div
                     key={s.id}
@@ -1117,12 +1229,41 @@ export const AdminFocusSetsView: React.FC = () => {
                       style={{ fontSize: '12px', color: 'var(--aiims-text-secondary, #64748b)' }}
                     >
                       {s.category || 'General Practice'} ·{' '}
-                      <strong style={{ color: isComplete ? '#059669' : '#d97706' }}>
+                      <strong
+                        style={{
+                          color: isComplete
+                            ? 'var(--aiims-token-mint-accent, #059669)'
+                            : 'var(--aiims-token-sunshine-accent, #d97706)',
+                        }}
+                      >
                         {s.questions.length}/10 Questions
                       </strong>{' '}
                       · {Math.round(s.durationSeconds / 60)} min · {s._count?.attempts ?? 0}{' '}
                       attempts
                     </div>
+                    {!isComplete && s.isPublished && (
+                      <div
+                        role="note"
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: '6px',
+                          padding: '7px 9px',
+                          borderRadius: '8px',
+                          fontSize: '12px',
+                          lineHeight: 1.4,
+                          backgroundColor: 'var(--aiims-card-amber-bg, #fef3c7)',
+                          color: 'var(--aiims-card-amber-text, #92400e)',
+                        }}
+                      >
+                        <AlertCircle size={14} style={{ flexShrink: 0, marginTop: '1px' }} />
+                        <span>
+                          Incomplete – hidden from learners. Add{' '}
+                          {QUESTIONS_PER_SET - s.questions.length} more question(s) to make it
+                          available, or unpublish it.
+                        </span>
+                      </div>
+                    )}
                     <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                       <Button
                         variant="outline"
@@ -1208,6 +1349,7 @@ export const AdminFocusSetsView: React.FC = () => {
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px 90px', gap: '8px' }}>
                   <select
+                    aria-label="Set difficulty"
                     value={setDifficulty}
                     onChange={(e) => setSetDifficulty(e.target.value as FocusChallengeTier)}
                     style={selectStyle}
@@ -1217,6 +1359,7 @@ export const AdminFocusSetsView: React.FC = () => {
                     <option value="Hard">Hard</option>
                   </select>
                   <input
+                    aria-label="Set number"
                     type="number"
                     min={1}
                     value={setNumber}
@@ -1225,6 +1368,7 @@ export const AdminFocusSetsView: React.FC = () => {
                     style={selectStyle}
                   />
                   <input
+                    aria-label="Duration in minutes"
                     type="number"
                     min={1}
                     max={120}
@@ -1235,6 +1379,7 @@ export const AdminFocusSetsView: React.FC = () => {
                   />
                 </div>
                 <select
+                  aria-label="Set domain"
                   value={setCategory}
                   onChange={(e) => setSetCategory(e.target.value)}
                   style={selectStyle}
@@ -1247,6 +1392,7 @@ export const AdminFocusSetsView: React.FC = () => {
                   <option value="General Practice">Domain: General Practice</option>
                 </select>
                 <input
+                  aria-label="Set title"
                   required
                   placeholder="Set Title (e.g., Easy Practice Set 3)"
                   value={setTitle}
@@ -1254,6 +1400,7 @@ export const AdminFocusSetsView: React.FC = () => {
                   style={selectStyle}
                 />
                 <input
+                  aria-label="Set description"
                   placeholder="Description"
                   value={setDesc}
                   onChange={(e) => setSetDesc(e.target.value)}
@@ -1285,9 +1432,10 @@ export const AdminFocusSetsView: React.FC = () => {
                   style={{ marginBottom: '8px', display: 'flex', gap: '8px', alignItems: 'center' }}
                 >
                   <input
+                    aria-label="Search approved questions by title or domain..."
                     placeholder="Search approved questions by title or domain..."
-                    value={pickerSearch}
-                    onChange={(e) => setPickerSearch(e.target.value)}
+                    value={pickerInput}
+                    onChange={(e) => setPickerInput(e.target.value)}
                     style={{ ...selectStyle, flex: 1 }}
                   />
                 </div>
@@ -1477,13 +1625,14 @@ export const AdminFocusSetsView: React.FC = () => {
                         Down
                       </Button>
                       <button
+                        aria-label="Remove from set (historical attempts preserved)"
                         type="button"
                         onClick={() => handleRemoveFromSet(q.id, q.title)}
                         title="Remove from set (historical attempts preserved)"
                         style={{
                           border: 'none',
                           background: 'none',
-                          color: '#dc2626',
+                          color: 'var(--aiims-token-coral-accent, #dc2626)',
                           cursor: 'pointer',
                           padding: '6px',
                         }}
@@ -1498,7 +1647,7 @@ export const AdminFocusSetsView: React.FC = () => {
                     style={{
                       padding: '18px',
                       textAlign: 'center',
-                      color: '#64748b',
+                      color: 'var(--aiims-text-muted, #64748b)',
                       fontSize: '13px',
                     }}
                   >
@@ -1518,7 +1667,7 @@ export const AdminFocusSetsView: React.FC = () => {
           editingQuestion={editingQuestion}
           availableDomains={availableDomains}
           availableSets={setSelectOptions}
-          defaultSetId={selectedSet?.id || ''}
+          onDirty={() => setSuccessMsg(null)}
           onCancelEdit={() => setEditingQuestion(null)}
           onSaved={async (msg) => {
             setSuccessMsg(msg);
@@ -1541,17 +1690,10 @@ export const AdminFocusSetsView: React.FC = () => {
 
       {/* Preview Set Modal */}
       {previewSet && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.6)',
-            zIndex: 90,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-          }}
+        <ModalOverlay
+          onClose={() => setPreviewSet(null)}
+          label={`Admin Preview: ${previewSet.title}`}
+          zIndex={90}
         >
           <Surface variant="bordered" radius="lg" padding="lg">
             <div
@@ -1602,7 +1744,13 @@ export const AdminFocusSetsView: React.FC = () => {
                     {q.promptText}
                   </div>
                   {q.questionType === 'MCQ' && (
-                    <div style={{ fontSize: '12.5px', marginTop: '6px', color: '#059669' }}>
+                    <div
+                      style={{
+                        fontSize: '12.5px',
+                        marginTop: '6px',
+                        color: 'var(--aiims-token-mint-accent, #059669)',
+                      }}
+                    >
                       Correct Option: <strong>{q.correctOptionId}</strong> · {q.explanation}
                     </div>
                   )}
@@ -1610,7 +1758,7 @@ export const AdminFocusSetsView: React.FC = () => {
               ))}
             </div>
           </Surface>
-        </div>
+        </ModalOverlay>
       )}
     </div>
   );

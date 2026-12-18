@@ -16,8 +16,17 @@ import {
   Calendar,
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
-import { SubmissionItem, RubricScores } from '../../types';
+import { SubmissionItem, RubricScores, RUBRIC_CRITERIA_LIST } from '../../types';
 import { Button } from '../common/Button';
+import { formatDate } from '../../utils/formatDate';
+import { FormattedText, toPlainText } from '../common/FormattedText';
+import {
+  REVIEW_STAGE_LABEL,
+  countByReviewStage,
+  getReviewStage,
+  getScoreLabel,
+  isEvaluated,
+} from '../../utils/submissionStatus';
 
 // =========================================================================
 // DATA EXTRACTION & FILTERING CONTRACTS
@@ -105,7 +114,32 @@ export const TECHNICAL_METADATA_KEYS = new Set([
   'questionid',
   'timetakenseconds',
   'attachments',
+  // Evaluator finalize/reward bookkeeping persisted alongside the rubric (BUG-001/002)
+  'rewardtxid',
+  'autobonusamount',
+  'evaluationversions',
+  'additionalcreditsawarded',
+  'additionalcreditsreason',
+  'additionalcreditstxid',
+  'strengths',
+  'improvements',
+  'claimedat',
+  'lockexpiresat',
+  'executionhistory',
+  'difficulty',
+  'level',
+  'questiontext',
+  'instructions',
+  'reviewedat',
+  'evaluatorname',
 ]);
+
+/**
+ * The authoritative 5-dimension evaluator rubric (mirrors Backend rubric.config.ts).
+ * When a submission carries any of these ids, ONLY these ids are treated as criteria,
+ * so new bookkeeping fields added by the backend can never leak into the score.
+ */
+const OFFICIAL_RUBRIC = RUBRIC_CRITERIA_LIST;
 
 const CRITERIA_LABEL_MAP: Record<string, string> = {
   accuracy: 'Accuracy & Correctness',
@@ -126,6 +160,25 @@ export function filterAndFormatRubricScores(rawScores?: RubricScores): RubricCri
   }
 
   const results: RubricCriterionDisplay[] = [];
+  const record = rawScores as Record<string, unknown>;
+
+  // Official 5-criterion rubric: whitelist only those ids, on their 1-5 scale.
+  const official = OFFICIAL_RUBRIC.filter((c) => toRubricNumber(record[c.id]) !== null);
+  // (`clarity` alone is also a legacy key, so require at least two official ids.)
+  if (official.length >= 2) {
+    for (const c of official) {
+      const num = toRubricNumber(record[c.id]) as number;
+      if (num < 0 || num > c.maxScore) continue;
+      results.push({
+        id: c.id,
+        label: c.name,
+        score: num,
+        maxScore: c.maxScore,
+        percentage: Math.min(100, Math.round((num / c.maxScore) * 100)),
+      });
+    }
+    return results;
+  }
 
   for (const [key, rawVal] of Object.entries(rawScores)) {
     const normalizedKey = key.toLowerCase().trim();
@@ -135,9 +188,9 @@ export function filterAndFormatRubricScores(rawScores?: RubricScores): RubricCri
       continue;
     }
 
-    // 2. Validate numeric score
-    const num = typeof rawVal === 'number' ? rawVal : Number(rawVal);
-    if (isNaN(num) || num < 0 || num > 100) {
+    // 2. Validate numeric score (booleans/null/arrays are never scores)
+    const num = toRubricNumber(rawVal);
+    if (num === null || num < 0 || num > 100) {
       continue;
     }
 
@@ -168,6 +221,31 @@ export function filterAndFormatRubricScores(rawScores?: RubricScores): RubricCri
   return results;
 }
 
+/** Accepts real numbers and numeric strings only; booleans, null, arrays, objects are rejected. */
+function toRubricNumber(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+/** Splits an evaluator free-text list (newlines / bullets / semicolons) into items. */
+export function splitFeedbackList(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value
+      .filter((v): v is string => typeof v === 'string')
+      .map((v) => v.trim())
+      .filter(Boolean);
+  }
+  if (typeof value !== 'string' || !value.trim()) return [];
+  return value
+    .split(/\r?\n|;\s+/)
+    .map((line) => line.replace(/^\s*(?:[-*\u2022]|\d+[.)])\s*/, '').trim())
+    .filter(Boolean);
+}
+
 /**
  * Parses evaluator feedback, extracting scores, written feedback, strengths,
  * and suggestions while strictly isolating internal technical fields.
@@ -188,10 +266,19 @@ export function extractEvaluatorFeedback(sub: SubmissionItem): FormattedEvaluato
 
   // 3. Calculate prominent score summary
   let scoreSummary: EvaluatorScoreSummary | undefined = undefined;
+  const meta = (sub.rubricScores || {}) as Record<string, unknown>;
+  const storedPercentage =
+    toRubricNumber(meta.percentage) ?? (typeof sub.percentage === 'number' ? sub.percentage : null);
   if (rubricCriteria.length > 0) {
     const earned = rubricCriteria.reduce((sum, c) => sum + c.score, 0);
     const max = rubricCriteria.reduce((sum, c) => sum + c.maxScore, 0);
-    const percentage = max > 0 ? Math.round((earned / max) * 100) : 0;
+    // The evaluator's persisted final percentage is authoritative when present.
+    const percentage =
+      storedPercentage !== null && storedPercentage >= 0 && storedPercentage <= 100
+        ? Math.round(storedPercentage)
+        : max > 0
+          ? Math.round((earned / max) * 100)
+          : 0;
     scoreSummary = {
       earned,
       max,
@@ -235,6 +322,14 @@ export function extractEvaluatorFeedback(sub: SubmissionItem): FormattedEvaluato
     }
   }
 
+  // Evaluator finalize persists strengths / improvements as free text (BUG-003)
+  if (strengths.length === 0) {
+    strengths.push(...splitFeedbackList(sub.strengths || meta.strengths));
+  }
+  if (suggestions.length === 0) {
+    suggestions.push(...splitFeedbackList(sub.improvements || meta.improvements));
+  }
+
   // 5. Simplification Rule:
   // If there is no written feedback, no valid numeric rubric scores, and no strengths/suggestions,
   // then there is no meaningful user-facing feedback to show.
@@ -258,6 +353,51 @@ export function extractEvaluatorFeedback(sub: SubmissionItem): FormattedEvaluato
 }
 
 /**
+ * Compact "Key Strengths" / "Areas to Improve" lists written by the evaluator.
+ * Shared by My Results and the My Submissions detail modal (BUG-003).
+ */
+export const EvaluatorFeedbackLists: React.FC<{ strengths: string[]; suggestions: string[] }> = ({
+  strengths,
+  suggestions,
+}) => {
+  if (strengths.length === 0 && suggestions.length === 0) return null;
+  const block = (title: string, items: string[], tint: 'emerald' | 'amber') => (
+    <div
+      style={{
+        padding: '10px 14px',
+        borderRadius: '8px',
+        backgroundColor: `var(--aiims-tint-${tint}-bg)`,
+        border: `1px solid var(--aiims-tint-${tint}-border)`,
+        color: `var(--aiims-tint-${tint}-text)`,
+      }}
+    >
+      <div
+        style={{ fontSize: '11.5px', fontWeight: 800, textTransform: 'uppercase', marginBottom: 4 }}
+      >
+        {title}
+      </div>
+      <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '12.5px', lineHeight: 1.5 }}>
+        {items.map((item, idx) => (
+          <li key={idx}>{item}</li>
+        ))}
+      </ul>
+    </div>
+  );
+  return (
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+        gap: '8px',
+      }}
+    >
+      {strengths.length > 0 && block('Key Strengths', strengths, 'emerald')}
+      {suggestions.length > 0 && block('Areas to Improve', suggestions, 'amber')}
+    </div>
+  );
+};
+
+/**
  * Returns user-friendly status badge attributes according to modern SaaS design.
  */
 export function getSubmissionStatusInfo(status: string): {
@@ -270,45 +410,49 @@ export function getSubmissionStatusInfo(status: string): {
   switch (status) {
     case 'finalized':
     case 'accepted':
+    case 'approved':
       return {
         label: 'Evaluated · Approved',
         variant: 'success',
-        pillBg: '#ecfdf5',
-        pillColor: '#065f46',
-        pillBorder: '#a7f3d0',
+        pillBg: 'var(--aiims-tint-emerald-bg)',
+        pillColor: 'var(--aiims-tint-emerald-text)',
+        pillBorder: 'var(--aiims-tint-emerald-border)',
       };
     case 'feedback_given':
+    case 'evaluated':
+    case 'reviewed':
       return {
         label: 'Evaluated',
         variant: 'primary',
-        pillBg: '#eff6ff',
-        pillColor: '#1d4ed8',
-        pillBorder: '#bfdbfe',
+        pillBg: 'var(--aiims-tint-sky-bg)',
+        pillColor: 'var(--aiims-tint-sky-text)',
+        pillBorder: 'var(--aiims-tint-sky-border)',
       };
     case 'revision_requested':
+    case 'rejected':
       return {
-        label: 'Revision Needed',
+        label: REVIEW_STAGE_LABEL.revision_requested,
         variant: 'coral',
-        pillBg: '#fff1f2',
-        pillColor: '#be123c',
-        pillBorder: '#fecdd3',
-      };
-    case 'in_review':
-      return {
-        label: 'In Review',
-        variant: 'warning',
-        pillBg: '#fffbeb',
-        pillColor: '#b45309',
-        pillBorder: '#fde68a',
+        pillBg: 'var(--aiims-tint-rose-bg)',
+        pillColor: 'var(--aiims-tint-rose-text)',
+        pillBorder: 'var(--aiims-tint-rose-border)',
       };
     case 'submitted':
+    case 'in_review':
+      return {
+        label: REVIEW_STAGE_LABEL.awaiting_review,
+        variant: 'warning',
+        pillBg: 'var(--aiims-tint-amber-bg)',
+        pillColor: 'var(--aiims-tint-amber-text)',
+        pillBorder: 'var(--aiims-tint-amber-border)',
+      };
     default:
       return {
-        label: 'Submitted',
+        label: REVIEW_STAGE_LABEL.awaiting_review,
         variant: 'neutral',
-        pillBg: '#f8fafc',
-        pillColor: '#475569',
-        pillBorder: '#e2e8f0',
+        pillBg: 'var(--aiims-bg-card-subtle)',
+        pillColor: 'var(--aiims-text-secondary)',
+        pillBorder: 'var(--aiims-border-card)',
       };
   }
 }
@@ -426,24 +570,12 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
   // Filter submissions by status tab
   const filteredSubmissions = useMemo(() => {
     if (statusFilter === 'all') return submissions;
-    if (statusFilter === 'evaluated') {
-      return submissions.filter((s) => s.status === 'accepted' || s.status === 'feedback_given');
-    }
-    if (statusFilter === 'pending') {
-      return submissions.filter(
-        (s) =>
-          s.status === 'submitted' || s.status === 'in_review' || s.status === 'revision_requested'
-      );
-    }
-    return submissions;
+    return submissions.filter((s) => isEvaluated(s.status) === (statusFilter === 'evaluated'));
   }, [submissions, statusFilter]);
 
-  const evaluatedCount = useMemo(
-    () =>
-      submissions.filter((s) => s.status === 'accepted' || s.status === 'feedback_given').length,
-    [submissions]
-  );
-  const pendingCount = submissions.length - evaluatedCount;
+  const { evaluated: evaluatedCount, pending: pendingCount } = countByReviewStage(submissions);
+  const moduleLabel =
+    moduleFilter === 'FOCUS' ? 'Focus' : moduleFilter === 'CLARITY' ? 'Clarity' : '';
 
   return (
     <div style={{ marginTop: '28px', fontFamily: 'inherit' }}>
@@ -477,8 +609,8 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                 fontWeight: 700,
                 padding: '2px 8px',
                 borderRadius: '12px',
-                backgroundColor: '#f1f5f9',
-                color: '#475569',
+                backgroundColor: 'var(--aiims-bg-card-subtle)',
+                color: 'var(--aiims-text-secondary)',
               }}
             >
               {submissions.length}
@@ -503,8 +635,8 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                 display: 'inline-flex',
                 padding: '3px',
                 borderRadius: '8px',
-                backgroundColor: '#f1f5f9',
-                border: '1px solid #e2e8f0',
+                backgroundColor: 'var(--aiims-bg-card-subtle)',
+                border: '1px solid var(--aiims-border-card)',
               }}
             >
               <button
@@ -516,8 +648,11 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                   padding: '4px 10px',
                   fontSize: '11.5px',
                   fontWeight: statusFilter === 'all' ? 700 : 500,
-                  backgroundColor: statusFilter === 'all' ? '#ffffff' : 'transparent',
-                  color: statusFilter === 'all' ? '#0f172a' : '#64748b',
+                  backgroundColor: statusFilter === 'all' ? 'var(--aiims-bg-card)' : 'transparent',
+                  color:
+                    statusFilter === 'all'
+                      ? 'var(--aiims-text-heading)'
+                      : 'var(--aiims-text-secondary)',
                   boxShadow: statusFilter === 'all' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
                   cursor: 'pointer',
                   transition: 'all 0.15s ease',
@@ -534,8 +669,12 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                   padding: '4px 10px',
                   fontSize: '11.5px',
                   fontWeight: statusFilter === 'evaluated' ? 700 : 500,
-                  backgroundColor: statusFilter === 'evaluated' ? '#ffffff' : 'transparent',
-                  color: statusFilter === 'evaluated' ? '#065f46' : '#64748b',
+                  backgroundColor:
+                    statusFilter === 'evaluated' ? 'var(--aiims-bg-card)' : 'transparent',
+                  color:
+                    statusFilter === 'evaluated'
+                      ? 'var(--aiims-tint-emerald-text)'
+                      : 'var(--aiims-text-secondary)',
                   boxShadow: statusFilter === 'evaluated' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
                   cursor: 'pointer',
                   transition: 'all 0.15s ease',
@@ -552,8 +691,12 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                   padding: '4px 10px',
                   fontSize: '11.5px',
                   fontWeight: statusFilter === 'pending' ? 700 : 500,
-                  backgroundColor: statusFilter === 'pending' ? '#ffffff' : 'transparent',
-                  color: statusFilter === 'pending' ? '#b45309' : '#64748b',
+                  backgroundColor:
+                    statusFilter === 'pending' ? 'var(--aiims-bg-card)' : 'transparent',
+                  color:
+                    statusFilter === 'pending'
+                      ? 'var(--aiims-tint-amber-text)'
+                      : 'var(--aiims-text-secondary)',
                   boxShadow: statusFilter === 'pending' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
                   cursor: 'pointer',
                   transition: 'all 0.15s ease',
@@ -587,9 +730,9 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
             gap: '8px',
             padding: '10px 14px',
             borderRadius: '8px',
-            backgroundColor: '#ecfdf5',
-            border: '1px solid #a7f3d0',
-            color: '#065f46',
+            backgroundColor: 'var(--aiims-tint-emerald-bg)',
+            border: '1px solid var(--aiims-tint-emerald-border)',
+            color: 'var(--aiims-tint-emerald-text)',
             fontSize: '13px',
             fontWeight: 600,
             marginBottom: '14px',
@@ -604,7 +747,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
             style={{
               background: 'none',
               border: 'none',
-              color: '#065f46',
+              color: 'var(--aiims-tint-emerald-text)',
               cursor: 'pointer',
               fontSize: '12px',
               fontWeight: 700,
@@ -625,9 +768,9 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
             gap: '8px',
             padding: '10px 14px',
             borderRadius: '8px',
-            backgroundColor: '#fff1f2',
-            border: '1px solid #fecdd3',
-            color: '#9f1239',
+            backgroundColor: 'var(--aiims-tint-rose-bg)',
+            border: '1px solid var(--aiims-tint-rose-border)',
+            color: 'var(--aiims-tint-rose-text)',
             fontSize: '13px',
             fontWeight: 600,
             marginBottom: '14px',
@@ -642,7 +785,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
             style={{
               background: 'none',
               border: 'none',
-              color: '#9f1239',
+              color: 'var(--aiims-tint-rose-text)',
               cursor: 'pointer',
               fontSize: '12px',
               fontWeight: 700,
@@ -660,8 +803,8 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
             <div
               key={i}
               style={{
-                backgroundColor: '#ffffff',
-                border: '1px solid #e2e8f0',
+                backgroundColor: 'var(--aiims-bg-card)',
+                border: '1px solid var(--aiims-border-card)',
                 borderRadius: '10px',
                 padding: '16px 20px',
                 display: 'flex',
@@ -677,7 +820,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                   style={{
                     width: '40%',
                     height: '18px',
-                    backgroundColor: '#f1f5f9',
+                    backgroundColor: 'var(--aiims-bg-card-subtle)',
                     borderRadius: '4px',
                   }}
                 />
@@ -685,7 +828,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                   style={{
                     width: '80px',
                     height: '18px',
-                    backgroundColor: '#f1f5f9',
+                    backgroundColor: 'var(--aiims-bg-card-subtle)',
                     borderRadius: '4px',
                   }}
                 />
@@ -694,7 +837,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                 style={{
                   width: '70%',
                   height: '14px',
-                  backgroundColor: '#f8fafc',
+                  backgroundColor: 'var(--aiims-bg-card-subtle)',
                   borderRadius: '4px',
                 }}
               />
@@ -704,8 +847,8 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
       ) : submissions.length === 0 ? (
         <div
           style={{
-            backgroundColor: '#ffffff',
-            border: '1px dashed #cbd5e1',
+            backgroundColor: 'var(--aiims-bg-card)',
+            border: '1px dashed var(--aiims-border-card)',
             borderRadius: '10px',
             padding: '36px 20px',
             textAlign: 'center',
@@ -716,8 +859,8 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
               width: '40px',
               height: '40px',
               borderRadius: '10px',
-              backgroundColor: '#f1f5f9',
-              color: '#64748b',
+              backgroundColor: 'var(--aiims-bg-card-subtle)',
+              color: 'var(--aiims-text-secondary)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -734,7 +877,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
               color: 'var(--aiims-text-heading, #0f172a)',
             }}
           >
-            No Task Submissions Yet
+            {moduleLabel ? `No ${moduleLabel} Submissions Yet` : 'No Task Submissions Yet'}
           </h4>
           <p
             style={{
@@ -747,16 +890,44 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
               lineHeight: 1.5,
             }}
           >
-            Submit your practice prompts and solutions using "Submit for Evaluator Review" to
-            receive certified scores and feedback from mentors.
+            {moduleFilter === 'FOCUS'
+              ? 'Focus practice sets are scored as soon as you finish them, so their results are in the set itself and in My Journey. Only Focus work sent to an evaluator is listed here.'
+              : 'Open a challenge, write your prompt and choose "Submit Solution". Your score and evaluator feedback will appear here.'}
           </p>
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          {filteredSubmissions.length === 0 && (
+            <div
+              role="status"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: '10px',
+                padding: '28px 20px',
+                textAlign: 'center',
+                borderRadius: '10px',
+                border: '1px dashed var(--aiims-border-card)',
+                backgroundColor: 'var(--aiims-bg-card)',
+                color: 'var(--aiims-text-secondary)',
+                fontSize: '13px',
+              }}
+            >
+              <span>
+                {statusFilter === 'evaluated'
+                  ? `No evaluated submissions yet. ${pendingCount} ${pendingCount === 1 ? 'submission is' : 'submissions are'} still pending.`
+                  : 'Nothing is pending. All your submissions have been evaluated.'}
+              </span>
+              <Button variant="outline" size="sm" onClick={() => setStatusFilter('all')}>
+                Show All Submissions
+              </Button>
+            </div>
+          )}
           {filteredSubmissions.map((sub) => {
             const subId = String(sub._id || sub.id);
-            const isRevisionRequested = sub.status === 'revision_requested';
-            const isAccepted = sub.status === 'accepted';
+            const stage = getReviewStage(sub.status);
+            const isRevisionRequested = stage === 'revision_requested';
             const isExpanded = expandedId === subId || isRevisionRequested;
             const statusInfo = getSubmissionStatusInfo(sub.status);
             const feedbackInfo = extractEvaluatorFeedback(sub);
@@ -766,18 +937,16 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
             const moduleName = sub.module || sub.topic || 'Clarity Lab';
 
             // Formatted date string
-            const formattedDate = new Date(sub.submittedAt).toLocaleDateString(undefined, {
-              month: 'short',
-              day: 'numeric',
-              year: 'numeric',
-            });
+            const formattedDate = formatDate(sub.submittedAt);
 
             return (
               <div
                 key={subId}
                 style={{
-                  backgroundColor: '#ffffff',
-                  border: isCurrentTask ? '1.5px solid #6366f1' : '1px solid #e2e8f0',
+                  backgroundColor: 'var(--aiims-bg-card)',
+                  border: isCurrentTask
+                    ? '1.5px solid #6366f1'
+                    : '1px solid var(--aiims-border-card)',
                   borderRadius: '10px',
                   boxShadow: '0 1px 3px 0 rgba(0, 0, 0, 0.05), 0 1px 2px -1px rgba(0, 0, 0, 0.03)',
                   padding: '16px 20px',
@@ -843,8 +1012,8 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                       style={{
                         fontSize: '11px',
                         fontWeight: 600,
-                        color: '#64748b',
-                        backgroundColor: '#f1f5f9',
+                        color: 'var(--aiims-text-secondary)',
+                        backgroundColor: 'var(--aiims-bg-card-subtle)',
                         padding: '2px 8px',
                         borderRadius: '4px',
                         whiteSpace: 'nowrap',
@@ -859,8 +1028,8 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                         style={{
                           fontSize: '10.5px',
                           fontWeight: 700,
-                          color: '#4338ca',
-                          backgroundColor: '#e0e7ff',
+                          color: 'var(--aiims-primary-text)',
+                          backgroundColor: 'var(--aiims-primary-light)',
                           padding: '2px 6px',
                           borderRadius: '4px',
                         }}
@@ -875,8 +1044,8 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                         style={{
                           fontSize: '11px',
                           fontWeight: 600,
-                          color: '#475569',
-                          backgroundColor: '#f1f5f9',
+                          color: 'var(--aiims-text-secondary)',
+                          backgroundColor: 'var(--aiims-bg-card-subtle)',
                           padding: '2px 7px',
                           borderRadius: '4px',
                         }}
@@ -908,28 +1077,30 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                           fontWeight: 800,
                           backgroundColor:
                             feedbackInfo.scoreSummary.percentage >= 80
-                              ? '#ecfdf5'
+                              ? 'var(--aiims-tint-emerald-bg)'
                               : feedbackInfo.scoreSummary.percentage >= 60
-                                ? '#fffbeb'
-                                : '#fff1f2',
+                                ? 'var(--aiims-tint-amber-bg)'
+                                : 'var(--aiims-tint-rose-bg)',
                           color:
                             feedbackInfo.scoreSummary.percentage >= 80
-                              ? '#065f46'
+                              ? 'var(--aiims-tint-emerald-text)'
                               : feedbackInfo.scoreSummary.percentage >= 60
-                                ? '#b45309'
-                                : '#be123c',
+                                ? 'var(--aiims-tint-amber-text)'
+                                : 'var(--aiims-tint-rose-text)',
                           border: `1px solid ${
                             feedbackInfo.scoreSummary.percentage >= 80
-                              ? '#a7f3d0'
+                              ? 'var(--aiims-tint-emerald-border)'
                               : feedbackInfo.scoreSummary.percentage >= 60
-                                ? '#fde68a'
-                                : '#fecdd3'
+                                ? 'var(--aiims-tint-amber-border)'
+                                : 'var(--aiims-tint-rose-border)'
                           }`,
                         }}
                         title={`Score: ${feedbackInfo.scoreSummary.formatted} points`}
                       >
                         <Star size={12} fill="currentColor" />
-                        <span>Score: {feedbackInfo.scoreSummary.percentage}%</span>
+                        <span>
+                          {getScoreLabel(stage)}: {feedbackInfo.scoreSummary.percentage}%
+                        </span>
                       </div>
                     )}
 
@@ -958,9 +1129,11 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                         gap: '4px',
                         padding: '4px 10px',
                         borderRadius: '6px',
-                        border: '1px solid #cbd5e1',
-                        backgroundColor: isExpanded ? '#f8fafc' : '#ffffff',
-                        color: '#334155',
+                        border: '1px solid var(--aiims-border-card)',
+                        backgroundColor: isExpanded
+                          ? 'var(--aiims-bg-card-subtle)'
+                          : 'var(--aiims-bg-card)',
+                        color: 'var(--aiims-text-body)',
                         fontSize: '12px',
                         fontWeight: 600,
                         cursor: 'pointer',
@@ -982,11 +1155,11 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                         style={{
                           padding: '6px 12px',
                           borderRadius: '6px',
-                          backgroundColor: '#fff1f2',
-                          border: '1px solid #fecdd3',
+                          backgroundColor: 'var(--aiims-tint-rose-bg)',
+                          border: '1px solid var(--aiims-tint-rose-border)',
                           fontSize: '12px',
                           fontWeight: 600,
-                          color: '#be123c',
+                          color: 'var(--aiims-tint-rose-text)',
                           display: 'flex',
                           alignItems: 'center',
                           gap: '6px',
@@ -1002,7 +1175,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                       <div
                         style={{
                           fontSize: '12.5px',
-                          color: '#475569',
+                          color: 'var(--aiims-text-secondary)',
                           lineHeight: 1.45,
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
@@ -1010,13 +1183,13 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                           fontStyle: 'italic',
                         }}
                       >
-                        💬 "{feedbackInfo.writtenFeedback}"
+                        💬 "{toPlainText(feedbackInfo.writtenFeedback)}"
                       </div>
                     ) : (
                       <div
                         style={{
                           fontSize: '12px',
-                          color: '#94a3b8',
+                          color: 'var(--aiims-text-muted)',
                         }}
                       >
                         Submission recorded · Awaiting mentor evaluation
@@ -1031,7 +1204,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                     style={{
                       marginTop: '16px',
                       paddingTop: '16px',
-                      borderTop: '1px solid #f1f5f9',
+                      borderTop: '1px solid var(--aiims-border-subtle)',
                       display: 'flex',
                       flexDirection: 'column',
                       gap: '16px',
@@ -1045,8 +1218,8 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                         style={{
                           padding: '16px',
                           borderRadius: '8px',
-                          backgroundColor: '#f8fafc',
-                          border: '1px solid #e2e8f0',
+                          backgroundColor: 'var(--aiims-bg-card-subtle)',
+                          border: '1px solid var(--aiims-border-card)',
                         }}
                       >
                         {/* Feedback Header: Evaluator Name & Prominent Score Summary */}
@@ -1059,7 +1232,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                             gap: '10px',
                             marginBottom: '12px',
                             paddingBottom: '10px',
-                            borderBottom: '1px solid #e2e8f0',
+                            borderBottom: '1px solid var(--aiims-border-card)',
                           }}
                         >
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1068,10 +1241,12 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                               style={{
                                 fontSize: '13px',
                                 fontWeight: 800,
-                                color: '#0f172a',
+                                color: 'var(--aiims-text-heading)',
                               }}
                             >
-                              Mentor Evaluation{' '}
+                              {stage === 'awaiting_review'
+                                ? 'AI Evaluation · awaiting evaluator review'
+                                : 'Mentor Evaluation'}{' '}
                               {feedbackInfo.evaluatorName ? `by ${feedbackInfo.evaluatorName}` : ''}
                             </span>
                           </div>
@@ -1091,18 +1266,21 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                                   fontWeight: 800,
                                   color:
                                     feedbackInfo.scoreSummary.percentage >= 80
-                                      ? '#059669'
+                                      ? 'var(--aiims-tint-emerald-text)'
                                       : feedbackInfo.scoreSummary.percentage >= 60
-                                        ? '#d97706'
-                                        : '#e11d48',
+                                        ? 'var(--aiims-tint-amber-text)'
+                                        : 'var(--aiims-tint-rose-text)',
                                 }}
                               >
                                 {feedbackInfo.scoreSummary.percentage}%
                               </span>
-                              <span style={{ fontSize: '12px', color: '#64748b' }}>
+                              <span
+                                style={{ fontSize: '12px', color: 'var(--aiims-text-secondary)' }}
+                              >
                                 ({feedbackInfo.scoreSummary.formatted} points)
                               </span>
-                              {feedbackInfo.scoreSummary.percentage > 95 ? (
+                              {stage !== 'evaluated' ? null : feedbackInfo.scoreSummary.percentage >
+                                95 ? (
                                 <span
                                   style={{
                                     display: 'inline-flex',
@@ -1110,9 +1288,9 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                                     gap: '4px',
                                     padding: '3px 8px',
                                     borderRadius: '6px',
-                                    backgroundColor: '#ecfdf5',
-                                    border: '1px solid #a7f3d0',
-                                    color: '#059669',
+                                    backgroundColor: 'var(--aiims-tint-emerald-bg)',
+                                    border: '1px solid var(--aiims-tint-emerald-border)',
+                                    color: 'var(--aiims-tint-emerald-text)',
                                     fontSize: '11px',
                                     fontWeight: 700,
                                   }}
@@ -1126,9 +1304,9 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                                     alignItems: 'center',
                                     padding: '3px 8px',
                                     borderRadius: '6px',
-                                    backgroundColor: '#f8fafc',
-                                    border: '1px solid #e2e8f0',
-                                    color: '#64748b',
+                                    backgroundColor: 'var(--aiims-bg-card-subtle)',
+                                    border: '1px solid var(--aiims-border-card)',
+                                    color: 'var(--aiims-text-secondary)',
                                     fontSize: '11px',
                                     fontWeight: 600,
                                   }}
@@ -1143,16 +1321,15 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                         {/* Concise Written Feedback in Readable Format */}
                         {feedbackInfo.writtenFeedback && (
                           <div style={{ marginBottom: '14px' }}>
-                            <p
+                            <div
                               style={{
-                                margin: 0,
                                 fontSize: '13.5px',
                                 lineHeight: 1.6,
-                                color: '#1e293b',
+                                color: 'var(--aiims-text-body)',
                               }}
                             >
-                              {feedbackInfo.writtenFeedback}
-                            </p>
+                              <FormattedText text={feedbackInfo.writtenFeedback} />
+                            </div>
                           </div>
                         )}
 
@@ -1163,8 +1340,8 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                               marginTop: '12px',
                               padding: '10px 14px',
                               borderRadius: '6px',
-                              backgroundColor: '#ecfdf5',
-                              border: '1px solid #a7f3d0',
+                              backgroundColor: 'var(--aiims-tint-emerald-bg)',
+                              border: '1px solid var(--aiims-tint-emerald-border)',
                             }}
                           >
                             <div
@@ -1174,7 +1351,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                                 gap: '6px',
                                 fontSize: '12px',
                                 fontWeight: 700,
-                                color: '#065f46',
+                                color: 'var(--aiims-tint-emerald-text)',
                                 marginBottom: '4px',
                               }}
                             >
@@ -1186,7 +1363,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                                 margin: 0,
                                 paddingLeft: '18px',
                                 fontSize: '12.5px',
-                                color: '#065f46',
+                                color: 'var(--aiims-tint-emerald-text)',
                                 lineHeight: 1.5,
                               }}
                             >
@@ -1204,8 +1381,8 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                               marginTop: '10px',
                               padding: '10px 14px',
                               borderRadius: '6px',
-                              backgroundColor: '#fffbeb',
-                              border: '1px solid #fde68a',
+                              backgroundColor: 'var(--aiims-tint-amber-bg)',
+                              border: '1px solid var(--aiims-tint-amber-border)',
                             }}
                           >
                             <div
@@ -1215,7 +1392,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                                 gap: '6px',
                                 fontSize: '12px',
                                 fontWeight: 700,
-                                color: '#92400e',
+                                color: 'var(--aiims-tint-amber-text)',
                                 marginBottom: '4px',
                               }}
                             >
@@ -1227,7 +1404,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                                 margin: 0,
                                 paddingLeft: '18px',
                                 fontSize: '12.5px',
-                                color: '#92400e',
+                                color: 'var(--aiims-tint-amber-text)',
                                 lineHeight: 1.5,
                               }}
                             >
@@ -1244,14 +1421,14 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                             style={{
                               marginTop: '14px',
                               paddingTop: '12px',
-                              borderTop: '1px solid #e2e8f0',
+                              borderTop: '1px solid var(--aiims-border-card)',
                             }}
                           >
                             <div
                               style={{
                                 fontSize: '11.5px',
                                 fontWeight: 700,
-                                color: '#64748b',
+                                color: 'var(--aiims-text-secondary)',
                                 textTransform: 'uppercase',
                                 letterSpacing: '0.04em',
                                 marginBottom: '8px',
@@ -1270,8 +1447,8 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                                     justifyContent: 'space-between',
                                     padding: '8px 12px',
                                     borderRadius: '6px',
-                                    backgroundColor: '#ffffff',
-                                    border: '1px solid #e2e8f0',
+                                    backgroundColor: 'var(--aiims-bg-card)',
+                                    border: '1px solid var(--aiims-border-card)',
                                     gap: '12px',
                                   }}
                                 >
@@ -1279,7 +1456,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                                     style={{
                                       fontSize: '13px',
                                       fontWeight: 600,
-                                      color: '#1e293b',
+                                      color: 'var(--aiims-text-body)',
                                       flex: '1 1 200px',
                                     }}
                                   >
@@ -1300,7 +1477,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                                         flex: 1,
                                         height: '6px',
                                         borderRadius: '3px',
-                                        backgroundColor: '#f1f5f9',
+                                        backgroundColor: 'var(--aiims-bg-card-subtle)',
                                         overflow: 'hidden',
                                       }}
                                     >
@@ -1322,7 +1499,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                                       style={{
                                         fontSize: '12px',
                                         fontWeight: 700,
-                                        color: '#334155',
+                                        color: 'var(--aiims-text-body)',
                                         minWidth: '38px',
                                         textAlign: 'right',
                                       }}
@@ -1352,7 +1529,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                           style={{
                             fontSize: '12px',
                             fontWeight: 700,
-                            color: '#64748b',
+                            color: 'var(--aiims-text-secondary)',
                             textTransform: 'uppercase',
                             letterSpacing: '0.04em',
                           }}
@@ -1366,7 +1543,10 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                           style={{
                             background: 'none',
                             border: 'none',
-                            color: copiedId === subId ? '#059669' : '#64748b',
+                            color:
+                              copiedId === subId
+                                ? 'var(--aiims-tint-emerald-text)'
+                                : 'var(--aiims-text-secondary)',
                             cursor: 'pointer',
                             fontSize: '11.5px',
                             fontWeight: 600,
@@ -1385,11 +1565,11 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                       <div
                         style={{
                           fontSize: '12.5px',
-                          color: '#334155',
-                          backgroundColor: '#f8fafc',
+                          color: 'var(--aiims-text-body)',
+                          backgroundColor: 'var(--aiims-bg-card-subtle)',
                           padding: '12px 14px',
                           borderRadius: '8px',
-                          border: '1px solid #e2e8f0',
+                          border: '1px solid var(--aiims-border-card)',
                           lineHeight: 1.55,
                           maxHeight: '220px',
                           overflowY: 'auto',
@@ -1398,7 +1578,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                           wordBreak: 'break-word',
                         }}
                       >
-                        {sub.answerContent}
+                        <FormattedText text={sub.answerContent} />
                       </div>
                     </div>
 
@@ -1410,7 +1590,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                             style={{
                               padding: '16px',
                               borderRadius: '8px',
-                              backgroundColor: '#ffffff',
+                              backgroundColor: 'var(--aiims-bg-card)',
                               border: '1.5px solid #e11d48',
                               boxShadow: '0 2px 4px rgba(225, 29, 72, 0.08)',
                             }}
@@ -1420,7 +1600,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                                 margin: '0 0 10px',
                                 fontSize: '14px',
                                 fontWeight: 800,
-                                color: '#9f1239',
+                                color: 'var(--aiims-tint-rose-text)',
                               }}
                             >
                               Submit Revised Answer
@@ -1432,7 +1612,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                                   display: 'block',
                                   fontSize: '12px',
                                   fontWeight: 700,
-                                  color: '#334155',
+                                  color: 'var(--aiims-text-body)',
                                   marginBottom: '4px',
                                 }}
                               >
@@ -1447,7 +1627,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                                   width: '100%',
                                   padding: '8px 10px',
                                   borderRadius: '6px',
-                                  border: '1px solid #cbd5e1',
+                                  border: '1px solid var(--aiims-border-card)',
                                   boxSizing: 'border-box',
                                   fontFamily: 'inherit',
                                   fontSize: '13px',
@@ -1462,7 +1642,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                                   display: 'block',
                                   fontSize: '12px',
                                   fontWeight: 700,
-                                  color: '#334155',
+                                  color: 'var(--aiims-text-body)',
                                   marginBottom: '4px',
                                 }}
                               >
@@ -1477,7 +1657,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                                   width: '100%',
                                   padding: '8px 10px',
                                   borderRadius: '6px',
-                                  border: '1px solid #cbd5e1',
+                                  border: '1px solid var(--aiims-border-card)',
                                   boxSizing: 'border-box',
                                   fontSize: '13px',
                                   outline: 'none',
@@ -1514,8 +1694,8 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                               gap: '12px',
                               padding: '12px 14px',
                               borderRadius: '8px',
-                              backgroundColor: '#fff1f2',
-                              border: '1px solid #fecdd3',
+                              backgroundColor: 'var(--aiims-tint-rose-bg)',
+                              border: '1px solid var(--aiims-tint-rose-border)',
                               flexWrap: 'wrap',
                             }}
                           >
@@ -1523,7 +1703,7 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                               style={{
                                 fontSize: '13px',
                                 fontWeight: 700,
-                                color: '#9f1239',
+                                color: 'var(--aiims-tint-rose-text)',
                               }}
                             >
                               Action Needed: The evaluator requested revisions on this task.

@@ -10,15 +10,30 @@ export const loginSchema = z.object({
     .email('Enter a valid email address.')
     .toLowerCase(),
   password: z.string().min(1, 'Password is required'),
+  /** Which sign-in page was used; the staff page only signs in staff accounts. */
+  portal: z.enum(['student', 'staff']).optional(),
 });
 
 export type LoginInput = z.infer<typeof loginSchema>;
 
 export type LearnerTrack = 'Student' | 'Entrepreneur';
 
+// Full name: letters (any script), combining marks, spaces, apostrophes, hyphens and periods; 2-100 chars.
+// Rejects markup, digits and symbols at the API boundary (QA BUG-004).
+const FULL_NAME_PATTERN = /^[\p{L}\p{M}][\p{L}\p{M} .'’-]*$/u;
+export const fullNameSchema = z
+  .string()
+  .trim()
+  .min(2, 'Please enter your full name.')
+  .max(100, 'Full name must be 100 characters or fewer.')
+  .regex(
+    FULL_NAME_PATTERN,
+    'Full name can only contain letters, spaces, hyphens, apostrophes and periods.'
+  );
+
 export const registerSchema = z
   .object({
-    name: z.string().trim().min(2, 'Please enter your full name.'),
+    name: fullNameSchema,
     email: z.string().trim().toLowerCase().email('Enter a valid email address.'),
     password: z
       .string()
@@ -235,7 +250,12 @@ export const registerSchema = z
 export type RegisterInput = z.infer<typeof registerSchema>;
 
 export const updateProfileSchema = z.object({
-  name: z.string().trim().min(2, 'Name must be at least 2 characters').optional(),
+  name: z
+    .string()
+    .trim()
+    .min(2, 'Name must be at least 2 characters')
+    .max(100, 'Name cannot exceed 100 characters')
+    .optional(),
   role: z.string().trim().optional(),
   college: z.string().trim().optional(),
   targetGoal: z.string().trim().optional(),

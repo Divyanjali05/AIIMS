@@ -12,8 +12,8 @@
  * 6. AI RADAR — Discover AI opportunities
  * 7. AI RELEVANCE — Why This Matters to You
  * 8. PROBLEM SOLVER — Solve a Real Problem
- * 9. BUILD — Create a Project
- * 10. IMPROVE — Continuous Improvement
+ * 9. PROJECTS — Create a Project
+ * 10. MENTOR WORKSPACE — Continuous Improvement
  */
 
 export const MIN_COMPLETED_QUESTIONS_FOR_WALLET = 3;
@@ -138,7 +138,7 @@ export const CANONICAL_CURRICULUM_STAGES: readonly CanonicalStageDefinition[] = 
     id: 'build',
     order: 9,
     stageNumberStr: 'Stage 09',
-    name: 'BUILD',
+    name: 'PROJECTS',
     subtitle: 'Create a Project',
     description: 'Turn your solved workflows into reusable projects and prototypes.',
     targetTab: 'build',
@@ -149,7 +149,7 @@ export const CANONICAL_CURRICULUM_STAGES: readonly CanonicalStageDefinition[] = 
     id: 'improve',
     order: 10,
     stageNumberStr: 'Stage 10',
-    name: 'IMPROVE',
+    name: 'MENTOR WORKSPACE',
     subtitle: 'Continuous Improvement',
     description: 'Review updated insights, calibrate skills, and pursue continuous mastery.',
     targetTab: 'mentor',

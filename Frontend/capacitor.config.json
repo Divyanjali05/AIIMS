@@ -3,7 +3,7 @@
   "appName": "AIIMS",
   "webDir": "dist",
   "server": {
-    "cleartext": true,
+    "cleartext": false,
     "androidScheme": "https"
   },
   "plugins": {

@@ -18,6 +18,24 @@ const INSECURE_JWT_DEFAULTS = [
   '123456',
 ];
 
+const INSECURE_TOTP_DEFAULTS = [
+  '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff',
+  '0000000000000000000000000000000000000000000000000000000000000000',
+  'secret',
+  'default',
+  'test',
+  'changeme',
+];
+
+export function isValidProductionTotpKey(rawKey?: string | null): boolean {
+  const trimmed = rawKey?.trim() || '';
+  if (!trimmed) return false;
+  if (INSECURE_TOTP_DEFAULTS.some((d) => d.toLowerCase() === trimmed.toLowerCase())) {
+    return false;
+  }
+  return /^[0-9a-fA-F]{64}$/.test(trimmed) || trimmed.length >= 32;
+}
+
 /**
  * Validates startup configuration for production environments.
  * In production (NODE_ENV=production), throws fatal error if:
@@ -82,6 +100,38 @@ export function validateStartupConfig(env: NodeJS.ProcessEnv = process.env): voi
     throw new Error(
       'FATAL: Configuration error for variable ENABLE_TEST_DETERMINISTIC_RUNNER: test runner must never be enabled in production.'
     );
+  }
+
+  // 5. TOTP_ENCRYPTION_KEY validation (required in production for staff 2FA encryption at rest)
+  const totpKey = env.TOTP_ENCRYPTION_KEY?.trim();
+  if (!totpKey) {
+    throw new Error(
+      'FATAL: Configuration error for variable TOTP_ENCRYPTION_KEY: variable is missing in production.'
+    );
+  }
+  if (!isValidProductionTotpKey(totpKey)) {
+    throw new Error(
+      'FATAL: Configuration error for variable TOTP_ENCRYPTION_KEY: must be a strong 64-char hex key or >= 32-character secret (placeholder values prohibited) in production.'
+    );
+  }
+
+  // 6. Forbid developer console OTP fallback in production
+  if (env.ALLOW_DEV_CONSOLE_OTP === 'true') {
+    throw new Error(
+      'FATAL: Configuration error for variable ALLOW_DEV_CONSOLE_OTP: developer console OTP fallback must never be enabled in production.'
+    );
+  }
+
+  // 7. SMTP configuration validation when production Email OTP is enabled
+  if (env.EMAIL_OTP_ENABLED !== 'false') {
+    const missingSmtp = ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS'].filter(
+      (k) => !env[k] || !env[k]!.trim()
+    );
+    if (missingSmtp.length > 0) {
+      throw new Error(
+        `FATAL: Configuration error for variable ${missingSmtp.join(', ')}: required when Email OTP is enabled in production.`
+      );
+    }
   }
 }
 

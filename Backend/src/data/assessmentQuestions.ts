@@ -201,7 +201,7 @@ export const ASSESSMENT_QUESTIONS: QuestionData[] = [
     selectionType: 'multi',
     minSelections: 1,
     options: [
-      { id: 'q2_a', label: 'ChatGPT (OpenAI / GPT-4o)', icon: '🤖' },
+      { id: 'q2_a', label: 'ChatGPT (OpenAI)', icon: '🤖' },
       { id: 'q2_b', label: 'Claude (Anthropic)', icon: '🧠' },
       { id: 'q2_c', label: 'Google Gemini', icon: '✨' },
       { id: 'q2_d', label: 'Cursor / GitHub Copilot / Coding Assistants', icon: '💻' },

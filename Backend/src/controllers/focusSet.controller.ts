@@ -41,7 +41,8 @@ export const getFocusSetsOverviewHandler = async (req: AuthenticatedRequest, res
   try {
     if (!req.user) return res.status(401).json({ error: 'Authentication required' });
     const learnerId = String(req.user.id || req.user._id);
-    const overview = await FocusSetService.getOverview(learnerId);
+    const rawCategory = typeof req.query.category === 'string' ? req.query.category.trim() : '';
+    const overview = await FocusSetService.getOverview(learnerId, rawCategory || undefined);
     return res.status(200).json({ success: true, ...overview });
   } catch (err) {
     logger.error('[FocusSetController] getOverview error:', err);
@@ -54,6 +55,7 @@ export const listFocusSetsHandler = async (req: AuthenticatedRequest, res: Respo
     if (!req.user) return res.status(401).json({ error: 'Authentication required' });
     const learnerId = String(req.user.id || req.user._id);
     const rawDiff = String(req.query.difficulty || 'Easy').trim();
+    const rawCategory = typeof req.query.category === 'string' ? req.query.category.trim() : '';
     const difficulty =
       rawDiff.toLowerCase() === 'hard'
         ? 'Hard'
@@ -61,7 +63,11 @@ export const listFocusSetsHandler = async (req: AuthenticatedRequest, res: Respo
           ? 'Medium'
           : 'Easy';
 
-    const result = await FocusSetService.listSetsByDifficulty(learnerId, difficulty);
+    const result = await FocusSetService.listSetsByDifficulty(
+      learnerId,
+      difficulty,
+      rawCategory || undefined
+    );
     return res.status(200).json({ success: true, ...result });
   } catch (err) {
     logger.error('[FocusSetController] listFocusSets error:', err);

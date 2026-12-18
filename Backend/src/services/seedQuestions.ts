@@ -4,6 +4,8 @@ import { SEED_INSTITUTES, DEFAULT_TASKS } from '../data/aiimsCatalog';
 import { toJsonInput } from '../utils/userMapper';
 import { CLARITY_30_APPROVED_QUESTIONS } from '../data/clarityQuestionBank';
 import { FOCUS_45_APPROVED_QUESTIONS } from '../data/focusQuestionBank';
+import { RETIRED_FOCUS_TITLES } from '../data/retiredFocusTitles';
+import { TOOL_CAPABILITY_BACKFILL } from '../data/toolCapabilityBackfill';
 
 export interface SeedQuestionDefinition {
   questionId: string;
@@ -574,11 +576,47 @@ export async function initSeedQuestions(): Promise<number> {
       });
       synced++;
     }
+
+    await correctRetiredFocusSetTitles();
   } catch (e: any) {
     console.warn('[QuestionBank] Seed question sync notice:', e.message);
   }
 
   return synced;
+}
+
+/** Focus sets store a copy of each question title; bring copies of mismatched seed titles up to date. */
+export async function correctRetiredFocusSetTitles(): Promise<number> {
+  const wrongTitles = Object.values(RETIRED_FOCUS_TITLES);
+  const stale = await prisma.focusSetQuestion.findMany({
+    where: { title: { in: wrongTitles } },
+    select: { id: true, questionId: true, title: true },
+  });
+
+  let corrected = 0;
+  for (const item of stale) {
+    if (!item.questionId || RETIRED_FOCUS_TITLES[item.questionId] !== item.title) continue;
+    const seed = FOCUS_45_APPROVED_QUESTIONS.find((q) => q.questionId === item.questionId);
+    if (!seed) continue;
+    await prisma.focusSetQuestion.update({ where: { id: item.id }, data: { title: seed.title } });
+    corrected++;
+  }
+  return corrected;
+}
+
+/** Fills in capabilities for imported tools that have none; never overwrites existing values. */
+export async function backfillToolCapabilities(): Promise<number> {
+  const emptyTools = await prisma.aiTool.findMany({
+    where: { id: { in: Object.keys(TOOL_CAPABILITY_BACKFILL) }, capabilities: { isEmpty: true } },
+    select: { id: true },
+  });
+  for (const tool of emptyTools) {
+    await prisma.aiTool.update({
+      where: { id: tool.id },
+      data: { capabilities: TOOL_CAPABILITY_BACKFILL[tool.id] },
+    });
+  }
+  return emptyTools.length;
 }
 
 /**
@@ -625,5 +663,11 @@ export async function seedReferenceCatalog(): Promise<void> {
     }
   } catch (err: any) {
     console.warn('[SeedCatalog] Task seed notice:', err.message);
+  }
+
+  try {
+    await backfillToolCapabilities();
+  } catch (err: any) {
+    console.warn('[SeedCatalog] Tool capability backfill notice:', err.message);
   }
 }

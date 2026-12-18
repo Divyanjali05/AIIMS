@@ -18,6 +18,8 @@ import { Button } from '../common/Button';
 import { Badge } from '../common/Badge';
 import { AITool, MARKET_TIER_DEFINITIONS, MarketTier } from '../../types';
 import { MarketTierBadge } from './MarketTierBadge';
+import { sanitizeExternalNavigationUrl } from '../../utils/urlSecurity';
+import { formatDate } from '../../utils/formatDate';
 
 export interface ToolDetailModalProps {
   tool: AITool | null;
@@ -51,17 +53,7 @@ export const ToolDetailModal: React.FC<ToolDetailModalProps> = ({
   const tierMeta = tierNum ? MARKET_TIER_DEFINITIONS[tierNum] : null;
 
   // Format verification timestamp safely
-  const formatTimestamp = (iso?: string | null) => {
-    if (!iso) return null;
-    try {
-      const d = new Date(iso);
-      return isNaN(d.getTime())
-        ? iso
-        : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-    } catch {
-      return iso;
-    }
-  };
+  const formatTimestamp = (iso?: string | null) => (iso ? formatDate(iso, iso) : null);
 
   const verifiedDate = formatTimestamp(tool.pricingVerifiedAt || tool.lastVerifiedAt);
 
@@ -161,9 +153,9 @@ export const ToolDetailModal: React.FC<ToolDetailModalProps> = ({
           </p>
 
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
-            {tool.officialWebsite && (
+            {sanitizeExternalNavigationUrl(tool.officialWebsite) && (
               <a
-                href={tool.officialWebsite}
+                href={sanitizeExternalNavigationUrl(tool.officialWebsite)!}
                 target="_blank"
                 rel="noopener noreferrer"
                 style={{
@@ -180,24 +172,25 @@ export const ToolDetailModal: React.FC<ToolDetailModalProps> = ({
               </a>
             )}
 
-            {tool.websiteUrl && tool.websiteUrl !== tool.officialWebsite && (
-              <a
-                href={tool.websiteUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  fontSize: '12.5px',
-                  fontWeight: 600,
-                  color: 'var(--aiims-text-muted, #64748b)',
-                  textDecoration: 'none',
-                }}
-              >
-                Product Page <ExternalLink size={12} />
-              </a>
-            )}
+            {sanitizeExternalNavigationUrl(tool.websiteUrl) &&
+              tool.websiteUrl !== tool.officialWebsite && (
+                <a
+                  href={sanitizeExternalNavigationUrl(tool.websiteUrl)!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    fontSize: '12.5px',
+                    fontWeight: 600,
+                    color: 'var(--aiims-text-muted, #64748b)',
+                    textDecoration: 'none',
+                  }}
+                >
+                  Product Page <ExternalLink size={12} />
+                </a>
+              )}
           </div>
         </div>
 
@@ -362,9 +355,9 @@ export const ToolDetailModal: React.FC<ToolDetailModalProps> = ({
               paddingTop: '4px',
             }}
           >
-            {tool.pricingSourceUrl && (
+            {sanitizeExternalNavigationUrl(tool.pricingSourceUrl) && (
               <a
-                href={tool.pricingSourceUrl}
+                href={sanitizeExternalNavigationUrl(tool.pricingSourceUrl)!}
                 target="_blank"
                 rel="noopener noreferrer"
                 style={{

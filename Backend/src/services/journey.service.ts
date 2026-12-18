@@ -12,6 +12,12 @@
  * 6. Authoritative Next Best Learning Action recommendation based on verified learner state.
  */
 
+import {
+  getSubmissionScore,
+  getSubmissionStage,
+  isFocusAttempt,
+  type SubmissionStage,
+} from '../utils/submissionStage';
 import { prisma, isDatabaseConnected } from '../config/prisma';
 import {
   IUser,
@@ -27,6 +33,7 @@ import {
 import { FocusSessionService } from './focusSession.service';
 import { isValidId, toArray, toRecord, withLegacyId } from '../utils/id';
 import { userRecordToIUser } from '../utils/userMapper';
+import { getBaselinePercentScore, normalizeCapabilityScores } from '../utils/assessmentScore';
 import {
   MIN_COMPLETED_QUESTIONS_FOR_WALLET,
   isWalletUnlocked,
@@ -91,8 +98,15 @@ export interface HistoricalAssessmentRecord {
   track?: string;
   score: number | null;
   maxScore: number;
-  status: 'completed' | 'in_progress' | 'abandoned';
+  /** `pending_review` = submitted work that an evaluator has not finished reviewing. */
+  status: 'completed' | 'in_progress' | 'pending_review' | 'abandoned';
   date: string;
+  questionId?: string;
+  /** Set when the work was sent to an evaluator. */
+  submissionId?: string;
+  reviewStage?: SubmissionStage;
+  /** Where the Clarity challenge can be opened; absent when it is not linked to a level. */
+  clarityLink?: { stream: string; course: string; level: string; question: string };
   timeTakenSeconds?: number;
   rubricSummary?: string;
   rubrics?: Array<{ criterion: string; score: number; maxScore: number; comment?: string }>;
@@ -104,6 +118,8 @@ export interface AssessmentHistoryResult {
   limit: number;
   totalRecords: number;
   totalPages: number;
+  /** Records before the type, status and date filters. */
+  unfilteredTotal: number;
   records: HistoricalAssessmentRecord[];
 }
 
@@ -137,6 +153,7 @@ export interface FocusActivityResult {
   todayBreakMinutes: number;
   todayCompletedSessions: number;
   totalCompletedSessions: number;
+  averageAccuracyPct: number | null;
   recentSessions: Array<{
     sessionId: string;
     trackTitle: string;
@@ -144,6 +161,8 @@ export interface FocusActivityResult {
     actualFocusMinutes: number;
     status: string;
     completedAt: string | null;
+    difficulty?: string | null;
+    accuracyPct?: number | null;
   }>;
   dataRulesNotice: string;
 }
@@ -168,10 +187,16 @@ export interface AssessmentHistoryOptions {
   page?: number;
   limit?: number;
   type?: 'all' | 'diagnostic' | 'clarity' | 'focus' | 'submission';
-  status?: 'all' | 'completed' | 'in_progress' | 'abandoned';
+  status?: 'all' | 'completed' | 'in_progress' | 'pending_review' | 'abandoned';
   startDate?: string;
   endDate?: string;
 }
+
+const HISTORY_STATUS_BY_STAGE: Record<SubmissionStage, HistoricalAssessmentRecord['status']> = {
+  awaiting_review: 'pending_review',
+  revision_requested: 'in_progress',
+  evaluated: 'completed',
+};
 
 export class JourneyService {
   /**
@@ -198,8 +223,6 @@ export class JourneyService {
 
     // Diagnostic Assessment completion state
     const isAssessmentDone = learner.assessment?.status === 'completed';
-    const isAnalysisViewed = learner.analysis?.status === 'viewed';
-    const isAnalysisUnlocked = learner.analysis?.status === 'unlocked' || isAnalysisViewed;
 
     // AI Wallet state
     const walletCount = learner.aiWallet?.userTools?.length || 0;
@@ -221,11 +244,18 @@ export class JourneyService {
     }
 
     // Focus state from FocusSessionService
-    const focusDaily = await FocusSessionService.getDailyStats(learnerId);
+    const focusDaily = await this.getFocusActivity(learnerId);
     const isFocusSelected =
-      learner.focus?.status === 'active' ||
       focusDaily.totalCompletedSessions > 0 ||
-      !!learner.focus?.selectedTrack;
+      !!learner.focus?.selectedTrack ||
+      clarityAttempts.some(isFocusAttempt);
+
+    // Practice opens only after the profile, so practice activity also means it was reached
+    const isAnalysisViewed =
+      learner.analysis?.status === 'viewed' ||
+      Boolean((learner.analysis as any)?.aiProfile) ||
+      (isAssessmentDone && (isClarityCompleted || isFocusSelected));
+    const isAnalysisUnlocked = learner.analysis?.status === 'unlocked' || isAnalysisViewed;
 
     // AI Wallet unlock and completion logic
     const walletUnlocked = isWalletUnlocked(learner);
@@ -255,22 +285,10 @@ export class JourneyService {
         completionDate: isAssessmentDone
           ? (learner.assessment?.completedAt ?? undefined)
           : undefined,
-        score: isAssessmentDone
-          ? learner.assessment?.evaluationResult?.percentageScore ||
-            (learner.assessment?.scores
-              ? Math.round(
-                  (Object.values(learner.assessment.scores as Record<string, number>).reduce(
-                    (a, b) => a + b,
-                    0
-                  ) /
-                    25) *
-                    100
-                )
-              : 85)
-          : null,
+        score: isAssessmentDone ? getBaselinePercentScore(learner.assessment) : null,
         highlight: isAssessmentDone
           ? `Top Capability: ${learner.analysis?.topCapability || 'Workflow Design'}`
-          : 'Awards +50 AC on completion',
+          : 'Awards +100 XP on completion',
       },
       {
         id: 'profile',
@@ -290,27 +308,26 @@ export class JourneyService {
       {
         id: 'clarity',
         order: 3,
-        name: 'Clarity Lab',
+        name: 'Clarity',
         subtitle: 'Deliberate AI Practice',
         status: isClarityCompleted ? 'completed' : isAnalysisViewed ? 'current' : 'locked',
         description: 'Solve real AI workflow challenges with multi-criteria rubric evaluations.',
         targetTab: 'clarity',
-        actionLabel: isClarityCompleted ? 'Continue Clarity' : 'Enter Clarity Lab',
+        actionLabel: isClarityCompleted ? 'Continue Clarity' : 'Open Clarity',
         highlight: `Current Difficulty: ${highestLevel} (${totalClarityAttempts} attempts)`,
       },
       {
         id: 'focus',
         order: 4,
-        name: 'Focus Track',
-        subtitle: 'Deep Work & Specialization',
+        name: 'Focus',
+        subtitle: 'Timed Practice Sets',
         status: isFocusSelected ? 'completed' : isClarityCompleted ? 'current' : 'locked',
-        description:
-          'Execute focused study blocks on chosen AI capability tracks with authoritative timekeeping.',
+        description: 'Practise with timed question sets at Easy, Medium and Hard levels.',
         targetTab: 'focus',
-        actionLabel: isFocusSelected ? 'Open Focus' : 'Choose Focus Track',
+        actionLabel: isFocusSelected ? 'Open Focus' : 'Choose a Practice Set',
         highlight:
-          focusDaily.todayFocusHours > 0
-            ? `${focusDaily.todayFocusHours} hrs focused today`
+          focusDaily.todayFocusMinutes > 0
+            ? `${focusDaily.todayFocusMinutes} min practised today`
             : 'Concentrate on high-priority track',
       },
       {
@@ -376,7 +393,7 @@ export class JourneyService {
       {
         id: 'build',
         order: 9,
-        name: 'Projects Workspace',
+        name: 'Projects',
         subtitle: 'Production Scaffolding',
         status: isBuildDone ? 'completed' : isSolverDone ? 'current' : 'locked',
         description: 'Translate architecture blueprints into production codebase templates.',
@@ -386,12 +403,12 @@ export class JourneyService {
       {
         id: 'mentor',
         order: 10,
-        name: 'AI Mentor',
+        name: 'Mentor Workspace',
         subtitle: 'Continuous Calibration',
         status: isMentorAvailable ? 'current' : 'locked',
         description: 'Adaptive AI mentorship and personalized growth trajectory recommendations.',
         targetTab: 'mentor',
-        actionLabel: isMentorAvailable ? 'Consult AI Mentor' : 'Locked (Complete Assessment)',
+        actionLabel: isMentorAvailable ? 'Open Mentor Workspace' : 'Locked (Complete Assessment)',
       },
     ];
 
@@ -437,8 +454,8 @@ export class JourneyService {
         completedTopicsCount: clarityProgressions.length,
       },
       focusSummary: {
-        todayFocusMinutes: Math.round(focusDaily.todayFocusSeconds / 60),
-        todayBreakMinutes: Math.round(focusDaily.todayBreakSeconds / 60),
+        todayFocusMinutes: focusDaily.todayFocusMinutes,
+        todayBreakMinutes: focusDaily.todayBreakMinutes,
         todayCompletedSessions: focusDaily.todayCompletedSessions,
         totalCompletedSessions: focusDaily.totalCompletedSessions,
       },
@@ -460,7 +477,7 @@ export class JourneyService {
       return {
         actionTitle: 'Complete Baseline Assessment',
         actionReason:
-          'Take your 25-question multidimensional baseline to discover your top AI capability and unlock your profile (+50 AC).',
+          'Take your 25-question multidimensional baseline to discover your top AI capability and unlock your profile (+100 XP).',
         targetTab: 'assessment',
         actionButtonLabel: 'Start Assessment',
         isLocked: false,
@@ -480,22 +497,22 @@ export class JourneyService {
 
     if (!isClarityCompleted) {
       return {
-        actionTitle: 'Practice in Clarity Lab',
+        actionTitle: 'Practice in Clarity',
         actionReason:
           'Solve practical AI tasks with multi-criteria rubric evaluations to build repeatable capability.',
         targetTab: 'clarity',
-        actionButtonLabel: 'Enter Clarity Lab',
+        actionButtonLabel: 'Open Clarity',
         isLocked: false,
       };
     }
 
     if (!isFocusSelected) {
       return {
-        actionTitle: 'Start a Focus Session',
+        actionTitle: 'Start a Focus Practice Set',
         actionReason:
-          'Concentrate on your chosen capability track with authoritative Pomodoro cycles and zero distractions.',
+          'Strengthen your problem-solving with timed question sets at Easy, Medium, or Hard difficulty.',
         targetTab: 'focus',
-        actionButtonLabel: 'Start Focus Session',
+        actionButtonLabel: 'Open Focus',
         isLocked: false,
       };
     }
@@ -526,7 +543,7 @@ export class JourneyService {
       actionReason:
         'Score 85%+ on two consecutive Clarity tasks to level up and deepen your AI engineering mental models.',
       targetTab: 'clarity',
-      actionButtonLabel: 'Continue Clarity Lab',
+      actionButtonLabel: 'Continue Clarity',
       isLocked: false,
     };
   }
@@ -547,18 +564,7 @@ export class JourneyService {
 
     // 1. Diagnostic Assessment record
     if (learner.assessment?.status === 'completed') {
-      const percentageScore =
-        learner.assessment?.evaluationResult?.percentageScore ||
-        (learner.assessment?.scores
-          ? Math.round(
-              (Object.values(learner.assessment.scores as Record<string, number>).reduce(
-                (a, b) => a + b,
-                0
-              ) /
-                25) *
-                100
-            )
-          : 85);
+      const percentageScore = getBaselinePercentScore(learner.assessment);
 
       allRecords.push({
         id: `diag-${learnerId}`,
@@ -574,7 +580,7 @@ export class JourneyService {
           learner.createdAt?.toISOString?.() ||
           new Date().toISOString(),
         rubricSummary:
-          '25 questions evaluated across 5 core dimensions: Understanding, Using, Solving, Scaling, and Adapting.',
+          '25 questions evaluated across 5 core capabilities: Using, Understanding, Solving, Checking, and Adapting.',
         details: learner.assessment?.scores,
       });
     } else if (learner.assessment?.status === 'in_progress') {
@@ -594,16 +600,35 @@ export class JourneyService {
 
     // 2. Clarity Attempts
     const questionAttempts = await this.getLearnerQuestionAttempts(learnerId);
-    const attemptsByTopic = new Map<string, number>();
-
+    const submissions = await this.getLearnerSubmissions(learnerId);
+    const submissionByTask = new Map(submissions.map((sub) => [String(sub.taskId), sub]));
+    const remainingAttempts = new Map<string, number>();
     for (const qa of questionAttempts) {
-      const topicKey = `${qa.topic}-${qa.questionId}`;
-      const count = (attemptsByTopic.get(topicKey) || 0) + 1;
-      attemptsByTopic.set(topicKey, count);
+      remainingAttempts.set(qa.questionId, (remainingAttempts.get(qa.questionId) || 0) + 1);
+    }
+    const mergedSubmissionIds = new Set<string>();
 
-      const isFocus = qa.track === 'Focus' || qa.topic?.toLowerCase().includes('focus');
+    // Newest first, so the first attempt seen for a question is its latest one
+    for (const qa of questionAttempts) {
+      const count = remainingAttempts.get(qa.questionId) || 1;
+      remainingAttempts.set(qa.questionId, count - 1);
+
+      // The latest attempt and its evaluator submission are the same piece of work: one record
+      const linkedSub = submissionByTask.get(qa.questionId);
+      const linkedSubId = linkedSub ? String(linkedSub._id || linkedSub.id) : undefined;
+      const sub = linkedSubId && !mergedSubmissionIds.has(linkedSubId) ? linkedSub : undefined;
+      if (sub && linkedSubId) mergedSubmissionIds.add(linkedSubId);
+      const reviewStage = sub ? getSubmissionStage(sub.status) : undefined;
+
+      const isFocus = isFocusAttempt(qa) || qa.topic?.toLowerCase().includes('focus');
       const attemptType: 'clarity' | 'focus' = isFocus ? 'focus' : 'clarity';
-      const title = isFocus ? `Focus Challenge: ${qa.topic}` : `Clarity Lab: ${qa.topic}`;
+      const title =
+        sub?.taskTitle || (isFocus ? `Focus Challenge: ${qa.topic}` : `Clarity: ${qa.topic}`);
+      const recordStatus = reviewStage
+        ? HISTORY_STATUS_BY_STAGE[reviewStage]
+        : qa.evaluationStatus === 'EVALUATED'
+          ? 'completed'
+          : 'pending_review';
 
       allRecords.push({
         id: qa.attemptId,
@@ -613,9 +638,15 @@ export class JourneyService {
         topic: qa.topic,
         level: qa.level,
         track: qa.track || 'General',
-        score: qa.score,
+        // No score until the evaluator finishes: keeps provisional 0s out of charts and averages
+        score:
+          recordStatus === 'pending_review'
+            ? null
+            : ((sub && getSubmissionScore(sub.rubricScores)) ?? qa.score),
         maxScore: 100,
-        status: qa.evaluationStatus === 'EVALUATED' ? 'completed' : 'in_progress',
+        status: recordStatus,
+        questionId: qa.questionId,
+        ...(sub ? { submissionId: linkedSubId, reviewStage } : {}),
         date: qa.submittedAt ? new Date(qa.submittedAt).toISOString() : new Date().toISOString(),
         timeTakenSeconds: qa.timeTakenSeconds,
         rubricSummary: `${qa.rubricFeedback?.length || 0} rubric criteria evaluated`,
@@ -642,6 +673,7 @@ export class JourneyService {
           score: null,
           maxScore: 100,
           status: assign.status === 'ABANDONED' ? 'abandoned' : 'in_progress',
+          questionId: assign.questionId,
           date: assign.assignedAt
             ? new Date(assign.assignedAt).toISOString()
             : new Date().toISOString(),
@@ -652,25 +684,23 @@ export class JourneyService {
     }
 
     // 4. Evaluator Submissions
-    const submissions = await this.getLearnerSubmissions(learnerId);
     for (const sub of submissions) {
-      const isAccepted = sub.status === 'accepted' || sub.status === 'feedback_given';
-      const rubricScores = sub.rubricScores || {};
-      const scoreVals = Object.values(rubricScores) as number[];
-      const avgScore =
-        scoreVals.length > 0
-          ? Math.round((scoreVals.reduce((a, b) => a + b, 0) / (scoreVals.length * 5)) * 100)
-          : null;
+      const submissionId = String(sub._id || sub.id || sub.taskId);
+      if (mergedSubmissionIds.has(submissionId)) continue;
+      const reviewStage = getSubmissionStage(sub.status);
 
       allRecords.push({
-        id: String(sub._id || sub.id || sub.taskId),
+        id: submissionId,
         attemptNumber: (sub.revisionCount || 0) + 1,
         type: 'submission',
         title: sub.taskTitle || 'Applied Challenge Submission',
         topic: 'Applied Practice',
-        score: avgScore,
+        score: reviewStage === 'awaiting_review' ? null : getSubmissionScore(sub.rubricScores),
         maxScore: 100,
-        status: isAccepted ? 'completed' : 'in_progress',
+        status: HISTORY_STATUS_BY_STAGE[reviewStage],
+        questionId: sub.taskId,
+        submissionId,
+        reviewStage,
         date: sub.submittedAt ? new Date(sub.submittedAt).toISOString() : new Date().toISOString(),
         rubricSummary: sub.writtenFeedback || `Status: ${sub.status}`,
       });
@@ -678,7 +708,9 @@ export class JourneyService {
 
     let filtered = allRecords;
     if (query.type && query.type !== 'all') {
-      filtered = filtered.filter((r) => r.type === query.type);
+      filtered = filtered.filter(
+        (r) => r.type === query.type || (query.type === 'submission' && Boolean(r.submissionId))
+      );
     }
 
     if (query.status && query.status !== 'all') {
@@ -702,14 +734,53 @@ export class JourneyService {
     const totalPages = Math.max(1, Math.ceil(totalRecords / limit));
     const offset = (page - 1) * limit;
     const paginatedRecords = filtered.slice(offset, offset + limit);
+    await this.attachClarityLinks(paginatedRecords);
 
     return {
       page,
       limit,
       totalRecords,
       totalPages,
+      unfilteredTotal: allRecords.length,
       records: paginatedRecords,
     };
+  }
+
+  /** Adds the stream, course and level each Clarity question can be opened from. */
+  private static async attachClarityLinks(records: HistoricalAssessmentRecord[]): Promise<void> {
+    const questionIds = records.flatMap((r) => (r.questionId ? [r.questionId] : []));
+    if (questionIds.length === 0) return;
+    const links = await prisma.clarityLevelQuestion.findMany({
+      where: {
+        questionId: { in: questionIds },
+        level: {
+          isPublished: true,
+          isActive: true,
+          course: { deletedAt: null, stream: { deletedAt: null } },
+        },
+      },
+      select: {
+        questionId: true,
+        level: {
+          select: {
+            id: true,
+            courseId: true,
+            course: { select: { stream: { select: { slug: true } } } },
+          },
+        },
+      },
+    });
+    const linkByQuestion = new Map(links.map((link) => [link.questionId, link.level]));
+    for (const record of records) {
+      const level = record.questionId ? linkByQuestion.get(record.questionId) : undefined;
+      if (!level || !record.questionId) continue;
+      record.clarityLink = {
+        stream: level.course.stream.slug,
+        course: level.courseId,
+        level: level.id,
+        question: record.questionId,
+      };
+    }
   }
 
   /**
@@ -725,15 +796,9 @@ export class JourneyService {
 
     let highestLevel = 'Easy';
     let totalAttemptsCount = 0;
-    let scoreSum = 0;
-    let scoredAttemptsCount = 0;
 
     const topics = progressions.map((prog) => {
       totalAttemptsCount += prog.totalAttempts || 0;
-      if (prog.lastScore !== undefined && prog.lastScore !== null) {
-        scoreSum += prog.lastScore;
-        scoredAttemptsCount++;
-      }
       if (prog.currentLevel === 'Hard') highestLevel = 'Hard';
       else if (prog.currentLevel === 'Medium' && highestLevel !== 'Hard') highestLevel = 'Medium';
 
@@ -756,8 +821,14 @@ export class JourneyService {
       rubricCount: a.rubricFeedback?.length || 0,
     }));
 
+    // Every scored attempt counts once. Per-topic last scores would leave out earlier attempts.
+    const clarityScores = attempts
+      .filter((a) => !isFocusAttempt(a) && typeof a.score === 'number')
+      .map((a) => a.score);
     const averageSubmittedScore =
-      scoredAttemptsCount > 0 ? Math.round(scoreSum / scoredAttemptsCount) : null;
+      clarityScores.length > 0
+        ? Math.round(clarityScores.reduce((sum, score) => sum + score, 0) / clarityScores.length)
+        : null;
 
     return {
       learnerId,
@@ -779,27 +850,73 @@ export class JourneyService {
       throw new Error('DATABASE_UNAVAILABLE');
     }
 
-    const dailyStats = await FocusSessionService.getDailyStats(learnerId);
-    const history = await FocusSessionService.getSessionHistory(learnerId, 'all');
+    // Focus is timed question sets. Sessions from the earlier focus timer still count for
+    // learners who have them.
+    const [dailyStats, history, setAttempts] = await Promise.all([
+      FocusSessionService.getDailyStats(learnerId),
+      FocusSessionService.getSessionHistory(learnerId, 'all'),
+      prisma.focusSetAttempt.findMany({
+        // `expired` marks attempts that were restarted or timed out without being submitted
+        where: { learnerId, status: 'submitted' },
+        select: {
+          id: true,
+          startedAt: true,
+          submittedAt: true,
+          timeSpentSeconds: true,
+          accuracyPct: true,
+          set: { select: { title: true, difficulty: true } },
+        },
+        orderBy: { startedAt: 'desc' },
+      }),
+    ]);
 
-    const recentSessions = history.slice(0, 10).map((s) => ({
-      sessionId: s.sessionId,
-      trackTitle: s.trackTitle,
-      intention: s.intention,
-      actualFocusMinutes: Math.round((s.accumulatedFocusSeconds || 0) / 60),
-      status: s.status,
-      completedAt: s.completedAt ? new Date(s.completedAt).toISOString() : null,
-    }));
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const attemptEnd = (a: (typeof setAttempts)[number]) => a.submittedAt || a.startedAt;
+    const attemptsToday = setAttempts.filter((a) => attemptEnd(a) >= startOfToday);
+    const practiceSecondsToday = attemptsToday.reduce((sum, a) => sum + a.timeSpentSeconds, 0);
+    const averageAccuracyPct =
+      setAttempts.length > 0
+        ? Math.round(setAttempts.reduce((sum, a) => sum + a.accuracyPct, 0) / setAttempts.length)
+        : null;
+
+    const recentSessions = [
+      ...setAttempts.slice(0, 10).map((a) => ({
+        sessionId: a.id,
+        trackTitle: a.set.title,
+        intention: null,
+        actualFocusMinutes: Math.round(a.timeSpentSeconds / 60),
+        status: 'completed',
+        completedAt: attemptEnd(a).toISOString(),
+        difficulty: a.set.difficulty,
+        accuracyPct: Math.round(a.accuracyPct),
+      })),
+      ...history.slice(0, 10).map((s) => ({
+        sessionId: s.sessionId,
+        trackTitle: s.trackTitle,
+        intention: s.intention,
+        actualFocusMinutes: Math.round((s.accumulatedFocusSeconds || 0) / 60),
+        status: s.status,
+        completedAt: s.completedAt ? new Date(s.completedAt).toISOString() : null,
+        difficulty: null,
+        accuracyPct: null,
+      })),
+    ]
+      .sort(
+        (a, b) => (Date.parse(b.completedAt || '') || 0) - (Date.parse(a.completedAt || '') || 0)
+      )
+      .slice(0, 10);
 
     return {
       learnerId,
-      todayFocusMinutes: Math.round(dailyStats.todayFocusSeconds / 60),
+      todayFocusMinutes: Math.round((dailyStats.todayFocusSeconds + practiceSecondsToday) / 60),
       todayBreakMinutes: Math.round(dailyStats.todayBreakSeconds / 60),
-      todayCompletedSessions: dailyStats.todayCompletedSessions,
-      totalCompletedSessions: dailyStats.totalCompletedSessions,
+      todayCompletedSessions: dailyStats.todayCompletedSessions + attemptsToday.length,
+      totalCompletedSessions: dailyStats.totalCompletedSessions + setAttempts.length,
+      averageAccuracyPct,
       recentSessions,
       dataRulesNotice:
-        'Focus time rules: Break duration is strictly excluded from focus time calculations. Abandoned sessions are recorded in audit logs but excluded from completed session totals.',
+        'Practice time and accuracy come from the timed sets you finish. Sets still in progress are not counted.',
     };
   }
 
@@ -842,25 +959,22 @@ export class JourneyService {
     }> = [];
 
     if (isAssessmentDone && learner.assessment?.scores) {
-      const dimMap: Record<string, string> = {
-        'Understanding AI': 'Theoretical Foundations',
-        'Using AI': 'Practical Prompting',
-        'Solving with AI': 'Workflow Architecture',
-        'Scaling with AI': 'Autonomous Systems',
-        'Adapting to AI': 'Continuous Meta-Learning',
-      };
+      const ranked = normalizeCapabilityScores(
+        learner.assessment.scores,
+        learner.assessment.evaluationResult
+      )
+        .map(({ name, score, domain }) => ({ name, score, domain }))
+        .sort((a, b) => b.score - a.score);
 
-      for (const [dim, rawScore] of Object.entries(
-        learner.assessment.scores as Record<string, number>
-      )) {
-        const normalized = Math.min(100, Math.round((Number(rawScore) / 5) * 100));
-        const item = { name: dim, score: normalized, domain: dimMap[dim] || 'AI Capability' };
+      strongestSkills.push(...ranked.filter((d) => d.score >= 70));
+      growthAreas.push(...ranked.filter((d) => d.score < 70).reverse());
 
-        if (normalized >= 70) {
-          strongestSkills.push(item);
-        } else {
-          growthAreas.push(item);
-        }
+      // Always surface at least one strength and one growth area, relative to the learner's own scores
+      if (strongestSkills.length === 0 && growthAreas.length > 1) {
+        strongestSkills.push(growthAreas.pop()!);
+      } else if (growthAreas.length === 0 && strongestSkills.length > 1) {
+        const lowest = strongestSkills[strongestSkills.length - 1];
+        if (lowest.score < strongestSkills[0].score) growthAreas.push(strongestSkills.pop()!);
       }
 
       const diagDate =
@@ -870,16 +984,7 @@ export class JourneyService {
       scoreTimeline.push({
         id: `diag-${learnerId}`,
         date: diagDate,
-        score:
-          learner.assessment?.evaluationResult?.percentageScore ||
-          Math.round(
-            (Object.values(learner.assessment.scores as Record<string, number>).reduce(
-              (a, b) => a + b,
-              0
-            ) /
-              25) *
-              100
-          ),
+        score: getBaselinePercentScore(learner.assessment) ?? 0,
         scoreType: 'diagnostic',
         label: 'Baseline Assessment Overall',
       });
@@ -896,11 +1001,11 @@ export class JourneyService {
 
       if (a.score >= 80) {
         if (!strongestSkills.some((s) => s.name === a.topic)) {
-          strongestSkills.push({ name: a.topic, score: a.score, domain: 'Clarity Lab' });
+          strongestSkills.push({ name: a.topic, score: a.score, domain: 'Clarity' });
         }
       } else if (a.score < 65) {
         if (!growthAreas.some((g) => g.name === a.topic)) {
-          growthAreas.push({ name: a.topic, score: a.score, domain: 'Clarity Lab' });
+          growthAreas.push({ name: a.topic, score: a.score, domain: 'Clarity' });
         }
       }
     }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
@@ -20,6 +20,10 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
+import { formatDateTime, formatTime } from '../../utils/formatDate';
+import { describeSubmissionPrice, useCreditPrices } from '../../hooks/useCreditPrices';
+import { ModalOverlay } from '../../components/common/ModalOverlay';
+import { describeLedgerReason, splitLedgerTotals } from '../../utils/ledgerText';
 
 export interface LedgerItem {
   id: string;
@@ -40,10 +44,15 @@ export interface LedgerItem {
 export const CreditsScreen: React.FC = () => {
   const { state } = useLearner();
   const { isDarkMode } = useTheme();
+  const creditPrices = useCreditPrices();
   const [selectedTx, setSelectedTx] = useState<LedgerItem | null>(null);
   const [activeFilter, setActiveFilter] = useState<'ALL' | 'EARN' | 'SPEND' | 'REFUND'>('ALL');
   const [ledgerTxs, setLedgerTxs] = useState<LedgerItem[]>([]);
   const [totalTxCount, setTotalTxCount] = useState<number>(0);
+  const [typeCounts, setTypeCounts] = useState<Record<
+    'ALL' | 'EARN' | 'SPEND' | 'REFUND',
+    number
+  > | null>(null);
   const [page, setPage] = useState<number>(0);
   const pageLimit = 10;
   const [stats, setStats] = useState<{
@@ -51,14 +60,17 @@ export const CreditsScreen: React.FC = () => {
     totalEarned: number | null;
     totalSpent: number | null;
     totalRefunded: number | null;
+    netAdjustment: number | null;
   }>({
     balance: null,
     totalEarned: null,
     totalSpent: null,
     totalRefunded: null,
+    netAdjustment: null,
   });
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [syncedAt, setSyncedAt] = useState<Date | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Authoritative XP Balance from profile
@@ -98,6 +110,7 @@ export const CreditsScreen: React.FC = () => {
       if (!isSilent) setIsLoading(true);
       else setIsRefreshing(true);
       setErrorMessage(null);
+      setSyncedAt(null);
 
       try {
         const res = await apiClient.getCreditsLedger({
@@ -108,16 +121,20 @@ export const CreditsScreen: React.FC = () => {
         if (res && Array.isArray(res.transactions)) {
           setLedgerTxs(res.transactions);
           setTotalTxCount(typeof res.total === 'number' ? res.total : res.transactions.length);
+          if (res.typeCounts) setTypeCounts(res.typeCounts);
+          const totals = splitLedgerTotals(res);
           setStats({
             balance: typeof res.balance === 'number' ? res.balance : 0,
-            totalEarned: res.totalEarned ?? 0,
-            totalSpent: res.totalSpent ?? 0,
-            totalRefunded: res.totalRefunded ?? 0,
+            totalEarned: totals.earned,
+            totalSpent: totals.spent,
+            totalRefunded: totals.refunded,
+            netAdjustment: totals.netAdjustment,
           });
+          if (isSilent) setSyncedAt(new Date());
         } else {
           setLedgerTxs([]);
           setTotalTxCount(0);
-          setErrorMessage(res?.error || 'Unable to load authoritative wallet ledger.');
+          setErrorMessage(res?.error || 'Unable to load your credit history.');
         }
       } catch (err: unknown) {
         const msg =
@@ -140,31 +157,6 @@ export const CreditsScreen: React.FC = () => {
   const filteredTransactions = ledgerTxs;
   const totalPages = Math.max(1, Math.ceil(totalTxCount / pageLimit));
 
-  // Counts for visible ledger page tabs
-  const earnCount = useMemo(() => ledgerTxs.filter((t) => t.type === 'EARN').length, [ledgerTxs]);
-  const spendCount = useMemo(() => ledgerTxs.filter((t) => t.type === 'SPEND').length, [ledgerTxs]);
-  const refundCount = useMemo(
-    () => ledgerTxs.filter((t) => t.type === 'REFUND').length,
-    [ledgerTxs]
-  );
-
-  const formatDate = (dateString?: string) => {
-    if (!dateString) return 'Recent';
-    try {
-      const d = new Date(dateString);
-      if (isNaN(d.getTime())) return dateString;
-      return d.toLocaleDateString(undefined, {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-    } catch {
-      return dateString;
-    }
-  };
-
   return (
     <div
       style={{
@@ -179,7 +171,7 @@ export const CreditsScreen: React.FC = () => {
       <PageHeader
         icon={<Award size={24} />}
         title="Credits Ledger & XP Recognition"
-        description="Authoritative dual-ledger tracking spendable AI utility credits alongside permanent capability experience points."
+        description="Your spendable AIIMS Credits (AC) and the experience points (XP) you have earned."
       />
 
       {/* ERROR NOTICE (IF ANY) */}
@@ -290,8 +282,8 @@ export const CreditsScreen: React.FC = () => {
                 lineHeight: 1.5,
               }}
             >
-              Spendable credits power LLM prompt derivations, Clarity laboratory simulations, and
-              tool queries. Earned through verified learning milestones.
+              Spend credits on the Baseline Assessment, Clarity and Focus submissions, and tool
+              queries. Evaluators award more for outstanding submissions.
             </p>
           </div>
 
@@ -308,7 +300,7 @@ export const CreditsScreen: React.FC = () => {
             <button
               onClick={() => fetchLedger(true)}
               disabled={isRefreshing}
-              title="Refresh Authoritative Balance"
+              title="Refresh balance"
               style={{
                 background: 'var(--aiims-bg-card, #ffffff)',
                 border: '1px solid var(--aiims-border-card, #e2e8f0)',
@@ -327,6 +319,16 @@ export const CreditsScreen: React.FC = () => {
               <RefreshCw size={13} className={isRefreshing ? 'spin' : ''} />
               {isRefreshing ? 'Syncing...' : 'Sync Balance'}
             </button>
+            <span
+              role="status"
+              style={{
+                fontSize: '12px',
+                fontWeight: 600,
+                color: 'var(--aiims-card-mint-text, #059669)',
+              }}
+            >
+              {syncedAt ? `✓ Synced at ${formatTime(syncedAt)}` : ''}
+            </span>
 
             <button
               onClick={runAudit}
@@ -468,162 +470,162 @@ export const CreditsScreen: React.FC = () => {
       </div>
 
       {/* METRICS ROW */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-          gap: '12px',
-        }}
-      >
-        <div
-          style={{
-            padding: '14px 16px',
-            backgroundColor: 'var(--aiims-card-mint-bg, #f0fdf4)',
-            borderRadius: '12px',
-            border: '1px solid var(--aiims-card-mint-border, #bbf7d0)',
-          }}
-        >
+      <div className="aiims-grid-host">
+        <div className="aiims-kpi-grid">
           <div
             style={{
-              fontSize: '11px',
-              fontWeight: 800,
-              color: 'var(--aiims-card-mint-text, #15803d)',
-              textTransform: 'uppercase',
-              letterSpacing: '0.5px',
+              padding: '14px 16px',
+              backgroundColor: 'var(--aiims-card-mint-bg, #f0fdf4)',
+              borderRadius: '12px',
+              border: '1px solid var(--aiims-card-mint-border, #bbf7d0)',
             }}
           >
-            Total Earned
+            <div
+              style={{
+                fontSize: '11px',
+                fontWeight: 800,
+                color: 'var(--aiims-card-mint-text, #15803d)',
+                textTransform: 'uppercase',
+                letterSpacing: '0.5px',
+              }}
+            >
+              Total Earned
+            </div>
+            <div
+              style={{
+                fontSize: '22px',
+                fontWeight: 800,
+                color: 'var(--aiims-card-mint-text, #15803d)',
+                fontFamily: "'Fredoka', sans-serif",
+                margin: '2px 0',
+              }}
+            >
+              {isLoading && stats.totalEarned === null
+                ? '...'
+                : errorMessage && stats.totalEarned === null
+                  ? '—'
+                  : `+${(stats.totalEarned ?? 0).toLocaleString()} AC`}
+            </div>
+            <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-muted, #64748b)' }}>
+              Welcome grant & evaluator awards
+            </div>
           </div>
-          <div
-            style={{
-              fontSize: '22px',
-              fontWeight: 800,
-              color: 'var(--aiims-card-mint-text, #15803d)',
-              fontFamily: "'Fredoka', sans-serif",
-              margin: '2px 0',
-            }}
-          >
-            {isLoading && stats.totalEarned === null
-              ? '...'
-              : errorMessage && stats.totalEarned === null
-                ? '—'
-                : `+${(stats.totalEarned ?? 0).toLocaleString()} AC`}
-          </div>
-          <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-muted, #64748b)' }}>
-            Via diagnostics, tasks & signals
-          </div>
-        </div>
 
-        <div
-          style={{
-            padding: '14px 16px',
-            backgroundColor: 'var(--aiims-card-peach-bg, #fff7ed)',
-            borderRadius: '12px',
-            border: '1px solid var(--aiims-card-peach-border, #fed7aa)',
-          }}
-        >
           <div
             style={{
-              fontSize: '11px',
-              fontWeight: 800,
-              color: 'var(--aiims-card-peach-text, #c2410c)',
-              textTransform: 'uppercase',
-              letterSpacing: '0.5px',
+              padding: '14px 16px',
+              backgroundColor: 'var(--aiims-card-peach-bg, #fff7ed)',
+              borderRadius: '12px',
+              border: '1px solid var(--aiims-card-peach-border, #fed7aa)',
             }}
           >
-            Total Utilized
+            <div
+              style={{
+                fontSize: '11px',
+                fontWeight: 800,
+                color: 'var(--aiims-card-peach-text, #c2410c)',
+                textTransform: 'uppercase',
+                letterSpacing: '0.5px',
+              }}
+            >
+              Total Utilized
+            </div>
+            <div
+              style={{
+                fontSize: '22px',
+                fontWeight: 800,
+                color: 'var(--aiims-card-peach-text, #c2410c)',
+                fontFamily: "'Fredoka', sans-serif",
+                margin: '2px 0',
+              }}
+            >
+              {isLoading && stats.totalSpent === null
+                ? '...'
+                : errorMessage && stats.totalSpent === null
+                  ? '—'
+                  : `-${(stats.totalSpent ?? 0).toLocaleString()} AC`}
+            </div>
+            <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-muted, #64748b)' }}>
+              Assessment fee & paid submissions
+            </div>
           </div>
-          <div
-            style={{
-              fontSize: '22px',
-              fontWeight: 800,
-              color: 'var(--aiims-card-peach-text, #c2410c)',
-              fontFamily: "'Fredoka', sans-serif",
-              margin: '2px 0',
-            }}
-          >
-            {isLoading && stats.totalSpent === null
-              ? '...'
-              : errorMessage && stats.totalSpent === null
-                ? '—'
-                : `-${(stats.totalSpent ?? 0).toLocaleString()} AC`}
-          </div>
-          <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-muted, #64748b)' }}>
-            Clarity tasks & lab simulations
-          </div>
-        </div>
 
-        <div
-          style={{
-            padding: '14px 16px',
-            backgroundColor: 'var(--aiims-card-violet-bg, #f5f3ff)',
-            borderRadius: '12px',
-            border: '1px solid var(--aiims-card-violet-border, #ddd6fe)',
-          }}
-        >
           <div
             style={{
-              fontSize: '11px',
-              fontWeight: 800,
-              color: 'var(--aiims-card-violet-text, #6d28d9)',
-              textTransform: 'uppercase',
-              letterSpacing: '0.5px',
+              padding: '14px 16px',
+              backgroundColor: 'var(--aiims-card-violet-bg, #f5f3ff)',
+              borderRadius: '12px',
+              border: '1px solid var(--aiims-card-violet-border, #ddd6fe)',
             }}
           >
-            Provider Refunds
+            <div
+              style={{
+                fontSize: '11px',
+                fontWeight: 800,
+                color: 'var(--aiims-card-violet-text, #6d28d9)',
+                textTransform: 'uppercase',
+                letterSpacing: '0.5px',
+              }}
+            >
+              Provider Refunds
+            </div>
+            <div
+              style={{
+                fontSize: '22px',
+                fontWeight: 800,
+                color: 'var(--aiims-card-violet-text, #6d28d9)',
+                fontFamily: "'Fredoka', sans-serif",
+                margin: '2px 0',
+              }}
+            >
+              {isLoading && stats.totalRefunded === null
+                ? '...'
+                : errorMessage && stats.totalRefunded === null
+                  ? '—'
+                  : `+${(stats.totalRefunded ?? 0).toLocaleString()} AC`}
+            </div>
+            <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-muted, #64748b)' }}>
+              Automated fault compensation
+            </div>
           </div>
-          <div
-            style={{
-              fontSize: '22px',
-              fontWeight: 800,
-              color: 'var(--aiims-card-violet-text, #6d28d9)',
-              fontFamily: "'Fredoka', sans-serif",
-              margin: '2px 0',
-            }}
-          >
-            {isLoading && stats.totalRefunded === null
-              ? '...'
-              : errorMessage && stats.totalRefunded === null
-                ? '—'
-                : `+${(stats.totalRefunded ?? 0).toLocaleString()} AC`}
-          </div>
-          <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-muted, #64748b)' }}>
-            Automated fault compensation
-          </div>
-        </div>
 
-        <div
-          style={{
-            padding: '14px 16px',
-            backgroundColor: 'var(--aiims-primary-light, #eef2ff)',
-            borderRadius: '12px',
-            border: '1px solid var(--aiims-border-card-hover, #c7d2fe)',
-          }}
-        >
           <div
             style={{
-              fontSize: '11px',
-              fontWeight: 800,
-              color: 'var(--aiims-primary, #6366f1)',
-              textTransform: 'uppercase',
-              letterSpacing: '0.5px',
+              padding: '14px 16px',
+              backgroundColor: 'var(--aiims-primary-light, #eef2ff)',
+              borderRadius: '12px',
+              border: '1px solid var(--aiims-border-card-hover, #c7d2fe)',
             }}
           >
-            Total XP Earned
-          </div>
-          <div
-            style={{
-              fontSize: '22px',
-              fontWeight: 800,
-              color: 'var(--aiims-primary, #6366f1)',
-              fontFamily: "'Fredoka', sans-serif",
-              margin: '2px 0',
-            }}
-          >
-            +{xpBalance.toLocaleString()} XP
-          </div>
-          <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-muted, #64748b)' }}>
-            Cumulative learning score
+            <div
+              style={{
+                fontSize: '11px',
+                fontWeight: 800,
+                color: 'var(--aiims-primary, #6366f1)',
+                textTransform: 'uppercase',
+                letterSpacing: '0.5px',
+              }}
+            >
+              Adjustments
+            </div>
+            <div
+              style={{
+                fontSize: '22px',
+                fontWeight: 800,
+                color: 'var(--aiims-primary, #6366f1)',
+                fontFamily: "'Fredoka', sans-serif",
+                margin: '2px 0',
+              }}
+            >
+              {isLoading && stats.netAdjustment === null
+                ? '...'
+                : errorMessage && stats.netAdjustment === null
+                  ? '—'
+                  : `${(stats.netAdjustment ?? 0) > 0 ? '+' : ''}${(stats.netAdjustment ?? 0).toLocaleString()} AC`}
+            </div>
+            <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-muted, #64748b)' }}>
+              Net corrections made by AIIMS staff
+            </div>
           </div>
         </div>
       </div>
@@ -649,11 +651,10 @@ export const CreditsScreen: React.FC = () => {
           }}
         >
           <strong style={{ color: 'var(--aiims-text-heading, #0f172a)' }}>
-            Non-Monetary Credits Architecture:{' '}
+            Credits are not money:{' '}
           </strong>
-          Real-money payment gateways and micro-transactions are intentionally not present. AIIMS
-          Credits are earned exclusively through diagnostic performance and verified hands-on
-          activities, with built-in overdraft protection and dual-ledger synchronization.
+          AIIMS Credits can&apos;t be bought or cashed out. They come from your welcome grant and
+          from evaluator awards, and your balance can never go below zero.
         </div>
       </div>
 
@@ -679,7 +680,7 @@ export const CreditsScreen: React.FC = () => {
                 fontFamily: "'Plus Jakarta Sans', sans-serif",
               }}
             >
-              Authoritative Reward Matrix
+              How Credits Are Awarded
             </h2>
             <p
               style={{
@@ -688,8 +689,8 @@ export const CreditsScreen: React.FC = () => {
                 color: 'var(--aiims-text-secondary, #64748b)',
               }}
             >
-              Strict AIIMS Credit Policy: New accounts receive a 500 AC welcome grant; ongoing
-              positive credit rewards are awarded ONLY upon Evaluator Review.
+              New accounts receive a 500 AC welcome grant. After that, credits are awarded only
+              through evaluator review.
             </p>
           </div>
           <Badge variant="cyan" size="sm">
@@ -760,7 +761,7 @@ export const CreditsScreen: React.FC = () => {
                 color: 'var(--aiims-mint-text, #047857)',
               }}
             >
-              • Idempotent: Awarded exactly once per verified submission
+              • Awarded once per submission
             </div>
           </div>
 
@@ -837,12 +838,11 @@ export const CreditsScreen: React.FC = () => {
             lineHeight: 1.45,
           }}
         >
-          <strong>Authoritative Economy Rule:</strong> Newly registered learners receive a one-time
-          +500 AC welcome grant with an idempotent ledger entry. Automated progression grants
-          (diagnostic assessments, signal investigations, quest progression) are strictly disabled.
-          Baseline Assessment submission charges -100 AC once (+100 XP), first questions per
-          Clarity/Focus level are free (0 AC), subsequent submissions deduct 15 AC with overdraft
-          protection, and Evaluator scores strictly above 95 award +10 AC once per submission.
+          <strong>Credit rules:</strong> New learners receive a one-time welcome grant of 500 AC.
+          The Baseline Assessment costs 100 AC once and awards 100 XP. The first question in each
+          Clarity or Focus level is free, and each later submission{' '}
+          {describeSubmissionPrice(creditPrices)}. An evaluator score above 95 awards 10 AC once per
+          submission. Assessments, investigations and quests do not award credits.
         </div>
       </Card>
 
@@ -868,12 +868,12 @@ export const CreditsScreen: React.FC = () => {
                 fontFamily: "'Plus Jakarta Sans', sans-serif",
               }}
             >
-              Authoritative Ledger History
+              Credit History
             </h2>
             <div style={{ fontSize: '12px', color: 'var(--aiims-text-secondary, #64748b)' }}>
               Showing {totalTxCount > 0 ? page * pageLimit + 1 : 0}–
-              {Math.min((page + 1) * pageLimit, totalTxCount)} of {totalTxCount} authoritative
-              entries. Click any entry to inspect its audit record.
+              {Math.min((page + 1) * pageLimit, totalTxCount)} of {totalTxCount} entries. Click any
+              entry to see its details.
             </div>
           </div>
 
@@ -884,22 +884,22 @@ export const CreditsScreen: React.FC = () => {
                 {
                   key: 'ALL',
                   label: 'All Activities',
-                  count: activeFilter === 'ALL' ? totalTxCount : undefined,
+                  count: typeCounts?.ALL,
                 },
                 {
                   key: 'EARN',
                   label: 'Credits (+)',
-                  count: activeFilter === 'EARN' ? totalTxCount : earnCount,
+                  count: typeCounts?.EARN,
                 },
                 {
                   key: 'SPEND',
                   label: 'Debits (-)',
-                  count: activeFilter === 'SPEND' ? totalTxCount : spendCount,
+                  count: typeCounts?.SPEND,
                 },
                 {
                   key: 'REFUND',
                   label: 'Refunds (↺)',
-                  count: activeFilter === 'REFUND' ? totalTxCount : refundCount,
+                  count: typeCounts?.REFUND,
                 },
               ] as const
             ).map((tab) => {
@@ -974,7 +974,7 @@ export const CreditsScreen: React.FC = () => {
                 color: 'var(--aiims-text-heading, #0f172a)',
               }}
             >
-              Loading Server-Authoritative Ledger...
+              Loading your credit history...
             </div>
             <div
               style={{
@@ -1132,7 +1132,7 @@ export const CreditsScreen: React.FC = () => {
                           textOverflow: 'ellipsis',
                         }}
                       >
-                        {tx.reason}
+                        {describeLedgerReason(tx)}
                       </div>
                       <div
                         style={{
@@ -1145,7 +1145,7 @@ export const CreditsScreen: React.FC = () => {
                           flexWrap: 'wrap',
                         }}
                       >
-                        <span>{formatDate(tx.createdAt)}</span>
+                        <span>{formatDateTime(tx.createdAt)}</span>
                         <span>•</span>
                         <span
                           style={{ fontWeight: 600, color: 'var(--aiims-text-secondary, #475569)' }}
@@ -1263,22 +1263,7 @@ export const CreditsScreen: React.FC = () => {
 
       {/* TRANSACTION DETAILS AUDIT MODAL */}
       {selectedTx && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.65)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: '16px',
-          }}
-        >
+        <ModalOverlay label="Transaction Audit Record" onClose={() => setSelectedTx(null)}>
           <div
             style={{
               backgroundColor: 'var(--aiims-modal-bg, #ffffff)',
@@ -1313,6 +1298,7 @@ export const CreditsScreen: React.FC = () => {
               </div>
               <button
                 type="button"
+                aria-label="Close"
                 onClick={() => setSelectedTx(null)}
                 style={{
                   background: 'none',
@@ -1355,7 +1341,7 @@ export const CreditsScreen: React.FC = () => {
                     marginTop: '2px',
                   }}
                 >
-                  {selectedTx.reason}
+                  {describeLedgerReason(selectedTx)}
                 </div>
               </div>
 
@@ -1507,26 +1493,14 @@ export const CreditsScreen: React.FC = () => {
               </Button>
             </div>
           </div>
-        </div>
+        </ModalOverlay>
       )}
 
       {/* AUDIT / RECONCILIATION MODAL */}
       {showAuditModal && auditReport && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.65)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: '16px',
-          }}
+        <ModalOverlay
+          label="Ledger Audit and Reconciliation"
+          onClose={() => setShowAuditModal(false)}
         >
           <div
             style={{
@@ -1582,6 +1556,7 @@ export const CreditsScreen: React.FC = () => {
               </div>
               <button
                 type="button"
+                aria-label="Close"
                 onClick={() => setShowAuditModal(false)}
                 style={{
                   background: 'transparent',
@@ -1766,7 +1741,7 @@ export const CreditsScreen: React.FC = () => {
               </Button>
             </div>
           </div>
-        </div>
+        </ModalOverlay>
       )}
     </div>
   );

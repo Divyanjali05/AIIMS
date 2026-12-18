@@ -1,7 +1,7 @@
 import { LearnerProfileContext } from './learnerProfileContext';
 import { getMentorObservation } from '../utils/mentorObservation';
 import { LearnerState } from '../context/LearnerContext';
-import { getApiBaseUrl } from '../api/client';
+import { apiFetch, getApiBaseUrl, getAuthHeaders, parseApiJsonResponse } from '../api/client';
 
 export interface MentorResponse {
   message: string;
@@ -82,7 +82,11 @@ export class DeterministicMentorProvider implements IMentorProvider {
 
     if (customPrompt) {
       return {
-        message: `Regarding "${customPrompt}": Based on your profile context (${context.assessment.topCapability}), focus on how this connects with your active track in ${context.focus.activeFocusTrack || context.assessment.growthArea}.`,
+        message: `Regarding "${customPrompt}": Based on your profile context (${context.assessment.topCapability}), focus on how this connects with ${
+          context.focus.activeFocusTrack
+            ? `your active track in ${context.focus.activeFocusTrack}`
+            : `your growth area in ${context.assessment.growthArea}`
+        }.`,
         observationType: 'clarification',
         relatedStage: stage,
         relatedTopic: context.focus.activeFocusTrack || context.assessment.growthArea,
@@ -131,23 +135,29 @@ export class AIMentorProvider implements IMentorProvider {
       customPrompt,
     };
 
-    const response = await fetch(`${getApiBaseUrl()}/ai/mentor`, {
+    const response = await apiFetch(`${getApiBaseUrl()}/ai/mentor`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
 
-    if (!response.ok) {
-      throw new Error(`AI Mentor API HTTP error ${response.status}`);
+    const data = await parseApiJsonResponse<
+      Partial<MentorResponse> & { success?: boolean; error?: string }
+    >(response, `AI Mentor API HTTP error ${response.status}`);
+
+    if (!response.ok || data?.success === false) {
+      throw new Error(
+        (typeof data?.error === 'string' && data.error) ||
+          `AI Mentor API HTTP error ${response.status}`
+      );
     }
 
-    const data = await response.json();
     if (!validateMentorResponse(data)) {
       throw new Error('AI Mentor API returned malformed or non-compliant response');
     }
 
     return {
-      message: data.message,
+      message: data.message as string,
       observationType: data.observationType || 'observation',
       relatedStage: data.relatedStage || context.journeyProgress.currentStageName,
       relatedTopic: data.relatedTopic || context.focus.activeFocusTrack || undefined,

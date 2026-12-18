@@ -61,9 +61,7 @@ export interface WritableLearnerStatePayload {
 }
 
 export type LearnerStateSyncInput =
-  | LearnerState
-  | WritableLearnerStatePayload
-  | (Partial<LearnerState> & Record<string, unknown>);
+  LearnerState | WritableLearnerStatePayload | (Partial<LearnerState> & Record<string, unknown>);
 
 function cloneStringArray(items: unknown): string[] | undefined {
   if (!Array.isArray(items)) return undefined;
@@ -73,7 +71,9 @@ function cloneStringArray(items: unknown): string[] | undefined {
 function sanitizeUserTools(tools: unknown): UserToolItem[] | undefined {
   if (!Array.isArray(tools)) return undefined;
   return tools
-    .filter((item): item is UserToolItem => Boolean(item && typeof item === 'object' && 'toolId' in item))
+    .filter((item): item is UserToolItem =>
+      Boolean(item && typeof item === 'object' && 'toolId' in item)
+    )
     .map((item) => ({
       toolId: String(item.toolId),
       addedAt: String(item.addedAt || ''),
@@ -89,15 +89,14 @@ function sanitizeUserTools(tools: unknown): UserToolItem[] | undefined {
 function sanitizeNotifications(items: unknown): AppNotification[] | undefined {
   if (!Array.isArray(items)) return undefined;
   return items
-    .filter(
-      (item): item is AppNotification =>
-        Boolean(item && typeof item === 'object' && 'id' in item && 'title' in item)
+    .filter((item): item is AppNotification =>
+      Boolean(item && typeof item === 'object' && 'id' in item && 'title' in item)
     )
     .map((item) => ({
       id: String(item.id),
       title: String(item.title),
       message: String(item.message || ''),
-      timestamp: String(item.timestamp || 'Just now'),
+      timestamp: String(item.timestamp || ''),
       targetTab: String(item.targetTab || 'home'),
       read: Boolean(item.read),
     }));
@@ -266,4 +265,3 @@ export function buildWritableLearnerStatePayload(
 
   return payload;
 }
-

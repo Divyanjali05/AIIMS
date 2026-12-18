@@ -92,7 +92,7 @@ async function runAdminPanelVerification() {
     // -------------------------------------------------------------
     console.log('\n── Setting up Test Records in PostgreSQL Database ──────────────');
 
-    const hashedPassword = await hashPassword('AdminSecurePass123!');
+    const hashedPassword = await hashPassword(crypto.randomBytes(24).toString('base64url'));
 
     testLearnerUser = await prisma.user.create({
       data: {

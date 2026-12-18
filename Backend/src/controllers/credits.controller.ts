@@ -1,8 +1,10 @@
 import { Response } from 'express';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
 import { prisma, isDatabaseConnected } from '../config/prisma';
+import { logger } from '../utils/logger';
 import { CreditTransactionType, CreditTransactionCategory } from '../types/models';
 import { CREDIT_RULES } from '../config/credits.config';
+import { CREDIT_ECONOMY_CONFIG } from '../config/creditEconomy.config';
 import { creditsLedgerService } from '../services/creditsLedger.service';
 import { toJsonInput, userRecordToIUser } from '../utils/userMapper';
 import { isValidId, toRecord } from '../utils/id';
@@ -28,12 +30,11 @@ export const getCreditCosts = async (_req: AuthenticatedRequest, res: Response) 
         description: 'Timed focus and restorative break intervals (Free)',
       },
       focusChallenge: {
-        cost: 15,
+        cost: CREDIT_ECONOMY_CONFIG.FOCUS_PAID_SUBMISSION_CHARGE,
         firstPerLevelFree: true,
         highScoreBonus: 10,
         unit: 'AC',
-        description:
-          'Focus Challenge submission (1st question per level Free, subsequent -15 AC; Evaluator Bonus +10 AC for score > 95)',
+        description: `Focus Challenge submission (1st question per level Free, subsequent -${CREDIT_ECONOMY_CONFIG.FOCUS_PAID_SUBMISSION_CHARGE} AC; Evaluator Bonus +10 AC for score > 95)`,
       },
       toolMatching: {
         cost: 0,
@@ -67,13 +68,12 @@ export const getCreditCosts = async (_req: AuthenticatedRequest, res: Response) 
         description: 'Completing learning quest level',
       },
       clarityTaskCompletion: {
-        cost: 15,
+        cost: CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE,
         firstPerLevelFree: true,
         highScoreBonus: 10,
         xp: CREDIT_RULES.CLARITY_TASK_EASY.xp,
         unit: 'AC',
-        description:
-          'Clarity Question Submission (1st question per level Free, subsequent -15 AC; Evaluator Bonus +10 AC for score > 95)',
+        description: `Clarity Question Submission (1st question per level Free, subsequent -${CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE} AC; Evaluator Bonus +10 AC for score > 95)`,
       },
     },
     paymentGateway: {
@@ -335,17 +335,68 @@ export const awardLevel = async (req: AuthenticatedRequest, res: Response) => {
       xpPoints: txOutcome.xpPoints,
     });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
+    logger.error('[CreditsController] awardLevel error:', err);
     return res.status(500).json({
       error: 'Failed to process quest level completion.',
-      details: msg,
     });
   }
 };
 
+const SAFE_IDEMPOTENCY_KEY_REGEX = /^[^\s$`\u0000-\u001F\u007F]{1,128}$/;
+
+function resolveInvestIdempotencyKey(
+  req: AuthenticatedRequest
+): { ok: true; key: string } | { ok: false; code: string; error: string } {
+  const rawBodyKey = (req.body as Record<string, unknown> | undefined)?.idempotencyKey;
+  const rawHeaderKey = req.headers['x-idempotency-key'];
+
+  if (rawBodyKey !== undefined && typeof rawBodyKey !== 'string') {
+    return { ok: false, code: 'INVALID_IDEMPOTENCY_KEY', error: 'Invalid idempotencyKey format.' };
+  }
+  if (rawHeaderKey !== undefined && typeof rawHeaderKey !== 'string') {
+    return {
+      ok: false,
+      code: 'INVALID_IDEMPOTENCY_KEY',
+      error: 'Invalid X-Idempotency-Key header format.',
+    };
+  }
+
+  const trimmedBody = rawBodyKey !== undefined ? rawBodyKey.trim() : undefined;
+  const trimmedHeader = rawHeaderKey !== undefined ? rawHeaderKey.trim() : undefined;
+
+  if (trimmedBody !== undefined && !SAFE_IDEMPOTENCY_KEY_REGEX.test(trimmedBody)) {
+    return { ok: false, code: 'INVALID_IDEMPOTENCY_KEY', error: 'Invalid idempotencyKey format.' };
+  }
+  if (trimmedHeader !== undefined && !SAFE_IDEMPOTENCY_KEY_REGEX.test(trimmedHeader)) {
+    return {
+      ok: false,
+      code: 'INVALID_IDEMPOTENCY_KEY',
+      error: 'Invalid X-Idempotency-Key header format.',
+    };
+  }
+  if (trimmedBody && trimmedHeader && trimmedBody !== trimmedHeader) {
+    return {
+      ok: false,
+      code: 'CONFLICTING_IDEMPOTENCY_KEY',
+      error: 'Body idempotencyKey and X-Idempotency-Key header must match when both are provided.',
+    };
+  }
+
+  const resolved = trimmedBody || trimmedHeader;
+  if (!resolved) {
+    return {
+      ok: false,
+      code: 'IDEMPOTENCY_KEY_REQUIRED',
+      error: 'An idempotencyKey in request body or X-Idempotency-Key header is required.',
+    };
+  }
+
+  return { ok: true, key: resolved };
+}
+
 /**
  * POST /credits/invest
- * Server-authoritative atomic deduction with idempotency protection
+ * Server-authoritative atomic deduction with required idempotency protection
  */
 export const investCredits = async (req: AuthenticatedRequest, res: Response) => {
   if (!req.user) {
@@ -358,13 +409,18 @@ export const investCredits = async (req: AuthenticatedRequest, res: Response) =>
     });
   }
 
-  const { amount, description, idempotencyKey: bodyKey } = req.body;
-  const headerKey = req.headers['x-idempotency-key'] as string | undefined;
-  const idempotencyKey = bodyKey || headerKey;
-
+  const { amount, description } = req.body;
   const numAmount = Number(amount);
-  if (isNaN(numAmount) || numAmount <= 0) {
+  if (!Number.isFinite(numAmount) || !Number.isInteger(numAmount) || numAmount <= 0) {
     return res.status(400).json({ error: 'Valid positive investment amount is required' });
+  }
+
+  const keyResolution = resolveInvestIdempotencyKey(req);
+  if (!keyResolution.ok) {
+    return res.status(400).json({
+      error: keyResolution.error,
+      code: keyResolution.code,
+    });
   }
 
   const userId = String(req.user.id || req.user._id);
@@ -377,7 +433,7 @@ export const investCredits = async (req: AuthenticatedRequest, res: Response) =>
     reason: description || 'Invested in mentoring activity',
     source: 'MENTOR',
     sourceId: 'LAB_INVESTMENT',
-    idempotencyKey,
+    idempotencyKey: keyResolution.key,
   });
 
   if (result.code === 'DATABASE_UNAVAILABLE') {
@@ -390,12 +446,17 @@ export const investCredits = async (req: AuthenticatedRequest, res: Response) =>
   if (result.conflict) {
     return res.status(409).json({
       error: result.error || 'Idempotency key reuse conflict',
+      code: result.code || 'IDEMPOTENCY_KEY_CONFLICT',
     });
   }
 
   if (!result.success) {
     return res.status(400).json({
-      error: 'Insufficient AIIMS Credits balance',
+      error:
+        result.code === 'INSUFFICIENT_CREDITS'
+          ? 'Insufficient AIIMS Credits balance'
+          : result.error || 'Failed to invest credits',
+      code: result.code,
       currentBalance: result.balance,
     });
   }

@@ -8,7 +8,7 @@ import { AuthenticatedRequest, JwtPayload } from '../middleware/auth.middleware'
 import { extractDeviceInfo } from '../utils/deviceIdentifier';
 import { sessionService, recordDeviceResetAudit } from '../services/session.service';
 import { writeAuditLog } from '../services/auditLog.service';
-import { formatUserState, STARTING_CREDITS } from '../config/credits.config';
+import { formatUserState, STARTING_CREDITS, toPublicDeviceBinding } from '../config/credits.config';
 import { creditsLedgerService } from '../services/creditsLedger.service';
 import {
   PROGRAMS,
@@ -48,6 +48,12 @@ import {
   generateBackupCodes,
   hashBackupCode,
   findMatchingBackupCodeIndex,
+  issueTotpLoginChallenge,
+  verifyTotpLoginChallengeToken,
+  isTotpLoginChallengeConsumedInMemory,
+  markTotpLoginChallengeConsumedInMemory,
+  issuePasswordChangeChallenge,
+  verifyPasswordChangeChallengeToken,
 } from '../services/totp.service';
 import { isEmailConfigured, sendOtpEmail } from '../services/email.service';
 import { emailOtpService } from '../services/emailOtp.service';
@@ -460,39 +466,59 @@ export const login = async (req: Request, res: Response) => {
 
     const dbUser = userRecordToIUser(row);
 
+    // The staff sign-in page is for evaluators and administrators only (BUG-034).
+    // Checked before any session is created, so nothing is issued for the wrong portal.
+    if (req.body?.portal === 'staff' && dbUser.role !== 'evaluator' && dbUser.role !== 'admin') {
+      return res.status(403).json({
+        error: 'This page is for evaluators and administrators. Please use the student sign-in.',
+        code: 'USE_STUDENT_SIGN_IN',
+      });
+    }
+
     // Staff accounts with 2FA enabled must complete the second factor
     if ((dbUser.role === 'evaluator' || dbUser.role === 'admin') && dbUser.totp?.enabled) {
+      const challenge = issueTotpLoginChallenge(String(dbUser.id));
       return res.status(200).json({
         totpRequired: true,
+        totpChallengeToken: challenge.token,
+        expiresInSeconds: challenge.expiresInSeconds,
         userId: String(dbUser.id),
         role: dbUser.role,
       });
     }
 
-    // Unverified learners must complete Email OTP verification before any session is issued.
-    // Verified learners proceed directly without recurring Email OTP prompts on login.
-    if (dbUser.role === 'learner' && row.emailVerified === false) {
-      const outcome = await dispatchEmailOtpChallenge(
-        res,
-        {
-          id: String(dbUser.id),
-          email: dbUser.email,
-          role: dbUser.role,
-          track: dbUser.track,
-        },
-        'UNVERIFIED_LOGIN',
-        200,
-        {
-          message:
-            'Please verify your email address using the 6-digit code sent to your inbox before signing in.',
-        }
-      );
-      return outcome.response;
+    if (dbUser.mustChangePassword === true) {
+      const pwChallenge = issuePasswordChangeChallenge(String(dbUser.id), dbUser.email, {
+        totpVerified: false,
+      });
+      return res.status(200).json({
+        mustChangePassword: true,
+        passwordChangeRequired: true,
+        passwordChangeChallengeToken: pwChallenge.token,
+        expiresInSeconds: pwChallenge.expiresInSeconds,
+        userId: String(dbUser.id),
+        role: dbUser.role,
+      });
     }
 
     const deviceResult = await verifyAndBindDevice(dbUser, req, res);
     if (!deviceResult.success) {
       return;
+    }
+
+    // Learners sign in without an email code. Accounts created while sign-up asked for one had
+    // their welcome credits held back, so grant them here (the ledger allows this only once).
+    if (dbUser.role === 'learner' && row.emailVerified === false) {
+      const welcomeGrant = await prisma.$transaction((tx) =>
+        creditsLedgerService.grantInitialStudentCreditsWithClient(
+          tx,
+          String(dbUser.id),
+          STARTING_CREDITS
+        )
+      );
+      if (welcomeGrant.success && typeof welcomeGrant.balance === 'number') {
+        dbUser.aiimsCredits = welcomeGrant.balance;
+      }
     }
 
     const token = generateAuthToken(
@@ -527,8 +553,8 @@ export const login = async (req: Request, res: Response) => {
       },
     });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return res.status(500).json({ error: 'Sign in failed due to a database error.', details: msg });
+    logger.error('[AuthController] login error:', err);
+    return res.status(500).json({ error: 'Sign in failed due to a database error.' });
   }
 };
 
@@ -907,14 +933,6 @@ export const register = async (req: Request, res: Response) => {
       // 1. Email uniqueness check inside transaction
       const existingUser = await tx.user.findUnique({ where: { email: normalizedEmail } });
       if (existingUser) {
-        if (existingUser.role === 'learner' && existingUser.emailVerified === false) {
-          const err = new Error(
-            'An unverified account with this email already exists. Please sign in to complete email verification.'
-          );
-          (err as any).code = 'EMAIL_ALREADY_EXISTS';
-          (err as any).field = 'email';
-          throw err;
-        }
         const err = new Error('An account with this email already exists. Please sign in.');
         (err as any).code = 'EMAIL_ALREADY_EXISTS';
         (err as any).field = 'email';
@@ -1209,7 +1227,7 @@ export const register = async (req: Request, res: Response) => {
       });
     }
   } catch (err: any) {
-    console.error(`[Auth] [${requestId}] Registration error:`, err);
+    logger.error(`[AuthController] [${requestId}] register error:`, err);
     if (err?.code === 'EMAIL_ALREADY_EXISTS' || isPrismaErrorCode(err, 'P2002')) {
       return res.status(400).json({
         error: 'An account with this email already exists. Please sign in.',
@@ -1220,7 +1238,6 @@ export const register = async (req: Request, res: Response) => {
     return res.status(500).json({
       error: 'Database operation failed during user registration.',
       code: 'DATABASE_FAILURE',
-      details: err?.message,
     });
   }
 };
@@ -1240,7 +1257,7 @@ export const getProfile = (req: AuthenticatedRequest, res: Response) => {
     stage: req.user.stage,
     xpPoints: req.user.xpPoints,
     aiimsCredits: req.user.aiimsCredits,
-    deviceBinding: req.user.deviceBinding,
+    deviceBinding: toPublicDeviceBinding(req.user.deviceBinding),
   });
 };
 
@@ -1500,283 +1517,518 @@ export const updateProfile = async (req: AuthenticatedRequest, res: Response) =>
  * POST /auth/set-password
  * Hardened password setup / change endpoint:
  *  - Enforces loginSecurityService IP/account rate-limiting and failure recording.
- *  - Prefers authenticated sessions (`req.user`) for password changes.
- *  - Preserves legitimate invitation acceptance (`inviteToken` SHA-256 hash) and forced
- *    first-time password setup (`mustChangePassword === true`).
- *  - Prevents any TOTP bypass for 2FA-enabled admin/evaluator accounts.
+ *  - Supports:
+ *    1. One-time SHA-256 inviteToken activation (`usedInviteFlow`).
+ *    2. Authenticated session (`req.user`) password change with matching account & currentPassword.
+ *    3. Unauthenticated `mustChangePassword` flow ONLY with a cryptographically signed,
+ *       short-lived, single-use `password_change_required` challenge issued after login (+ TOTP).
+ *  - Executes locking (`SELECT ... FOR UPDATE`), fresh-row validation, backup-code/attempt
+ *    updates, challenge consumption (`auditLog`), password change, and prior session revocation
+ *    atomically inside `prisma.$transaction`.
  */
 export const setPassword = async (req: AuthenticatedRequest, res: Response) => {
-  const { email, inviteToken, currentPassword, newPassword, totpCode } = req.body;
-  if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 8) {
-    return res.status(400).json({ error: 'New password must be at least 8 characters long.' });
-  }
-  if (isCommonPassword(newPassword)) {
-    return res.status(400).json({
-      error: 'This password is too common or easily guessed. Please choose a more secure password.',
-    });
-  }
+  try {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    const {
+      email,
+      userId: bodyUserId,
+      inviteToken,
+      passwordChangeChallengeToken,
+      challengeToken,
+      currentPassword,
+      newPassword,
+      totpCode,
+    } = body;
 
-  const rawEmail =
-    typeof email === 'string' && email.trim().length > 0
-      ? email
-      : req.user?.email
-        ? req.user.email
-        : '';
-  const normalizedEmail = rawEmail.toLowerCase().trim();
-  if (!normalizedEmail || !isSafeKey(normalizedEmail) || !normalizedEmail.includes('@')) {
-    return res.status(400).json({ error: 'Invalid email address.' });
-  }
-
-  if (inviteToken !== undefined && (typeof inviteToken !== 'string' || !inviteToken.trim())) {
-    return res.status(400).json({ error: 'Invalid invite token.' });
-  }
-
-  const clientIp = getTrustedClientIp(req);
-  const securityCheck = loginSecurityService.checkLoginAttempt(normalizedEmail, clientIp);
-  if (!securityCheck.allowed) {
-    const retryAfter = securityCheck.retryAfterSeconds || 300;
-    res.setHeader('Retry-After', retryAfter);
-    return res.status(429).json({
-      error:
-        securityCheck.reason || 'Too many failed authentication attempts. Please try again later.',
-      code: 'RATE_LIMIT_EXCEEDED',
-      retryAfterSeconds: retryAfter,
-    });
-  }
-
-  if (!isDatabaseConnected()) {
-    return res.status(503).json({
-      error: 'Database service unavailable. PostgreSQL connection is required.',
-      code: 'DATABASE_UNAVAILABLE',
-    });
-  }
-
-  const hasInviteToken = typeof inviteToken === 'string' && inviteToken.trim().length > 0;
-  let userRow = null;
-  let usedInviteFlow = false;
-
-  if (hasInviteToken) {
-    const cleanToken = inviteToken.trim();
-    const tokenHash = crypto.createHash('sha256').update(cleanToken).digest('hex');
-    userRow = await prisma.user.findFirst({
-      where: {
-        email: normalizedEmail,
-        isActive: true,
-        inviteToken: tokenHash,
-        inviteTokenExpires: { gt: new Date() },
-      },
-    });
-    if (!userRow) {
-      loginSecurityService.recordFailedLogin(normalizedEmail, clientIp);
-      return res
-        .status(400)
-        .json({ error: 'Invalid or expired set-password token / credentials.' });
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
+      return res.status(400).json({ error: 'New password must be at least 8 characters long.' });
     }
-    usedInviteFlow = true;
-  } else {
-    if (req.authError && !req.user) {
+    if (isCommonPassword(newPassword)) {
+      return res.status(400).json({
+        error:
+          'This password is too common or easily guessed. Please choose a more secure password.',
+      });
+    }
+
+    const hasInviteTokenField = inviteToken !== undefined;
+    if (hasInviteTokenField && (typeof inviteToken !== 'string' || !inviteToken.trim())) {
+      return res.status(400).json({ error: 'Invalid invite token.' });
+    }
+
+    const rawBodyEmail =
+      email !== undefined
+        ? typeof email === 'string'
+          ? email.toLowerCase().trim()
+          : ''
+        : undefined;
+    if (
+      rawBodyEmail !== undefined &&
+      (!rawBodyEmail || !isSafeKey(rawBodyEmail) || !rawBodyEmail.includes('@'))
+    ) {
+      return res.status(400).json({ error: 'Invalid email address.' });
+    }
+
+    const hasInviteToken = typeof inviteToken === 'string' && inviteToken.trim().length > 0;
+    const rawChallengeToken = passwordChangeChallengeToken ?? challengeToken;
+    const hasChallengeToken =
+      typeof rawChallengeToken === 'string' && rawChallengeToken.trim().length > 0;
+    const clientIp = getTrustedClientIp(req);
+
+    // Reject expired/revoked/invalid session auth on non-invite requests instead of falling back
+    if (!hasInviteToken && req.authError && !req.user) {
       return res.status(req.authError.status).json({
         error: req.authError.error,
         code: req.authError.code,
       });
     }
 
-    if (!currentPassword || typeof currentPassword !== 'string') {
-      loginSecurityService.recordFailedLogin(normalizedEmail, clientIp);
-      return res.status(400).json({ error: 'Current password is required.' });
-    }
-
-    const candidate = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    if (!candidate) {
-      loginSecurityService.recordFailedLogin(normalizedEmail, clientIp);
-      return res.status(401).json({ error: 'Current password is incorrect.' });
-    }
-
-    if (candidate.isActive === false) {
-      return res.status(403).json({
-        error: 'Account has been disabled. Please contact support.',
-        code: 'ACCOUNT_DISABLED',
+    if ((hasInviteToken && hasChallengeToken) || (req.user && hasChallengeToken)) {
+      return res.status(400).json({
+        error: 'Provide a single authorization method for password update.',
+        code: 'INVALID_INPUT',
       });
     }
 
-    // If authenticated session exists, ensure it belongs to the target account
-    if (req.user) {
-      const authUserId = String(req.user.id || req.user._id);
+    type AuthMode =
+      | { kind: 'invite'; email: string; tokenHash: string }
+      | { kind: 'session'; userId: string; email: string; currentPassword: string }
+      | {
+          kind: 'challenge';
+          userId: string;
+          email: string;
+          jti: string;
+          totpVerified: boolean;
+          currentPassword?: string;
+        };
+
+    let authMode: AuthMode;
+
+    if (hasInviteToken) {
+      if (!rawBodyEmail) {
+        return res.status(400).json({ error: 'Invalid email address.' });
+      }
+      const tokenHash = crypto
+        .createHash('sha256')
+        .update((inviteToken as string).trim())
+        .digest('hex');
+      authMode = { kind: 'invite', email: rawBodyEmail, tokenHash };
+    } else if (req.user) {
+      const authUserId = String(req.user.id || req.user._id || '').trim();
       const authEmail = (req.user.email || '').toLowerCase().trim();
-      if (authUserId !== String(candidate.id) || authEmail !== normalizedEmail) {
-        loginSecurityService.recordFailedLogin(normalizedEmail, clientIp);
+      if (!authUserId || !isValidId(authUserId) || !authEmail || !isSafeKey(authEmail)) {
+        return res.status(401).json({ error: 'Authentication required.', code: 'UNAUTHORIZED' });
+      }
+      if (rawBodyEmail !== undefined && rawBodyEmail !== authEmail) {
+        loginSecurityService.recordFailedLogin(rawBodyEmail, clientIp);
         return res.status(403).json({
           error: 'You may only update the password for your own authenticated account.',
           code: 'FORBIDDEN',
         });
       }
-    } else if (!candidate.mustChangePassword) {
-      // Standard password changes require an active authenticated session (which enforces TOTP for 2FA staff)
-      loginSecurityService.recordFailedLogin(normalizedEmail, clientIp);
-      return res.status(401).json({
-        error: 'Authentication is required to change your password. Please sign in first.',
-        code: 'AUTHENTICATION_REQUIRED',
+      if (typeof currentPassword !== 'string' || !currentPassword) {
+        loginSecurityService.recordFailedLogin(authEmail, clientIp);
+        return res.status(400).json({ error: 'Current password is required.' });
+      }
+      authMode = { kind: 'session', userId: authUserId, email: authEmail, currentPassword };
+    } else {
+      // Unauthenticated non-invite callers MUST supply a signed, single-use password-change challenge
+      const challengeCheck = verifyPasswordChangeChallengeToken(rawChallengeToken);
+      if (!challengeCheck.valid) {
+        if (challengeCheck.code === 'AUTHENTICATION_REQUIRED' && rawBodyEmail) {
+          loginSecurityService.recordFailedLogin(rawBodyEmail, clientIp);
+        }
+        return res.status(401).json({
+          error: challengeCheck.error,
+          code: challengeCheck.code,
+        });
+      }
+
+      const challengeUserId = challengeCheck.payload.userId.trim();
+      const challengeEmail = challengeCheck.payload.email.toLowerCase().trim();
+      if (
+        !isValidId(challengeUserId) ||
+        !isSafeKey(challengeEmail) ||
+        !challengeEmail.includes('@')
+      ) {
+        return res.status(401).json({
+          error: 'Invalid password-change challenge. Please sign in again.',
+          code: 'INVALID_PASSWORD_CHANGE_CHALLENGE',
+        });
+      }
+
+      if (rawBodyEmail !== undefined && rawBodyEmail !== challengeEmail) {
+        return res.status(401).json({
+          error: 'Password-change challenge does not match the specified account.',
+          code: 'INVALID_PASSWORD_CHANGE_CHALLENGE',
+        });
+      }
+
+      if (
+        bodyUserId !== undefined &&
+        bodyUserId !== null &&
+        String(bodyUserId).trim() !== '' &&
+        (typeof bodyUserId !== 'string' || bodyUserId.trim() !== challengeUserId)
+      ) {
+        return res.status(401).json({
+          error: 'Password-change challenge does not match the specified account.',
+          code: 'INVALID_PASSWORD_CHANGE_CHALLENGE',
+        });
+      }
+
+      authMode = {
+        kind: 'challenge',
+        userId: challengeUserId,
+        email: challengeEmail,
+        jti: challengeCheck.payload.jti,
+        totpVerified: challengeCheck.payload.totpVerified,
+        ...(typeof currentPassword === 'string' && currentPassword ? { currentPassword } : {}),
+      };
+    }
+
+    const securityCheck = loginSecurityService.checkLoginAttempt(authMode.email, clientIp);
+    if (!securityCheck.allowed) {
+      const retryAfter = securityCheck.retryAfterSeconds || 300;
+      res.setHeader('Retry-After', retryAfter);
+      return res.status(429).json({
+        error:
+          securityCheck.reason ||
+          'Too many failed authentication attempts. Please try again later.',
+        code: 'RATE_LIMIT_EXCEEDED',
+        retryAfterSeconds: retryAfter,
       });
     }
 
-    const { match } = await verifyPassword(candidate.password, currentPassword);
-    if (!match) {
-      loginSecurityService.recordFailedLogin(normalizedEmail, clientIp);
+    if (!isDatabaseConnected()) {
+      return res.status(503).json({
+        error: 'Database service unavailable. PostgreSQL connection is required.',
+        code: 'DATABASE_UNAVAILABLE',
+      });
+    }
+
+    // Resolve immutable target user ID before locking; pre-hash password outside the lock
+    let lockTargetId: string;
+    if (authMode.kind === 'invite') {
+      const preRow = await prisma.user.findUnique({
+        where: { email: authMode.email },
+        select: { id: true },
+      });
+      if (!preRow) {
+        loginSecurityService.recordFailedLogin(authMode.email, clientIp);
+        return res
+          .status(400)
+          .json({ error: 'Invalid or expired set-password token / credentials.' });
+      }
+      lockTargetId = String(preRow.id);
+    } else {
+      lockTargetId = authMode.userId;
+    }
+
+    const hashedPassword = await hashPassword(newPassword);
+    const trimmedTotp = typeof totpCode === 'string' ? totpCode.trim() : '';
+
+    const txOutcome = await prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$executeRaw === 'function') {
+        await tx.$executeRaw`SELECT id FROM "users" WHERE id = ${lockTargetId} FOR UPDATE`;
+      }
+
+      if (authMode.kind === 'challenge') {
+        const usedInDb = await tx.auditLog.findFirst({
+          where: {
+            actor: lockTargetId,
+            action: 'PASSWORD_CHANGE_CHALLENGE_CONSUMED',
+            target: authMode.jti,
+          },
+        });
+        if (usedInDb) {
+          return { kind: 'CHALLENGE_USED' as const };
+        }
+      }
+
+      const freshRow = await tx.user.findUnique({ where: { id: lockTargetId } });
+      if (!freshRow) {
+        return { kind: 'USER_NOT_FOUND' as const };
+      }
+
+      if (authMode.kind === 'invite') {
+        if (
+          freshRow.isActive === false ||
+          freshRow.email.toLowerCase().trim() !== authMode.email ||
+          freshRow.inviteToken !== authMode.tokenHash ||
+          !freshRow.inviteTokenExpires ||
+          freshRow.inviteTokenExpires <= new Date()
+        ) {
+          return { kind: 'INVALID_INVITE' as const };
+        }
+      } else if (freshRow.isActive === false) {
+        return { kind: 'ACCOUNT_DISABLED' as const };
+      } else if (authMode.kind === 'session') {
+        if (freshRow.email.toLowerCase().trim() !== authMode.email) {
+          return { kind: 'FORBIDDEN_EMAIL' as const };
+        }
+        const { match } = await verifyPassword(freshRow.password, authMode.currentPassword);
+        if (!match) {
+          return { kind: 'BAD_CURRENT_PASSWORD' as const };
+        }
+      } else {
+        if (freshRow.email.toLowerCase().trim() !== authMode.email) {
+          return { kind: 'INVALID_CHALLENGE' as const };
+        }
+        if (freshRow.mustChangePassword !== true) {
+          return { kind: 'CHALLENGE_USED' as const };
+        }
+        if (authMode.currentPassword) {
+          const { match } = await verifyPassword(freshRow.password, authMode.currentPassword);
+          if (!match) {
+            return { kind: 'BAD_CURRENT_PASSWORD' as const };
+          }
+        }
+      }
+
+      const isStaffWithTotp =
+        (freshRow.role === 'evaluator' || freshRow.role === 'admin') &&
+        Boolean(freshRow.totpEnabled);
+      let consumedBackupHashes: string[] | undefined;
+
+      if (authMode.kind === 'challenge' && isStaffWithTotp && !authMode.totpVerified) {
+        return { kind: 'TOTP_REQUIRED' as const };
+      }
+
+      // Invite acceptance for an already TOTP-enrolled staff member still validates 2FA atomically
+      if (authMode.kind === 'invite' && isStaffWithTotp) {
+        if (freshRow.totpLockedUntil && freshRow.totpLockedUntil > new Date()) {
+          const waitSecs = Math.ceil((freshRow.totpLockedUntil.getTime() - Date.now()) / 1000);
+          return { kind: 'TOTP_LOCKED' as const, waitSecs };
+        }
+
+        if (!trimmedTotp) {
+          return { kind: 'TOTP_REQUIRED' as const };
+        }
+
+        if (!freshRow.totpEncryptedSecret) {
+          return { kind: 'DECRYPT_ERROR' as const };
+        }
+
+        let plainSecret: string;
+        try {
+          plainSecret = decryptSecret(freshRow.totpEncryptedSecret);
+        } catch {
+          return { kind: 'DECRYPT_ERROR' as const };
+        }
+
+        let totpVerified = false;
+        const backupHashes = Array.isArray(freshRow.totpBackupCodeHashes)
+          ? [...freshRow.totpBackupCodeHashes]
+          : [];
+        const backupIdx =
+          backupHashes.length > 0 ? findMatchingBackupCodeIndex(trimmedTotp, backupHashes) : -1;
+
+        if (backupIdx !== -1) {
+          backupHashes.splice(backupIdx, 1);
+          totpVerified = true;
+          consumedBackupHashes = backupHashes;
+        } else if (plainSecret) {
+          totpVerified = await verifyTotpCode(trimmedTotp, plainSecret);
+        }
+
+        if (!totpVerified) {
+          const newFailCount = (freshRow.totpFailedAttempts || 0) + 1;
+          const lockout =
+            newFailCount >= TOTP_MAX_ATTEMPTS ? new Date(Date.now() + TOTP_LOCKOUT_MS) : undefined;
+          await tx.user.update({
+            where: { id: freshRow.id },
+            data: {
+              totpFailedAttempts: newFailCount,
+              ...(lockout ? { totpLockedUntil: lockout } : {}),
+            },
+          });
+          if (lockout) {
+            return { kind: 'TOTP_LOCKED_NOW' as const };
+          }
+          return {
+            kind: 'INVALID_TOTP' as const,
+            attemptsRemaining: TOTP_MAX_ATTEMPTS - newFailCount,
+          };
+        }
+      }
+
+      const usedInviteFlow = authMode.kind === 'invite';
+      const updatedRow = await tx.user.update({
+        where: { id: freshRow.id },
+        data: {
+          password: hashedPassword,
+          mustChangePassword: false,
+          inviteToken: null,
+          inviteTokenExpires: null,
+          ...(usedInviteFlow
+            ? {
+                emailVerified: true,
+                emailVerifiedAt: freshRow.emailVerifiedAt || new Date(),
+              }
+            : {}),
+          ...(authMode.kind === 'challenge' || (isStaffWithTotp && usedInviteFlow)
+            ? {
+                totpFailedAttempts: 0,
+                totpLockedUntil: null,
+                ...(consumedBackupHashes ? { totpBackupCodeHashes: consumedBackupHashes } : {}),
+              }
+            : {}),
+        },
+      });
+
+      if (authMode.kind === 'challenge') {
+        await tx.auditLog.create({
+          data: {
+            actor: lockTargetId,
+            actorName: freshRow.name,
+            actorRole: freshRow.role,
+            action: 'PASSWORD_CHANGE_CHALLENGE_CONSUMED',
+            target: authMode.jti,
+            targetType: 'PasswordChangeChallenge',
+            details: toJsonInput({}),
+          },
+        });
+      }
+
+      // Revoke active prior sessions atomically inside the password update transaction
+      await tx.session.updateMany({
+        where: { userId: String(updatedRow.id), status: 'ACTIVE' },
+        data: { status: 'REVOKED', revokedAt: new Date() },
+      });
+
+      return {
+        kind: 'SUCCESS' as const,
+        updatedRow,
+        usedInviteFlow,
+        isStaffWithTotp,
+      };
+    });
+
+    if (txOutcome.kind === 'CHALLENGE_USED') {
+      return res.status(401).json({
+        error: 'This password-change challenge has already been used. Please sign in again.',
+        code: 'PASSWORD_CHANGE_CHALLENGE_USED',
+      });
+    }
+    if (txOutcome.kind === 'INVALID_CHALLENGE') {
+      return res.status(401).json({
+        error: 'Invalid password-change challenge. Please sign in again.',
+        code: 'INVALID_PASSWORD_CHANGE_CHALLENGE',
+      });
+    }
+    if (txOutcome.kind === 'USER_NOT_FOUND') {
+      if (authMode.kind === 'invite') {
+        loginSecurityService.recordFailedLogin(authMode.email, clientIp);
+        return res
+          .status(400)
+          .json({ error: 'Invalid or expired set-password token / credentials.' });
+      }
+      return res
+        .status(401)
+        .json({ error: 'Invalid session or user not found.', code: 'UNAUTHORIZED' });
+    }
+    if (txOutcome.kind === 'INVALID_INVITE') {
+      loginSecurityService.recordFailedLogin(authMode.email, clientIp);
+      return res
+        .status(400)
+        .json({ error: 'Invalid or expired set-password token / credentials.' });
+    }
+    if (txOutcome.kind === 'ACCOUNT_DISABLED') {
+      return res.status(403).json({
+        error: 'Account has been disabled. Please contact support.',
+        code: 'ACCOUNT_DISABLED',
+      });
+    }
+    if (txOutcome.kind === 'FORBIDDEN_EMAIL') {
+      loginSecurityService.recordFailedLogin(authMode.email, clientIp);
+      return res.status(403).json({
+        error: 'You may only update the password for your own authenticated account.',
+        code: 'FORBIDDEN',
+      });
+    }
+    if (txOutcome.kind === 'BAD_CURRENT_PASSWORD') {
+      loginSecurityService.recordFailedLogin(authMode.email, clientIp);
       return res.status(401).json({ error: 'Current password is incorrect.' });
     }
-
-    userRow = candidate;
-  }
-
-  // Enforce 2FA / TOTP for staff accounts with TOTP enabled when not already authenticated in session
-  const isStaffWithTotp =
-    (userRow.role === 'evaluator' || userRow.role === 'admin') && Boolean(userRow.totpEnabled);
-  let consumedBackupHashes: string[] | undefined;
-
-  if (isStaffWithTotp && !req.user) {
-    if (userRow.totpLockedUntil && userRow.totpLockedUntil > new Date()) {
-      const waitSecs = Math.ceil((userRow.totpLockedUntil.getTime() - Date.now()) / 1000);
+    if (txOutcome.kind === 'TOTP_LOCKED') {
       return res.status(429).json({
-        error: `Too many failed 2FA attempts. Account locked for ${waitSecs} more seconds.`,
+        error: `Too many failed 2FA attempts. Account locked for ${txOutcome.waitSecs} more seconds.`,
         code: 'TOTP_LOCKED',
-        retryAfterSeconds: waitSecs,
+        retryAfterSeconds: txOutcome.waitSecs,
       });
     }
-
-    const trimmedTotp = typeof totpCode === 'string' ? totpCode.trim() : '';
-    if (!trimmedTotp) {
+    if (txOutcome.kind === 'TOTP_REQUIRED') {
       return res.status(403).json({
         error: '2FA verification code is required before changing password.',
         code: 'TOTP_REQUIRED',
         totpRequired: true,
       });
     }
-
-    if (!userRow.totpEncryptedSecret) {
+    if (txOutcome.kind === 'DECRYPT_ERROR') {
       return res.status(500).json({ error: 'Internal error reading 2FA credentials.' });
     }
-
-    let plainSecret: string;
-    try {
-      plainSecret = decryptSecret(userRow.totpEncryptedSecret);
-    } catch {
-      return res.status(500).json({ error: 'Internal error reading 2FA credentials.' });
-    }
-
-    let totpVerified = false;
-    const backupHashes = Array.isArray(userRow.totpBackupCodeHashes)
-      ? [...userRow.totpBackupCodeHashes]
-      : [];
-    const backupIdx =
-      backupHashes.length > 0 ? findMatchingBackupCodeIndex(trimmedTotp, backupHashes) : -1;
-
-    if (backupIdx !== -1) {
-      backupHashes.splice(backupIdx, 1);
-      totpVerified = true;
-      consumedBackupHashes = backupHashes;
-    } else if (plainSecret) {
-      totpVerified = await verifyTotpCode(trimmedTotp, plainSecret);
-    }
-
-    if (!totpVerified) {
-      loginSecurityService.recordFailedLogin(normalizedEmail, clientIp);
-      const newFailCount = (userRow.totpFailedAttempts || 0) + 1;
-      const lockout =
-        newFailCount >= TOTP_MAX_ATTEMPTS ? new Date(Date.now() + TOTP_LOCKOUT_MS) : undefined;
-      await prisma.user.update({
-        where: { id: userRow.id },
-        data: {
-          totpFailedAttempts: newFailCount,
-          ...(lockout ? { totpLockedUntil: lockout } : {}),
-        },
+    if (txOutcome.kind === 'TOTP_LOCKED_NOW') {
+      loginSecurityService.recordFailedLogin(authMode.email, clientIp);
+      return res.status(429).json({
+        error: `Too many failed 2FA attempts. Account locked for ${TOTP_LOCKOUT_MS / 60000} minutes.`,
+        code: 'TOTP_LOCKED',
+        retryAfterSeconds: TOTP_LOCKOUT_MS / 1000,
       });
-      if (lockout) {
-        return res.status(429).json({
-          error: `Too many failed 2FA attempts. Account locked for ${TOTP_LOCKOUT_MS / 60000} minutes.`,
-          code: 'TOTP_LOCKED',
-          retryAfterSeconds: TOTP_LOCKOUT_MS / 1000,
-        });
-      }
+    }
+    if (txOutcome.kind === 'INVALID_TOTP') {
+      loginSecurityService.recordFailedLogin(authMode.email, clientIp);
       return res.status(401).json({
         error: 'Invalid 2FA code.',
         code: 'INVALID_TOTP',
-        attemptsRemaining: TOTP_MAX_ATTEMPTS - newFailCount,
+        attemptsRemaining: txOutcome.attemptsRemaining,
       });
     }
-  }
 
-  if (!usedInviteFlow && userRow.role === 'learner' && userRow.emailVerified === false) {
-    return res.status(403).json({
-      error: 'Please verify your email address before updating your password.',
-      code: 'EMAIL_NOT_VERIFIED',
+    // Success -> clear failure counters and issue a fresh device-bound session
+    loginSecurityService.recordSuccessfulLogin(authMode.email, clientIp);
+    const updatedRow = txOutcome.updatedRow;
+    const dbUser = userRecordToIUser(updatedRow);
+    const deviceResult = await verifyAndBindDevice(dbUser, req, res);
+    if (!deviceResult.success) {
+      return;
+    }
+
+    await writeAuditLog({
+      actor: String(updatedRow.id),
+      actorName: updatedRow.name,
+      actorRole: updatedRow.role,
+      action: txOutcome.usedInviteFlow ? 'INVITE_PASSWORD_ACTIVATED' : 'PASSWORD_CHANGED',
+      target: String(updatedRow.id),
+      targetType: 'User',
+      details: {
+        email: authMode.email,
+        clientIp,
+        authenticatedSession: Boolean(req.user),
+        challengeFlow: authMode.kind === 'challenge',
+        totpEnforced: txOutcome.isStaffWithTotp,
+      },
     });
+
+    const token = generateAuthToken(
+      String(updatedRow.id),
+      authMode.email,
+      updatedRow.role,
+      deviceResult.sessionId,
+      deviceResult.deviceIdHash
+    );
+    setAuthCookie(res, token, req);
+
+    return res.json({
+      success: true,
+      message: 'Password updated successfully. You may now access your dashboard.',
+      token: isMobileClient(req) ? token : undefined,
+    });
+  } catch (err: unknown) {
+    logger.error('[AuthController] setPassword error:', err);
+    return res.status(500).json({ error: 'Failed to update password.' });
   }
-
-  // All checks passed -> reset failure trackers and persist password change + rotate sessions
-  loginSecurityService.recordSuccessfulLogin(normalizedEmail, clientIp);
-  const hashedPassword = await hashPassword(newPassword);
-
-  const updatedRow = await prisma.user.update({
-    where: { id: userRow.id },
-    data: {
-      password: hashedPassword,
-      mustChangePassword: false,
-      inviteToken: null,
-      inviteTokenExpires: null,
-      ...(usedInviteFlow
-        ? {
-            emailVerified: true,
-            emailVerifiedAt: userRow.emailVerifiedAt || new Date(),
-          }
-        : {}),
-      ...(isStaffWithTotp && !req.user
-        ? {
-            totpFailedAttempts: 0,
-            totpLockedUntil: null,
-            ...(consumedBackupHashes ? { totpBackupCodeHashes: consumedBackupHashes } : {}),
-          }
-        : {}),
-    },
-  });
-
-  // Revoke prior sessions after password reset/change before issuing a fresh session
-  await sessionService.revokeAllUserSessions(String(updatedRow.id)).catch(() => {});
-
-  const dbUser = userRecordToIUser(updatedRow);
-  const deviceResult = await verifyAndBindDevice(dbUser, req, res);
-  if (!deviceResult.success) {
-    return;
-  }
-
-  await writeAuditLog({
-    actor: String(updatedRow.id),
-    actorName: updatedRow.name,
-    actorRole: updatedRow.role,
-    action: usedInviteFlow ? 'INVITE_PASSWORD_ACTIVATED' : 'PASSWORD_CHANGED',
-    target: String(updatedRow.id),
-    targetType: 'User',
-    details: {
-      email: normalizedEmail,
-      clientIp,
-      authenticatedSession: Boolean(req.user),
-      totpEnforced: isStaffWithTotp,
-    },
-  });
-
-  const token = generateAuthToken(
-    String(updatedRow.id),
-    normalizedEmail,
-    updatedRow.role,
-    deviceResult.sessionId,
-    deviceResult.deviceIdHash
-  );
-  setAuthCookie(res, token, req);
-
-  return res.json({
-    success: true,
-    message: 'Password updated successfully. You may now access your dashboard.',
-    token: isMobileClient(req) ? token : undefined,
-  });
 };
 
 // ── TOTP / 2FA Controllers ────────────────────────────────────────────────────
@@ -1901,17 +2153,50 @@ export const totpVerifySetup = async (req: AuthenticatedRequest, res: Response) 
 };
 
 /**
- * POST /auth/totp/verify  { userId, code }
+ * POST /auth/totp/verify  { totpChallengeToken, code, userId? }
  * Second-step login verification for staff accounts.
+ * Requires a valid, single-use, short-lived signed `totp_login` challenge token.
  */
 export const totpVerifyLogin = async (req: Request, res: Response) => {
-  const { userId, code } = req.body;
-  if (!userId || typeof userId !== 'string' || !isValidId(userId)) {
-    return res.status(400).json({ error: 'Valid userId is required.' });
+  const { totpChallengeToken, challengeToken, userId, code } = req.body || {};
+  const rawChallengeToken = totpChallengeToken ?? challengeToken;
+
+  if (typeof rawChallengeToken !== 'string' || !rawChallengeToken.trim()) {
+    return res.status(401).json({
+      error: '2FA login challenge token is required. Please sign in again.',
+      code: 'TOTP_CHALLENGE_REQUIRED',
+    });
   }
-  if (!code || typeof code !== 'string') {
+
+  if (!code || typeof code !== 'string' || !code.trim()) {
     return res.status(400).json({ error: 'Valid code is required.' });
   }
+
+  const challengeCheck = verifyTotpLoginChallengeToken(rawChallengeToken);
+  if (!challengeCheck.valid) {
+    return res.status(401).json({
+      error: challengeCheck.error,
+      code: challengeCheck.code,
+    });
+  }
+
+  const targetUserId = challengeCheck.payload.userId.trim();
+  if (!isValidId(targetUserId)) {
+    return res.status(401).json({
+      error: 'Invalid 2FA login challenge. Please sign in again.',
+      code: 'INVALID_TOTP_CHALLENGE',
+    });
+  }
+
+  if (userId !== undefined && userId !== null && String(userId).trim() !== '') {
+    if (typeof userId !== 'string' || userId.trim() !== targetUserId) {
+      return res.status(401).json({
+        error: '2FA login challenge does not match the requested account.',
+        code: 'INVALID_TOTP_CHALLENGE',
+      });
+    }
+  }
+
   if (!isDatabaseConnected()) {
     return res.status(503).json({
       error: 'Database service unavailable. PostgreSQL connection is required.',
@@ -1919,90 +2204,217 @@ export const totpVerifyLogin = async (req: Request, res: Response) => {
     });
   }
 
-  const safeUserId = userId.trim();
+  const challengeJti = challengeCheck.payload.jti;
+  if (isTotpLoginChallengeConsumedInMemory(challengeJti)) {
+    return res.status(401).json({
+      error: 'This 2FA login challenge has already been used. Please sign in again.',
+      code: 'TOTP_CHALLENGE_USED',
+    });
+  }
+
   const trimmedCode = code.trim();
 
-  const dbRow = await prisma.user.findUnique({ where: { id: safeUserId } });
-  if (!dbRow) {
+  const txOutcome = await prisma.$transaction(async (tx) => {
+    if (typeof (tx as any).$executeRaw === 'function') {
+      await tx.$executeRaw`SELECT id FROM "users" WHERE id = ${targetUserId} FOR UPDATE`;
+    }
+
+    if (isTotpLoginChallengeConsumedInMemory(challengeJti)) {
+      return { kind: 'CHALLENGE_USED' as const };
+    }
+
+    if (typeof (tx as any).auditLog?.findFirst === 'function') {
+      const usedInDb = await (tx as any).auditLog.findFirst({
+        where: {
+          actor: targetUserId,
+          action: 'TOTP_LOGIN_CHALLENGE_CONSUMED',
+          target: challengeJti,
+        },
+      });
+      if (usedInDb) {
+        return { kind: 'CHALLENGE_USED' as const };
+      }
+    }
+
+    const dbRow = await tx.user.findUnique({ where: { id: targetUserId } });
+    if (!dbRow) {
+      return { kind: 'NOT_FOUND' as const };
+    }
+
+    if (dbRow.isActive === false) {
+      return { kind: 'ACCOUNT_DISABLED' as const };
+    }
+
+    const mappedUser = userRecordToIUser(dbRow);
+    if (mappedUser.role !== 'evaluator' && mappedUser.role !== 'admin') {
+      return { kind: 'FORBIDDEN_ROLE' as const };
+    }
+
+    if (!dbRow.totpEnabled || !dbRow.totpEncryptedSecret) {
+      return { kind: 'TOTP_NOT_ENABLED' as const };
+    }
+
+    // Rate-limit / lockout check
+    if (dbRow.totpLockedUntil && dbRow.totpLockedUntil > new Date()) {
+      const waitSecs = Math.ceil((dbRow.totpLockedUntil.getTime() - Date.now()) / 1000);
+      return { kind: 'LOCKED' as const, waitSecs };
+    }
+
+    let plainSecret: string;
+    try {
+      plainSecret = decryptSecret(dbRow.totpEncryptedSecret);
+    } catch {
+      return { kind: 'DECRYPT_ERROR' as const };
+    }
+
+    let verified = false;
+    let usedBackupCode = false;
+
+    const backupHashes = Array.isArray(dbRow.totpBackupCodeHashes)
+      ? [...dbRow.totpBackupCodeHashes]
+      : [];
+    const backupIdx =
+      backupHashes.length > 0 ? findMatchingBackupCodeIndex(trimmedCode, backupHashes) : -1;
+
+    if (backupIdx !== -1) {
+      backupHashes.splice(backupIdx, 1);
+      verified = true;
+      usedBackupCode = true;
+    } else if (plainSecret) {
+      verified = await verifyTotpCode(trimmedCode, plainSecret);
+    }
+
+    if (!verified) {
+      const newFailCount = (dbRow.totpFailedAttempts || 0) + 1;
+      const lockout =
+        newFailCount >= TOTP_MAX_ATTEMPTS ? new Date(Date.now() + TOTP_LOCKOUT_MS) : undefined;
+
+      await tx.user.update({
+        where: { id: targetUserId },
+        data: {
+          totpFailedAttempts: newFailCount,
+          ...(lockout ? { totpLockedUntil: lockout } : {}),
+        },
+      });
+
+      if (lockout) {
+        return { kind: 'LOCKED_NOW' as const };
+      }
+      return { kind: 'INVALID_CODE' as const, attemptsRemaining: TOTP_MAX_ATTEMPTS - newFailCount };
+    }
+
+    const updatedRow = await tx.user.update({
+      where: { id: targetUserId },
+      data: {
+        totpFailedAttempts: 0,
+        totpLockedUntil: null,
+        ...(usedBackupCode ? { totpBackupCodeHashes: backupHashes } : {}),
+      },
+    });
+
+    if (typeof (tx as any).auditLog?.create === 'function') {
+      await (tx as any).auditLog.create({
+        data: {
+          actor: targetUserId,
+          actorName: dbRow.name,
+          actorRole: dbRow.role,
+          action: 'TOTP_LOGIN_CHALLENGE_CONSUMED',
+          target: challengeJti,
+          targetType: 'TotpChallenge',
+          details: toJsonInput({ usedBackupCode }),
+        },
+      });
+    }
+
+    return {
+      kind: 'VERIFIED' as const,
+      updatedRow,
+      usedBackupCode,
+      remainingBackupCodes: backupHashes.length,
+    };
+  });
+
+  if (txOutcome.kind === 'CHALLENGE_USED') {
+    markTotpLoginChallengeConsumedInMemory(challengeJti, challengeCheck.payload.exp);
+    return res.status(401).json({
+      error: 'This 2FA login challenge has already been used. Please sign in again.',
+      code: 'TOTP_CHALLENGE_USED',
+    });
+  }
+  if (txOutcome.kind === 'NOT_FOUND') {
     return res
       .status(401)
       .json({ error: 'Invalid session or user not found.', code: 'UNAUTHORIZED' });
   }
-
-  if (!dbRow.totpEnabled || !dbRow.totpEncryptedSecret) {
+  if (txOutcome.kind === 'ACCOUNT_DISABLED') {
+    return res.status(403).json({
+      error: 'Account has been disabled. Please contact support.',
+      code: 'ACCOUNT_DISABLED',
+    });
+  }
+  if (txOutcome.kind === 'FORBIDDEN_ROLE') {
+    return res.status(403).json({
+      error: 'Access denied for this account role.',
+      code: 'FORBIDDEN',
+    });
+  }
+  if (txOutcome.kind === 'TOTP_NOT_ENABLED') {
     return res.status(400).json({ error: '2FA is not enabled for this account.' });
   }
-
-  // Rate-limit / lockout check
-  if (dbRow.totpLockedUntil && dbRow.totpLockedUntil > new Date()) {
-    const waitSecs = Math.ceil((dbRow.totpLockedUntil.getTime() - Date.now()) / 1000);
+  if (txOutcome.kind === 'LOCKED') {
     return res.status(429).json({
-      error: `Too many failed attempts. Account locked for ${waitSecs} more seconds.`,
+      error: `Too many failed attempts. Account locked for ${txOutcome.waitSecs} more seconds.`,
       code: 'TOTP_LOCKED',
-      retryAfterSeconds: waitSecs,
+      retryAfterSeconds: txOutcome.waitSecs,
     });
   }
-
-  let plainSecret: string;
-  try {
-    plainSecret = decryptSecret(dbRow.totpEncryptedSecret);
-  } catch {
+  if (txOutcome.kind === 'DECRYPT_ERROR') {
     return res.status(500).json({ error: 'Internal error reading 2FA credentials.' });
   }
-
-  let verified = false;
-  let usedBackupCode = false;
-
-  const backupHashes = Array.isArray(dbRow.totpBackupCodeHashes)
-    ? [...dbRow.totpBackupCodeHashes]
-    : [];
-  const backupIdx =
-    backupHashes.length > 0 ? findMatchingBackupCodeIndex(trimmedCode, backupHashes) : -1;
-
-  if (backupIdx !== -1) {
-    backupHashes.splice(backupIdx, 1);
-    verified = true;
-    usedBackupCode = true;
-  } else if (plainSecret) {
-    verified = await verifyTotpCode(trimmedCode, plainSecret);
-  }
-
-  if (!verified) {
-    const newFailCount = (dbRow.totpFailedAttempts || 0) + 1;
-    const lockout =
-      newFailCount >= TOTP_MAX_ATTEMPTS ? new Date(Date.now() + TOTP_LOCKOUT_MS) : undefined;
-
-    await prisma.user.update({
-      where: { id: safeUserId },
-      data: {
-        totpFailedAttempts: newFailCount,
-        ...(lockout ? { totpLockedUntil: lockout } : {}),
-      },
+  if (txOutcome.kind === 'LOCKED_NOW') {
+    return res.status(429).json({
+      error: `Too many failed attempts. Account locked for ${TOTP_LOCKOUT_MS / 60000} minutes.`,
+      code: 'TOTP_LOCKED',
+      retryAfterSeconds: TOTP_LOCKOUT_MS / 1000,
     });
-
-    if (lockout) {
-      return res.status(429).json({
-        error: `Too many failed attempts. Account locked for ${TOTP_LOCKOUT_MS / 60000} minutes.`,
-        code: 'TOTP_LOCKED',
-        retryAfterSeconds: TOTP_LOCKOUT_MS / 1000,
-      });
-    }
+  }
+  if (txOutcome.kind === 'INVALID_CODE') {
     return res.status(401).json({
       error: 'Invalid 2FA code.',
-      attemptsRemaining: TOTP_MAX_ATTEMPTS - newFailCount,
+      code: 'INVALID_TOTP',
+      attemptsRemaining: txOutcome.attemptsRemaining,
     });
   }
 
-  const updatedRow = await prisma.user.update({
-    where: { id: safeUserId },
-    data: {
-      totpFailedAttempts: 0,
-      totpLockedUntil: null,
-      ...(usedBackupCode ? { totpBackupCodeHashes: backupHashes } : {}),
-    },
-  });
+  // Record in-memory replay guard after DB transaction succeeds
+  markTotpLoginChallengeConsumedInMemory(challengeJti, challengeCheck.payload.exp);
 
-  const dbUser = userRecordToIUser(updatedRow);
+  const dbUser = userRecordToIUser(txOutcome.updatedRow);
+  if (dbUser.isActive === false) {
+    return res.status(403).json({
+      error: 'Account has been disabled. Please contact support.',
+      code: 'ACCOUNT_DISABLED',
+    });
+  }
+
+  if (dbUser.mustChangePassword === true) {
+    const pwChallenge = issuePasswordChangeChallenge(String(dbUser.id), dbUser.email, {
+      totpVerified: true,
+    });
+    return res.status(200).json({
+      mustChangePassword: true,
+      passwordChangeRequired: true,
+      passwordChangeChallengeToken: pwChallenge.token,
+      expiresInSeconds: pwChallenge.expiresInSeconds,
+      userId: String(dbUser.id),
+      role: dbUser.role,
+      ...(txOutcome.usedBackupCode
+        ? {
+            warning: `Backup code used. ${txOutcome.remainingBackupCodes} backup code(s) remaining.`,
+          }
+        : {}),
+    });
+  }
 
   // Strict One Account – One Device Binding & Verification on 2FA completion
   const deviceResult = await verifyAndBindDevice(dbUser, req, res);
@@ -2025,9 +2437,9 @@ export const totpVerifyLogin = async (req: Request, res: Response) => {
     ...(mobile ? { token } : {}),
     user: userState.profile,
     state: userState,
-    ...(usedBackupCode
+    ...(txOutcome.usedBackupCode
       ? {
-          warning: `Backup code used. ${backupHashes.length} backup code(s) remaining.`,
+          warning: `Backup code used. ${txOutcome.remainingBackupCodes} backup code(s) remaining.`,
         }
       : {}),
   });
@@ -2253,6 +2665,32 @@ export const verifyEmailOtp = async (req: Request, res: Response) => {
     }
 
     const dbUser = userRecordToIUser(row);
+
+    if ((dbUser.role === 'evaluator' || dbUser.role === 'admin') && dbUser.totp?.enabled) {
+      const challenge = issueTotpLoginChallenge(String(dbUser.id));
+      return res.status(200).json({
+        totpRequired: true,
+        totpChallengeToken: challenge.token,
+        expiresInSeconds: challenge.expiresInSeconds,
+        userId: String(dbUser.id),
+        role: dbUser.role,
+      });
+    }
+
+    if (dbUser.mustChangePassword === true) {
+      const pwChallenge = issuePasswordChangeChallenge(String(dbUser.id), dbUser.email, {
+        totpVerified: false,
+      });
+      return res.status(200).json({
+        mustChangePassword: true,
+        passwordChangeRequired: true,
+        passwordChangeChallengeToken: pwChallenge.token,
+        expiresInSeconds: pwChallenge.expiresInSeconds,
+        userId: String(dbUser.id),
+        role: dbUser.role,
+      });
+    }
+
     const mobile = isMobileClient(req);
 
     const deviceResult = await verifyAndBindDevice(dbUser, req, res);
@@ -2295,10 +2733,8 @@ export const verifyEmailOtp = async (req: Request, res: Response) => {
       },
     });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return res
-      .status(500)
-      .json({ error: 'Authentication failed due to a database error.', details: msg });
+    logger.error('[AuthController] verifyEmailOtp error:', err);
+    return res.status(500).json({ error: 'Authentication failed due to a database error.' });
   }
 };
 

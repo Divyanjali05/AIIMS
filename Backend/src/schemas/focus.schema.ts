@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  createOptionalSafeAttachmentUrlSchema,
+  createOptionalSafeHttpUrlSchema,
+} from '../utils/urlValidation';
 
 export const startFocusSessionSchema = z.object({
   trackTitle: z.string().trim().max(100).optional(),
@@ -62,6 +66,25 @@ export const startFocusTaskSchema = z.object({
   questionId: z.string().trim().optional(),
 });
 
+export const uploadFocusAttachmentSchema = z.object({
+  assignmentId: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9_-]{1,128}$/, 'Valid assignmentId is required')
+    .optional(),
+  fileName: z.string().trim().min(1).max(200).optional(),
+  originalFileName: z.string().trim().min(1).max(200).optional(),
+  mimeType: z.string().trim().min(1).max(120).optional(),
+  fileBase64: z
+    .string()
+    .max(15 * 1024 * 1024)
+    .optional(),
+  content: z
+    .string()
+    .max(10 * 1024 * 1024)
+    .optional(),
+});
+
 export const submitFocusTaskSchema = z.object({
   assignmentId: z.string().trim().min(1, 'assignmentId is required'),
   answer: z.string().trim().min(1, 'Answer content cannot be empty'),
@@ -74,7 +97,7 @@ export const submitFocusTaskSchema = z.object({
         objectKey: z.string(),
         mimeType: z.string(),
         fileSizeBytes: z.number(),
-        publicUrl: z.string().optional(),
+        publicUrl: createOptionalSafeAttachmentUrlSchema('Attachment publicUrl', 1000),
       })
     )
     .optional()
@@ -104,7 +127,10 @@ export const adminCreateFocusQuestionSchema = z.object({
       learningObjective: z.string().optional(),
       expectedAnswerFormat: z.string().optional(),
       suggestedExternalTool: z.string().optional(),
-      suggestedExternalToolUrl: z.string().optional(),
+      suggestedExternalToolUrl: z.union([
+        z.literal(''),
+        createOptionalSafeHttpUrlSchema('Suggested external tool URL', 1000),
+      ]),
       durationSeconds: z.number().int().optional(),
       module: z.string().optional(),
     })

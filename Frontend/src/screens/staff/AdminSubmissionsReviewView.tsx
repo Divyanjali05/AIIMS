@@ -21,6 +21,8 @@ import { apiClient } from '../../api/client';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { SubmissionItem } from '../../types';
+import { formatDate, formatDateTime } from '../../utils/formatDate';
+import { getReviewStage } from '../../utils/submissionStatus';
 
 interface SubmissionStats {
   total: number;
@@ -52,6 +54,7 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
   const [moduleFilter, setModuleFilter] = useState<string>('all');
   const [fromDate, setFromDate] = useState<string>('');
   const [toDate, setToDate] = useState<string>('');
+  const isDateRangeInvalid = Boolean(fromDate && toDate && fromDate > toDate);
   const [page, setPage] = useState<number>(1);
   const [totalCount, setTotalCount] = useState<number>(0);
   const [totalPages, setTotalPages] = useState<number>(1);
@@ -70,6 +73,8 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
   const [copiedOutput, setCopiedOutput] = useState<boolean>(false);
 
   const fetchData = async (targetPage = page) => {
+    // The inline message next to the dates explains what to correct
+    if (isDateRangeInvalid) return;
     setLoading(true);
     setErrorBanner(null);
     try {
@@ -100,6 +105,7 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
         setTotalCount(listRes.total ?? listRes.count ?? listRes.submissions.length);
         setTotalPages(listRes.totalPages ?? 1);
       } else {
+        setErrorBanner(listRes?.error || 'Failed to load prompt submissions.');
         setSubmissions([]);
         setTotalCount(0);
         setTotalPages(1);
@@ -142,14 +148,15 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
               gap: '5px',
               padding: '4px 10px',
               borderRadius: '9999px',
-              backgroundColor: '#ecfdf5',
-              color: '#065f46',
-              border: '1px solid #a7f3d0',
+              backgroundColor: 'var(--aiims-card-mint-bg, #ecfdf5)',
+              color: 'var(--aiims-card-mint-text, #065f46)',
+              border: '1px solid var(--aiims-card-mint-border, #a7f3d0)',
               fontSize: '12px',
               fontWeight: 700,
             }}
           >
-            <CheckCircle2 size={13} color="#059669" /> {status.toUpperCase()}
+            <CheckCircle2 size={13} color="var(--aiims-token-mint-accent, #059669)" />{' '}
+            {status.toUpperCase()}
           </span>
         );
       case 'revision_requested':
@@ -161,9 +168,9 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
               gap: '5px',
               padding: '4px 10px',
               borderRadius: '9999px',
-              backgroundColor: '#fff7ed',
-              color: '#9a3412',
-              border: '1px solid #fed7aa',
+              backgroundColor: 'var(--aiims-card-peach-bg, #fff7ed)',
+              color: 'var(--aiims-card-peach-text, #9a3412)',
+              border: '1px solid var(--aiims-card-peach-border, #fed7aa)',
               fontSize: '12px',
               fontWeight: 700,
             }}
@@ -184,14 +191,14 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
               gap: '5px',
               padding: '4px 10px',
               borderRadius: '9999px',
-              backgroundColor: '#f5f3ff',
-              color: '#6d28d9',
-              border: '1px solid #ddd6fe',
+              backgroundColor: 'var(--aiims-card-violet-bg, #f5f3ff)',
+              color: 'var(--aiims-token-lavender-accent, #6d28d9)',
+              border: '1px solid var(--aiims-card-violet-border, #ddd6fe)',
               fontSize: '12px',
               fontWeight: 700,
             }}
           >
-            <Clock size={13} color="#7c3aed" /> Pending Review
+            <Clock size={13} color="var(--aiims-token-lavender-accent, #7c3aed)" /> Pending Review
           </span>
         );
     }
@@ -223,11 +230,13 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
       : selectedSubmission?.modelUsed || meta.modelUsed || 'Recorded Output';
 
   const detailScore =
-    typeof (selectedSubmission as any)?.score === 'number'
-      ? (selectedSubmission as any).score
-      : typeof meta.score === 'number'
-        ? meta.score
-        : null;
+    selectedSubmission && getReviewStage(selectedSubmission.status) === 'awaiting_review'
+      ? null
+      : typeof (selectedSubmission as any)?.score === 'number'
+        ? (selectedSubmission as any).score
+        : typeof meta.score === 'number'
+          ? meta.score
+          : null;
 
   return (
     <div style={{ maxWidth: '1280px', margin: '0 auto', color: 'var(--text-primary, #0f172a)' }}>
@@ -244,8 +253,8 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
           Prompt Submissions Monitoring
         </h2>
         <p style={{ color: 'var(--text-secondary, #64748b)', fontSize: 13, margin: '4px 0 0' }}>
-          Read-only view of learner prompt submissions and evaluator outcomes from PostgreSQL. Only
-          Evaluators score or review submissions.
+          Read-only view of learner prompt submissions and evaluator outcomes. Only Evaluators score
+          or review submissions.
         </p>
       </div>
 
@@ -271,7 +280,7 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
               fontSize: '12px',
               fontWeight: 700,
               textTransform: 'uppercase',
-              color: '#64748b',
+              color: 'var(--aiims-text-muted, #64748b)',
               marginBottom: '6px',
             }}
           >
@@ -284,8 +293,8 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
           style={{
             padding: '18px 20px',
             borderRadius: '14px',
-            backgroundColor: '#f5f3ff',
-            border: '1px solid #ddd6fe',
+            backgroundColor: 'var(--aiims-card-violet-bg, #f5f3ff)',
+            border: '1px solid var(--aiims-card-violet-border, #ddd6fe)',
           }}
         >
           <div
@@ -293,21 +302,29 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
               fontSize: '12px',
               fontWeight: 700,
               textTransform: 'uppercase',
-              color: '#6d28d9',
+              color: 'var(--aiims-token-lavender-accent, #6d28d9)',
               marginBottom: '6px',
             }}
           >
             Pending Submissions
           </div>
-          <div style={{ fontSize: '28px', fontWeight: 800, color: '#5b21b6' }}>{stats.pending}</div>
+          <div
+            style={{
+              fontSize: '28px',
+              fontWeight: 800,
+              color: 'var(--aiims-card-violet-text, #5b21b6)',
+            }}
+          >
+            {stats.pending}
+          </div>
         </div>
 
         <div
           style={{
             padding: '18px 20px',
             borderRadius: '14px',
-            backgroundColor: '#ecfdf5',
-            border: '1px solid #a7f3d0',
+            backgroundColor: 'var(--aiims-card-mint-bg, #ecfdf5)',
+            border: '1px solid var(--aiims-card-mint-border, #a7f3d0)',
           }}
         >
           <div
@@ -315,14 +332,50 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
               fontSize: '12px',
               fontWeight: 700,
               textTransform: 'uppercase',
-              color: '#065f46',
+              color: 'var(--aiims-card-mint-text, #065f46)',
               marginBottom: '6px',
             }}
           >
             Evaluated
           </div>
-          <div style={{ fontSize: '28px', fontWeight: 800, color: '#047857' }}>
+          <div
+            style={{
+              fontSize: '28px',
+              fontWeight: 800,
+              color: 'var(--aiims-card-mint-text, #047857)',
+            }}
+          >
             {stats.completed}
+          </div>
+        </div>
+
+        <div
+          style={{
+            padding: '18px 20px',
+            borderRadius: '14px',
+            backgroundColor: 'var(--aiims-tint-amber-bg, #fffbeb)',
+            border: '1px solid var(--aiims-tint-amber-border, #fde68a)',
+          }}
+        >
+          <div
+            style={{
+              fontSize: '12px',
+              fontWeight: 700,
+              textTransform: 'uppercase',
+              color: 'var(--aiims-tint-amber-text, #92400e)',
+              marginBottom: '6px',
+            }}
+          >
+            Revision Requested
+          </div>
+          <div
+            style={{
+              fontSize: '28px',
+              fontWeight: 800,
+              color: 'var(--aiims-tint-amber-text, #92400e)',
+            }}
+          >
+            {stats.revisionRequested}
           </div>
         </div>
       </div>
@@ -333,9 +386,9 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
             marginBottom: '16px',
             padding: '12px 16px',
             borderRadius: '10px',
-            backgroundColor: '#fef2f2',
-            color: '#991b1b',
-            border: '1px solid #fecaca',
+            backgroundColor: 'var(--aiims-card-rose-bg, #fef2f2)',
+            color: 'var(--aiims-card-rose-text, #991b1b)',
+            border: '1px solid var(--aiims-card-rose-border, #fecaca)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -350,7 +403,12 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
           <button
             type="button"
             onClick={() => setErrorBanner(null)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#991b1b' }}
+            style={{
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--aiims-card-rose-text, #991b1b)',
+            }}
           >
             ✕
           </button>
@@ -382,8 +440,9 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                 backgroundColor: 'var(--surface-primary, #ffffff)',
               }}
             >
-              <Search size={16} color="#64748b" />
+              <Search size={16} color="var(--aiims-text-muted, #64748b)" />
               <input
+                aria-label="Search by user, email, question, or prompt..."
                 type="text"
                 placeholder="Search by user, email, question, or prompt..."
                 value={searchQuery}
@@ -405,8 +464,17 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>Status:</span>
+              <span
+                style={{
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  color: 'var(--aiims-text-muted, #64748b)',
+                }}
+              >
+                Status:
+              </span>
               <select
+                aria-label="Status"
                 value={statusFilter}
                 onChange={(e) => {
                   setStatusFilter(e.target.value);
@@ -426,12 +494,22 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                 <option value="all">All Statuses</option>
                 <option value="pending">Pending</option>
                 <option value="completed">Evaluated</option>
+                <option value="revision_requested">Revision Requested</option>
               </select>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>Module:</span>
+              <span
+                style={{
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  color: 'var(--aiims-text-muted, #64748b)',
+                }}
+              >
+                Module:
+              </span>
               <select
+                aria-label="Module"
                 value={moduleFilter}
                 onChange={(e) => {
                   setModuleFilter(e.target.value);
@@ -455,10 +533,20 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>From:</span>
+              <span
+                style={{
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  color: 'var(--aiims-text-muted, #64748b)',
+                }}
+              >
+                From:
+              </span>
               <input
                 type="date"
                 value={fromDate}
+                max={toDate || undefined}
+                aria-invalid={isDateRangeInvalid || undefined}
                 onChange={(e) => {
                   setFromDate(e.target.value);
                   setPage(1);
@@ -476,10 +564,21 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span style={{ fontSize: '12px', fontWeight: 600, color: '#64748b' }}>To:</span>
+              <span
+                style={{
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  color: 'var(--aiims-text-muted, #64748b)',
+                }}
+              >
+                To:
+              </span>
               <input
                 type="date"
                 value={toDate}
+                min={fromDate || undefined}
+                aria-invalid={isDateRangeInvalid || undefined}
+                aria-describedby={isDateRangeInvalid ? 'submissions-date-range-error' : undefined}
                 onChange={(e) => {
                   setToDate(e.target.value);
                   setPage(1);
@@ -505,6 +604,20 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
               Refresh
             </Button>
           </div>
+          {isDateRangeInvalid && (
+            <div
+              id="submissions-date-range-error"
+              role="alert"
+              style={{
+                flexBasis: '100%',
+                marginTop: '8px',
+                fontSize: '12.5px',
+                color: 'var(--aiims-card-rose-text, #991b1b)',
+              }}
+            >
+              The From date must be on or before the To date.
+            </div>
+          )}
         </form>
       </Surface>
 
@@ -524,7 +637,7 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                 style={{
                   backgroundColor: 'rgba(0,0,0,0.02)',
                   borderBottom: '1px solid var(--border-color, #e2e8f0)',
-                  color: '#475569',
+                  color: 'var(--aiims-text-secondary, #475569)',
                 }}
               >
                 <th style={{ padding: '14px 18px', fontWeight: 700 }}>User</th>
@@ -542,7 +655,11 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                 <tr>
                   <td
                     colSpan={6}
-                    style={{ padding: '40px', textAlign: 'center', color: '#64748b' }}
+                    style={{
+                      padding: '40px',
+                      textAlign: 'center',
+                      color: 'var(--aiims-text-muted, #64748b)',
+                    }}
                   >
                     <Loader2 size={24} className="aiims-spin" style={{ margin: '0 auto 10px' }} />
                     <div>Loading submissions...</div>
@@ -552,12 +669,20 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                 <tr>
                   <td
                     colSpan={6}
-                    style={{ padding: '40px', textAlign: 'center', color: '#64748b' }}
+                    style={{
+                      padding: '40px',
+                      textAlign: 'center',
+                      color: 'var(--aiims-text-muted, #64748b)',
+                    }}
                   >
-                    <FileText size={28} color="#94a3b8" style={{ margin: '0 auto 10px' }} />
+                    <FileText
+                      size={28}
+                      color="var(--aiims-text-muted, #94a3b8)"
+                      style={{ margin: '0 auto 10px' }}
+                    />
                     <div style={{ fontWeight: 700 }}>No submissions found</div>
                     <div style={{ fontSize: '12px', marginTop: '4px' }}>
-                      No PostgreSQL submission records match these filters.
+                      No submission records match these filters.
                     </div>
                   </td>
                 </tr>
@@ -584,7 +709,9 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                     >
                       <td style={{ padding: '14px 18px' }}>
                         <div style={{ fontWeight: 700 }}>{sub.learnerName || 'User'}</div>
-                        <div style={{ fontSize: '12px', color: '#64748b' }}>
+                        <div
+                          style={{ fontSize: '12px', color: 'var(--aiims-text-muted, #64748b)' }}
+                        >
                           {sub.learnerEmail || String(sub.learner).slice(-8)}
                         </div>
                       </td>
@@ -605,12 +732,17 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                               fontSize: '11px',
                               fontWeight: 700,
                               backgroundColor:
-                                String(mod).toUpperCase() === 'FOCUS' ? '#f5f3ff' : '#eff6ff',
-                              color: String(mod).toUpperCase() === 'FOCUS' ? '#6d28d9' : '#1d4ed8',
+                                String(mod).toUpperCase() === 'FOCUS'
+                                  ? 'var(--aiims-card-violet-bg, #f5f3ff)'
+                                  : 'var(--aiims-card-sky-bg, #eff6ff)',
+                              color:
+                                String(mod).toUpperCase() === 'FOCUS'
+                                  ? 'var(--aiims-token-lavender-accent, #6d28d9)'
+                                  : 'var(--aiims-card-sky-text, #1d4ed8)',
                               border:
                                 String(mod).toUpperCase() === 'FOCUS'
-                                  ? '1px solid #ddd6fe'
-                                  : '1px solid #bfdbfe',
+                                  ? '1px solid var(--aiims-card-violet-border, #ddd6fe)'
+                                  : '1px solid var(--aiims-card-sky-border, #bfdbfe)',
                             }}
                           >
                             {mod}
@@ -618,15 +750,24 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                           <span style={{ fontWeight: 600 }}>{sub.taskTitle || sub.taskId}</span>
                         </div>
                         {subMeta.topic && (
-                          <div style={{ fontSize: '11px', color: '#64748b' }}>
+                          <div
+                            style={{ fontSize: '11px', color: 'var(--aiims-text-muted, #64748b)' }}
+                          >
                             Topic: {subMeta.topic}
                           </div>
                         )}
                       </td>
 
-                      <td style={{ padding: '14px 18px', color: '#475569' }}>
-                        {sub.submittedAt ? new Date(sub.submittedAt).toLocaleDateString() : '—'}
-                        <div style={{ fontSize: '11px', color: '#94a3b8' }}>
+                      <td
+                        style={{
+                          padding: '14px 18px',
+                          color: 'var(--aiims-text-secondary, #475569)',
+                        }}
+                      >
+                        {sub.submittedAt ? formatDate(sub.submittedAt) : '—'}
+                        <div
+                          style={{ fontSize: '11px', color: 'var(--aiims-text-muted, #94a3b8)' }}
+                        >
                           {sub.submittedAt
                             ? new Date(sub.submittedAt).toLocaleTimeString([], {
                                 hour: '2-digit',
@@ -640,8 +781,18 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                         <div style={{ fontSize: '12px', fontWeight: 600 }}>
                           {(sub as any).evaluatorName || 'Unassigned'}
                         </div>
-                        <div style={{ fontSize: '12px', color: '#059669', fontWeight: 700 }}>
-                          {typeof subScore === 'number' ? `Score: ${subScore}/100` : 'No score'}
+                        <div
+                          style={{
+                            fontSize: '12px',
+                            color: 'var(--aiims-token-mint-accent, #059669)',
+                            fontWeight: 700,
+                          }}
+                        >
+                          {getReviewStage(sub.status) === 'awaiting_review'
+                            ? 'Pending review'
+                            : typeof subScore === 'number'
+                              ? `Score: ${subScore}/100`
+                              : 'No score'}
                         </div>
                       </td>
 
@@ -669,7 +820,7 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
               padding: '12px 18px',
               borderTop: '1px solid var(--border-color, #e2e8f0)',
               fontSize: '12px',
-              color: '#64748b',
+              color: 'var(--aiims-text-muted, #64748b)',
             }}
           >
             <span>
@@ -749,9 +900,9 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                       borderRadius: '6px',
                       fontSize: '11px',
                       fontWeight: 700,
-                      backgroundColor: '#f5f3ff',
-                      color: '#6d28d9',
-                      border: '1px solid #ddd6fe',
+                      backgroundColor: 'var(--aiims-card-violet-bg, #f5f3ff)',
+                      color: 'var(--aiims-token-lavender-accent, #6d28d9)',
+                      border: '1px solid var(--aiims-card-violet-border, #ddd6fe)',
                     }}
                   >
                     {selectedSubmission.module || meta.module || 'Clarity'}
@@ -761,22 +912,29 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                   </h2>
                   {renderStatusBadge(selectedSubmission.status)}
                 </div>
-                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '4px' }}>
+                <div
+                  style={{
+                    fontSize: '12px',
+                    color: 'var(--aiims-text-muted, #64748b)',
+                    marginTop: '4px',
+                  }}
+                >
                   Submitted by <strong>{selectedSubmission.learnerName || 'User'}</strong> (
                   {selectedSubmission.learnerEmail}) on{' '}
                   {selectedSubmission.submittedAt
-                    ? new Date(selectedSubmission.submittedAt).toLocaleString()
+                    ? formatDateTime(selectedSubmission.submittedAt)
                     : 'N/A'}
                 </div>
               </div>
 
               <button
+                aria-label="Close"
                 type="button"
                 onClick={() => setSelectedSubmission(null)}
                 style={{
                   background: 'none',
                   border: 'none',
-                  color: '#64748b',
+                  color: 'var(--aiims-text-muted, #64748b)',
                   cursor: 'pointer',
                   padding: '6px',
                   borderRadius: '6px',
@@ -823,10 +981,16 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                       marginBottom: '8px',
                     }}
                   >
-                    <User size={16} color="#6366f1" />
+                    <User size={16} color="var(--aiims-primary, #6366f1)" />
                     <span style={{ fontSize: '13px', fontWeight: 700 }}>User Details</span>
                   </div>
-                  <div style={{ fontSize: '12px', color: '#475569', lineHeight: 1.6 }}>
+                  <div
+                    style={{
+                      fontSize: '12px',
+                      color: 'var(--aiims-text-secondary, #475569)',
+                      lineHeight: 1.6,
+                    }}
+                  >
                     <div>
                       <strong>Name:</strong> {selectedSubmission.learnerName || 'User'}
                     </div>
@@ -860,10 +1024,16 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                       marginBottom: '8px',
                     }}
                   >
-                    <FileText size={16} color="#7c3aed" />
+                    <FileText size={16} color="var(--aiims-token-lavender-accent, #7c3aed)" />
                     <span style={{ fontSize: '13px', fontWeight: 700 }}>Task Information</span>
                   </div>
-                  <div style={{ fontSize: '12px', color: '#475569', lineHeight: 1.6 }}>
+                  <div
+                    style={{
+                      fontSize: '12px',
+                      color: 'var(--aiims-text-secondary, #475569)',
+                      lineHeight: 1.6,
+                    }}
+                  >
                     <div>
                       <strong>Task ID:</strong> {selectedSubmission.taskId}
                     </div>
@@ -902,7 +1072,7 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                         marginBottom: '10px',
                       }}
                     >
-                      <RotateCcw size={15} color="#6366f1" />
+                      <RotateCcw size={15} color="var(--aiims-primary, #6366f1)" />
                       <span style={{ fontSize: '13px', fontWeight: 700 }}>
                         Prompt Iterations ({promptHistory.length})
                       </span>
@@ -917,9 +1087,17 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                           fontSize: '11px',
                           fontWeight: 700,
                           border:
-                            selectedVersionIdx === -1 ? '1.5px solid #7c3aed' : '1px solid #cbd5e1',
-                          backgroundColor: selectedVersionIdx === -1 ? '#f5f3ff' : '#ffffff',
-                          color: selectedVersionIdx === -1 ? '#6d28d9' : '#475569',
+                            selectedVersionIdx === -1
+                              ? '1.5px solid #7c3aed'
+                              : '1px solid var(--aiims-input-border, #cbd5e1)',
+                          backgroundColor:
+                            selectedVersionIdx === -1
+                              ? 'var(--aiims-card-violet-bg, #f5f3ff)'
+                              : 'var(--aiims-bg-card, #ffffff)',
+                          color:
+                            selectedVersionIdx === -1
+                              ? 'var(--aiims-token-lavender-accent, #6d28d9)'
+                              : 'var(--aiims-text-secondary, #475569)',
                           cursor: 'pointer',
                         }}
                       >
@@ -938,9 +1116,15 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                             border:
                               selectedVersionIdx === idx
                                 ? '1.5px solid #7c3aed'
-                                : '1px solid #cbd5e1',
-                            backgroundColor: selectedVersionIdx === idx ? '#f5f3ff' : '#ffffff',
-                            color: selectedVersionIdx === idx ? '#6d28d9' : '#475569',
+                                : '1px solid var(--aiims-input-border, #cbd5e1)',
+                            backgroundColor:
+                              selectedVersionIdx === idx
+                                ? 'var(--aiims-card-violet-bg, #f5f3ff)'
+                                : 'var(--aiims-bg-card, #ffffff)',
+                            color:
+                              selectedVersionIdx === idx
+                                ? 'var(--aiims-token-lavender-accent, #6d28d9)'
+                                : 'var(--aiims-text-secondary, #475569)',
                             cursor: 'pointer',
                           }}
                         >
@@ -980,7 +1164,7 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                         fontWeight: 800,
                       }}
                     >
-                      <Terminal size={15} color="#6366f1" />
+                      <Terminal size={15} color="var(--aiims-primary, #6366f1)" />
                       <span>Submitted Prompt</span>
                     </div>
                     <button
@@ -997,7 +1181,9 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                         alignItems: 'center',
                         gap: '4px',
                         fontSize: '12px',
-                        color: copiedPrompt ? '#059669' : '#64748b',
+                        color: copiedPrompt
+                          ? 'var(--aiims-token-mint-accent, #059669)'
+                          : 'var(--aiims-text-muted, #64748b)',
                         cursor: 'pointer',
                         fontWeight: 600,
                       }}
@@ -1043,7 +1229,7 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                         fontWeight: 800,
                       }}
                     >
-                      <Sparkles size={15} color="#7c3aed" />
+                      <Sparkles size={15} color="var(--aiims-token-lavender-accent, #7c3aed)" />
                       <span>AI Output ({displayModel})</span>
                     </div>
                     {displayOutput && (
@@ -1061,7 +1247,9 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                           alignItems: 'center',
                           gap: '4px',
                           fontSize: '12px',
-                          color: copiedOutput ? '#059669' : '#64748b',
+                          color: copiedOutput
+                            ? 'var(--aiims-token-mint-accent, #059669)'
+                            : 'var(--aiims-text-muted, #64748b)',
                           cursor: 'pointer',
                           fontWeight: 600,
                         }}
@@ -1106,14 +1294,26 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                       fontWeight: 800,
                     }}
                   >
-                    <MessageSquare size={15} color="#6366f1" />
+                    <MessageSquare size={15} color="var(--aiims-primary, #6366f1)" />
                     <span>Evaluator Feedback (Read-Only)</span>
                   </div>
-                  <div style={{ fontSize: '13px', color: '#475569', lineHeight: 1.6 }}>
+                  <div
+                    style={{
+                      fontSize: '13px',
+                      color: 'var(--aiims-text-secondary, #475569)',
+                      lineHeight: 1.6,
+                    }}
+                  >
                     {selectedSubmission.writtenFeedback ? (
                       <p style={{ margin: 0 }}>{selectedSubmission.writtenFeedback}</p>
                     ) : (
-                      <p style={{ margin: 0, fontStyle: 'italic', color: '#94a3b8' }}>
+                      <p
+                        style={{
+                          margin: 0,
+                          fontStyle: 'italic',
+                          color: 'var(--aiims-text-muted, #94a3b8)',
+                        }}
+                      >
                         No evaluator feedback recorded yet. Evaluation is handled exclusively by
                         Evaluator staff.
                       </p>

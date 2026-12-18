@@ -107,7 +107,8 @@ export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   }, []);
 
   const toggleTheme = () => {
-    setModeState((prev) => (prev === 'light' ? 'dark' : 'light'));
+    // Based on the theme in use, so the first click also works while following the system theme
+    setModeState(theme === 'light' ? 'dark' : 'light');
   };
 
   const setTheme = (newTheme: 'light' | 'dark') => {

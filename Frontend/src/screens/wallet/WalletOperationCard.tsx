@@ -141,7 +141,7 @@ export const WalletOperationCard: React.FC<WalletOperationCardProps> = ({
             size="md"
             icon={<Coins size={14} />}
           >
-            Authoritative Balance: {balance} AC
+            Current Balance: {balance} AC
           </Badge>
         </div>
       </div>
@@ -232,7 +232,7 @@ export const WalletOperationCard: React.FC<WalletOperationCardProps> = ({
           }}
         >
           <ShieldCheck size={14} style={{ color: '#10b981' }} />
-          <span>PostgreSQL interactive transaction • Atomic overdraft protection • Idempotent</span>
+          <span>You are charged once, and only if you have enough credits</span>
         </div>
 
         <Button

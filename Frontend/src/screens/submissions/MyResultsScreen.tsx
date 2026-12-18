@@ -16,7 +16,13 @@ import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 import { PageHeader } from '../../components/common/PageHeader';
 import { SubmissionItem } from '../../types';
-import { extractEvaluatorFeedback } from '../../components/clarity/LearnerSubmissionsSection';
+import {
+  EvaluatorFeedbackLists,
+  extractEvaluatorFeedback,
+} from '../../components/clarity/LearnerSubmissionsSection';
+import { FormattedText } from '../../components/common/FormattedText';
+import { formatDateTime } from '../../utils/formatDate';
+import { countByReviewStage, isEvaluated } from '../../utils/submissionStatus';
 
 interface MyResultsScreenProps {
   setActiveTab: (tab: string) => void;
@@ -47,28 +53,44 @@ export const MyResultsScreen: React.FC<MyResultsScreenProps> = ({ setActiveTab }
     loadEvaluated();
   }, [loadEvaluated]);
 
-  const evaluatedSubmissions = submissions.filter((sub) => {
-    const st = (sub.status || '').toLowerCase();
-    return ['evaluated', 'finalized', 'accepted', 'approved', 'reviewed'].includes(st);
-  });
+  const evaluatedSubmissions = submissions.filter((sub) => isEvaluated(sub.status));
+  const { pending: pendingCount } = countByReviewStage(submissions);
 
   const evalResult = state?.assessment?.evaluationResult;
   const isAssessmentDone = state?.assessment?.status === 'completed';
 
   const evalNotifications = (state?.notifications || []).filter((n) => {
     const t = `${n.title || ''} ${n.message || ''}`.toLowerCase();
-    return t.includes('evaluat') || t.includes('feedback') || t.includes('score') || t.includes('submission');
+    return (
+      t.includes('evaluat') ||
+      t.includes('feedback') ||
+      t.includes('score') ||
+      t.includes('submission')
+    );
   });
 
   return (
-    <div style={{ maxWidth: '1080px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div
+      style={{
+        maxWidth: '1080px',
+        margin: '0 auto',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '20px',
+      }}
+    >
       <PageHeader
         icon={<Award size={24} />}
         title="My Results & Evaluator Feedback"
         description="Review your finalized evaluation scores, rubric ratings, written evaluator feedback, and Baseline Assessment results."
         action={
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <Button variant="secondary" size="sm" onClick={loadEvaluated} icon={<RefreshCw size={14} />}>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={loadEvaluated}
+              icon={<RefreshCw size={14} />}
+            >
               Refresh Results
             </Button>
             <Button variant="outline" size="sm" onClick={() => setActiveTab('submissions')}>
@@ -80,7 +102,15 @@ export const MyResultsScreen: React.FC<MyResultsScreenProps> = ({ setActiveTab }
 
       {/* Baseline Assessment Result Summary */}
       <Surface style={{ padding: '20px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '12px',
+          }}
+        >
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
             <div
               style={{
@@ -118,7 +148,16 @@ export const MyResultsScreen: React.FC<MyResultsScreenProps> = ({ setActiveTab }
       {/* Evaluation Notifications */}
       {evalNotifications.length > 0 && (
         <Surface style={{ padding: '16px 20px' }}>
-          <div style={{ fontSize: '13.5px', fontWeight: 800, marginBottom: '10px', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div
+            style={{
+              fontSize: '13.5px',
+              fontWeight: 800,
+              marginBottom: '10px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+            }}
+          >
             <Bell size={15} color="#4f46e5" /> Recent Evaluation Notifications
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -142,36 +181,64 @@ export const MyResultsScreen: React.FC<MyResultsScreenProps> = ({ setActiveTab }
 
       {/* Finalized Evaluator Results List */}
       {loading ? (
-        <Surface style={{ padding: '36px', textAlign: 'center', color: '#64748b', fontSize: '13.5px' }}>
-          Loading evaluation results from PostgreSQL...
+        <Surface
+          style={{ padding: '36px', textAlign: 'center', color: '#64748b', fontSize: '13.5px' }}
+        >
+          Loading your results...
         </Surface>
       ) : evaluatedSubmissions.length === 0 ? (
         <Surface style={{ padding: '40px 24px', textAlign: 'center' }}>
           <Award size={32} color="#94a3b8" style={{ margin: '0 auto 10px' }} />
           <div style={{ fontSize: '15px', fontWeight: 700, marginBottom: '6px' }}>
-            No completed evaluations yet
+            {pendingCount > 0
+              ? `${pendingCount} ${pendingCount === 1 ? 'submission is' : 'submissions are'} awaiting evaluator review`
+              : 'No completed evaluations yet'}
           </div>
           <p style={{ fontSize: '13px', color: '#64748b', margin: '0 0 16px' }}>
-            Once an Evaluator finalizes a Clarity or Focus submission, your score, rubric criteria, and written feedback will appear here.
+            {pendingCount > 0
+              ? 'You can track their status in My Submissions. Your final score and evaluator feedback appear here once the review is finished.'
+              : 'Once an Evaluator finalizes a Clarity or Focus submission, your score, rubric criteria, and written feedback will appear here.'}
           </p>
           <Button variant="primary" size="sm" onClick={() => setActiveTab('submissions')}>
-            Check Pending Submissions
+            View My Submissions
           </Button>
         </Surface>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           {evaluatedSubmissions.map((sub) => {
             const fb = extractEvaluatorFeedback(sub);
-            const rawMod = String((sub as any).module || (sub.rubricScores as any)?.module || sub.taskId || '');
+            const rawMod = String(
+              (sub as any).module || (sub.rubricScores as any)?.module || sub.taskId || ''
+            );
             const isFocus = rawMod.toLowerCase().includes('focus');
-            const rewardAwarded = Boolean((sub as any).rewardAwarded || (sub.rubricScores as any)?.rewardAwarded);
-            const evalDate = sub.reviewedAt || (sub as any).reviewedDate || sub.updatedAt || sub.submittedAt;
+            const rewardAwarded = Boolean(
+              (sub as any).rewardAwarded || (sub.rubricScores as any)?.rewardAwarded
+            );
+            const evalDate =
+              sub.reviewedAt || (sub as any).reviewedDate || sub.updatedAt || sub.submittedAt;
 
             return (
               <Surface key={sub.id} style={{ padding: '20px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', marginBottom: '12px' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'flex-start',
+                    flexWrap: 'wrap',
+                    gap: '12px',
+                    marginBottom: '12px',
+                  }}
+                >
                   <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '4px' }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        flexWrap: 'wrap',
+                        marginBottom: '4px',
+                      }}
+                    >
                       <Badge variant={isFocus ? 'lavender' : 'sky'}>
                         {isFocus ? (
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -199,8 +266,14 @@ export const MyResultsScreen: React.FC<MyResultsScreenProps> = ({ setActiveTab }
                     <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800 }}>
                       {sub.taskTitle || sub.taskId}
                     </h3>
-                    <div style={{ fontSize: '12px', color: 'var(--aiims-text-secondary, #64748b)', marginTop: '3px' }}>
-                      Evaluated {evalDate ? new Date(evalDate).toLocaleString() : '—'}
+                    <div
+                      style={{
+                        fontSize: '12px',
+                        color: 'var(--aiims-text-secondary, #64748b)',
+                        marginTop: '3px',
+                      }}
+                    >
+                      Evaluated {evalDate ? formatDateTime(evalDate) : '—'}
                       {fb.evaluatorName ? ` • Evaluator: ${fb.evaluatorName}` : ''}
                     </div>
                   </div>
@@ -215,7 +288,14 @@ export const MyResultsScreen: React.FC<MyResultsScreenProps> = ({ setActiveTab }
                         textAlign: 'right',
                       }}
                     >
-                      <div style={{ fontSize: '10.5px', fontWeight: 800, color: '#065f46', textTransform: 'uppercase' }}>
+                      <div
+                        style={{
+                          fontSize: '10.5px',
+                          fontWeight: 800,
+                          color: '#065f46',
+                          textTransform: 'uppercase',
+                        }}
+                      >
                         Final Score
                       </div>
                       <div style={{ fontSize: '20px', fontWeight: 800, color: '#047857' }}>
@@ -226,7 +306,14 @@ export const MyResultsScreen: React.FC<MyResultsScreenProps> = ({ setActiveTab }
                 </div>
 
                 {fb.rubricCriteria.length > 0 && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '8px', marginBottom: '12px' }}>
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+                      gap: '8px',
+                      marginBottom: '12px',
+                    }}
+                  >
                     {fb.rubricCriteria.map((rc) => (
                       <div
                         key={rc.id}
@@ -257,11 +344,24 @@ export const MyResultsScreen: React.FC<MyResultsScreenProps> = ({ setActiveTab }
                     lineHeight: 1.5,
                   }}
                 >
-                  <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#64748b', marginBottom: '4px', textTransform: 'uppercase' }}>
+                  <div
+                    style={{
+                      fontSize: '11.5px',
+                      fontWeight: 800,
+                      color: '#64748b',
+                      marginBottom: '4px',
+                      textTransform: 'uppercase',
+                    }}
+                  >
                     Written Feedback
                   </div>
-                  {fb.writtenFeedback || 'Evaluation finalized.'}
+                  <FormattedText text={fb.writtenFeedback || 'Evaluation finalized.'} />
                 </div>
+                {(fb.strengths.length > 0 || fb.suggestions.length > 0) && (
+                  <div style={{ marginTop: '10px' }}>
+                    <EvaluatorFeedbackLists strengths={fb.strengths} suggestions={fb.suggestions} />
+                  </div>
+                )}
               </Surface>
             );
           })}

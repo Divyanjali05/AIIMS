@@ -14,7 +14,14 @@ import {
   FocusSessionRecord,
   PersistentAILearnerProfile,
 } from '../types';
-import { apiClient, apiFetch, getApiBaseUrl, setAuthToken } from '../api/client';
+import {
+  apiClient,
+  apiFetch,
+  getApiBaseUrl,
+  isLearnerStateFresh,
+  setAuthToken,
+  refreshCsrfToken,
+} from '../api/client';
 import { buildWritableLearnerStatePayload } from '../utils/learnerStateSync';
 import { evaluateAssessment, AssessmentEvaluationResult } from '../services/assessmentScoring';
 import { playSessionCompleteSound, playBreakCompleteSound } from '../utils/focusAudio';
@@ -244,7 +251,7 @@ const initialLearnerState: LearnerState = {
       title: 'Welcome to AIIMS',
       message:
         'Your AI journey starts here. Discover your AI profile by taking your baseline assessment.',
-      timestamp: 'Just now',
+      timestamp: new Date().toISOString(),
       targetTab: 'assessment',
       read: false,
     },
@@ -342,7 +349,7 @@ interface LearnerContextType {
     difficulty: 'easy' | 'medium' | 'advanced',
     result: any
   ) => void;
-  refreshLearnerState: () => Promise<void>;
+  refreshLearnerState: (options?: { maxAgeMs?: number }) => Promise<void>;
   completeFocusTask: (questionId: string, trackTitle?: string) => void;
   selectFocusTrack: (trackName: string) => void;
   changeFocusTrack: (newTrackName: string) => void;
@@ -393,29 +400,60 @@ interface LearnerContextType {
   isAuthLoading: boolean;
   login: (
     email: string,
-    password: string
+    password: string,
+    portal?: 'student' | 'staff'
   ) => Promise<{
     success: boolean;
     user?: any;
     error?: string;
+    code?: string;
     totpRequired?: boolean;
+    totpChallengeToken?: string;
     otpRequired?: boolean;
     challengeId?: string;
     maskedEmail?: string;
     expiresInSeconds?: number;
     resendCooldownSeconds?: number;
+    mustChangePassword?: boolean;
+    passwordChangeRequired?: boolean;
+    passwordChangeChallengeToken?: string;
     userId?: string;
     role?: string;
   }>;
   verifyTotp: (
-    userId: string,
+    totpChallengeToken: string,
     code: string,
-    isBackupCode?: boolean
-  ) => Promise<{ success: boolean; user?: any; role?: string; error?: string; warning?: string }>;
+    isBackupCode?: boolean,
+    userId?: string
+  ) => Promise<{
+    success: boolean;
+    user?: any;
+    role?: string;
+    error?: string;
+    code?: string;
+    warning?: string;
+    mustChangePassword?: boolean;
+    passwordChangeRequired?: boolean;
+    passwordChangeChallengeToken?: string;
+    expiresInSeconds?: number;
+    userId?: string;
+  }>;
   verifyEmailOtp: (
     challengeId: string,
     otp: string
-  ) => Promise<{ success: boolean; user?: any; role?: string; error?: string }>;
+  ) => Promise<{
+    success: boolean;
+    user?: any;
+    role?: string;
+    error?: string;
+    code?: string;
+    mustChangePassword?: boolean;
+    passwordChangeRequired?: boolean;
+    passwordChangeChallengeToken?: string;
+    expiresInSeconds?: number;
+    userId?: string;
+  }>;
+  completePasswordSetup: (request: PasswordSetupRequest) => Promise<PasswordSetupOutcome>;
   resendEmailOtp: (challengeId: string) => Promise<{
     success: boolean;
     message?: string;
@@ -457,6 +495,284 @@ export const normalizeUserRole = (rawRole?: string | null): 'admin' | 'evaluator
   return 'learner';
 };
 
+export type PasswordSetupRequest =
+  | {
+      mode: 'challenge';
+      passwordChangeChallengeToken: string;
+      newPassword: string;
+      email?: string;
+      userId?: string;
+    }
+  | {
+      mode: 'invite';
+      email: string;
+      inviteToken: string;
+      newPassword: string;
+      totpCode?: string;
+    };
+
+export interface PasswordSetupOutcome {
+  success: boolean;
+  role?: 'admin' | 'evaluator' | 'learner';
+  message?: string;
+  error?: string;
+  code?: string;
+  totpRequired?: boolean;
+  attemptsRemaining?: number;
+  retryAfterSeconds?: number;
+}
+
+export type AuthChallengeClassification =
+  | {
+      matched: true;
+      result: {
+        success: boolean;
+        error?: string;
+        code?: string;
+        totpRequired?: boolean;
+        totpChallengeToken?: string;
+        otpRequired?: boolean;
+        challengeId?: string;
+        maskedEmail?: string;
+        expiresInSeconds?: number;
+        resendCooldownSeconds?: number;
+        mustChangePassword?: boolean;
+        passwordChangeRequired?: boolean;
+        passwordChangeChallengeToken?: string;
+        userId?: string;
+        role?: 'admin' | 'evaluator' | 'learner';
+        warning?: string;
+      };
+    }
+  | { matched: false };
+
+/**
+ * Classifies non-session authentication responses (2FA, Email OTP, forced password change)
+ * BEFORE any session storage, tokens, or `isAuthenticated` state are touched.
+ */
+export function classifyAuthChallengeResponse(data: any): AuthChallengeClassification {
+  if (!data || typeof data !== 'object') {
+    return { matched: false };
+  }
+
+  if (data.totpRequired) {
+    if (
+      !data.totpChallengeToken ||
+      typeof data.totpChallengeToken !== 'string' ||
+      !data.totpChallengeToken.trim()
+    ) {
+      return {
+        matched: true,
+        result: {
+          success: false,
+          error: 'Missing 2FA login challenge from server. Please try again.',
+        },
+      };
+    }
+    return {
+      matched: true,
+      result: {
+        success: true,
+        totpRequired: true,
+        totpChallengeToken: data.totpChallengeToken,
+        userId: data.userId,
+        role: normalizeUserRole(data.role),
+      },
+    };
+  }
+
+  if (data.otpRequired) {
+    return {
+      matched: true,
+      result: {
+        success: true,
+        otpRequired: true,
+        challengeId: data.challengeId,
+        maskedEmail: data.maskedEmail,
+        expiresInSeconds: data.expiresInSeconds,
+        resendCooldownSeconds: data.resendCooldownSeconds,
+      },
+    };
+  }
+
+  if (data.mustChangePassword || data.passwordChangeRequired) {
+    if (
+      typeof data.passwordChangeChallengeToken !== 'string' ||
+      !data.passwordChangeChallengeToken.trim()
+    ) {
+      return {
+        matched: true,
+        result: {
+          success: false,
+          code: 'PASSWORD_CHANGE_CHALLENGE_REQUIRED',
+          error:
+            'Missing password-change verification challenge from server. Please sign in again.',
+        },
+      };
+    }
+    return {
+      matched: true,
+      result: {
+        success: true,
+        mustChangePassword: true,
+        passwordChangeRequired: true,
+        passwordChangeChallengeToken: data.passwordChangeChallengeToken,
+        expiresInSeconds: typeof data.expiresInSeconds === 'number' ? data.expiresInSeconds : 300,
+        userId: data.userId,
+        role: data.role ? normalizeUserRole(data.role) : undefined,
+        ...(typeof data.warning === 'string' ? { warning: data.warning } : {}),
+      },
+    };
+  }
+
+  return { matched: false };
+}
+
+export async function submitPasswordSetupWorkflow(
+  request: PasswordSetupRequest,
+  deps: {
+    setPasswordApi: typeof apiClient.setPassword;
+    clearStorage: () => void;
+    setToken: (token: string | null) => void;
+    refreshCsrf: () => Promise<string | null>;
+    verifyServerSession: () => Promise<{
+      authenticated: boolean;
+      role?: 'admin' | 'evaluator' | 'learner';
+      email?: string;
+    }>;
+    beginFreshAuthEpoch?: () => void;
+    publishMarker: (role?: string | null, email?: string | null) => void;
+  }
+): Promise<PasswordSetupOutcome> {
+  try {
+    const payload =
+      request.mode === 'challenge'
+        ? {
+            passwordChangeChallengeToken: request.passwordChangeChallengeToken,
+            newPassword: request.newPassword,
+            ...(request.email ? { email: request.email } : {}),
+            ...(request.userId ? { userId: request.userId } : {}),
+          }
+        : {
+            email: request.email,
+            inviteToken: request.inviteToken,
+            newPassword: request.newPassword,
+            ...(request.totpCode ? { totpCode: request.totpCode } : {}),
+          };
+
+    const data = await deps.setPasswordApi(payload);
+    if (!data || data.success !== true) {
+      return {
+        success: false,
+        error: data?.error || 'Failed to update password.',
+        code: data?.code,
+        totpRequired: Boolean(data?.totpRequired),
+        attemptsRemaining: data?.attemptsRemaining,
+        retryAfterSeconds: data?.retryAfterSeconds,
+      };
+    }
+
+    deps.beginFreshAuthEpoch?.();
+    deps.clearStorage();
+    if (typeof data.token === 'string' && data.token.trim()) {
+      deps.setToken(data.token);
+    } else {
+      await deps.refreshCsrf().catch(() => null);
+    }
+
+    const verified = await deps.verifyServerSession();
+    if (!verified.authenticated) {
+      deps.setToken(null);
+      return {
+        success: false,
+        error: 'Password was updated, but your session could not be verified. Please sign in.',
+        code: 'SESSION_VERIFICATION_FAILED',
+      };
+    }
+
+    deps.publishMarker(verified.role, verified.email);
+    return {
+      success: true,
+      role: verified.role,
+      message: data.message,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'Unable to update password right now. Please try again.',
+    };
+  }
+}
+
+export interface CoordinatedSessionSyncResult {
+  authenticated: boolean;
+  role?: 'admin' | 'evaluator' | 'learner';
+  email?: string;
+  superseded?: boolean;
+}
+
+/**
+ * Coordinates `/api/auth/me` session checks to prevent concurrent sync starvation,
+ * stale unauthenticated overrides after login/password setup, and logout races.
+ */
+export function createSessionSyncCoordinator() {
+  let inFlight: Promise<CoordinatedSessionSyncResult> | null = null;
+  let authEpoch = 0;
+
+  return {
+    bumpEpoch(): number {
+      authEpoch += 1;
+      return authEpoch;
+    },
+    getEpoch(): number {
+      return authEpoch;
+    },
+    async run(options: {
+      forceFresh?: boolean;
+      fetcher: (isStale: () => boolean) => Promise<CoordinatedSessionSyncResult>;
+    }): Promise<CoordinatedSessionSyncResult> {
+      const targetEpoch = options.forceFresh ? ++authEpoch : authEpoch;
+
+      if (!options.forceFresh && inFlight) {
+        return inFlight;
+      }
+
+      while (inFlight) {
+        const pending = inFlight;
+        try {
+          await pending;
+        } catch {
+          // Wait for prior in-flight request to release before fresh verification
+        }
+        if (authEpoch !== targetEpoch) {
+          return { authenticated: false, superseded: true };
+        }
+      }
+
+      const myEpoch = options.forceFresh ? targetEpoch : authEpoch;
+      const isStale = () => authEpoch !== myEpoch;
+
+      let task: Promise<CoordinatedSessionSyncResult> | null = null;
+      task = (async (): Promise<CoordinatedSessionSyncResult> => {
+        try {
+          const res = await options.fetcher(isStale);
+          if (isStale()) {
+            return { authenticated: false, superseded: true };
+          }
+          return res;
+        } finally {
+          if (task && inFlight === task) {
+            inFlight = null;
+          }
+        }
+      })();
+
+      inFlight = task;
+      return task;
+    },
+  };
+}
+
 const normalizeUserState = (rawState: LearnerState, fallbackRole?: string): LearnerState => {
   const resolvedRole = normalizeUserRole(rawState?.profile?.role || fallbackRole);
   const resolvedMode = resolveAudienceMode(
@@ -497,10 +813,22 @@ const normalizeUserState = (rawState: LearnerState, fallbackRole?: string): Lear
 
 const SESSION_MARKER_KEY = 'aiims_active_session_marker';
 
+function hashSessionIdentity(raw?: string | null): string {
+  const clean = (raw || '').toLowerCase().trim();
+  if (!clean) return 'none';
+  let h1 = 0x811c9dc5;
+  let h2 = 0x811c9dc5;
+  for (let i = 0; i < clean.length; i += 1) {
+    const ch = clean.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ (ch + i), 0x01000193);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
 const buildSessionMarker = (role?: string | null, email?: string | null) => {
   const cleanRole = role ? normalizeUserRole(role) : 'anon';
-  const cleanEmail = (email || '').toLowerCase().trim() || 'none';
-  return `${cleanRole}:${cleanEmail}`;
+  return `${cleanRole}:${hashSessionIdentity(email)}`;
 };
 
 const publishSessionMarker = (role?: string | null, email?: string | null) => {
@@ -536,111 +864,142 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const isHydratingRef = useRef<boolean>(true);
   const lastSyncedPayloadRef = useRef<string | null>(null);
   const sessionMarkerRef = useRef<string | null>(null);
-  const syncInFlightRef = useRef<boolean>(false);
+  const sessionSyncCoordinatorRef = useRef(createSessionSyncCoordinator());
 
   // Start clean from initialLearnerState until /api/auth/me verifies the active session
   const [state, setState] = useState<LearnerState>(initialLearnerState);
 
-  const syncSessionFromServer = useCallback(async (isInitialMount: boolean = false) => {
-    if (syncInFlightRef.current && !isInitialMount) return;
-    syncInFlightRef.current = true;
-    isHydratingRef.current = true;
-    try {
-      const res = await apiClient.getMe();
-      if (res?.user || res?.id || res?.email) {
-        const authRole = normalizeUserRole(
-          res?.user?.role || res?.role || res?.state?.profile?.role
-        );
-        const authEmail = res?.user?.email || res?.email || res?.state?.profile?.email || '';
-        sessionMarkerRef.current = buildSessionMarker(authRole, authEmail);
-
-        if (authRole === 'admin' || authRole === 'evaluator') {
-          const staffState = res.state
-            ? normalizeUserState(res.state, authRole)
-            : normalizeUserState(
-                {
-                  ...initialLearnerState,
-                  profile: {
-                    ...initialLearnerState.profile,
-                    ...(res.user || {}),
-                    id: res.id || res.user?.id || '',
-                    name: res.name || res.user?.name || '',
-                    email: res.email || res.user?.email || '',
-                    role: authRole,
-                  },
-                },
-                authRole
-              );
-          lastSyncedPayloadRef.current = JSON.stringify(
-            buildWritableLearnerStatePayload(staffState)
-          );
-          setState(staffState);
-          setIsAuthenticated(true);
-          return;
-        }
-
-        try {
-          const stateRes = await apiClient.getLearnerState();
-          if (stateRes?.success && stateRes?.state) {
-            const loaded = normalizeUserState(stateRes.state, authRole);
-            if (loaded.profile && loaded.credits) {
-              loaded.credits.balance = loaded.profile.aiimsCredits ?? loaded.credits.balance ?? 0;
+  const syncSessionFromServer = useCallback(
+    async (
+      isInitialMount: boolean = false,
+      options?: { forceFresh?: boolean }
+    ): Promise<CoordinatedSessionSyncResult> => {
+      return sessionSyncCoordinatorRef.current.run({
+        forceFresh: options?.forceFresh,
+        fetcher: async (isStale) => {
+          isHydratingRef.current = true;
+          try {
+            const res = await apiClient.getMe();
+            if (isStale()) {
+              return { authenticated: false, superseded: true };
             }
-            lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(loaded));
-            setState(loaded);
-            setIsAuthenticated(true);
-            return;
-          }
-        } catch (stateErr) {
-          console.warn('Network issue fetching live state, preserving restored session:', stateErr);
-        }
+            if (res?.user || res?.id || res?.email) {
+              const authRole = normalizeUserRole(
+                res?.user?.role || res?.role || res?.state?.profile?.role
+              );
+              const authEmail = res?.user?.email || res?.email || res?.state?.profile?.email || '';
+              sessionMarkerRef.current = buildSessionMarker(authRole, authEmail);
 
-        if (res.state) {
-          const restored = normalizeUserState(res.state, authRole);
-          lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(restored));
-          setState(restored);
-        } else if (res.user) {
-          const userCredits =
-            typeof res.user.aiimsCredits === 'number'
-              ? res.user.aiimsCredits
-              : typeof res.aiimsCredits === 'number'
-                ? res.aiimsCredits
-                : 0;
-          setState((prev) => ({
-            ...prev,
-            profile: {
-              ...prev.profile,
-              ...(res.user || {}),
-              role: authRole,
-              aiimsCredits: userCredits,
-            },
-            credits: {
-              ...prev.credits,
-              balance: userCredits,
-            },
-          }));
-        }
-        setIsAuthenticated(true);
-      } else {
-        sessionMarkerRef.current = buildSessionMarker(null, null);
-        clearClientSessionStorage();
-        setIsAuthenticated(false);
-        setState(initialLearnerState);
-      }
-    } catch (err) {
-      console.warn('Session check failed or unauthenticated:', err);
-      sessionMarkerRef.current = buildSessionMarker(null, null);
-      clearClientSessionStorage();
-      setIsAuthenticated(false);
-      setState(initialLearnerState);
-    } finally {
-      syncInFlightRef.current = false;
-      isHydratingRef.current = false;
-      if (isInitialMount) {
-        setIsAuthLoading(false);
-      }
-    }
-  }, []);
+              if (authRole === 'admin' || authRole === 'evaluator') {
+                const staffState = res.state
+                  ? normalizeUserState(res.state, authRole)
+                  : normalizeUserState(
+                      {
+                        ...initialLearnerState,
+                        profile: {
+                          ...initialLearnerState.profile,
+                          ...(res.user || {}),
+                          id: res.id || res.user?.id || '',
+                          name: res.name || res.user?.name || '',
+                          email: res.email || res.user?.email || '',
+                          role: authRole,
+                        },
+                      },
+                      authRole
+                    );
+                lastSyncedPayloadRef.current = JSON.stringify(
+                  buildWritableLearnerStatePayload(staffState)
+                );
+                setState(staffState);
+                setIsAuthenticated(true);
+                return { authenticated: true, role: authRole, email: authEmail };
+              }
+
+              try {
+                const stateRes = await apiClient.getLearnerState();
+                if (isStale()) {
+                  return { authenticated: false, superseded: true };
+                }
+                if (stateRes?.success && stateRes?.state) {
+                  const loaded = normalizeUserState(stateRes.state, authRole);
+                  if (loaded.profile && loaded.credits) {
+                    loaded.credits.balance =
+                      loaded.profile.aiimsCredits ?? loaded.credits.balance ?? 0;
+                  }
+                  lastSyncedPayloadRef.current = JSON.stringify(
+                    buildWritableLearnerStatePayload(loaded)
+                  );
+                  setState(loaded);
+                  setIsAuthenticated(true);
+                  return { authenticated: true, role: authRole, email: authEmail };
+                }
+              } catch (stateErr) {
+                if (isStale()) {
+                  return { authenticated: false, superseded: true };
+                }
+                console.warn(
+                  'Network issue fetching live state, preserving restored session:',
+                  stateErr
+                );
+              }
+
+              if (res.state) {
+                const restored = normalizeUserState(res.state, authRole);
+                lastSyncedPayloadRef.current = JSON.stringify(
+                  buildWritableLearnerStatePayload(restored)
+                );
+                setState(restored);
+              } else if (res.user) {
+                const userCredits =
+                  typeof res.user.aiimsCredits === 'number'
+                    ? res.user.aiimsCredits
+                    : typeof res.aiimsCredits === 'number'
+                      ? res.aiimsCredits
+                      : 0;
+                setState((prev) => ({
+                  ...prev,
+                  profile: {
+                    ...prev.profile,
+                    ...(res.user || {}),
+                    role: authRole,
+                    aiimsCredits: userCredits,
+                  },
+                  credits: {
+                    ...prev.credits,
+                    balance: userCredits,
+                  },
+                }));
+              }
+              setIsAuthenticated(true);
+              return { authenticated: true, role: authRole, email: authEmail };
+            }
+
+            sessionMarkerRef.current = buildSessionMarker(null, null);
+            clearClientSessionStorage();
+            setIsAuthenticated(false);
+            setState(initialLearnerState);
+            return { authenticated: false };
+          } catch (err) {
+            if (isStale()) {
+              return { authenticated: false, superseded: true };
+            }
+            console.warn('Session check failed or unauthenticated:', err);
+            sessionMarkerRef.current = buildSessionMarker(null, null);
+            clearClientSessionStorage();
+            setIsAuthenticated(false);
+            setState(initialLearnerState);
+            return { authenticated: false };
+          } finally {
+            isHydratingRef.current = false;
+            if (isInitialMount) {
+              setIsAuthLoading(false);
+            }
+          }
+        },
+      });
+    },
+    []
+  );
 
   // Restore session on mount via /auth/me endpoint using httpOnly cookie or mobile bearer token
   useEffect(() => {
@@ -688,19 +1047,10 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, [syncSessionFromServer]);
 
-  // Sync state to scoped localStorage and PostgreSQL on updates (learners only)
+  // Auto-sync writable fields to PostgreSQL on updates (learners only; never persist PII state in localStorage)
   useEffect(() => {
     if (isAuthLoading || !isAuthenticated || !state.profile?.email) return;
     if (normalizeUserRole(state.profile?.role) !== 'learner') return;
-
-    try {
-      // Scope localStorage key to user email (prevents cross-user state bleed)
-      const scopedKey = `aiims_learner_state_${state.profile.email.toLowerCase()}`;
-      localStorage.setItem(scopedKey, JSON.stringify(state));
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state));
-    } catch (e) {
-      console.error('Failed to save learner state to localStorage', e);
-    }
 
     // Auto-sync writable fields to database if authenticated and not hydrating
     if (!isHydratingRef.current) {
@@ -954,7 +1304,7 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         id: `notif-assessment-${Date.now()}`,
         title: 'Assessment Complete',
         message: `You completed your AI baseline assessment! Your analysis is now unlocked.`,
-        timestamp: 'Just now',
+        timestamp: new Date().toISOString(),
         targetTab: 'analysis',
         read: false,
       };
@@ -1033,7 +1383,13 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
                   },
                 ],
         },
-        notifications: [newNotif, ...prev.notifications],
+        // Reminders to take the assessment are no longer news
+        notifications: [
+          newNotif,
+          ...prev.notifications.map((n) =>
+            n.targetTab === 'assessment' ? { ...n, read: true } : n
+          ),
+        ],
       };
     });
 
@@ -1227,7 +1583,9 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }));
   };
 
-  const refreshLearnerState = useCallback(async () => {
+  const refreshLearnerState = useCallback(async (options?: { maxAgeMs?: number }) => {
+    // Skip the request when the state was just loaded and nothing has been changed since
+    if (options?.maxAgeMs && isLearnerStateFresh(options.maxAgeMs)) return;
     try {
       const stateRes = await apiClient.getLearnerState();
       if (stateRes?.success && stateRes?.state) {
@@ -1758,7 +2116,7 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         id: `notif-investigate-${Date.now()}`,
         title: 'Signal Investigated',
         message: `You completed a signal investigation (+${rewardAmount} Credits)! AI Relevance map is now available.`,
-        timestamp: 'Just now',
+        timestamp: new Date().toISOString(),
         targetTab: 'relevance',
         read: false,
       };
@@ -1986,12 +2344,15 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const login = async (
     email: string,
-    password: string
+    password: string,
+    portal?: 'student' | 'staff'
   ): Promise<{
     success: boolean;
     user?: any;
     error?: string;
+    code?: string;
     totpRequired?: boolean;
+    totpChallengeToken?: string;
     userId?: string;
     role?: string;
     otpRequired?: boolean;
@@ -1999,17 +2360,21 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     maskedEmail?: string;
     expiresInSeconds?: number;
     resendCooldownSeconds?: number;
+    mustChangePassword?: boolean;
+    passwordChangeRequired?: boolean;
+    passwordChangeChallengeToken?: string;
   }> => {
     try {
       const res = await apiFetch(`${getApiBaseUrl()}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify(portal ? { email, password, portal } : { email, password }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
         return {
           success: false,
+          code: data?.code,
           error:
             data?.error ||
             (res.status === 429
@@ -2023,29 +2388,21 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           error: 'Received empty response from server. Please verify backend connection.',
         };
       }
-      // Staff accounts with 2FA enabled — return challenge without setting session
-      if (data.totpRequired) {
-        return {
-          success: true,
-          totpRequired: true,
-          userId: data.userId,
-          role: normalizeUserRole(data.role),
-        };
+      const nextStep = classifyAuthChallengeResponse(data);
+      if (nextStep.matched) {
+        return nextStep.result;
       }
-      // Email OTP required — return challenge metadata without setting session
-      if (data.otpRequired) {
+      if (!data.token && !data.user && !data.state) {
         return {
-          success: true,
-          otpRequired: true,
-          challengeId: data.challengeId,
-          maskedEmail: data.maskedEmail,
-          expiresInSeconds: data.expiresInSeconds,
-          resendCooldownSeconds: data.resendCooldownSeconds,
+          success: false,
+          error: 'Authentication response missing verified session data.',
         };
       }
       clearClientSessionStorage();
       if (data.token) {
         setAuthToken(data.token);
+      } else {
+        await refreshCsrfToken().catch(() => null);
       }
       isHydratingRef.current = false;
       const rawUserObj = data.user || data.state?.profile;
@@ -2057,13 +2414,14 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(nextState));
         setState(nextState);
         setIsAuthenticated(true);
-      } else if (data.user) {
-        const userCredits = typeof data.user.aiimsCredits === 'number' ? data.user.aiimsCredits : 0;
+      } else {
+        const userCredits =
+          typeof data.user?.aiimsCredits === 'number' ? data.user.aiimsCredits : 0;
         setState({
           ...initialLearnerState,
           profile: {
             ...initialLearnerState.profile,
-            ...data.user,
+            ...(data.user || {}),
             role: resolvedRole,
             aiimsCredits: userCredits,
           },
@@ -2072,8 +2430,6 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
             balance: userCredits,
           },
         });
-        setIsAuthenticated(true);
-      } else {
         setIsAuthenticated(true);
       }
       return { success: true, user: userObj, role: resolvedRole };
@@ -2106,18 +2462,53 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const verifyTotp = async (
-    userId: string,
+    totpChallengeToken: string,
     code: string,
-    isBackupCode: boolean = false
-  ): Promise<{ success: boolean; user?: any; role?: string; error?: string; warning?: string }> => {
+    isBackupCode: boolean = false,
+    userId?: string
+  ): Promise<{
+    success: boolean;
+    user?: any;
+    role?: string;
+    error?: string;
+    code?: string;
+    warning?: string;
+    mustChangePassword?: boolean;
+    passwordChangeRequired?: boolean;
+    passwordChangeChallengeToken?: string;
+    expiresInSeconds?: number;
+    userId?: string;
+  }> => {
     try {
-      const data = await apiClient.totpVerifyLogin(userId, code, isBackupCode);
-      if (data.error) {
-        return { success: false, error: data.error };
+      if (!totpChallengeToken || !totpChallengeToken.trim()) {
+        return {
+          success: false,
+          error: '2FA login challenge missing or expired. Please sign in again.',
+        };
+      }
+      const data = await apiClient.totpVerifyLogin(totpChallengeToken, code, isBackupCode, userId);
+      if (data.error || data.success === false) {
+        return {
+          success: false,
+          error: data.error || 'Invalid 2FA verification code.',
+          code: data.code,
+        };
+      }
+      const nextStep = classifyAuthChallengeResponse(data);
+      if (nextStep.matched) {
+        return nextStep.result;
+      }
+      if (!data.token && !data.user && !data.state) {
+        return {
+          success: false,
+          error: '2FA verification response missing verified session data.',
+        };
       }
       clearClientSessionStorage();
       if (data.token) {
         setAuthToken(data.token);
+      } else {
+        await refreshCsrfToken().catch(() => null);
       }
       isHydratingRef.current = false;
       const rawUserObj = data.user || data.state?.profile;
@@ -2129,13 +2520,14 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(nextState));
         setState(nextState);
         setIsAuthenticated(true);
-      } else if (data.user) {
-        const userCredits = typeof data.user.aiimsCredits === 'number' ? data.user.aiimsCredits : 0;
+      } else {
+        const userCredits =
+          typeof data.user?.aiimsCredits === 'number' ? data.user.aiimsCredits : 0;
         setState({
           ...initialLearnerState,
           profile: {
             ...initialLearnerState.profile,
-            ...data.user,
+            ...(data.user || {}),
             role: resolvedRole,
             aiimsCredits: userCredits,
           },
@@ -2144,8 +2536,6 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
             balance: userCredits,
           },
         });
-        setIsAuthenticated(true);
-      } else {
         setIsAuthenticated(true);
       }
       return { success: true, user: userObj, role: resolvedRole, warning: data.warning };
@@ -2160,15 +2550,38 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const verifyEmailOtp = async (
     challengeId: string,
     otp: string
-  ): Promise<{ success: boolean; user?: any; role?: string; error?: string }> => {
+  ): Promise<{
+    success: boolean;
+    user?: any;
+    role?: string;
+    error?: string;
+    code?: string;
+    mustChangePassword?: boolean;
+    passwordChangeRequired?: boolean;
+    passwordChangeChallengeToken?: string;
+    expiresInSeconds?: number;
+    userId?: string;
+  }> => {
     try {
       const data = await apiClient.verifyEmailOtp(challengeId, otp);
-      if (data.error) {
-        return { success: false, error: data.error };
+      if (data.error || data.success === false) {
+        return { success: false, error: data.error, code: data.code };
+      }
+      const nextStep = classifyAuthChallengeResponse(data);
+      if (nextStep.matched) {
+        return nextStep.result;
+      }
+      if (!data.token && !data.user && !data.state) {
+        return {
+          success: false,
+          error: 'Email verification response missing verified session data.',
+        };
       }
       clearClientSessionStorage();
       if (data.token) {
         setAuthToken(data.token);
+      } else {
+        await refreshCsrfToken().catch(() => null);
       }
       isHydratingRef.current = false;
       const rawUserObj = data.user || data.state?.profile;
@@ -2180,13 +2593,14 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         lastSyncedPayloadRef.current = JSON.stringify(buildWritableLearnerStatePayload(nextState));
         setState(nextState);
         setIsAuthenticated(true);
-      } else if (data.user) {
-        const userCredits = typeof data.user.aiimsCredits === 'number' ? data.user.aiimsCredits : 0;
+      } else {
+        const userCredits =
+          typeof data.user?.aiimsCredits === 'number' ? data.user.aiimsCredits : 0;
         setState({
           ...initialLearnerState,
           profile: {
             ...initialLearnerState.profile,
-            ...data.user,
+            ...(data.user || {}),
             role: resolvedRole,
             aiimsCredits: userCredits,
           },
@@ -2196,8 +2610,6 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           },
         });
         setIsAuthenticated(true);
-      } else {
-        setIsAuthenticated(true);
       }
       return { success: true, user: userObj, role: resolvedRole };
     } catch (err: any) {
@@ -2206,6 +2618,24 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         error: err?.message || 'Email verification failed. Please try again.',
       };
     }
+  };
+
+  const completePasswordSetup = async (
+    request: PasswordSetupRequest
+  ): Promise<PasswordSetupOutcome> => {
+    return submitPasswordSetupWorkflow(request, {
+      setPasswordApi: (payload) => apiClient.setPassword(payload),
+      clearStorage: clearClientSessionStorage,
+      setToken: setAuthToken,
+      refreshCsrf: refreshCsrfToken,
+      beginFreshAuthEpoch: () => {
+        sessionSyncCoordinatorRef.current.bumpEpoch();
+      },
+      verifyServerSession: () => syncSessionFromServer(false, { forceFresh: true }),
+      publishMarker: (role, email) => {
+        sessionMarkerRef.current = publishSessionMarker(role, email);
+      },
+    });
   };
 
   const resendEmailOtp = async (
@@ -2288,6 +2718,8 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       if (resData.token) {
         setAuthToken(resData.token);
+      } else {
+        await refreshCsrfToken().catch(() => null);
       }
       isHydratingRef.current = false;
       const defaultMode: AudienceMode =
@@ -2374,6 +2806,7 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const logout = async (): Promise<void> => {
+    sessionSyncCoordinatorRef.current.bumpEpoch();
     lastSyncedPayloadRef.current = null;
     setAuthToken(null);
     clearClientSessionStorage();
@@ -2382,6 +2815,7 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setState(initialLearnerState);
     try {
       await apiClient.logout();
+      await refreshCsrfToken().catch(() => null);
     } catch (err) {
       console.warn('Backend logout warning:', err);
     }
@@ -2561,6 +2995,7 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         login,
         verifyTotp,
         verifyEmailOtp,
+        completePasswordSetup,
         resendEmailOtp,
         register,
         logout,

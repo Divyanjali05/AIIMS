@@ -19,6 +19,7 @@ import { Surface } from './Surface';
 import { Button } from './Button';
 import { useLearner } from '../../context/LearnerContext';
 import { getFeatureAccess } from '../../services/featureAccessService';
+import { getWalletUnlockProgress } from '../../config/canonicalCurriculum';
 
 interface LockedInterfaceScreenProps {
   targetTab: string;
@@ -57,7 +58,7 @@ const INTERFACE_CONFIGS: Record<string, InterfaceConfig> = {
     borderColor: 'var(--aiims-card-sky-border, #bae6fd)',
   },
   focus: {
-    name: 'Focus Track',
+    name: 'Focus',
     tagline: 'Targeted AI Learning Concentration',
     description:
       'Select a concentrated discipline track to personalize your technical discovery stream and practice tasks.',
@@ -107,7 +108,7 @@ const INTERFACE_CONFIGS: Record<string, InterfaceConfig> = {
     borderColor: 'var(--aiims-card-mint-border, #a7f3d0)',
   },
   build: {
-    name: 'Projects Workspace',
+    name: 'Projects',
     tagline: 'Production Project Development',
     description:
       'Turn your solved workflows into reusable projects, templates, and automated AI agents ready for deployment.',
@@ -146,16 +147,41 @@ export const LockedInterfaceScreen: React.FC<LockedInterfaceScreenProps> = ({
   const access = getFeatureAccess(targetTab, state);
 
   const isAssessmentCompleted = state.assessment.status === 'completed';
-  const isClarityStarted =
-    (state.clarity.completedTopics?.length || 0) > 0 || !!state.clarity.selectedTopic;
-  const isFocusSelected = !!state.focus.selectedTrack;
+  // The same counter that opens the AI Wallet, so a tick here always means the step is done
+  const practice = getWalletUnlockProgress(state);
+  const practiceDone = practice.completedCount >= practice.requiredThreshold;
+  // Do not send the learner to the AI Wallet while it is still locked
+  const needsPractice = isAssessmentCompleted && !practiceDone && access.targetTab === 'wallet';
+  const unlockSteps = [
+    {
+      title: 'Baseline Assessment',
+      done: isAssessmentCompleted,
+      detail: isAssessmentCompleted
+        ? 'Completed 25 diagnostic questions'
+        : 'Diagnostic not yet completed',
+    },
+    {
+      title: 'Practice Questions',
+      done: practiceDone,
+      detail: `${Math.min(practice.completedCount, practice.requiredThreshold)} of ${practice.requiredThreshold} completed across Clarity and Focus`,
+    },
+    {
+      title: 'AI Wallet',
+      done: practice.unlocked,
+      detail: practice.unlocked
+        ? 'Unlocked'
+        : `Opens after ${practice.requiredThreshold} practice questions`,
+    },
+  ];
+
+  const stepsDone = unlockSteps.filter((step) => step.done).length;
 
   const currentConfig: InterfaceConfig = INTERFACE_CONFIGS[targetTab] || {
     name: access.name || 'Advanced Interface',
     tagline: `${access.level} Activity-Gated Feature`,
     description:
       access.reason ||
-      'This workspace is locked for now. It will unlock based on your learning activities.',
+      'This workspace is not open to learners yet. No extra step or score is needed from you.',
     icon: Lock,
     primaryColor: '#4f46e5',
     secondaryBg: '#f1f5f9',
@@ -164,30 +190,38 @@ export const LockedInterfaceScreen: React.FC<LockedInterfaceScreenProps> = ({
 
   const IconComponent = currentConfig.icon;
 
+  // Nothing unlocks an unreleased page, so its button leads to a page that is open today
+  const openTab = practice.unlocked ? 'wallet' : 'clarity';
+  const isReleasePending = isAssessmentCompleted && practiceDone && Boolean(access.isUnresolved);
+
   const handleNextActiveTab = () => {
-    if (access.targetTab) {
+    if (isReleasePending) {
+      setActiveTab(openTab);
+    } else if (needsPractice) {
+      setActiveTab('clarity');
+    } else if (access.targetTab) {
       setActiveTab(access.targetTab);
     } else if (!isAssessmentCompleted) {
       setActiveTab('assessment');
-    } else if (!isClarityStarted) {
+    } else if (!practiceDone) {
       setActiveTab('clarity');
-    } else if (!isFocusSelected) {
-      setActiveTab('focus');
     } else {
       setActiveTab('wallet');
     }
   };
 
   const getRecommendedActionLabel = () => {
+    if (isReleasePending) {
+      return openTab === 'wallet' ? 'Open AI Wallet' : 'Practise in Clarity';
+    }
+    if (needsPractice) return 'Practise in Clarity';
     return (
       access.unlockAction ||
       (!isAssessmentCompleted
         ? 'Complete Baseline Assessment'
-        : !isClarityStarted
-          ? 'Explore Clarity Lessons'
-          : !isFocusSelected
-            ? 'Choose Focus Track'
-            : 'Explore AI Wallet')
+        : !practiceDone
+          ? 'Practise in Clarity'
+          : 'Explore AI Wallet')
     );
   };
 
@@ -410,212 +444,109 @@ export const LockedInterfaceScreen: React.FC<LockedInterfaceScreenProps> = ({
             lineHeight: 1.5,
           }}
         >
-          This interface is currently locked. The unlocking logic will be activated based on
-          completed user activities and progression milestones. Complete preceding activities below
-          to prepare your profile:
+          {access.isUnresolved
+            ? `${stepsDone} of ${unlockSteps.length} steps below are done. They open everything that is available today. This page itself is not released yet, so nothing more is needed from you for it.`
+            : 'Finish the steps below to open this page:'}
         </p>
 
         {/* 4 Steps Visual Progression */}
-        <div className="aiims-card-grid">
-          {/* Step 1: Assessment */}
-          <div
-            style={{
-              backgroundColor: isAssessmentCompleted
-                ? 'var(--aiims-card-mint-bg, #f0fdf4)'
-                : 'var(--aiims-bg-card-hover, #f8fafc)',
-              border: isAssessmentCompleted
-                ? '1px solid var(--aiims-card-mint-border, #bbf7d0)'
-                : '1px solid var(--aiims-border-card, #e2e8f0)',
-              borderRadius: '12px',
-              padding: '14px',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                marginBottom: '8px',
-              }}
-            >
-              <span
+        <div className="aiims-grid-host">
+          <div className="aiims-kpi-grid">
+            {unlockSteps.map((step, idx) => (
+              <div
+                key={step.title}
                 style={{
-                  fontSize: '11px',
-                  fontWeight: 800,
-                  color: 'var(--aiims-text-secondary, #64748b)',
+                  backgroundColor: step.done
+                    ? 'var(--aiims-card-mint-bg, #f0fdf4)'
+                    : 'var(--aiims-bg-card-hover, #f8fafc)',
+                  border: step.done
+                    ? '1px solid var(--aiims-card-mint-border, #bbf7d0)'
+                    : '1px solid var(--aiims-border-card, #e2e8f0)',
+                  borderRadius: '12px',
+                  padding: '14px',
                 }}
               >
-                STEP 1
-              </span>
-              {isAssessmentCompleted ? (
-                <CheckCircle2 size={16} color="#16a34a" />
-              ) : (
-                <Clock size={16} color="#94a3b8" />
-              )}
-            </div>
-            <div
-              style={{
-                fontSize: '13px',
-                fontWeight: 700,
-                color: 'var(--aiims-text-primary, #0f172a)',
-                marginBottom: '4px',
-              }}
-            >
-              Baseline Assessment
-            </div>
-            <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-secondary, #64748b)' }}>
-              {isAssessmentCompleted
-                ? 'Completed 25 diagnostic questions'
-                : 'Diagnostic not yet completed'}
-            </div>
-          </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginBottom: '8px',
+                  }}
+                >
+                  <span
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 800,
+                      color: 'var(--aiims-text-secondary, #64748b)',
+                    }}
+                  >
+                    STEP {idx + 1}
+                  </span>
+                  {step.done ? (
+                    <CheckCircle2 size={16} color="#16a34a" aria-label="Completed" />
+                  ) : (
+                    <Clock size={16} color="#94a3b8" aria-label="Not completed yet" />
+                  )}
+                </div>
+                <div
+                  style={{
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    color: 'var(--aiims-text-primary, #0f172a)',
+                    marginBottom: '4px',
+                  }}
+                >
+                  {step.title}
+                </div>
+                <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-secondary, #64748b)' }}>
+                  {step.detail}
+                </div>
+              </div>
+            ))}
 
-          {/* Step 2: Capability Clarity */}
-          <div
-            style={{
-              backgroundColor: isClarityStarted
-                ? 'var(--aiims-card-mint-bg, #f0fdf4)'
-                : 'var(--aiims-bg-card-hover, #f8fafc)',
-              border: isClarityStarted
-                ? '1px solid var(--aiims-card-mint-border, #bbf7d0)'
-                : '1px solid var(--aiims-border-card, #e2e8f0)',
-              borderRadius: '12px',
-              padding: '14px',
-            }}
-          >
+            {/* Step 4: Activity Unlocking */}
             <div
               style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                marginBottom: '8px',
+                backgroundColor: 'var(--aiims-bg-card-hover, #f8fafc)',
+                border: '1px dashed var(--aiims-border-card, #cbd5e1)',
+                borderRadius: '12px',
+                padding: '14px',
               }}
             >
-              <span
+              <div
                 style={{
-                  fontSize: '11px',
-                  fontWeight: 800,
-                  color: 'var(--aiims-text-secondary, #64748b)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginBottom: '8px',
                 }}
               >
-                STEP 2
-              </span>
-              {isClarityStarted ? (
-                <CheckCircle2 size={16} color="#16a34a" />
-              ) : (
-                <Clock size={16} color="#94a3b8" />
-              )}
-            </div>
-            <div
-              style={{
-                fontSize: '13px',
-                fontWeight: 700,
-                color: 'var(--aiims-text-primary, #0f172a)',
-                marginBottom: '4px',
-              }}
-            >
-              Clarity Reflections
-            </div>
-            <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-secondary, #64748b)' }}>
-              {isClarityStarted
-                ? 'Lessons & mental models explored'
-                : 'Explore capability lessons & submit reflections'}
-            </div>
-          </div>
-
-          {/* Step 3: Focus Selection */}
-          <div
-            style={{
-              backgroundColor: isFocusSelected
-                ? 'var(--aiims-card-mint-bg, #f0fdf4)'
-                : 'var(--aiims-bg-card-hover, #f8fafc)',
-              border: isFocusSelected
-                ? '1px solid var(--aiims-card-mint-border, #bbf7d0)'
-                : '1px solid var(--aiims-border-card, #e2e8f0)',
-              borderRadius: '12px',
-              padding: '14px',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                marginBottom: '8px',
-              }}
-            >
-              <span
+                <span
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    color: 'var(--aiims-text-secondary, #64748b)',
+                  }}
+                >
+                  COMING LATER
+                </span>
+                <Lock size={16} color="#94a3b8" />
+              </div>
+              <div
                 style={{
-                  fontSize: '11px',
-                  fontWeight: 800,
-                  color: 'var(--aiims-text-secondary, #64748b)',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  color: 'var(--aiims-text-primary, #0f172a)',
+                  marginBottom: '4px',
                 }}
               >
-                STEP 3
-              </span>
-              {isFocusSelected ? (
-                <CheckCircle2 size={16} color="#16a34a" />
-              ) : (
-                <Clock size={16} color="#94a3b8" />
-              )}
-            </div>
-            <div
-              style={{
-                fontSize: '13px',
-                fontWeight: 700,
-                color: 'var(--aiims-text-primary, #0f172a)',
-                marginBottom: '4px',
-              }}
-            >
-              Active Focus Track
-            </div>
-            <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-secondary, #64748b)' }}>
-              {isFocusSelected
-                ? `Selected: ${state.focus.selectedTrack}`
-                : 'Choose primary direction of concentration'}
-            </div>
-          </div>
-
-          {/* Step 4: Activity Unlocking */}
-          <div
-            style={{
-              backgroundColor: 'var(--aiims-bg-card-hover, #f8fafc)',
-              border: '1px dashed var(--aiims-border-card, #cbd5e1)',
-              borderRadius: '12px',
-              padding: '14px',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                marginBottom: '8px',
-              }}
-            >
-              <span
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 800,
-                  color: 'var(--aiims-text-secondary, #64748b)',
-                }}
-              >
-                STEP 4
-              </span>
-              <Lock size={16} color="#94a3b8" />
-            </div>
-            <div
-              style={{
-                fontSize: '13px',
-                fontWeight: 700,
-                color: 'var(--aiims-text-primary, #0f172a)',
-                marginBottom: '4px',
-              }}
-            >
-              Activity-Gated Workspaces
-            </div>
-            <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-secondary, #64748b)' }}>
-              Radar, Relevance, Problem Solver, Projects & Mentor unlock based on activity
+                Upcoming Workspaces
+              </div>
+              <div style={{ fontSize: '11.5px', color: 'var(--aiims-text-secondary, #64748b)' }}>
+                Radar, Relevance, Problem Solver, Projects and Mentor are not released yet. No
+                action needed.
+              </div>
             </div>
           </div>
         </div>

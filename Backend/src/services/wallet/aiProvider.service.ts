@@ -21,6 +21,7 @@ export interface AIProvider {
   getStatus(): AIProviderStatus;
   assessToolCandidate(sourceContent: string, systemPrompt: string): Promise<AIProviderResponse>;
   extractSearchIntent?(query: string, systemPrompt: string): Promise<AIProviderResponse>;
+  generateStructuredJson?(systemPrompt: string, userPrompt: string): Promise<AIProviderResponse>;
 }
 
 /**
@@ -128,6 +129,67 @@ export class AnthropicProvider implements AIProvider {
       };
     } catch (err: any) {
       console.warn(`[AnthropicProvider] API error (${err.message}). Live AI provider unavailable.`);
+      return {
+        rawResponse: '',
+        modelUsed: this.model,
+        providerName: this.name,
+        status: 'UNAVAILABLE',
+        isAIAssessed: false,
+        errorMessage: `Anthropic API request failed: ${err.message}`,
+      };
+    }
+  }
+
+  public async generateStructuredJson(
+    systemPrompt: string,
+    userPrompt: string
+  ): Promise<AIProviderResponse> {
+    if (!this.client || this.configStatus !== 'READY') {
+      return {
+        rawResponse: '',
+        modelUsed: this.model,
+        providerName: this.name,
+        status: 'CONFIG_ERROR',
+        isAIAssessed: false,
+        errorMessage: 'Anthropic API key is unconfigured or a placeholder.',
+      };
+    }
+
+    try {
+      const response = await this.client.messages.create({
+        model: this.model,
+        max_tokens: 2000,
+        temperature: 0.2,
+        system: systemPrompt,
+        messages: [{ role: 'user', content: userPrompt }],
+      });
+
+      const textBlock = response.content.find((c) => c.type === 'text');
+      const text = textBlock ? textBlock.text : '';
+      let parsedJson: any = null;
+      try {
+        const jsonMatch = text.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          parsedJson = JSON.parse(jsonMatch[0]);
+        }
+      } catch (e) {
+        console.warn('[AnthropicProvider] Structured JSON parsing warning:', e);
+      }
+
+      return {
+        rawResponse: text,
+        parsedJson,
+        modelUsed: this.model,
+        providerName: this.name,
+        status: 'SUCCESS',
+        isAIAssessed: Boolean(parsedJson),
+        usage: {
+          inputTokens: response.usage.input_tokens,
+          outputTokens: response.usage.output_tokens,
+        },
+      };
+    } catch (err: any) {
+      console.warn(`[AnthropicProvider] Structured JSON error (${err.message}).`);
       return {
         rawResponse: '',
         modelUsed: this.model,
@@ -386,11 +448,111 @@ export class GeminiProvider implements AIProvider {
         } else if (errMsg.includes('503')) {
           GeminiProvider.cooldowns.set(modelName, Date.now() + 60 * 1000);
         }
-        console.warn(`[GeminiProvider] Model ${modelName} call failed (${err.message}). Trying next candidate...`);
+        console.warn(
+          `[GeminiProvider] Model ${modelName} call failed (${err.message}). Trying next candidate...`
+        );
       }
     }
 
     console.warn(`[GeminiProvider] All candidate models failed. Live AI provider unavailable.`);
+    return {
+      rawResponse: '',
+      modelUsed: this.model,
+      providerName: this.name,
+      status: 'UNAVAILABLE',
+      isAIAssessed: false,
+      errorMessage: `Gemini API request failed: ${lastError?.message || 'Unknown error'}`,
+    };
+  }
+
+  public async generateStructuredJson(
+    systemPrompt: string,
+    userPrompt: string
+  ): Promise<AIProviderResponse> {
+    if (!this.client || this.configStatus !== 'READY') {
+      return {
+        rawResponse: '',
+        modelUsed: this.model,
+        providerName: this.name,
+        status: 'CONFIG_ERROR',
+        isAIAssessed: false,
+        errorMessage: 'Google Gemini API key is unconfigured or a placeholder.',
+      };
+    }
+
+    const candidateModels = Array.from(
+      new Set([
+        this.model,
+        'gemini-3.5-flash',
+        'gemini-3.5-flash-lite',
+        'gemini-3.8-flash',
+        'gemini-flash-latest',
+      ])
+    );
+
+    const prompt = `${systemPrompt}\n\n${userPrompt}\n\nReturn schema-valid structured JSON only.`;
+    let lastError: Error | null = null;
+
+    for (const modelName of candidateModels) {
+      const cooldownUntil = GeminiProvider.cooldowns.get(modelName);
+      if (cooldownUntil && Date.now() < cooldownUntil) {
+        continue;
+      }
+
+      try {
+        const genModel = this.client.getGenerativeModel({
+          model: modelName,
+          generationConfig: {
+            temperature: 0.2,
+            maxOutputTokens: 2000,
+            responseMimeType: 'application/json',
+          },
+        });
+
+        const result = await genModel.generateContent(prompt);
+        const text = result.response.text();
+        let parsedJson: any = null;
+        try {
+          let cleaned = text.trim();
+          if (cleaned.startsWith('```json')) {
+            cleaned = cleaned.replace(/^```json\s*/, '').replace(/\s*```$/, '');
+          } else if (cleaned.startsWith('```')) {
+            cleaned = cleaned.replace(/^```\s*/, '').replace(/\s*```$/, '');
+          }
+          const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+          parsedJson = jsonMatch ? JSON.parse(jsonMatch[0]) : JSON.parse(cleaned);
+        } catch (e) {
+          console.warn('[GeminiProvider] Structured JSON parsing warning:', e);
+        }
+
+        const usageMetadata = result.response.usageMetadata;
+        return {
+          rawResponse: text,
+          parsedJson,
+          modelUsed: modelName,
+          providerName: this.name,
+          status: 'SUCCESS',
+          isAIAssessed: Boolean(parsedJson),
+          usage: usageMetadata
+            ? {
+                inputTokens: usageMetadata.promptTokenCount || 0,
+                outputTokens: usageMetadata.candidatesTokenCount || 0,
+              }
+            : undefined,
+        };
+      } catch (err: any) {
+        lastError = err;
+        const errMsg = typeof err?.message === 'string' ? err.message : String(err || '');
+        if (errMsg.includes('429')) {
+          const match = errMsg.match(/"retryDelay":"(\d+)s"/);
+          const delaySeconds = match ? parseInt(match[1], 10) : 3600;
+          GeminiProvider.cooldowns.set(modelName, Date.now() + delaySeconds * 1000);
+        } else if (errMsg.includes('503')) {
+          GeminiProvider.cooldowns.set(modelName, Date.now() + 60 * 1000);
+        }
+      }
+    }
+
     return {
       rawResponse: '',
       modelUsed: this.model,

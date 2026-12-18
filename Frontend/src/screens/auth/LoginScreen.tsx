@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useCallback } from 'react';
 import {
   Eye,
   EyeOff,
@@ -15,10 +15,13 @@ import {
 } from 'lucide-react';
 import { useLearner } from '../../context/LearnerContext';
 import { useTheme } from '../../context/ThemeContext';
+import { AppLink } from '../../components/common/AppLink';
 import { AiimsLogo } from '../../components/common/AiimsLogo';
 import { RegisterScreen } from './RegisterScreen';
 import { PublicHeroScreen } from '../home/PublicHeroScreen';
 import { SUPPORT_EMAIL, ENTREPRENEUR_MODE_ENABLED } from '../../config/appConfig';
+import { calculatePasswordStrength, isCommonPassword } from '../../utils/passwordSecurity';
+import { usePageTitle } from '../../utils/pageTitle';
 
 interface LoginScreenProps {
   onSuccess?: (role?: string) => void;
@@ -26,20 +29,45 @@ interface LoginScreenProps {
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode }) => {
-  const { login, verifyTotp, verifyEmailOtp, resendEmailOtp } = useLearner();
+  const { login, verifyTotp, verifyEmailOtp, resendEmailOtp, completePasswordSetup } = useLearner();
   const { isDarkMode, toggleTheme } = useTheme();
 
-  // Determine view based on URL pathname or prop
+  // Determine view based on URL pathname, invite query params, or prop
   const getModeFromPath = useCallback((): 'home' | 'login' | 'register' => {
     const path = window.location.pathname.toLowerCase();
+    const params = new URLSearchParams(window.location.search || '');
+    if (params.get('invite') || params.get('inviteToken')) return 'login';
     if (path === '/register') return 'register';
-    if (path === '/login') return 'login';
+    if (path === '/login' || path.startsWith('/staff')) return 'login';
     if (path === '/' || path === '/index.html' || path === '/hero' || path === '/preview-hero')
       return 'home';
     return initialMode || 'home';
   }, [initialMode]);
 
   const [mode, setMode] = useState<'home' | 'login' | 'register'>(getModeFromPath);
+
+  // QA BUG-006: every view change (landing <-> login <-> register) starts at the top of the page
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, [mode]);
+
+  // QA BUG-025: /staff/* sign-in is the staff portal entry (provisioned accounts, no self-registration)
+  const isStaffPortal = window.location.pathname.toLowerCase().startsWith('/staff');
+  const goToSignIn = (path: '/login' | '/staff/login') => {
+    window.history.pushState(null, '', path);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  };
+
+  // QA BUG-016: per-view browser tab titles
+  usePageTitle(
+    mode === 'login'
+      ? isStaffPortal
+        ? 'Staff Sign In'
+        : 'Sign In'
+      : mode === 'register'
+        ? 'Create Account'
+        : null
+  );
 
   // Sync mode with browser history and URL path
   const navigateTo = (newMode: 'home' | 'login' | 'register') => {
@@ -72,6 +100,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
 
   // 2FA / TOTP State (for Admin and Evaluator accounts)
   const [isTotpStep, setIsTotpStep] = useState(false);
+  const [totpChallengeToken, setTotpChallengeToken] = useState('');
   const [totpUserId, setTotpUserId] = useState('');
   const [totpUserRole, setTotpUserRole] = useState('');
   const [totpCode, setTotpCode] = useState('');
@@ -86,11 +115,44 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
   const [resendCooldown, setResendCooldown] = useState(60);
   const [resendSuccessMessage, setResendSuccessMessage] = useState('');
 
+  // Forced Password Change Challenge & Staff Invite Activation State (in-memory only)
+  const [passwordSetupMode, setPasswordSetupMode] = useState<'none' | 'challenge' | 'invite'>(
+    'none'
+  );
+  const [passwordChangeChallengeToken, setPasswordChangeChallengeToken] = useState('');
+  const [inviteToken, setInviteToken] = useState('');
+  const [inviteTotpRequired, setInviteTotpRequired] = useState(false);
+  const [inviteTotpCode, setInviteTotpCode] = useState('');
+  const [passwordSetupRole, setPasswordSetupRole] = useState('');
+  const [passwordSetupWarning, setPasswordSetupWarning] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+
   // UI State
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const isSubmittingRef = React.useRef(false);
+
+  // Detect `/staff/login?invite=<token>&email=<email>` in URL on mount, move token into state, and scrub URL
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search || '');
+    const queryInvite = (params.get('invite') || params.get('inviteToken') || '').trim();
+    const queryEmail = (params.get('email') || '').trim();
+    if (queryInvite) {
+      setInviteToken(queryInvite);
+      if (queryEmail) {
+        setEmail(queryEmail);
+      }
+      setPasswordSetupMode('invite');
+      setMode('login');
+      setErrorMessage('');
+      if (window.location.search) {
+        window.history.replaceState(null, '', window.location.pathname || '/staff/login');
+      }
+    }
+  }, []);
 
   // Countdown timer for OTP expiry and resend cooldown
   useEffect(() => {
@@ -122,10 +184,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
     isSubmittingRef.current = true;
     setIsLoading(true);
     try {
-      const res = await login(cleanEmail, password);
+      const res = await login(cleanEmail, password, isStaffPortal ? 'staff' : undefined);
       // Admin or staff accounts with 2FA enabled require second factor
-      if (res.totpRequired && res.userId) {
-        setTotpUserId(res.userId);
+      if (res.totpRequired && res.totpChallengeToken) {
+        setTotpChallengeToken(res.totpChallengeToken);
+        setTotpUserId(res.userId || '');
         setTotpUserRole(res.role || 'admin');
         setIsTotpStep(true);
         setErrorMessage('');
@@ -138,6 +201,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
         setOtpExpiresInSeconds(res.expiresInSeconds || 300);
         setResendCooldown(res.resendCooldownSeconds || 60);
         setIsEmailOtpStep(true);
+        setErrorMessage('');
+        return;
+      }
+      // Forced password change required before dashboard session is issued
+      if (res.mustChangePassword && res.passwordChangeChallengeToken) {
+        setPasswordChangeChallengeToken(res.passwordChangeChallengeToken);
+        setPasswordSetupRole(res.role || 'evaluator');
+        setPasswordSetupWarning('');
+        setPassword('');
+        setPasswordSetupMode('challenge');
         setErrorMessage('');
         return;
       }
@@ -171,6 +244,17 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
     setIsLoading(true);
     try {
       const res = await verifyEmailOtp(otpChallengeId, cleanCode);
+      if (res.mustChangePassword && res.passwordChangeChallengeToken) {
+        setPasswordChangeChallengeToken(res.passwordChangeChallengeToken);
+        setPasswordSetupRole(res.role || 'learner');
+        setPasswordSetupWarning('');
+        setIsEmailOtpStep(false);
+        setEmailOtpCode('');
+        setPassword('');
+        setPasswordSetupMode('challenge');
+        setErrorMessage('');
+        return;
+      }
       if (res.success) {
         if (onSuccess) onSuccess(res.user?.role || res.role);
       } else {
@@ -226,8 +310,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
     isSubmittingRef.current = true;
     setIsLoading(true);
     try {
-      const res = await verifyTotp(totpUserId, cleanCode, useBackupCode);
+      const res = await verifyTotp(totpChallengeToken, cleanCode, useBackupCode, totpUserId);
+      if (res.mustChangePassword && res.passwordChangeChallengeToken) {
+        setTotpChallengeToken('');
+        setTotpCode('');
+        setIsTotpStep(false);
+        setPassword('');
+        setPasswordChangeChallengeToken(res.passwordChangeChallengeToken);
+        setPasswordSetupRole(res.role || totpUserRole);
+        setPasswordSetupWarning(res.warning || '');
+        setPasswordSetupMode('challenge');
+        setErrorMessage('');
+        return;
+      }
       if (res.success) {
+        setTotpChallengeToken('');
         if (onSuccess) onSuccess(res.user?.role || res.role || totpUserRole);
       } else {
         setErrorMessage(res.error || 'Invalid 2FA verification code.');
@@ -239,6 +336,108 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
       setIsLoading(false);
     }
   };
+
+  const resetPasswordSetupToLogin = () => {
+    setPasswordSetupMode('none');
+    setPasswordChangeChallengeToken('');
+    setInviteToken('');
+    setInviteTotpRequired(false);
+    setInviteTotpCode('');
+    setPasswordSetupRole('');
+    setPasswordSetupWarning('');
+    setNewPassword('');
+    setConfirmNewPassword('');
+    setPassword('');
+    setErrorMessage('');
+  };
+
+  const handlePasswordSetupSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isLoading || isSubmittingRef.current) return;
+    setErrorMessage('');
+
+    if (newPassword.length < 8) {
+      setErrorMessage('New password must be at least 8 characters long.');
+      return;
+    }
+    if (isCommonPassword(newPassword)) {
+      setErrorMessage(
+        'This password is too common or easily guessed. Please choose a more secure password.'
+      );
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setErrorMessage('New password and confirmation do not match.');
+      return;
+    }
+
+    if (passwordSetupMode === 'invite') {
+      const cleanEmail = email.trim();
+      if (!cleanEmail || !cleanEmail.includes('@') || !inviteToken.trim()) {
+        setErrorMessage('A valid invitation link and email address are required.');
+        return;
+      }
+    } else if (!passwordChangeChallengeToken.trim()) {
+      setErrorMessage('Password-change verification expired. Please sign in again.');
+      return;
+    }
+
+    isSubmittingRef.current = true;
+    setIsLoading(true);
+    try {
+      const res =
+        passwordSetupMode === 'invite'
+          ? await completePasswordSetup({
+              mode: 'invite',
+              email: email.trim(),
+              inviteToken: inviteToken.trim(),
+              newPassword,
+              ...(inviteTotpCode.trim() ? { totpCode: inviteTotpCode.trim() } : {}),
+            })
+          : await completePasswordSetup({
+              mode: 'challenge',
+              passwordChangeChallengeToken,
+              newPassword,
+            });
+
+      if (res.success) {
+        setPasswordChangeChallengeToken('');
+        setInviteToken('');
+        setInviteTotpCode('');
+        setInviteTotpRequired(false);
+        setPasswordSetupMode('none');
+        setPasswordSetupWarning('');
+        setNewPassword('');
+        setConfirmNewPassword('');
+        setPassword('');
+        if (onSuccess) onSuccess(res.role || passwordSetupRole);
+      } else {
+        if (res.totpRequired || res.code === 'TOTP_REQUIRED') {
+          setInviteTotpRequired(true);
+        }
+        if (
+          passwordSetupMode === 'challenge' &&
+          (res.code === 'PASSWORD_CHANGE_CHALLENGE_EXPIRED' ||
+            res.code === 'PASSWORD_CHANGE_CHALLENGE_USED' ||
+            res.code === 'INVALID_PASSWORD_CHANGE_CHALLENGE' ||
+            res.code === 'AUTHENTICATION_REQUIRED' ||
+            res.code === 'SESSION_VERIFICATION_FAILED')
+        ) {
+          setPasswordChangeChallengeToken('');
+          setNewPassword('');
+          setConfirmNewPassword('');
+        }
+        setErrorMessage(res.error || 'Unable to update password. Please try again.');
+      }
+    } catch {
+      setErrorMessage('Unable to update password right now. Please try again.');
+    } finally {
+      isSubmittingRef.current = false;
+      setIsLoading(false);
+    }
+  };
+
+  const passwordStrength = calculatePasswordStrength(newPassword);
 
   // Delegate register mode to the new full 3-step RegisterScreen
   if (mode === 'register') {
@@ -439,7 +638,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
               (e.currentTarget.style.color = 'var(--aiims-text-secondary, #64748B)')
             }
           >
-            <ArrowLeft size={13} /> Back to 3D Space
+            <ArrowLeft size={13} /> Back to Home
           </button>
         </div>
 
@@ -455,7 +654,300 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
             boxSizing: 'border-box',
           }}
         >
-          {isEmailOtpStep ? (
+          {passwordSetupMode !== 'none' ? (
+            <>
+              <div style={{ textAlign: 'center', marginBottom: '24px' }}>
+                <div
+                  style={{
+                    width: '52px',
+                    height: '52px',
+                    borderRadius: '14px',
+                    backgroundColor: isDarkMode ? 'rgba(91, 75, 255, 0.2)' : '#EEF2FF',
+                    color: '#5B4BFF',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    margin: '0 auto 12px auto',
+                  }}
+                >
+                  <Lock size={26} />
+                </div>
+                <h2
+                  style={{
+                    fontSize: '22px',
+                    fontWeight: 800,
+                    color: 'var(--aiims-text-heading, #0F172A)',
+                    letterSpacing: '-0.5px',
+                    margin: '0 0 6px 0',
+                  }}
+                >
+                  {passwordSetupMode === 'invite'
+                    ? 'Activate Staff Account'
+                    : 'Set Permanent Password'}
+                </h2>
+                <p
+                  style={{
+                    fontSize: '13px',
+                    color: 'var(--aiims-text-secondary, #64748B)',
+                    margin: 0,
+                    lineHeight: 1.5,
+                  }}
+                >
+                  {passwordSetupMode === 'invite'
+                    ? 'Create your permanent password to activate your invitation link.'
+                    : 'Your account requires a new permanent password before opening your dashboard.'}
+                </p>
+              </div>
+
+              {passwordSetupWarning && (
+                <div
+                  style={{
+                    backgroundColor: isDarkMode ? 'rgba(245, 158, 11, 0.15)' : '#FFFBEB',
+                    border: isDarkMode ? '1px solid rgba(245, 158, 11, 0.35)' : '1px solid #FDE68A',
+                    color: isDarkMode ? '#FCD34D' : '#92400E',
+                    padding: '10px 14px',
+                    borderRadius: '10px',
+                    fontSize: '12.5px',
+                    fontWeight: 600,
+                    marginBottom: '16px',
+                  }}
+                >
+                  {passwordSetupWarning}
+                </div>
+              )}
+
+              {errorMessage && (
+                <div
+                  style={{
+                    backgroundColor: isDarkMode ? 'rgba(239, 68, 68, 0.15)' : '#FEF2F2',
+                    border: isDarkMode ? '1px solid rgba(239, 68, 68, 0.35)' : '1px solid #FCA5A5',
+                    color: isDarkMode ? '#FCA5A5' : '#991B1B',
+                    padding: '12px 14px',
+                    borderRadius: '10px',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    marginBottom: '20px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                  }}
+                >
+                  <AlertCircle
+                    style={{
+                      width: '16px',
+                      height: '16px',
+                      flexShrink: 0,
+                      color: isDarkMode ? '#EF4444' : '#DC2626',
+                    }}
+                  />
+                  <span>{errorMessage}</span>
+                </div>
+              )}
+
+              <form
+                onSubmit={handlePasswordSetupSubmit}
+                style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}
+              >
+                {passwordSetupMode === 'invite' && (
+                  <div>
+                    <label
+                      htmlFor="staff-invite-email"
+                      style={{
+                        display: 'block',
+                        fontSize: '13px',
+                        fontWeight: 650,
+                        color: 'var(--aiims-text-secondary, #334155)',
+                        marginBottom: '6px',
+                      }}
+                    >
+                      Staff Email
+                    </label>
+                    <input
+                      id="staff-invite-email"
+                      name="email"
+                      autoComplete="email"
+                      type="email"
+                      className="aiims-input"
+                      placeholder="staff@example.com"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      disabled={isLoading}
+                      required
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="setup-new-password"
+                    style={{
+                      display: 'block',
+                      fontSize: '13px',
+                      fontWeight: 650,
+                      color: 'var(--aiims-text-secondary, #334155)',
+                      marginBottom: '6px',
+                    }}
+                  >
+                    New Password (min 8 characters)
+                  </label>
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      id="setup-new-password"
+                      name="new-password"
+                      autoComplete="new-password"
+                      type={showNewPassword ? 'text' : 'password'}
+                      className="aiims-input"
+                      placeholder="Choose a strong permanent password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      disabled={isLoading}
+                      minLength={8}
+                      required
+                      style={{ paddingRight: '42px' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPassword((prev) => !prev)}
+                      aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                      style={{
+                        position: 'absolute',
+                        right: '12px',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        background: 'none',
+                        border: 'none',
+                        cursor: 'pointer',
+                        color: 'var(--aiims-text-muted, #64748B)',
+                        padding: 0,
+                        display: 'flex',
+                      }}
+                    >
+                      {showNewPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                    </button>
+                  </div>
+                  {newPassword.length > 0 && (
+                    <div
+                      style={{
+                        marginTop: '6px',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        color: passwordStrength.color,
+                      }}
+                    >
+                      Strength: {passwordStrength.label}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="setup-confirm-new-password"
+                    style={{
+                      display: 'block',
+                      fontSize: '13px',
+                      fontWeight: 650,
+                      color: 'var(--aiims-text-secondary, #334155)',
+                      marginBottom: '6px',
+                    }}
+                  >
+                    Confirm New Password
+                  </label>
+                  <input
+                    id="setup-confirm-new-password"
+                    name="confirm-new-password"
+                    autoComplete="new-password"
+                    type={showNewPassword ? 'text' : 'password'}
+                    className="aiims-input"
+                    placeholder="Re-enter your new password"
+                    value={confirmNewPassword}
+                    onChange={(e) => setConfirmNewPassword(e.target.value)}
+                    disabled={isLoading}
+                    minLength={8}
+                    required
+                  />
+                </div>
+
+                {passwordSetupMode === 'invite' && inviteTotpRequired && (
+                  <div>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: '13px',
+                        fontWeight: 650,
+                        color: 'var(--aiims-text-secondary, #334155)',
+                        marginBottom: '6px',
+                      }}
+                    >
+                      2FA Authenticator or Backup Code
+                    </label>
+                    <input
+                      aria-label="2FA authenticator or backup code"
+                      autoComplete="one-time-code"
+                      type="text"
+                      className="aiims-input"
+                      placeholder="123456 or backup code"
+                      value={inviteTotpCode}
+                      onChange={(e) => setInviteTotpCode(e.target.value)}
+                      disabled={isLoading}
+                      required
+                    />
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  className="aiims-btn-primary"
+                  disabled={
+                    isLoading ||
+                    (passwordSetupMode === 'challenge' && !passwordChangeChallengeToken.trim()) ||
+                    (passwordSetupMode === 'invite' && !inviteToken.trim())
+                  }
+                  style={{
+                    width: '100%',
+                    padding: '13px',
+                    borderRadius: '10px',
+                    fontSize: '14px',
+                    fontWeight: 700,
+                    marginTop: '4px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '8px',
+                  }}
+                >
+                  {isLoading ? (
+                    <>
+                      <Loader2 size={16} style={{ animation: 'aiimsSpin 1s linear infinite' }} />
+                      Updating Password...
+                    </>
+                  ) : (
+                    'Save Password & Continue'
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={resetPasswordSetupToLogin}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--aiims-text-secondary, #64748B)',
+                    fontSize: '12.5px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    padding: '4px',
+                    textAlign: 'center',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '4px',
+                  }}
+                >
+                  <ArrowLeft size={13} /> Back to Sign In
+                </button>
+              </form>
+            </>
+          ) : isEmailOtpStep ? (
             <>
               {/* Email OTP Verification View */}
               <div style={{ textAlign: 'center', marginBottom: '24px' }}>
@@ -576,6 +1068,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                     }}
                   >
                     <label
+                      htmlFor="login-email-otp"
                       style={{
                         fontSize: '13px',
                         fontWeight: 650,
@@ -604,8 +1097,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                     </span>
                   </div>
                   <input
+                    id="login-email-otp"
                     type="text"
                     inputMode="numeric"
+                    autoComplete="one-time-code"
                     pattern="[0-9]*"
                     className="aiims-input"
                     autoFocus
@@ -721,7 +1216,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                     margin: '0 0 6px 0',
                   }}
                 >
-                  Welcome to AIIMS
+                  {isStaffPortal ? 'AIIMS Staff Sign In' : 'Welcome to AIIMS'}
                 </h2>
                 <p
                   style={{
@@ -730,28 +1225,45 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                     margin: '0 0 12px 0',
                   }}
                 >
-                  Single portal for Students, Evaluators &amp; Administrators.
+                  {isStaffPortal
+                    ? 'For evaluators and administrators. Staff accounts are created by an AIIMS administrator.'
+                    : 'Sign in to continue your AI learning journey.'}
                 </p>
-                <div
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    padding: '4px 12px',
-                    borderRadius: '999px',
-                    backgroundColor: isDarkMode ? 'rgba(99, 102, 241, 0.15)' : '#EEF2FF',
-                    border: isDarkMode ? '1px solid rgba(99, 102, 241, 0.3)' : '1px solid #C7D2FE',
-                    fontSize: '11.5px',
-                    fontWeight: 650,
-                    color: isDarkMode ? '#A5B4FC' : '#4338CA',
-                  }}
-                >
-                  <span>Student</span>
-                  <span style={{ opacity: 0.5 }}>•</span>
-                  <span>Evaluator</span>
-                  <span style={{ opacity: 0.5 }}>•</span>
-                  <span>Admin</span>
-                </div>
+                {isStaffPortal && (
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      padding: '4px 12px',
+                      borderRadius: '999px',
+                      backgroundColor: isDarkMode ? 'rgba(99, 102, 241, 0.15)' : '#EEF2FF',
+                      border: isDarkMode
+                        ? '1px solid rgba(99, 102, 241, 0.3)'
+                        : '1px solid #C7D2FE',
+                      fontSize: '11.5px',
+                      fontWeight: 650,
+                      color: isDarkMode ? '#A5B4FC' : '#4338CA',
+                    }}
+                  >
+                    <span>Evaluator</span>
+                    <span style={{ opacity: 0.5 }}>•</span>
+                    <span>Admin</span>
+                  </div>
+                )}
+                {isStaffPortal && (
+                  <p
+                    style={{
+                      fontSize: '12.5px',
+                      color: 'var(--aiims-text-muted, #64748B)',
+                      margin: '12px 0 0 0',
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    If two-factor authentication is enabled on your account, you will be asked for
+                    your 6-digit authenticator code after your password.
+                  </p>
+                )}
               </div>
 
               {/* Error Notification */}
@@ -790,6 +1302,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                 {/* Email */}
                 <div>
                   <label
+                    htmlFor="login-email"
                     style={{
                       display: 'block',
                       fontSize: '13px',
@@ -801,7 +1314,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                     Email
                   </label>
                   <input
+                    id="login-email"
+                    name="email"
                     type="email"
+                    autoComplete="email"
+                    inputMode="email"
                     className="aiims-input"
                     placeholder="you@example.com"
                     value={email}
@@ -814,6 +1331,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                 {/* Password */}
                 <div>
                   <label
+                    htmlFor="login-password"
                     style={{
                       display: 'block',
                       fontSize: '13px',
@@ -826,7 +1344,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                   </label>
                   <div style={{ position: 'relative' }}>
                     <input
+                      id="login-password"
+                      name="password"
                       type={showPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
                       className="aiims-input"
                       placeholder="Enter your password"
                       value={password}
@@ -897,10 +1418,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                   color: 'var(--aiims-text-secondary, #64748B)',
                 }}
               >
-                Don't have an account?{' '}
+                {isStaffPortal ? 'Are you a student?' : "Don't have an account?"}{' '}
                 <button
                   type="button"
-                  onClick={() => navigateTo('register')}
+                  onClick={
+                    isStaffPortal ? () => goToSignIn('/login') : () => navigateTo('register')
+                  }
                   style={{
                     background: 'none',
                     border: 'none',
@@ -912,9 +1435,28 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                     fontFamily: 'inherit',
                   }}
                 >
-                  Register
+                  {isStaffPortal ? 'Student sign in' : 'Register'}
                 </button>
               </div>
+              {!isStaffPortal && (
+                <div
+                  style={{
+                    marginTop: '10px',
+                    textAlign: 'center',
+                    fontSize: '13px',
+                    color: 'var(--aiims-text-secondary, #64748B)',
+                  }}
+                >
+                  Evaluator or administrator?{' '}
+                  <AppLink
+                    href="/staff/login"
+                    onNavigate={() => goToSignIn('/staff/login')}
+                    style={{ color: 'var(--aiims-primary, #5B4BFF)', fontWeight: 700 }}
+                  >
+                    Staff sign in
+                  </AppLink>
+                </div>
+              )}
             </>
           ) : (
             <>
@@ -994,6 +1536,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
               >
                 <div>
                   <label
+                    htmlFor="login-totp-code"
                     style={{
                       display: 'block',
                       fontSize: '13px',
@@ -1005,6 +1548,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                     {useBackupCode ? 'Backup Recovery Code' : '6-Digit Authenticator Code'}
                   </label>
                   <input
+                    id="login-totp-code"
+                    autoComplete="one-time-code"
                     type="text"
                     className="aiims-input"
                     autoFocus
@@ -1077,6 +1622,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                   type="button"
                   onClick={() => {
                     setIsTotpStep(false);
+                    setTotpChallengeToken('');
+                    setTotpUserId('');
                     setTotpCode('');
                     setPassword('');
                     setErrorMessage('');

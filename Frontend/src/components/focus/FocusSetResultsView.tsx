@@ -14,6 +14,7 @@ import { FocusSetResultsResponse } from '../../types';
 import { Surface } from '../common/Surface';
 import { Button } from '../common/Button';
 import { Badge } from '../common/Badge';
+import { formatDateTime } from '../../utils/formatDate';
 
 interface FocusSetResultsViewProps {
   results: FocusSetResultsResponse;
@@ -125,8 +126,8 @@ export const FocusSetResultsView: React.FC<FocusSetResultsViewProps> = ({
               {set.title} — Evaluation Summary
             </h1>
             <p style={{ margin: 0, fontSize: '13.5px', color: 'rgba(245, 243, 255, 0.9)' }}>
-              Submitted cleanly and persisted in PostgreSQL. Review your question-wise breakdown and
-              compare against prior attempts below.
+              Your answers are submitted and saved. Review your question-wise breakdown and compare
+              against prior attempts below.
             </p>
           </div>
 
@@ -351,7 +352,7 @@ export const FocusSetResultsView: React.FC<FocusSetResultsViewProps> = ({
                     <td style={{ padding: '8px' }}>{formatDuration(pa.timeSpentSeconds)}</td>
                     <td style={{ padding: '8px' }}>{pa.creditsCharged} AC</td>
                     <td style={{ padding: '8px', color: 'var(--aiims-text-muted)' }}>
-                      {pa.submittedAt ? new Date(pa.submittedAt).toLocaleString() : '—'}
+                      {pa.submittedAt ? formatDateTime(pa.submittedAt) : '—'}
                     </td>
                   </tr>
                 ))}

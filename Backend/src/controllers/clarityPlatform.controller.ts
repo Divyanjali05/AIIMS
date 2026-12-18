@@ -1,12 +1,15 @@
 import crypto from 'crypto';
+import { getSubmissionScore, getSubmissionStage } from '../utils/submissionStage';
 import { Response } from 'express';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
 import { prisma, isDatabaseConnected } from '../config/prisma';
+import { logger } from '../utils/logger';
 import { FreeQuestionsService } from '../services/freeQuestions.service';
 import { ClarityMaterialStorageService } from '../services/clarityMaterialStorage.service';
 import { RecycleBinService } from '../services/recycleBin.service';
 import { writeAuditLog } from '../services/auditLog.service';
 import { isValidId, toArray, toRecord } from '../utils/id';
+import { validateSafeAttachmentOrHttpUrl, validateSafeHttpUrl } from '../utils/urlValidation';
 import {
   clarityRecordProgressSchema,
   clarityQuizAttemptSchema,
@@ -21,10 +24,36 @@ import {
   clarityAdminCreateQuizSchema,
   clarityAdminCreateAssignmentSchema,
   clarityAdminMapLevelQuestionsSchema,
+  CLARITY_SLUG_MESSAGE,
+  CLARITY_SLUG_PATTERN,
 } from '../schemas/clarity.schema';
 import { CREDIT_ECONOMY_CONFIG } from '../config/creditEconomy.config';
+import { escapeLikePattern } from '../utils/queryParams';
+import { countWords, parseWordRange } from '../utils/wordRange';
+import { parseByteRange } from '../utils/byteRange';
 
 const APPROVED_QUESTION_STATUSES = ['APPROVED', 'ACTIVE'];
+
+function buildClarityValidationErrorBody(
+  issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>,
+  fallbackMessage: string
+) {
+  const first = issues[0];
+  const leaf = first?.path?.[first.path.length - 1];
+  const code =
+    leaf === 'toolUrl'
+      ? 'INVALID_TOOL_URL'
+      : leaf === 'externalUrl'
+        ? 'INVALID_EXTERNAL_URL'
+        : leaf === 'fileUrl'
+          ? 'INVALID_FILE_URL'
+          : undefined;
+  return {
+    error: first?.message || fallbackMessage,
+    ...(code ? { code } : {}),
+    details: issues.map((i) => i.message),
+  };
+}
 
 /**
  * GET /clarity/streams
@@ -48,28 +77,53 @@ export const listClarityStreams = async (req: AuthenticatedRequest, res: Respons
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 12));
 
-    const where = {
+    // Streams without a published course have nothing to open, so learners never see them
+    const visibleStreamWhere = {
       isPublished: true,
       isActive: true,
       deletedAt: null,
+      courses: { some: { isPublished: true, isActive: true, deletedAt: null } },
+    };
+    const where = {
+      ...visibleStreamWhere,
       ...(category && category.toLowerCase() !== 'all' ? { category } : {}),
       ...(search
         ? {
             OR: [
-              { title: { contains: search, mode: 'insensitive' as const } },
-              { tagline: { contains: search, mode: 'insensitive' as const } },
-              { description: { contains: search, mode: 'insensitive' as const } },
-              { category: { contains: search, mode: 'insensitive' as const } },
+              { title: { contains: escapeLikePattern(search), mode: 'insensitive' as const } },
+              { tagline: { contains: escapeLikePattern(search), mode: 'insensitive' as const } },
+              {
+                description: { contains: escapeLikePattern(search), mode: 'insensitive' as const },
+              },
+              { category: { contains: escapeLikePattern(search), mode: 'insensitive' as const } },
             ],
           }
         : {}),
     };
 
-    const [allCategoryRows, total, streamRows, learnerAttempts, progressRows] = await Promise.all([
+    const [allStreamRows, total, streamRows, learnerAttempts, progressRows] = await Promise.all([
       prisma.clarityStream.findMany({
-        where: { isPublished: true, isActive: true, deletedAt: null },
-        select: { category: true },
-        distinct: ['category'],
+        where: visibleStreamWhere,
+        select: {
+          category: true,
+          courses: {
+            where: { isPublished: true, isActive: true, deletedAt: null },
+            select: {
+              id: true,
+              levels: {
+                where: { isPublished: true, isActive: true },
+                select: {
+                  questionLinks: {
+                    where: {
+                      question: { status: { in: APPROVED_QUESTION_STATUSES }, deletedAt: null },
+                    },
+                    select: { questionId: true },
+                  },
+                },
+              },
+            },
+          },
+        },
         orderBy: { category: 'asc' },
       }),
       prisma.clarityStream.count({ where }),
@@ -143,9 +197,23 @@ export const listClarityStreams = async (req: AuthenticatedRequest, res: Respons
     const completedQuestionSet = new Set(learnerAttempts.map((a) => a.questionId));
     const progressByCourseId = new Map(progressRows.map((p) => [p.courseId, p]));
 
+    // Platform totals come from every visible stream, so search, category and page never change them
     let totalPublishedCourses = 0;
     let totalMappedQuestions = 0;
     let totalCompletedQuestions = 0;
+    for (const s of allStreamRows) {
+      const streamCourses = s.courses || [];
+      const ids = new Set(
+        streamCourses.flatMap((c) =>
+          (c.levels || []).flatMap((l) => (l.questionLinks || []).map((q) => q.questionId))
+        )
+      );
+      totalPublishedCourses += streamCourses.length;
+      totalMappedQuestions += ids.size;
+      for (const id of ids) {
+        if (completedQuestionSet.has(id)) totalCompletedQuestions++;
+      }
+    }
 
     const streams = streamRows.map((stream) => {
       const uniqueStreamQuestionIds = new Set<string>();
@@ -219,10 +287,6 @@ export const listClarityStreams = async (req: AuthenticatedRequest, res: Respons
           ? Math.round((streamCompletedQuestions / streamTotalQuestions) * 100)
           : 0;
 
-      totalPublishedCourses += courses.length;
-      totalMappedQuestions += streamTotalQuestions;
-      totalCompletedQuestions += streamCompletedQuestions;
-
       return {
         id: stream.id,
         slug: stream.slug,
@@ -244,7 +308,22 @@ export const listClarityStreams = async (req: AuthenticatedRequest, res: Respons
       };
     });
 
-    const latestProgress = progressRows[0] || null;
+    // Rows created by only opening a stream hold no study activity, so they never replace the
+    // course the learner was last working on.
+    const courseQuestionIdsById = new Map(
+      allStreamRows.flatMap((s) =>
+        (s.courses || []).map((c): [string, string[]] => [
+          c.id,
+          (c.levels || []).flatMap((l) => (l.questionLinks || []).map((q) => q.questionId)),
+        ])
+      )
+    );
+    const hasStudyActivity = (row: (typeof progressRows)[number]): boolean =>
+      Boolean(row.lastMaterialId || row.lastQuestionId) ||
+      (row.completedMaterialIds?.length || 0) > 0 ||
+      (courseQuestionIdsById.get(row.courseId) || []).some((id) => completedQuestionSet.has(id));
+    const activeProgress = progressRows.find(hasStudyActivity);
+    const latestProgress = activeProgress || progressRows[0] || null;
     const continueLearning =
       latestProgress && latestProgress.stream && latestProgress.course
         ? {
@@ -255,13 +334,14 @@ export const listClarityStreams = async (req: AuthenticatedRequest, res: Respons
             levelId: latestProgress.level?.id || null,
             levelTitle: latestProgress.level?.title || null,
             lastAccessedAt: latestProgress.lastAccessedAt,
+            hasActivity: Boolean(activeProgress),
           }
         : null;
 
     return res.status(200).json({
       success: true,
       streams,
-      categories: allCategoryRows.map((c) => c.category),
+      categories: Array.from(new Set(allStreamRows.map((c) => c.category))),
       pagination: {
         total,
         page,
@@ -269,7 +349,7 @@ export const listClarityStreams = async (req: AuthenticatedRequest, res: Respons
         totalPages: Math.max(1, Math.ceil(total / limit)),
       },
       summary: {
-        totalStreams: total,
+        totalStreams: allStreamRows.length,
         totalCourses: totalPublishedCourses,
         totalQuestions: totalMappedQuestions,
         completedQuestions: totalCompletedQuestions,
@@ -313,6 +393,7 @@ export const getClarityStreamDetail = async (req: AuthenticatedRequest, res: Res
         isPublished: true,
         isActive: true,
         deletedAt: null,
+        courses: { some: { isPublished: true, isActive: true, deletedAt: null } },
         OR: [{ slug: slugOrId }, { id: slugOrId }],
       },
       include: {
@@ -427,6 +508,7 @@ export const getClarityStreamDetail = async (req: AuthenticatedRequest, res: Res
       stream.courses.map(async (course) => {
         const courseProg = progressByCourse.get(course.id);
         const completedMatSet = new Set(courseProg?.completedMaterialIds || []);
+        const openedMatSet = new Set(courseProg?.openedMaterialIds || []);
 
         const levels = await Promise.all(
           course.levels.map(async (lvl) => {
@@ -486,6 +568,10 @@ export const getClarityStreamDetail = async (req: AuthenticatedRequest, res: Res
             description: m.description,
             fileFormat: m.fileFormat,
             fileUrl: m.storageKey ? `/api/clarity/materials/${m.id}/file` : m.fileUrl,
+            previewUrl: m.previewStorageKey
+              ? `/api/clarity/materials/${m.id}/file?variant=preview`
+              : null,
+            previewFileSizeBytes: m.previewFileSizeBytes ?? null,
             originalFileName: m.originalFileName ?? null,
             mimeType: m.mimeType ?? null,
             fileSizeBytes: m.fileSizeBytes ?? null,
@@ -494,6 +580,7 @@ export const getClarityStreamDetail = async (req: AuthenticatedRequest, res: Res
             contentBody: m.contentBody,
             durationLabel: m.durationLabel,
             isCompleted: completedMatSet.has(m.id),
+            isOpened: openedMatSet.has(m.id) || completedMatSet.has(m.id),
           })),
           aiTools: course.aiToolLinks.map((link) => ({
             linkId: link.id,
@@ -627,7 +714,7 @@ export const getCourseLevelQuestions = async (req: AuthenticatedRequest, res: Re
       .filter((q) => isAdmin || APPROVED_QUESTION_STATUSES.includes(q.status));
 
     const qIds = eligibleQuestions.map((q) => q.questionId);
-    const [assignments, attempts, pricing] = await Promise.all([
+    const [assignments, attempts, submissions, pricing] = await Promise.all([
       qIds.length > 0
         ? prisma.questionAssignment.findMany({
             where: { learnerId, questionId: { in: qIds } },
@@ -637,6 +724,13 @@ export const getCourseLevelQuestions = async (req: AuthenticatedRequest, res: Re
         ? prisma.questionAttempt.findMany({
             where: { learnerId, questionId: { in: qIds } },
             orderBy: { submittedAt: 'desc' },
+          })
+        : Promise.resolve([]),
+      qIds.length > 0
+        ? prisma.submission.findMany({
+            where: { learnerId, taskId: { in: qIds } },
+            orderBy: { submittedAt: 'asc' },
+            select: { taskId: true, status: true, rubricScores: true },
           })
         : Promise.resolve([]),
       FreeQuestionsService.getSubmissionChargeForLearner(learnerId, 'CLARITY', level.difficulty),
@@ -650,9 +744,13 @@ export const getCourseLevelQuestions = async (req: AuthenticatedRequest, res: Re
       }
     }
 
+    // Oldest first, so the latest submission of a question wins
+    const submissionMap = new Map(submissions.map((sub) => [sub.taskId, sub]));
+
     const sanitizedQuestions = eligibleQuestions.map((q) => {
       const asg = assignmentMap.get(q.questionId);
       const att = latestAttemptMap.get(q.questionId);
+      const sub = submissionMap.get(q.questionId);
       const isLocked = asg?.status === 'SUBMITTED';
       const meta = toRecord(q.aiMetadata);
 
@@ -674,7 +772,8 @@ export const getCourseLevelQuestions = async (req: AuthenticatedRequest, res: Re
         status: q.status,
         version: q.version,
         userStatus: att ? 'COMPLETED' : asg ? asg.status : 'NOT_STARTED',
-        lastScore: att ? att.score : null,
+        lastScore: (sub && getSubmissionScore(sub.rubricScores)) ?? (att ? att.score : null),
+        reviewStage: sub ? getSubmissionStage(sub.status) : null,
         attemptId: att ? att.attemptId : null,
         assignmentId: asg ? asg.assignmentId : null,
         isLocked,
@@ -759,6 +858,11 @@ export const recordClarityProgress = async (req: AuthenticatedRequest, res: Resp
     if (markMaterialCompletedId && !nextCompletedMaterials.includes(markMaterialCompletedId)) {
       nextCompletedMaterials.push(markMaterialCompletedId);
     }
+    // Opening a material records it as opened; completion still needs an explicit mark (BUG-018)
+    const nextOpenedMaterials = existing ? [...(existing.openedMaterialIds || [])] : [];
+    for (const matId of [lastMaterialId, markMaterialCompletedId]) {
+      if (matId && !nextOpenedMaterials.includes(matId)) nextOpenedMaterials.push(matId);
+    }
 
     const progress = await prisma.clarityLearnerProgress.upsert({
       where: { learnerId_courseId: { learnerId, courseId } },
@@ -768,6 +872,7 @@ export const recordClarityProgress = async (req: AuthenticatedRequest, res: Resp
         ...(lastMaterialId !== undefined ? { lastMaterialId } : {}),
         ...(lastQuestionId !== undefined ? { lastQuestionId } : {}),
         completedMaterialIds: nextCompletedMaterials,
+        openedMaterialIds: nextOpenedMaterials,
         ...(status ? { status } : {}),
         lastAccessedAt: new Date(),
       },
@@ -779,6 +884,7 @@ export const recordClarityProgress = async (req: AuthenticatedRequest, res: Resp
         lastMaterialId: lastMaterialId || null,
         lastQuestionId: lastQuestionId || null,
         completedMaterialIds: nextCompletedMaterials,
+        openedMaterialIds: nextOpenedMaterials,
         status: status || 'in_progress',
         lastAccessedAt: new Date(),
       },
@@ -826,6 +932,15 @@ export const submitClarityQuizAttempt = async (req: AuthenticatedRequest, res: R
     });
     if (!quiz) {
       return res.status(404).json({ error: 'Clarity quiz not found' });
+    }
+
+    const unanswered = quiz.questions.filter((qq) => !parsed.data.answers[qq.id]?.trim());
+    if (unanswered.length > 0) {
+      return res.status(400).json({
+        error: `Please answer every question before submitting. ${unanswered.length} of ${quiz.questions.length} still ${unanswered.length === 1 ? 'needs' : 'need'} an answer.`,
+        code: 'QUIZ_INCOMPLETE',
+        unansweredQuestionIds: unanswered.map((qq) => qq.id),
+      });
     }
 
     let score = 0;
@@ -886,6 +1001,9 @@ export const submitClarityQuizAttempt = async (req: AuthenticatedRequest, res: R
   }
 };
 
+/** A linked document still needs a real summary next to it. */
+const MIN_LINK_SUMMARY_WORDS = 10;
+
 /**
  * POST /clarity/assignments/:assignmentId/submit
  * Submits a course-level Clarity assignment separately from prompt-question attempts.
@@ -917,6 +1035,28 @@ export const submitClarityAssignment = async (req: AuthenticatedRequest, res: Re
     });
     if (!assignment) {
       return res.status(404).json({ error: 'Clarity assignment not found' });
+    }
+
+    // A linked document carries the full answer, so only text answers must meet the stated length
+    const wordRange = parseWordRange(assignment.deliverableFormat, assignment.instructions);
+    if (
+      wordRange &&
+      parsed.data.attachmentUrl &&
+      countWords(parsed.data.submissionText) < MIN_LINK_SUMMARY_WORDS
+    ) {
+      return res.status(400).json({
+        error: `Add a summary of at least ${MIN_LINK_SUMMARY_WORDS} words with your link.`,
+        code: 'ASSIGNMENT_SUMMARY_TOO_SHORT',
+      });
+    }
+    if (wordRange && !parsed.data.attachmentUrl) {
+      const words = countWords(parsed.data.submissionText);
+      if (words < wordRange.min || words > wordRange.max) {
+        return res.status(400).json({
+          error: `Your response must be ${wordRange.min.toLocaleString('en-US')} to ${wordRange.max.toLocaleString('en-US')} words, or include a link to your document. It is ${words.toLocaleString('en-US')} ${words === 1 ? 'word' : 'words'} now.`,
+          code: 'ASSIGNMENT_LENGTH_OUT_OF_RANGE',
+        });
+      }
     }
 
     const submission = await prisma.clarityAssignmentSubmission.create({
@@ -971,6 +1111,7 @@ export const adminListClarityStreams = async (req: AuthenticatedRequest, res: Re
                         title: true,
                         topic: true,
                         level: true,
+                        questionType: true,
                         status: true,
                       },
                     },
@@ -991,6 +1132,8 @@ export const adminListClarityStreams = async (req: AuthenticatedRequest, res: Re
                     id: true,
                     name: true,
                     category: true,
+                    shortDescription: true,
+                    description: true,
                     pricing: true,
                     officialWebsite: true,
                     websiteUrl: true,
@@ -1024,24 +1167,10 @@ function normalizeHttpUrl(rawUrl: string): { valid: boolean; normalized?: string
   if (!trimmed) {
     return { valid: false, error: 'Tool Hyperlink URL is required.' };
   }
-  try {
-    const parsed = new URL(trimmed);
-    if (!['http:', 'https:'].includes(parsed.protocol)) {
-      return {
-        valid: false,
-        error: 'Only safe http:// or https:// hyperlinks are allowed.',
-      };
-    }
-    if (!parsed.hostname) {
-      return { valid: false, error: 'Please enter a valid URL with a hostname.' };
-    }
-    return { valid: true, normalized: parsed.toString() };
-  } catch {
-    return {
-      valid: false,
-      error: 'Please enter a valid complete URL (e.g., https://example.com).',
-    };
-  }
+  const result = validateSafeHttpUrl(trimmed, 'Tool Hyperlink URL');
+  return result.valid
+    ? result
+    : { valid: false, error: 'Only safe http:// or https:// hyperlinks are allowed.' };
 }
 
 function getDefaultClarityLevels() {
@@ -1077,6 +1206,19 @@ export const adminUpsertClarityStream = async (req: AuthenticatedRequest, res: R
         error: `A Clarity stream with slug "${d.slug}" is currently in the Recycle Bin. Restore it or use a unique slug.`,
         code: 'SLUG_IN_RECYCLE_BIN',
       });
+    }
+    // A stream can only go live with something to open. New streams get a published core course below.
+    if (existing && d.isPublished && !existing.isPublished) {
+      const streamCourses = await prisma.clarityCourse.findMany({
+        where: { streamId: existing.id, deletedAt: null },
+        select: { isPublished: true, isActive: true },
+      });
+      if (streamCourses.length > 0 && !streamCourses.some((c) => c.isPublished && c.isActive)) {
+        return res.status(400).json({
+          error: 'Publish at least one course in this stream before publishing the stream.',
+          code: 'STREAM_REQUIRES_PUBLISHED_COURSE',
+        });
+      }
     }
     const stream = await prisma.clarityStream.upsert({
       where: { slug: d.slug },
@@ -1169,12 +1311,11 @@ export const adminCheckClarityStreamSlug = async (req: AuthenticatedRequest, res
       .trim()
       .toLowerCase();
     const excludeStreamId = String(req.query.excludeStreamId || '').trim();
-    if (!slug || slug.length < 2 || !/^[a-z0-9-]+$/.test(slug)) {
+    if (slug.length < 2 || !CLARITY_SLUG_PATTERN.test(slug)) {
       return res.status(200).json({
         available: false,
         valid: false,
-        reason:
-          'Slug must be at least 2 characters and contain lowercase letters, numbers, and hyphens only.',
+        reason: `${CLARITY_SLUG_MESSAGE} (minimum 2 characters).`,
       });
     }
     const conflict = await prisma.clarityStream.findFirst({
@@ -1215,10 +1356,14 @@ export const adminSaveCompleteClarityStream = async (req: AuthenticatedRequest, 
     };
     const parsed = clarityAdminCompleteStreamSchema.safeParse(bodyWithParamId);
     if (!parsed.success) {
-      return res.status(400).json({
-        error: parsed.error.issues[0]?.message || 'Invalid Clarity stream workflow payload.',
-        details: parsed.error.issues.map((i) => i.message),
-      });
+      return res
+        .status(400)
+        .json(
+          buildClarityValidationErrorBody(
+            parsed.error.issues,
+            'Invalid Clarity stream workflow payload.'
+          )
+        );
     }
 
     const d = parsed.data;
@@ -1283,7 +1428,7 @@ export const adminSaveCompleteClarityStream = async (req: AuthenticatedRequest, 
       for (const m of d.materials) {
         const storageKey = m.storageKey ? m.storageKey.trim() : null;
         if (storageKey) {
-          const onDisk = ClarityMaterialStorageService.getExistingFilePath(storageKey);
+          const onDisk = await ClarityMaterialStorageService.storedFileExists(storageKey);
           if (!onDisk) {
             return res.status(400).json({
               error: `Uploaded file for material "${m.title}" could not be found in storage. Please re-upload it.`,
@@ -1302,7 +1447,18 @@ export const adminSaveCompleteClarityStream = async (req: AuthenticatedRequest, 
           }
           cleanExternalUrl = check.normalized;
         }
-        if (!storageKey && !cleanExternalUrl && !m.fileUrl && !m.contentBody?.trim()) {
+        let cleanFileUrl: string | null = null;
+        if (!storageKey && m.fileUrl && m.fileUrl.trim()) {
+          const fileUrlCheck = validateSafeAttachmentOrHttpUrl(m.fileUrl, 'Material file URL');
+          if (!fileUrlCheck.valid || !fileUrlCheck.normalized) {
+            return res.status(400).json({
+              error: `Material "${m.title}": ${fileUrlCheck.error}`,
+              code: 'INVALID_FILE_URL',
+            });
+          }
+          cleanFileUrl = fileUrlCheck.normalized;
+        }
+        if (!storageKey && !cleanExternalUrl && !cleanFileUrl && !m.contentBody?.trim()) {
           return res.status(400).json({
             error: `Material "${m.title}" requires an uploaded document, an external resource URL, or inline summary content.`,
             code: 'MATERIAL_CONTENT_REQUIRED',
@@ -1314,7 +1470,7 @@ export const adminSaveCompleteClarityStream = async (req: AuthenticatedRequest, 
           title: m.title.trim(),
           description: (m.description || '').trim(),
           fileFormat: (m.fileFormat || 'PDF').trim().toUpperCase(),
-          fileUrl: m.fileUrl || null,
+          fileUrl: cleanFileUrl,
           storageKey,
           originalFileName: m.originalFileName || null,
           mimeType: m.mimeType || null,
@@ -1639,6 +1795,8 @@ export const adminSaveCompleteClarityStream = async (req: AuthenticatedRequest, 
                     id: true,
                     name: true,
                     category: true,
+                    shortDescription: true,
+                    description: true,
                     pricing: true,
                     officialWebsite: true,
                     websiteUrl: true,
@@ -1822,6 +1980,9 @@ export const adminUploadClarityMaterialFile = async (req: AuthenticatedRequest, 
     let mimeType = '';
     let fileBuffer: Buffer;
     let courseId = String(req.query.courseId || req.headers['x-course-id'] || '').trim();
+    let materialType = String(
+      req.query.materialType || req.headers['x-material-type'] || ''
+    ).trim();
 
     if (contentType.toLowerCase().includes('multipart/form-data')) {
       if (!Buffer.isBuffer(req.body)) {
@@ -1836,6 +1997,9 @@ export const adminUploadClarityMaterialFile = async (req: AuthenticatedRequest, 
       fileBuffer = parsed.file.buffer;
       if (parsed.fields.courseId) {
         courseId = parsed.fields.courseId.trim();
+      }
+      if (parsed.fields.materialType) {
+        materialType = parsed.fields.materialType.trim();
       }
     } else if (Buffer.isBuffer(req.body)) {
       const rawHeaderName = String(req.headers['x-file-name'] || req.query.fileName || '').trim();
@@ -1876,6 +2040,7 @@ export const adminUploadClarityMaterialFile = async (req: AuthenticatedRequest, 
       originalFileName,
       mimeType,
       buffer: fileBuffer,
+      materialType: materialType || undefined,
     });
 
     await writeAuditLog({
@@ -1900,10 +2065,16 @@ export const adminUploadClarityMaterialFile = async (req: AuthenticatedRequest, 
     });
   } catch (err: unknown) {
     const e = err as Error & { status?: number; code?: string };
-    const status = typeof e.status === 'number' ? e.status : 500;
-    return res.status(status).json({
-      error: e.message || 'Failed to upload course material file.',
-      code: e.code || 'UPLOAD_FAILED',
+    if (typeof e.status === 'number' && e.status >= 400 && e.status < 500) {
+      return res.status(e.status).json({
+        error: e.message || 'Invalid course material upload request.',
+        code: e.code || 'UPLOAD_FAILED',
+      });
+    }
+    logger.error('[ClarityPlatformController] adminUploadClarityMaterialFile error:', err);
+    return res.status(500).json({
+      error: 'Failed to upload course material file.',
+      code: 'UPLOAD_FAILED',
     });
   }
 };
@@ -1946,6 +2117,33 @@ export const adminDeleteUploadedClarityFile = async (req: AuthenticatedRequest, 
   }
 };
 
+/**
+ * A PDF copy shown in place of a PPTX/DOCX/XLSX must be an uploaded PDF of the same course.
+ * Returns the error body to send, or null when the upload can be used.
+ */
+async function checkPreviewUpload(
+  previewStorageKey: string,
+  courseId: string
+): Promise<{ error: string; code: string } | null> {
+  if (!/\.pdf$/i.test(previewStorageKey)) {
+    return { error: 'The slide/page view copy must be a PDF file.', code: 'PREVIEW_NOT_PDF' };
+  }
+  const scope = `${ClarityMaterialStorageService.sanitizeScopeId(courseId)}/`;
+  if (!previewStorageKey.startsWith(scope) && !previewStorageKey.startsWith('staging/')) {
+    return {
+      error: 'The PDF copy does not belong to this course.',
+      code: 'UPLOAD_COURSE_MISMATCH',
+    };
+  }
+  if (!(await ClarityMaterialStorageService.storedFileExists(previewStorageKey))) {
+    return {
+      error: 'The PDF copy could not be found in storage. Please upload it again.',
+      code: 'UPLOAD_FILE_MISSING',
+    };
+  }
+  return null;
+}
+
 export const adminCreateClarityMaterial = async (req: AuthenticatedRequest, res: Response) => {
   try {
     if (!req.user || req.user.role !== 'admin') {
@@ -1955,10 +2153,9 @@ export const adminCreateClarityMaterial = async (req: AuthenticatedRequest, res:
     }
     const parsed = clarityAdminCreateMaterialSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({
-        error: 'Invalid material payload',
-        details: parsed.error.issues.map((i) => i.message),
-      });
+      return res
+        .status(400)
+        .json(buildClarityValidationErrorBody(parsed.error.issues, 'Invalid material payload'));
     }
     const d = parsed.data;
     const course = await prisma.clarityCourse.findUnique({
@@ -1971,7 +2168,7 @@ export const adminCreateClarityMaterial = async (req: AuthenticatedRequest, res:
 
     const storageKey = d.storageKey ? d.storageKey.trim() : null;
     if (storageKey) {
-      const existingPath = ClarityMaterialStorageService.getExistingFilePath(storageKey);
+      const existingPath = await ClarityMaterialStorageService.storedFileExists(storageKey);
       if (!existingPath) {
         return res.status(400).json({
           error: 'Uploaded file could not be verified on storage. Please re-upload the file.',
@@ -1986,11 +2183,26 @@ export const adminCreateClarityMaterial = async (req: AuthenticatedRequest, res:
           code: 'UPLOAD_COURSE_MISMATCH',
         });
       }
+      const formatToken = d.originalFileName || d.fileFormat || storageKey;
+      if (
+        !ClarityMaterialStorageService.isFormatAllowedForMaterialType(d.materialType, formatToken)
+      ) {
+        return res.status(400).json({
+          error: `Uploaded file format (${d.fileFormat}) is not valid for ${d.materialType}.`,
+          code: 'UNSUPPORTED_MATERIAL_FORMAT',
+        });
+      }
     } else if (!d.fileUrl && !d.externalUrl && !d.contentBody) {
       return res.status(400).json({
         error: 'Provide an uploaded file, an external resource URL, or inline Markdown content.',
         code: 'MATERIAL_CONTENT_REQUIRED',
       });
+    }
+
+    const previewStorageKey = d.previewStorageKey ? d.previewStorageKey.trim() : null;
+    if (previewStorageKey) {
+      const previewError = await checkPreviewUpload(previewStorageKey, d.courseId);
+      if (previewError) return res.status(400).json(previewError);
     }
 
     if (d.externalUrl) {
@@ -2010,11 +2222,23 @@ export const adminCreateClarityMaterial = async (req: AuthenticatedRequest, res:
       }
     }
 
+    if (d.fileUrl && !storageKey) {
+      const fileUrlCheck = validateSafeAttachmentOrHttpUrl(d.fileUrl, 'Material file URL');
+      if (!fileUrlCheck.valid) {
+        return res.status(400).json({
+          error: fileUrlCheck.error || 'Invalid material file URL.',
+          code: 'INVALID_FILE_URL',
+        });
+      }
+    }
+
     const adminId = String(req.user.email || req.user.id || req.user._id);
     const materialId = crypto.randomUUID();
     const resolvedFileUrl = storageKey
       ? `/api/clarity/materials/${materialId}/file`
-      : d.fileUrl || null;
+      : d.fileUrl
+        ? validateSafeAttachmentOrHttpUrl(d.fileUrl, 'Material file URL').normalized || null
+        : null;
 
     const material = await prisma.clarityCourseMaterial.create({
       data: {
@@ -2031,6 +2255,8 @@ export const adminCreateClarityMaterial = async (req: AuthenticatedRequest, res:
         mimeType: d.mimeType || null,
         fileSizeBytes: d.fileSizeBytes ?? null,
         uploadedAt: storageKey ? (d.uploadedAt ? new Date(d.uploadedAt) : new Date()) : null,
+        previewStorageKey,
+        previewFileSizeBytes: previewStorageKey ? (d.previewFileSizeBytes ?? null) : null,
         externalUrl: d.externalUrl || null,
         contentBody: d.contentBody || null,
         durationLabel: d.durationLabel || null,
@@ -2075,10 +2301,11 @@ export const adminUpdateClarityMaterial = async (req: AuthenticatedRequest, res:
     const id = String(req.params.id || '').trim();
     const parsed = clarityAdminUpdateMaterialSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({
-        error: 'Invalid material update payload',
-        details: parsed.error.issues.map((i) => i.message),
-      });
+      return res
+        .status(400)
+        .json(
+          buildClarityValidationErrorBody(parsed.error.issues, 'Invalid material update payload')
+        );
     }
     const existing = await prisma.clarityCourseMaterial.findUnique({ where: { id } });
     if (!existing || existing.deletedAt) {
@@ -2100,7 +2327,9 @@ export const adminUpdateClarityMaterial = async (req: AuthenticatedRequest, res:
           : null
         : existing.storageKey;
     if (d.storageKey && d.storageKey !== existing.storageKey) {
-      const existingPath = ClarityMaterialStorageService.getExistingFilePath(d.storageKey.trim());
+      const existingPath = await ClarityMaterialStorageService.storedFileExists(
+        d.storageKey.trim()
+      );
       if (!existingPath) {
         return res.status(400).json({
           error: 'Replacement file could not be verified in storage. Please re-upload.',
@@ -2109,7 +2338,18 @@ export const adminUpdateClarityMaterial = async (req: AuthenticatedRequest, res:
       }
     }
 
+    if (d.previewStorageKey && d.previewStorageKey !== existing.previewStorageKey) {
+      const previewError = await checkPreviewUpload(d.previewStorageKey.trim(), existing.courseId);
+      if (previewError) return res.status(400).json(previewError);
+    }
+
     const updateData: Record<string, unknown> = {
+      ...(d.previewStorageKey !== undefined
+        ? {
+            previewStorageKey: d.previewStorageKey ? d.previewStorageKey.trim() : null,
+            previewFileSizeBytes: d.previewStorageKey ? (d.previewFileSizeBytes ?? null) : null,
+          }
+        : {}),
       ...(d.materialType !== undefined ? { materialType: d.materialType } : {}),
       ...(d.title !== undefined ? { title: d.title } : {}),
       ...(d.description !== undefined ? { description: d.description } : {}),
@@ -2234,7 +2474,9 @@ export const getClarityMaterialFile = async (req: AuthenticatedRequest, res: Res
       },
     });
 
-    if (!material || material.deletedAt || !material.storageKey) {
+    const wantsPreview = String(req.query.variant || '').toLowerCase() === 'preview';
+    const servedKey = wantsPreview ? material?.previewStorageKey : material?.storageKey;
+    if (!material || material.deletedAt || !servedKey) {
       return res
         .status(404)
         .json({ error: 'Uploaded material file not found.', code: 'NOT_FOUND' });
@@ -2260,22 +2502,30 @@ export const getClarityMaterialFile = async (req: AuthenticatedRequest, res: Res
       }
     }
 
-    const filePath = ClarityMaterialStorageService.getExistingFilePath(material.storageKey);
-    if (!filePath) {
+    const stored = await ClarityMaterialStorageService.readStoredFile(servedKey);
+    if (!stored) {
       return res.status(404).json({
-        error: 'Stored file not found on disk.',
+        error:
+          'The uploaded file is missing from storage. Ask an administrator to upload it again.',
         code: 'FILE_NOT_FOUND',
       });
     }
 
     const downloadQuery = String(req.query.download || '').toLowerCase();
     const forceDownload = downloadQuery === '1' || downloadQuery === 'true';
-    const mimeType = material.mimeType || 'application/octet-stream';
-    const isPdf = mimeType.toLowerCase() === 'application/pdf';
-    const disposition = isPdf && !forceDownload ? 'inline' : 'attachment';
+    // The preview is always the PDF copy of the original upload
+    const mimeType = wantsPreview
+      ? 'application/pdf'
+      : material.mimeType || 'application/octet-stream';
+    const cleanMime = mimeType.toLowerCase();
+    const supportsInline =
+      cleanMime === 'application/pdf' || cleanMime === 'video/mp4' || cleanMime === 'video/webm';
+    const disposition = supportsInline && !forceDownload ? 'inline' : 'attachment';
 
     const displayName = ClarityMaterialStorageService.sanitizeDisplayFileName(
-      material.originalFileName || `${material.title}.${material.fileFormat.toLowerCase()}`
+      wantsPreview
+        ? `${material.title}.pdf`
+        : material.originalFileName || `${material.title}.${material.fileFormat.toLowerCase()}`
     );
     const asciiFallback = displayName.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, '');
     const encodedUtf8 = encodeURIComponent(displayName);
@@ -2288,10 +2538,27 @@ export const getClarityMaterialFile = async (req: AuthenticatedRequest, res: Res
       `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodedUtf8}`
     );
 
-    return res.sendFile(filePath);
+    if ('path' in stored) {
+      return res.sendFile(stored.path);
+    }
+    // Bytes from the database: answer Range requests so videos can seek and PDFs load in parts
+    res.setHeader('Accept-Ranges', 'bytes');
+    const range = parseByteRange(req.headers.range, stored.data.length);
+    if (range === 'unsatisfiable') {
+      res.setHeader('Content-Range', `bytes */${stored.data.length}`);
+      return res.status(416).end();
+    }
+    if (range) {
+      res.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${stored.data.length}`);
+      res.setHeader('Content-Length', String(range.end - range.start + 1));
+      return res.status(206).end(stored.data.subarray(range.start, range.end + 1));
+    }
+    res.setHeader('Content-Length', String(stored.data.length));
+    return res.status(200).end(stored.data);
   } catch (err: unknown) {
+    logger.error('[ClarityPlatformController] getClarityMaterialFile error:', err);
     return res.status(500).json({
-      error: err instanceof Error ? err.message : 'Failed to stream course material file.',
+      error: 'Failed to stream course material file.',
     });
   }
 };
@@ -2309,10 +2576,11 @@ export const adminLinkCourseAiTool = async (req: AuthenticatedRequest, res: Resp
     }
     const parsed = clarityAdminLinkCourseToolSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({
-        error: parsed.error.issues[0]?.message || 'Invalid AI tool link payload.',
-        details: parsed.error.issues.map((i) => i.message),
-      });
+      return res
+        .status(400)
+        .json(
+          buildClarityValidationErrorBody(parsed.error.issues, 'Invalid AI tool link payload.')
+        );
     }
 
     const courseExists = await prisma.clarityCourse.findUnique({
@@ -2456,10 +2724,11 @@ export const adminUpdateCourseAiTool = async (req: AuthenticatedRequest, res: Re
     const linkId = String(req.params.toolLinkId || req.params.toolId || '').trim();
     const parsed = clarityAdminUpdateCourseToolSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({
-        error: parsed.error.issues[0]?.message || 'Invalid AI tool update payload.',
-        details: parsed.error.issues.map((i) => i.message),
-      });
+      return res
+        .status(400)
+        .json(
+          buildClarityValidationErrorBody(parsed.error.issues, 'Invalid AI tool update payload.')
+        );
     }
 
     const existing = await prisma.clarityCourseAiTool.findFirst({
@@ -2698,12 +2967,62 @@ export const adminMapLevelQuestions = async (req: AuthenticatedRequest, res: Res
     if (!parsed.success) {
       return res.status(400).json({ error: 'Invalid questionIds array' });
     }
+
+    const level = await prisma.clarityLearningLevel.findUnique({
+      where: { id: levelId },
+      select: { id: true, title: true, difficulty: true },
+    });
+    if (!level) {
+      return res.status(404).json({
+        error: 'Clarity learning level not found.',
+        code: 'LEVEL_NOT_FOUND',
+      });
+    }
+
+    const uniqueQuestionIds = Array.from(new Set(parsed.data.questionIds.map((q) => q.trim())));
+    const bankQuestions = await prisma.questionBank.findMany({
+      where: { questionId: { in: uniqueQuestionIds }, deletedAt: null },
+      select: { questionId: true, level: true, title: true },
+    });
+    const bankById = new Map(bankQuestions.map((q) => [q.questionId, q]));
+    const missingIds = uniqueQuestionIds.filter((id) => !bankById.has(id));
+    if (missingIds.length > 0) {
+      return res.status(404).json({
+        error: `Question(s) not found in Question Bank: ${missingIds.join(', ')}`,
+        code: 'QUESTION_NOT_FOUND',
+      });
+    }
+
+    const mismatched = bankQuestions.filter(
+      (q) => q.level.toLowerCase() !== level.difficulty.toLowerCase()
+    );
+    if (mismatched.length > 0) {
+      return res.status(400).json({
+        error: `Difficulty mismatch: ${level.title} requires ${level.difficulty} questions, but received ${mismatched.map((m) => `${m.questionId} (${m.level})`).join(', ')}.`,
+        code: 'LEVEL_DIFFICULTY_MISMATCH',
+      });
+    }
+
+    const existingLinks = await prisma.clarityLevelQuestion.findMany({
+      where: { levelId, questionId: { in: uniqueQuestionIds } },
+      select: { questionId: true },
+    });
+    const alreadyMappedSet = new Set(existingLinks.map((l) => l.questionId));
+    const newQuestionIds = uniqueQuestionIds.filter((id) => !alreadyMappedSet.has(id));
+
+    if (newQuestionIds.length === 0) {
+      return res.status(409).json({
+        error: `Selected question(s) are already mapped to ${level.title}.`,
+        code: 'DUPLICATE_LEVEL_QUESTION_MAPPING',
+      });
+    }
+
     const adminEmail = req.user.email || 'ADMIN';
     const existingCount = await prisma.clarityLevelQuestion.count({ where: { levelId } });
 
     const created: unknown[] = [];
-    for (let i = 0; i < parsed.data.questionIds.length; i++) {
-      const qId = parsed.data.questionIds[i];
+    for (let i = 0; i < newQuestionIds.length; i++) {
+      const qId = newQuestionIds[i];
       const row = await prisma.clarityLevelQuestion.upsert({
         where: { levelId_questionId: { levelId, questionId: qId } },
         update: {},
@@ -2717,7 +3036,11 @@ export const adminMapLevelQuestions = async (req: AuthenticatedRequest, res: Res
       created.push(row);
     }
 
-    return res.status(200).json({ success: true, mapped: created.length });
+    return res.status(200).json({
+      success: true,
+      mapped: created.length,
+      skippedDuplicates: alreadyMappedSet.size,
+    });
   } catch (err: unknown) {
     return res.status(500).json({
       error: err instanceof Error ? err.message : 'Failed to map level questions',
@@ -2732,6 +3055,16 @@ export const adminUnmapLevelQuestion = async (req: AuthenticatedRequest, res: Re
     }
     const levelId = String(req.params.levelId || '').trim();
     const questionId = String(req.params.questionId || '').trim();
+    const existing = await prisma.clarityLevelQuestion.findUnique({
+      where: { levelId_questionId: { levelId, questionId } },
+      select: { id: true },
+    });
+    if (!existing) {
+      return res.status(404).json({
+        error: 'Question mapping not found on this learning level.',
+        code: 'MAPPING_NOT_FOUND',
+      });
+    }
     await prisma.clarityLevelQuestion.delete({
       where: { levelId_questionId: { levelId, questionId } },
     });

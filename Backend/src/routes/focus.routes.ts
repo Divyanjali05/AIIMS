@@ -11,6 +11,7 @@ import {
   abandonFocusSessionSchema,
   updateFocusConfigSchema,
   startFocusTaskSchema,
+  uploadFocusAttachmentSchema,
   submitFocusTaskSchema,
   adminCreateFocusQuestionSchema,
   adminUpdateFocusStatusSchema,
@@ -75,8 +76,8 @@ router.post('/focus/run', requireAuth, runTask);
 router.post('/focus/run-task', requireAuth, runTask);
 
 // Categories & Question Bank Browsing
-router.get('/focus/categories', getFocusCategoriesHandler);
-router.get('/focus/categories/:category/questions', getFocusCategoryQuestionsHandler);
+router.get('/focus/categories', requireAuth, getFocusCategoriesHandler);
+router.get('/focus/categories/:category/questions', requireAuth, getFocusCategoryQuestionsHandler);
 
 // Learner Challenge Lifecycle & Server Timer Endpoints
 router.post(
@@ -94,7 +95,34 @@ router.post(
 );
 
 // File Attachment Storage (Cloudflare R2 / Secure Storage)
-router.post('/focus/attempts/upload', requireAuth, uploadFocusAttachmentHandler);
+// Supports 10 MiB binary payloads encoded as Base64 (~13.33 MiB + JSON metadata, max 16 MiB)
+const focusUploadJsonBodyParser = express.json({ limit: '16mb' });
+const focusUploadJsonParser = (req: Request, res: Response, next: NextFunction) => {
+  focusUploadJsonBodyParser(req, res, (err: unknown) => {
+    if (err) {
+      const bodyErr = err as { status?: number; type?: string };
+      if (bodyErr.status === 413 || bodyErr.type === 'entity.too.large') {
+        return res.status(413).json({
+          error: 'Attachment upload payload exceeds the maximum allowed request size.',
+          code: 'FILE_TOO_LARGE',
+        });
+      }
+      return res.status(400).json({
+        error: 'Invalid JSON attachment upload request.',
+        code: 'INVALID_UPLOAD_REQUEST',
+      });
+    }
+    return next();
+  });
+};
+
+router.post(
+  '/focus/attempts/upload',
+  requireAuth,
+  focusUploadJsonParser,
+  validateBody(uploadFocusAttachmentSchema),
+  uploadFocusAttachmentHandler
+);
 router.get('/focus/attachments/:objectKey', requireAuth, downloadFocusAttachmentHandler);
 
 // Challenge Attempt History & Progress Analytics

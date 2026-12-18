@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Target,
   PlayCircle,
@@ -18,6 +18,7 @@ import { useLearner } from '../../context/LearnerContext';
 import { apiClient } from '../../api/client';
 import {
   FocusChallengeTier,
+  FocusDomainSummary,
   FocusOverviewResponse,
   FocusPracticeSetCard,
   FocusSetActiveSessionResponse,
@@ -29,12 +30,12 @@ import { Badge } from '../../components/common/Badge';
 import { FocusTimedWorkspace } from '../../components/focus/FocusTimedWorkspace';
 import { FocusSetResultsView } from '../../components/focus/FocusSetResultsView';
 import { LearnerSubmissionsSection } from '../../components/clarity/LearnerSubmissionsSection';
+import { pushViewParams, readViewParams } from '../../utils/viewParams';
+import { FocusViewMode, resolveFocusRouteState } from '../../utils/focusNavigation';
 
 interface FocusScreenProps {
   setActiveTab?: (tab: string) => void;
 }
-
-type FocusViewMode = 'home' | 'sets' | 'practice' | 'results' | 'submissions';
 
 const DIFFICULTY_CARDS: Array<{
   tier: FocusChallengeTier;
@@ -105,7 +106,9 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
 
   const [viewMode, setViewMode] = useState<FocusViewMode>('home');
 
-  // Landing overview state
+  // Step 1 Domains & Overview state
+  const [domainsList, setDomainsList] = useState<FocusDomainSummary[]>([]);
+  const [selectedDomain, setSelectedDomain] = useState<string | null>(null);
   const [overview, setOverview] = useState<FocusOverviewResponse | null>(null);
   const [loadingOverview, setLoadingOverview] = useState(false);
   const [overviewError, setOverviewError] = useState<string | null>(null);
@@ -129,41 +132,65 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
   const [resultsData, setResultsData] = useState<FocusSetResultsResponse | null>(null);
   const [loadingResults, setLoadingResults] = useState(false);
 
-  const loadOverview = useCallback(async () => {
-    if (!isAssessmentCompleted || !isAnalysisViewed || !isClarityExplored) return;
-    setLoadingOverview(true);
-    setOverviewError(null);
-    try {
-      const res = (await apiClient.getFocusSetsOverview()) as FocusOverviewResponse & {
-        error?: string;
-      };
-      if (res?.success) {
-        setOverview(res);
-      } else {
-        setOverviewError(res?.error || 'Unable to load Focus overview.');
+  const overviewSeqRef = useRef(0);
+
+  const loadOverview = useCallback(
+    async (category?: string) => {
+      if (!isAssessmentCompleted || !isAnalysisViewed || !isClarityExplored) return;
+      const seq = ++overviewSeqRef.current;
+      setLoadingOverview(true);
+      setOverviewError(null);
+      try {
+        const res = (await apiClient.getFocusSetsOverview(category)) as FocusOverviewResponse & {
+          error?: string;
+        };
+        if (seq !== overviewSeqRef.current) return;
+        if (res?.success) {
+          setOverview({
+            ...res,
+            totalQuestionsCompleted: res.totalQuestionsCompleted ?? 0,
+            totalPublishedQuestions: res.totalPublishedQuestions ?? 0,
+            totalSetsCompleted: res.totalSetsCompleted ?? 0,
+            totalPublishedSets: res.totalPublishedSets ?? 0,
+            averageAccuracy: res.averageAccuracy ?? 0,
+            averageTimePerQuestionSeconds: res.averageTimePerQuestionSeconds ?? 0,
+            currentProgressPct: res.currentProgressPct ?? 0,
+            totalTimeSpentSeconds: res.totalTimeSpentSeconds ?? 0,
+            difficulties: Array.isArray(res.difficulties) ? res.difficulties : [],
+            continuePractice: res.continuePractice ?? null,
+            domains: Array.isArray(res.domains) ? res.domains : [],
+            recentAttempts: Array.isArray(res.recentAttempts) ? res.recentAttempts : [],
+          });
+          if (Array.isArray(res.domains)) {
+            setDomainsList(res.domains);
+          }
+        } else {
+          setOverviewError(res?.error || 'Unable to load Focus overview.');
+        }
+      } catch (err: unknown) {
+        if (seq === overviewSeqRef.current) {
+          setOverviewError(err instanceof Error ? err.message : 'Failed to load Focus overview.');
+        }
+      } finally {
+        if (seq === overviewSeqRef.current) {
+          setLoadingOverview(false);
+        }
       }
-    } catch (err: unknown) {
-      setOverviewError(err instanceof Error ? err.message : 'Failed to load Focus overview.');
-    } finally {
-      setLoadingOverview(false);
-    }
-  }, [isAssessmentCompleted, isAnalysisViewed, isClarityExplored]);
+    },
+    [isAssessmentCompleted, isAnalysisViewed, isClarityExplored]
+  );
 
-  useEffect(() => {
-    loadOverview();
-  }, [loadOverview, isAuthenticated, state.profile?.id]);
-
-  const loadDifficultySets = useCallback(async (diff: FocusChallengeTier) => {
+  const loadDifficultySets = useCallback(async (diff: FocusChallengeTier, category?: string) => {
     setLoadingSets(true);
     setSetsError(null);
     try {
-      const res = await apiClient.listFocusSets(diff);
+      const res = await apiClient.listFocusSets(diff, category);
       if (res?.success && Array.isArray(res.sets)) {
         setSetsList(res.sets);
         setSetsMeta({
           publishedSetCount: res.publishedSetCount ?? res.sets.length,
           isFirstQuestionFree: Boolean(res.isFirstQuestionFree),
-          paidQuestionCostAC: res.paidQuestionCostAC ?? 15,
+          paidQuestionCostAC: res.paidQuestionCostAC ?? 25,
         });
       } else {
         setSetsList([]);
@@ -177,11 +204,108 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
     }
   }, []);
 
-  const handleSelectDifficulty = async (diff: FocusChallengeTier) => {
-    setSelectedDifficulty(diff);
-    setViewMode('sets');
-    await loadDifficultySets(diff);
+  const activeSessionRef = useRef<FocusSetActiveSessionResponse | null>(null);
+  // Incremented on every navigation so a slow response can't overwrite a newer view
+  const navSeqRef = useRef(0);
+
+  const loadResults = useCallback(async (attemptId: string) => {
+    const seq = navSeqRef.current;
+    setLoadingResults(true);
+    setResultsData(null);
+    try {
+      const res = (await apiClient.getFocusSetResults(attemptId)) as FocusSetResultsResponse & {
+        error?: string;
+      };
+      if (seq === navSeqRef.current && res?.success && res.attempt) {
+        if (res.set.category) setSelectedDomain(res.set.category);
+        setSelectedDifficulty(res.set.difficulty);
+        setResultsData(res);
+      }
+    } catch {
+      // resultsData stays null, which shows the "could not load" message
+    } finally {
+      if (seq === navSeqRef.current) setLoadingResults(false);
+    }
+  }, []);
+
+  // The URL query is the source of truth for which Focus view is open, so refresh,
+  // Back/Forward and shared links restore the same domain, level, or results.
+  const applyUrl = useCallback(() => {
+    if (!isAssessmentCompleted || !isAnalysisViewed || !isClarityExplored) return;
+    if (!window.location.pathname.toLowerCase().startsWith('/focus')) return;
+    navSeqRef.current += 1;
+    const params = readViewParams();
+    const resolved = resolveFocusRouteState(params, Boolean(activeSessionRef.current));
+
+    if (!resolved.shouldClearActiveSession) {
+      setViewMode(resolved.viewMode);
+      return;
+    }
+
+    // A set is only opened by the learner's own Start/Resume click, never by a URL,
+    // because starting a set begins its timer.
+    activeSessionRef.current = null;
+    setActiveSession(null);
+
+    if (resolved.viewMode === 'submissions') {
+      setSelectedDomain(resolved.selectedDomain);
+      setViewMode('submissions');
+      return;
+    }
+    if (resolved.viewMode === 'results' && resolved.resultsAttemptId) {
+      setSelectedDomain(resolved.selectedDomain);
+      setViewMode('results');
+      loadResults(resolved.resultsAttemptId);
+      return;
+    }
+    if (resolved.viewMode === 'sets' && resolved.selectedDifficulty) {
+      if (resolved.canonicalParamsToReplace) {
+        pushViewParams(resolved.canonicalParamsToReplace, { replace: true });
+      }
+      setSelectedDomain(resolved.selectedDomain);
+      setSelectedDifficulty(resolved.selectedDifficulty);
+      setViewMode('sets');
+      loadDifficultySets(resolved.selectedDifficulty, resolved.selectedDomain || undefined);
+      return;
+    }
+    if (resolved.viewMode === 'difficulty' && resolved.selectedDomain) {
+      setSelectedDomain(resolved.selectedDomain);
+      setViewMode('difficulty');
+      loadOverview(resolved.selectedDomain);
+      return;
+    }
+    setSelectedDomain(null);
+    setViewMode('home');
+    loadOverview();
+  }, [
+    isAssessmentCompleted,
+    isAnalysisViewed,
+    isClarityExplored,
+    loadOverview,
+    loadResults,
+    loadDifficultySets,
+  ]);
+
+  useEffect(() => {
+    applyUrl();
+    window.addEventListener('popstate', applyUrl);
+    return () => window.removeEventListener('popstate', applyUrl);
+  }, [applyUrl, isAuthenticated, state.profile?.id]);
+
+  const goTo = (
+    params: Record<string, string | null | undefined>,
+    options?: { replace?: boolean }
+  ) => {
+    pushViewParams(params, options);
+    applyUrl();
   };
+  const goToFocusHome = () => goTo({});
+  const goToDomain = (domainCategory: string) => goTo({ domain: domainCategory });
+  const goToSets = (diff: FocusChallengeTier, domainCategory?: string | null) =>
+    goTo({
+      ...(domainCategory ? { domain: domainCategory } : {}),
+      level: diff.toLowerCase(),
+    });
 
   const handleStartOrResumeSet = async (setId: string, forceNew: boolean = false) => {
     setStartingSetId(setId);
@@ -192,9 +316,16 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
         forceNew
       )) as FocusSetActiveSessionResponse & { error?: string };
       if (res?.success && res.attempt && res.questions) {
+        const resolvedDomain = res.set.category || selectedDomain || 'General Practice';
+        setSelectedDomain(resolvedDomain);
         setSelectedDifficulty(res.set.difficulty);
+        activeSessionRef.current = res;
         setActiveSession(res);
-        setViewMode('practice');
+        goTo({
+          domain: resolvedDomain,
+          level: res.set.difficulty.toLowerCase(),
+          view: 'practice',
+        });
       } else {
         setSetsError(res?.error || 'Unable to start practice set.');
       }
@@ -202,26 +333,6 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
       setSetsError(err instanceof Error ? err.message : 'Failed to start practice set.');
     } finally {
       setStartingSetId(null);
-    }
-  };
-
-  const handleOpenResults = async (attemptId: string) => {
-    setLoadingResults(true);
-    setViewMode('results');
-    try {
-      const res = (await apiClient.getFocusSetResults(attemptId)) as FocusSetResultsResponse & {
-        error?: string;
-      };
-      if (res?.success && res.attempt) {
-        setSelectedDifficulty(res.set.difficulty);
-        setResultsData(res);
-      } else {
-        setResultsData(null);
-      }
-    } finally {
-      setLoadingResults(false);
-      loadOverview();
-      loadDifficultySets(selectedDifficulty);
     }
   };
 
@@ -370,7 +481,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
             variant="outline"
             size="sm"
             icon={<ArrowLeft size={14} />}
-            onClick={() => setViewMode('home')}
+            onClick={goToFocusHome}
           >
             Back to Focus Home
           </Button>
@@ -388,11 +499,18 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
         key={activeSession.attempt.id}
         session={activeSession}
         onExitToSets={() => {
-          setViewMode('sets');
-          loadDifficultySets(selectedDifficulty);
-          loadOverview();
+          // Replace the practice entry so Back doesn't land on a set that is no longer open
+          goTo(
+            {
+              ...(selectedDomain ? { domain: selectedDomain } : {}),
+              level: selectedDifficulty.toLowerCase(),
+            },
+            { replace: true }
+          );
         }}
-        onSubmitted={(attemptId) => handleOpenResults(attemptId)}
+        onSubmitted={(attemptId) => {
+          goTo({ results: attemptId }, { replace: true });
+        }}
       />
     );
   }
@@ -405,7 +523,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
           <div
             style={{ textAlign: 'center', padding: '40px', color: 'var(--aiims-text-secondary)' }}
           >
-            Loading evaluation results from PostgreSQL...
+            Loading your results...
           </div>
         </Surface>
       );
@@ -417,7 +535,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
             <p style={{ margin: '0 0 12px', color: 'var(--aiims-text-secondary)' }}>
               Could not load attempt results.
             </p>
-            <Button variant="outline" size="sm" onClick={() => setViewMode('home')}>
+            <Button variant="outline" size="sm" onClick={goToFocusHome}>
               Back to Focus Home
             </Button>
           </div>
@@ -428,22 +546,19 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
       <FocusSetResultsView
         results={resultsData}
         onRetakeSet={(setId) => handleStartOrResumeSet(setId, true)}
-        onBackToSets={() => {
-          setViewMode('sets');
-          loadDifficultySets(selectedDifficulty);
-        }}
-        onBackToHome={() => {
-          setViewMode('home');
-          loadOverview();
-        }}
+        onBackToSets={() => goToSets(selectedDifficulty, selectedDomain)}
+        onBackToHome={goToFocusHome}
       />
     );
   }
 
-  // VIEW 2: QUESTION SETS BROWSER FOR SELECTED DIFFICULTY (PHASE 3)
+  // VIEW 3: QUESTION SETS BROWSER FOR SELECTED DOMAIN + DIFFICULTY
   if (viewMode === 'sets') {
     const activeTierCard =
       DIFFICULTY_CARDS.find((d) => d.tier === selectedDifficulty) || DIFFICULTY_CARDS[0];
+    const activeDomainMeta = selectedDomain
+      ? domainsList.find((d) => d.category.toLowerCase() === selectedDomain.toLowerCase())
+      : null;
 
     return (
       <div
@@ -470,17 +585,26 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
               variant="outline"
               size="sm"
               icon={<ArrowLeft size={14} />}
-              onClick={() => setViewMode('home')}
+              onClick={() => (selectedDomain ? goToDomain(selectedDomain) : goToFocusHome())}
             >
-              Back to Focus Home
+              {selectedDomain
+                ? `Back to ${activeDomainMeta?.title || selectedDomain}`
+                : 'Back to Focus Home'}
             </Button>
+            {selectedDomain && (
+              <Button variant="outline" size="sm" onClick={goToFocusHome}>
+                All Domains
+              </Button>
+            )}
             <Badge variant={activeTierCard.badgeVariant} size="sm">
               {selectedDifficulty.toUpperCase()} DIFFICULTY
             </Badge>
             <span
               style={{ fontSize: '13px', color: 'var(--aiims-text-secondary)', fontWeight: 600 }}
             >
-              {setsMeta ? `${setsMeta.publishedSetCount} Published Sets Available` : ''}
+              {setsMeta
+                ? `${setsMeta.publishedSetCount} Published Set${setsMeta.publishedSetCount === 1 ? '' : 's'} Available`
+                : ''}
             </span>
           </div>
 
@@ -490,7 +614,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                 key={d.tier}
                 size="sm"
                 variant={d.tier === selectedDifficulty ? 'primary' : 'outline'}
-                onClick={() => handleSelectDifficulty(d.tier)}
+                onClick={() => goToSets(d.tier, selectedDomain)}
               >
                 {d.heading}
               </Button>
@@ -514,14 +638,14 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                 ? 'Your 1st question submission in this level is FREE (0 AC). '
                 : 'First-free question in this level has been used. '}
               Every subsequent answered question costs{' '}
-              <strong>{setsMeta?.paidQuestionCostAC ?? 15} AC</strong>. Unanswered questions cost 0
-              AC. Incomplete sets display only genuine database questions.
+              <strong>{setsMeta?.paidQuestionCostAC ?? 25} AC</strong>. Unanswered questions cost 0
+              AC.
             </div>
             <Button
               variant="outline"
               size="sm"
               icon={<RefreshCw size={14} />}
-              onClick={() => loadDifficultySets(selectedDifficulty)}
+              onClick={() => loadDifficultySets(selectedDifficulty, selectedDomain || undefined)}
             >
               Refresh
             </Button>
@@ -550,22 +674,38 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
             <div
               style={{ textAlign: 'center', padding: '32px', color: 'var(--aiims-text-secondary)' }}
             >
-              Loading {selectedDifficulty} question sets from PostgreSQL...
+              Loading {selectedDifficulty} question sets...
             </div>
           </Surface>
         ) : setsList.length === 0 ? (
           <Surface variant="bordered" radius="lg" padding="lg">
             <div
-              style={{ textAlign: 'center', padding: '32px', color: 'var(--aiims-text-secondary)' }}
+              style={{
+                textAlign: 'center',
+                padding: '32px',
+                color: 'var(--aiims-text-secondary)',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: '12px',
+              }}
             >
-              No published sets available in {selectedDifficulty} difficulty yet.
+              <div>
+                No published sets available in {selectedDifficulty} difficulty
+                {selectedDomain ? ` for ${activeDomainMeta?.title || selectedDomain}` : ''} yet.
+              </div>
+              {selectedDomain && (
+                <Button variant="outline" size="sm" onClick={() => goToDomain(selectedDomain)}>
+                  Back to Difficulty Levels
+                </Button>
+              )}
             </div>
           </Surface>
         ) : (
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))',
               gap: '16px',
             }}
           >
@@ -575,7 +715,9 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                   ? { label: 'In Progress', variant: 'warning' as const }
                   : setCard.completionStatus === 'completed'
                     ? { label: 'Completed', variant: 'success' as const }
-                    : { label: 'Not Started', variant: 'neutral' as const };
+                    : setCard.completionStatus === 'attempted'
+                      ? { label: 'Attempted', variant: 'warning' as const }
+                      : { label: 'Not Started', variant: 'neutral' as const };
 
               return (
                 <Surface key={setCard.id} variant="bordered" radius="lg" padding="md">
@@ -653,7 +795,10 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                           </strong>
                         </div>
                         <div>
-                          Attempts: <strong>{setCard.previousAttemptsCount}</strong>
+                          Attempts:{' '}
+                          <strong>
+                            {setCard.totalAttemptsCount ?? setCard.previousAttemptsCount}
+                          </strong>
                         </div>
                       </div>
                     </div>
@@ -679,14 +824,16 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                             ? 'Continue Attempt'
                             : setCard.completionStatus === 'completed'
                               ? 'Practice Again'
-                              : 'Start Practice'}
+                              : setCard.completionStatus === 'attempted'
+                                ? 'Try Again'
+                                : 'Start Practice'}
                       </Button>
 
                       {setCard.latestAttemptId && (
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={() => handleOpenResults(setCard.latestAttemptId!)}
+                          onClick={() => goTo({ results: setCard.latestAttemptId })}
                         >
                           View Results
                         </Button>
@@ -702,7 +849,403 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
     );
   }
 
-  // VIEW 1: NEW FOCUS LANDING PAGE ("Focus. Practice. Improve.") — PHASES 2 & 7
+  // Without a scored question there is no accuracy yet, which is not the same as 0%
+  const accuracyLabel =
+    overview && overview.totalQuestionsCompleted > 0 ? `${overview.averageAccuracy}%` : '—';
+
+  // VIEW 2: DOMAIN-SPECIFIC DIFFICULTY SELECTION (Step 2)
+  if (viewMode === 'difficulty' && selectedDomain) {
+    const activeDomainMeta = domainsList.find(
+      (d) => d.category.toLowerCase() === selectedDomain.toLowerCase()
+    );
+    const activeDomainTitle = activeDomainMeta?.title || selectedDomain;
+    const totalDomainSets =
+      overview?.totalPublishedSets ?? activeDomainMeta?.publishedSetCount ?? 0;
+    const fallbackPopulatedDomain = domainsList.find(
+      (d) => d.publishedSetCount > 0 && d.category.toLowerCase() !== selectedDomain.toLowerCase()
+    );
+
+    return (
+      <div
+        className="aiims-focus-difficulty"
+        style={{
+          maxWidth: '1200px',
+          margin: '0 auto',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '20px',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '10px',
+          }}
+        >
+          <Button
+            variant="outline"
+            size="sm"
+            icon={<ArrowLeft size={14} />}
+            onClick={goToFocusHome}
+          >
+            Back to Focus Domains
+          </Button>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            {overview?.continuePractice && (
+              <Button
+                variant="primary"
+                size="sm"
+                icon={<PlayCircle size={15} />}
+                onClick={() => handleStartOrResumeSet(overview.continuePractice!.setId, false)}
+              >
+                {overview.continuePractice.mode === 'resume'
+                  ? `Continue: ${overview.continuePractice.setTitle}`
+                  : `Start: ${overview.continuePractice.setTitle}`}
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              icon={<RefreshCw size={14} />}
+              onClick={() => loadOverview(selectedDomain)}
+            >
+              Refresh
+            </Button>
+          </div>
+        </div>
+
+        <Surface variant="bordered" radius="lg" padding="md">
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '16px',
+            }}
+          >
+            <div style={{ flex: '1 1 480px' }}>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                <Badge variant="purple" size="sm">
+                  {activeDomainMeta?.category || selectedDomain}
+                </Badge>
+                <Badge variant={totalDomainSets > 0 ? 'success' : 'neutral'} size="sm">
+                  {totalDomainSets} Published Set{totalDomainSets === 1 ? '' : 's'}
+                </Badge>
+              </div>
+              <h1
+                style={{
+                  margin: '0 0 6px',
+                  fontSize: '26px',
+                  fontWeight: 800,
+                  color: 'var(--aiims-text-heading)',
+                  fontFamily: "'Fredoka', sans-serif",
+                }}
+              >
+                {activeDomainTitle}
+              </h1>
+              <p
+                style={{
+                  margin: 0,
+                  fontSize: '14px',
+                  lineHeight: 1.55,
+                  color: 'var(--aiims-text-secondary)',
+                }}
+              >
+                {activeDomainMeta?.description ||
+                  `Choose Easy, Medium, or Hard to practice timed question sets in ${selectedDomain}.`}
+              </p>
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                gap: '10px',
+              }}
+            >
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: '12px',
+                  backgroundColor: 'var(--aiims-bg-card-subtle)',
+                  border: '1px solid var(--aiims-border-card)',
+                }}
+              >
+                <div
+                  style={{ fontSize: '10.5px', fontWeight: 700, color: 'var(--aiims-text-muted)' }}
+                >
+                  QUESTIONS COMPLETED
+                </div>
+                <div style={{ fontSize: '20px', fontWeight: 800, color: '#7c3aed' }}>
+                  {overview
+                    ? `${overview.totalQuestionsCompleted}/${overview.totalPublishedQuestions}`
+                    : '—'}
+                </div>
+              </div>
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: '12px',
+                  backgroundColor: 'var(--aiims-bg-card-subtle)',
+                  border: '1px solid var(--aiims-border-card)',
+                }}
+              >
+                <div
+                  style={{ fontSize: '10.5px', fontWeight: 700, color: 'var(--aiims-text-muted)' }}
+                >
+                  COMPLETED SETS
+                </div>
+                <div style={{ fontSize: '20px', fontWeight: 800, color: '#059669' }}>
+                  {overview ? `${overview.totalSetsCompleted}/${overview.totalPublishedSets}` : '—'}
+                </div>
+              </div>
+            </div>
+          </div>
+        </Surface>
+
+        {overviewError && (
+          <div
+            style={{
+              padding: '12px 14px',
+              borderRadius: '10px',
+              backgroundColor: '#fee2e2',
+              color: '#991b1b',
+              fontSize: '13px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+            }}
+          >
+            <AlertCircle size={16} /> {overviewError}
+          </div>
+        )}
+
+        {!loadingOverview && totalDomainSets === 0 && (
+          <Surface variant="bordered" radius="lg" padding="md">
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '12px',
+              }}
+            >
+              <div style={{ fontSize: '13.5px', color: 'var(--aiims-text-secondary)' }}>
+                <strong>No published sets in {activeDomainTitle} yet.</strong> Timed practice sets
+                appear here once published for this domain.
+              </div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {fallbackPopulatedDomain && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => goToDomain(fallbackPopulatedDomain.category)}
+                  >
+                    Open {fallbackPopulatedDomain.title}
+                  </Button>
+                )}
+                <Button variant="outline" size="sm" onClick={goToFocusHome}>
+                  All Domains
+                </Button>
+              </div>
+            </div>
+          </Surface>
+        )}
+
+        <div>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '8px',
+              marginBottom: '12px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Layers size={18} style={{ color: '#7c3aed' }} />
+              <h2
+                style={{
+                  margin: 0,
+                  fontSize: '18px',
+                  fontWeight: 800,
+                  color: 'var(--aiims-text-heading)',
+                }}
+              >
+                Choose Difficulty Level — {activeDomainTitle}
+              </h2>
+            </div>
+            <span style={{ fontSize: '12.5px', color: 'var(--aiims-text-secondary)' }}>
+              Select a difficulty to browse timed question sets in this domain
+            </span>
+          </div>
+
+          <div className="aiims-grid-host">
+            <div className="aiims-tier-grid">
+              {DIFFICULTY_CARDS.map((card) => {
+                const stats = overview?.difficulties.find((d) => d.difficulty === card.tier);
+                const totalQ = stats?.totalQuestions ?? 0;
+                const completedQ = stats?.completedQuestions ?? 0;
+                const pct = totalQ > 0 ? Math.round((completedQ / totalQ) * 100) : 0;
+                const setCount = stats?.publishedSetCount ?? 0;
+
+                return (
+                  <Surface key={card.tier} variant="bordered" radius="lg" padding="md">
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        height: '100%',
+                        justifyContent: 'space-between',
+                        gap: '16px',
+                      }}
+                    >
+                      <div>
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            marginBottom: '12px',
+                          }}
+                        >
+                          <Badge variant={card.badgeVariant} size="sm">
+                            {card.heading}
+                          </Badge>
+                          <span
+                            style={{
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              color: 'var(--aiims-text-muted)',
+                            }}
+                          >
+                            {stats
+                              ? `${setCount} Published Set${setCount === 1 ? '' : 's'}`
+                              : 'Loading...'}
+                          </span>
+                        </div>
+
+                        <h3
+                          style={{
+                            margin: '0 0 10px',
+                            fontSize: '21px',
+                            fontWeight: 800,
+                            color: 'var(--aiims-text-heading)',
+                            fontFamily: "'Fredoka', sans-serif",
+                          }}
+                        >
+                          {card.heading}
+                        </h3>
+
+                        <ul
+                          style={{
+                            margin: '0 0 14px',
+                            paddingLeft: '18px',
+                            fontSize: '13.5px',
+                            color: 'var(--aiims-text-secondary)',
+                            lineHeight: 1.65,
+                          }}
+                        >
+                          {card.bullets.map((b, i) => (
+                            <li key={i}>{b}</li>
+                          ))}
+                        </ul>
+
+                        <div
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                            gap: '8px',
+                            fontSize: '12px',
+                            color: 'var(--aiims-text-secondary)',
+                          }}
+                        >
+                          <div>
+                            Live Questions: <strong>{totalQ}</strong>
+                          </div>
+                          <div>
+                            Timer:{' '}
+                            <strong>
+                              {stats ? `${Math.round(stats.durationSeconds / 60)} min` : '—'}
+                            </strong>
+                          </div>
+                          <div>
+                            Completed Sets: <strong>{stats?.completedSets ?? 0}</strong>
+                          </div>
+                          <div>
+                            Avg Accuracy:{' '}
+                            <strong>
+                              {stats?.avgAccuracy !== null && stats?.avgAccuracy !== undefined
+                                ? `${stats.avgAccuracy}%`
+                                : '—'}
+                            </strong>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            fontSize: '12px',
+                            color: 'var(--aiims-text-muted)',
+                            marginBottom: '6px',
+                          }}
+                        >
+                          <span>
+                            Progress: {completedQ}/{totalQ}
+                          </span>
+                          <span>{pct}%</span>
+                        </div>
+                        <div
+                          style={{
+                            height: '6px',
+                            borderRadius: '9999px',
+                            backgroundColor: 'var(--aiims-border-card)',
+                            overflow: 'hidden',
+                            marginBottom: '12px',
+                          }}
+                        >
+                          <div
+                            style={{
+                              width: `${pct}%`,
+                              height: '100%',
+                              backgroundColor: card.accent,
+                            }}
+                          />
+                        </div>
+                        <Button
+                          variant={setCount > 0 ? 'primary' : 'outline'}
+                          size="sm"
+                          fullWidth
+                          disabled={Boolean(stats) && setCount === 0}
+                          icon={<ArrowRight size={15} />}
+                          onClick={() => goToSets(card.tier, selectedDomain)}
+                        >
+                          {setCount > 0
+                            ? `Explore ${card.heading} Sets (${setCount})`
+                            : 'No Published Sets Yet'}
+                        </Button>
+                      </div>
+                    </div>
+                  </Surface>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // VIEW 1: FOCUS DOMAIN SELECTION LANDING PAGE (Step 1)
   return (
     <div
       className="aiims-focus-home"
@@ -778,14 +1321,14 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                 >
                   {overview.continuePractice.mode === 'resume'
                     ? `Continue: ${overview.continuePractice.setTitle}`
-                    : `Continue Practice: ${overview.continuePractice.setTitle}`}
+                    : `Start: ${overview.continuePractice.setTitle}`}
                 </Button>
               )}
               <Button
                 variant="outline"
                 size="sm"
                 icon={<Award size={15} />}
-                onClick={() => setViewMode('submissions')}
+                onClick={() => goTo({ view: 'submissions' })}
               >
                 My Focus Submissions
               </Button>
@@ -793,7 +1336,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                 variant="outline"
                 size="sm"
                 icon={<RefreshCw size={14} />}
-                onClick={loadOverview}
+                onClick={() => loadOverview()}
               >
                 Refresh
               </Button>
@@ -803,9 +1346,10 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(2, minmax(150px, 1fr))',
+              gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
               gap: '10px',
               flex: '0 1 340px',
+              minWidth: 0,
             }}
           >
             <div
@@ -856,7 +1400,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
               <div
                 style={{ fontSize: '22px', fontWeight: 800, color: '#059669', marginTop: '2px' }}
               >
-                {overview ? `${overview.averageAccuracy}%` : '—'}
+                {accuracyLabel}
               </div>
             </div>
 
@@ -881,7 +1425,9 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
               <div
                 style={{ fontSize: '22px', fontWeight: 800, color: '#4f46e5', marginTop: '2px' }}
               >
-                {overview ? formatTimeHuman(overview.averageTimePerQuestionSeconds) : '—'}
+                {overview && overview.totalQuestionsCompleted > 0
+                  ? formatTimeHuman(overview.averageTimePerQuestionSeconds)
+                  : '—'}
               </div>
             </div>
 
@@ -951,29 +1497,40 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                 color: 'var(--aiims-text-heading)',
               }}
             >
-              Choose Difficulty Level
+              Choose Focus Domain
             </h2>
           </div>
           <span style={{ fontSize: '12.5px', color: 'var(--aiims-text-secondary)' }}>
-            Select a difficulty to browse timed question sets
+            Select a domain to view its Easy, Medium, and Hard practice sets
           </span>
         </div>
 
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))',
-            gap: '18px',
-          }}
-        >
-          {DIFFICULTY_CARDS.map((card) => {
-            const stats = overview?.difficulties.find((d) => d.difficulty === card.tier);
-            const totalQ = stats?.totalQuestions ?? 0;
-            const completedQ = stats?.completedQuestions ?? 0;
-            const pct = totalQ > 0 ? Math.round((completedQ / totalQ) * 100) : 0;
-
-            return (
-              <Surface key={card.tier} variant="bordered" radius="lg" padding="md">
+        {loadingOverview && domainsList.length === 0 ? (
+          <Surface variant="bordered" radius="lg" padding="lg">
+            <div
+              style={{ textAlign: 'center', padding: '32px', color: 'var(--aiims-text-secondary)' }}
+            >
+              Loading Focus practice domains...
+            </div>
+          </Surface>
+        ) : domainsList.length === 0 ? (
+          <Surface variant="bordered" radius="lg" padding="lg">
+            <div
+              style={{ textAlign: 'center', padding: '28px', color: 'var(--aiims-text-secondary)' }}
+            >
+              No Focus practice domains available yet.
+            </div>
+          </Surface>
+        ) : (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 330px), 1fr))',
+              gap: '18px',
+            }}
+          >
+            {domainsList.map((domain) => (
+              <Surface key={domain.category} variant="bordered" radius="lg" padding="md">
                 <div
                   style={{
                     display: 'flex',
@@ -987,50 +1544,71 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                     <div
                       style={{
                         display: 'flex',
-                        justifyContent: 'space-between',
                         alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '10px',
                         marginBottom: '12px',
                       }}
                     >
-                      <Badge variant={card.badgeVariant} size="sm">
-                        {card.heading}
-                      </Badge>
-                      <span
-                        style={{
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          color: 'var(--aiims-text-muted)',
-                        }}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <div
+                          style={{
+                            width: '44px',
+                            height: '44px',
+                            borderRadius: '12px',
+                            backgroundColor: 'rgba(124, 58, 237, 0.1)',
+                            border: '1px solid rgba(124, 58, 237, 0.22)',
+                            color: '#7c3aed',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Target size={22} />
+                        </div>
+                        <div>
+                          <div
+                            style={{
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              color: '#7c3aed',
+                              textTransform: 'uppercase',
+                            }}
+                          >
+                            {domain.category}
+                          </div>
+                          <h3
+                            style={{
+                              margin: 0,
+                              fontSize: '18px',
+                              fontWeight: 800,
+                              color: 'var(--aiims-text-heading)',
+                              fontFamily: "'Fredoka', sans-serif",
+                            }}
+                          >
+                            {domain.title}
+                          </h3>
+                        </div>
+                      </div>
+                      <Badge
+                        variant={domain.publishedSetCount > 0 ? 'purple' : 'neutral'}
+                        size="sm"
                       >
-                        {stats ? `${stats.publishedSetCount} Published Sets` : 'Loading...'}
-                      </span>
+                        {domain.publishedSetCount} Set{domain.publishedSetCount === 1 ? '' : 's'}
+                      </Badge>
                     </div>
 
-                    <h3
+                    <p
                       style={{
-                        margin: '0 0 10px',
-                        fontSize: '21px',
-                        fontWeight: 800,
-                        color: 'var(--aiims-text-heading)',
-                        fontFamily: "'Fredoka', sans-serif",
-                      }}
-                    >
-                      {card.heading}
-                    </h3>
-
-                    <ul
-                      style={{
-                        margin: '0 0 14px',
-                        paddingLeft: '18px',
-                        fontSize: '13.5px',
+                        margin: '0 0 12px',
+                        fontSize: '13px',
                         color: 'var(--aiims-text-secondary)',
-                        lineHeight: 1.65,
+                        lineHeight: 1.5,
                       }}
                     >
-                      {card.bullets.map((b, i) => (
-                        <li key={i}>{b}</li>
-                      ))}
-                    </ul>
+                      {domain.description}
+                    </p>
 
                     <div
                       style={{
@@ -1042,23 +1620,24 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                       }}
                     >
                       <div>
-                        Live Questions: <strong>{totalQ}</strong>
+                        Live Questions: <strong>{domain.totalQuestions}</strong>
                       </div>
                       <div>
-                        Timer:{' '}
+                        Completed Sets:{' '}
                         <strong>
-                          {stats ? `${Math.round(stats.durationSeconds / 60)} min` : '—'}
+                          {domain.completedSets}/{domain.publishedSetCount}
                         </strong>
-                      </div>
-                      <div>
-                        Completed Sets: <strong>{stats?.completedSets ?? 0}</strong>
                       </div>
                       <div>
                         Avg Accuracy:{' '}
                         <strong>
-                          {stats?.avgAccuracy !== null && stats?.avgAccuracy !== undefined
-                            ? `${stats.avgAccuracy}%`
-                            : '—'}
+                          {domain.avgAccuracy !== null ? `${domain.avgAccuracy}%` : '—'}
+                        </strong>
+                      </div>
+                      <div>
+                        Tiers:{' '}
+                        <strong>
+                          {domain.easySetCount}E · {domain.mediumSetCount}M · {domain.hardSetCount}H
                         </strong>
                       </div>
                     </div>
@@ -1075,9 +1654,9 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                       }}
                     >
                       <span>
-                        Progress: {completedQ}/{totalQ}
+                        Completed: {domain.completedQuestions}/{domain.totalQuestions}
                       </span>
-                      <span>{pct}%</span>
+                      <span>{domain.progressPct}%</span>
                     </div>
                     <div
                       style={{
@@ -1089,30 +1668,37 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                       }}
                     >
                       <div
-                        style={{ width: `${pct}%`, height: '100%', backgroundColor: card.accent }}
+                        style={{
+                          width: `${domain.progressPct}%`,
+                          height: '100%',
+                          backgroundColor: '#7c3aed',
+                        }}
                       />
                     </div>
+
                     <Button
-                      variant="primary"
+                      variant={domain.publishedSetCount > 0 ? 'primary' : 'outline'}
                       size="sm"
                       fullWidth
                       icon={<ArrowRight size={15} />}
-                      onClick={() => handleSelectDifficulty(card.tier)}
+                      onClick={() => goToDomain(domain.category)}
                     >
-                      Explore {card.heading} Sets ({stats?.publishedSetCount ?? 0})
+                      {domain.publishedSetCount > 0
+                        ? `Explore ${domain.title}`
+                        : `View ${domain.title} (No Sets Yet)`}
                     </Button>
                   </div>
                 </div>
               </Surface>
-            );
-          })}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))',
           gap: '16px',
         }}
       >
@@ -1202,15 +1788,15 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                 AVERAGE ACCURACY
               </div>
               <div style={{ fontSize: '18px', fontWeight: 800, color: '#059669' }}>
-                {overview ? `${overview.averageAccuracy}%` : '0%'}
+                {accuracyLabel}
               </div>
             </div>
           </div>
 
           <div style={{ fontSize: '12px', color: 'var(--aiims-text-secondary)' }}>
             {loadingOverview
-              ? 'Syncing PostgreSQL telemetry...'
-              : 'All metrics computed live from your saved PostgreSQL practice attempts.'}
+              ? 'Updating your progress...'
+              : 'Based on your saved practice attempts.'}
           </div>
         </Surface>
 
@@ -1229,7 +1815,9 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
             </h3>
           </div>
 
-          {!overview || overview.recentAttempts.length === 0 ? (
+          {!overview ||
+          !Array.isArray(overview.recentAttempts) ||
+          overview.recentAttempts.length === 0 ? (
             <div
               style={{
                 padding: '16px',
@@ -1283,7 +1871,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => handleOpenResults(att.attemptId)}
+                      onClick={() => goTo({ results: att.attemptId })}
                     >
                       Results
                     </Button>

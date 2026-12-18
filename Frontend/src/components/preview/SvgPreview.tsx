@@ -1,5 +1,6 @@
-import React, { useState, useMemo } from 'react';
-import { Copy, Check, Eye, Code2, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { Copy, Check, Eye, Code2, ZoomIn, ZoomOut, RotateCcw, AlertCircle } from 'lucide-react';
+import { sanitizeSvgContent, buildSandboxedSvgSrcDoc } from '../../utils/svgSanitizer';
 
 export interface SvgPreviewProps {
   svgContent: string;
@@ -15,24 +16,59 @@ export const SvgPreview: React.FC<SvgPreviewProps> = ({
   const [activeTab, setActiveTab] = useState<'preview' | 'code'>('preview');
   const [zoomLevel, setZoomLevel] = useState<number>(1);
   const [isCopied, setIsCopied] = useState<boolean>(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Extract clean SVG markup if wrapped in code fences
-  const cleanSvg = useMemo(() => {
-    let raw = (svgContent || '').trim();
-    if (raw.startsWith('```')) {
-      raw = raw
-        .replace(/^```[a-zA-Z]*\n?/, '')
-        .replace(/\n?```$/, '')
-        .trim();
+  useEffect(() => {
+    return () => {
+      if (copyFeedbackTimerRef.current) {
+        clearTimeout(copyFeedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Sanitize SVG markup strictly before rendering in an isolated sandboxed iframe
+  const sanitizedResult = useMemo(() => sanitizeSvgContent(svgContent || ''), [svgContent]);
+  const cleanSvg = sanitizedResult.svg;
+  const sandboxedSrcDoc = useMemo(
+    () => (cleanSvg ? buildSandboxedSvgSrcDoc(cleanSvg, zoomLevel) : ''),
+    [cleanSvg, zoomLevel]
+  );
+
+  const scheduleClearCopyFeedback = () => {
+    if (copyFeedbackTimerRef.current) {
+      clearTimeout(copyFeedbackTimerRef.current);
     }
-    return raw;
-  }, [svgContent]);
+    copyFeedbackTimerRef.current = setTimeout(() => {
+      setIsCopied(false);
+      setCopyError(null);
+    }, 3000);
+  };
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(cleanSvg).then(() => {
-      setIsCopied(true);
-      setTimeout(() => setIsCopied(false), 2000);
-    });
+    if (!cleanSvg) return;
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      setIsCopied(false);
+      setCopyError('Clipboard access is unavailable in this browser. Copy SVG source manually.');
+      scheduleClearCopyFeedback();
+      return;
+    }
+
+    navigator.clipboard
+      .writeText(cleanSvg)
+      .then(() => {
+        setCopyError(null);
+        setIsCopied(true);
+        scheduleClearCopyFeedback();
+      })
+      .catch((err) => {
+        console.warn('Failed to copy SVG to clipboard:', err);
+        setIsCopied(false);
+        setCopyError(
+          'Unable to copy SVG to clipboard. Check browser permissions or copy manually.'
+        );
+        scheduleClearCopyFeedback();
+      });
   };
 
   return (
@@ -191,6 +227,25 @@ export const SvgPreview: React.FC<SvgPreviewProps> = ({
       </div>
 
       {/* Main View Area */}
+      {copyError && (
+        <div
+          role="alert"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
+            padding: '6px 14px',
+            backgroundColor: '#fef2f2',
+            borderBottom: '1px solid #fecaca',
+            color: '#991b1b',
+            fontSize: '12px',
+            fontWeight: 500,
+          }}
+        >
+          <AlertCircle size={13} color="#dc2626" />
+          <span>{copyError}</span>
+        </div>
+      )}
       <div
         style={{
           flex: 1,
@@ -202,18 +257,29 @@ export const SvgPreview: React.FC<SvgPreviewProps> = ({
         }}
       >
         {activeTab === 'preview' ? (
-          <div
-            style={{
-              transform: `scale(${zoomLevel})`,
-              transformOrigin: 'center center',
-              transition: 'transform 0.15s ease',
-              maxWidth: '100%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-            dangerouslySetInnerHTML={{ __html: cleanSvg }}
-          />
+          cleanSvg ? (
+            <iframe
+              title="Sandboxed SVG Vector Preview"
+              sandbox=""
+              referrerPolicy="no-referrer"
+              srcDoc={sandboxedSrcDoc}
+              style={{
+                width: '100%',
+                height: '100%',
+                minHeight: '380px',
+                border: 'none',
+                borderRadius: '6px',
+                backgroundColor: '#ffffff',
+              }}
+            />
+          ) : (
+            <div style={{ textAlign: 'center', color: '#64748b', padding: '24px' }}>
+              <AlertCircle size={28} color="#dc2626" style={{ margin: '0 auto 8px' }} />
+              <p style={{ margin: 0, fontSize: '13px', fontWeight: 600 }}>
+                Unable to render SVG preview safely (invalid or unsupported SVG markup).
+              </p>
+            </div>
+          )
         ) : (
           <pre
             style={{

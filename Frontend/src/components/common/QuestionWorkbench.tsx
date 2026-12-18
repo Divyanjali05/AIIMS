@@ -25,6 +25,7 @@ import { Button } from './Button';
 import { Badge } from './Badge';
 import { SubmissionItem } from '../../types';
 import { OutputRenderer } from '../preview/OutputRenderer';
+import { formatDate, formatTime } from '../../utils/formatDate';
 
 export interface PromptRunRecord {
   id: string;
@@ -168,9 +169,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
               output: meta.aiOutput,
               model: meta.modelUsed || 'AI Provider',
               executionTimeMs: meta.executionTimeMs || 0,
-              timestamp: latest.submittedAt
-                ? new Date(latest.submittedAt).toLocaleTimeString()
-                : 'Recorded',
+              timestamp: latest.submittedAt ? formatTime(latest.submittedAt) : 'Recorded',
             };
             setRunHistory([initialRecord]);
             setActiveRunIndex(0);
@@ -256,11 +255,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
         output,
         model,
         executionTimeMs: latency,
-        timestamp: new Date().toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-        }),
+        timestamp: formatTime(new Date()),
         formativeFeedback: Array.isArray(res.recommendations)
           ? res.recommendations
           : Array.isArray(res.strengths)
@@ -499,7 +494,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
   } else if (submission) {
     submitGuidance = {
       title: 'Submission Confirmed',
-      message: `Your task was submitted on ${new Date(submission.submittedAt).toLocaleDateString()} and is recorded for review.`,
+      message: `Your task was submitted on ${formatDate(submission.submittedAt)} and is recorded for review.`,
       color: '#059669',
     };
   } else if (!hasPromptText) {
@@ -773,7 +768,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
               </div>
               {submission.reviewedAt && (
                 <span style={{ fontSize: '12px', color: '#64748b' }}>
-                  Reviewed on {new Date(submission.reviewedAt).toLocaleDateString()}
+                  Reviewed on {formatDate(submission.reviewedAt)}
                 </span>
               )}
             </div>

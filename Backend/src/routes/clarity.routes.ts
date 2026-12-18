@@ -109,7 +109,7 @@ router.patch(
 router.get('/clarity/admin/stats', requireAuth, requireRole('admin'), adminGetClarityStats);
 
 // Existing Clarity endpoints (preserved for backwards compatibility)
-router.get('/clarity/gaps', getGaps);
+router.get('/clarity/gaps', requireAuth, getGaps);
 router.post('/clarity/mentor-override', requireAuth, requireClarityUnlocked, mentorOverride);
 router.post(
   '/clarity/generate-prompt',
@@ -227,6 +227,13 @@ router.post(
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         'application/vnd.ms-powerpoint',
         'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'text/plain',
+        'text/csv',
+        'application/csv',
+        'application/vnd.ms-excel',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'video/mp4',
+        'video/webm',
       ],
       limit: rawMaxBytes,
     })(req, res, (err: unknown) => {

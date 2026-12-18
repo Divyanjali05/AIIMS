@@ -1301,7 +1301,8 @@ export class DomainTaxonomyService {
         t.activeStatus &&
         t.verificationStatus !== 'UNVERIFIED' &&
         t.verificationStatus !== 'DISCOVERED' &&
-        t.verificationStatus !== 'REJECTED'
+        t.verificationStatus !== 'REJECTED' &&
+        t.verificationStatus !== 'PENDING_VERIFICATION'
     );
 
     return this.CANONICAL_DOMAINS.map((domainMeta) => {
@@ -1471,7 +1472,8 @@ export class DomainTaxonomyService {
         t.activeStatus &&
         t.verificationStatus !== 'UNVERIFIED' &&
         t.verificationStatus !== 'DISCOVERED' &&
-        t.verificationStatus !== 'REJECTED'
+        t.verificationStatus !== 'REJECTED' &&
+        t.verificationStatus !== 'PENDING_VERIFICATION'
     );
 
     return this.taxonomy.map((node) => {
@@ -1560,6 +1562,18 @@ export class DomainTaxonomyService {
         hasFreeTier: formattedTools.some((t) => t.freeTierAvailable),
       };
     });
+  }
+
+  /**
+   * Automatic primary recommendation for a domain card: the best market tier wins,
+   * and catalog order breaks ties. Returns undefined when the domain has no tools.
+   */
+  public static pickPrimaryTool(
+    card: DomainCard
+  ): NonNullable<DomainCard['tools']>[number] | undefined {
+    const tier = (tool: { marketTier?: MarketTier | null }) =>
+      tool.marketTier ?? Number.MAX_SAFE_INTEGER;
+    return [...(card.tools ?? [])].sort((a, b) => tier(a) - tier(b))[0];
   }
 
   /**

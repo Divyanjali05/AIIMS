@@ -21,6 +21,7 @@ import {
   PersonalizedRecommendationItem,
   AITool,
 } from '../../types';
+import { sanitizeExternalNavigationUrl } from '../../utils/urlSecurity';
 
 interface PersonalizedDomainMatchingViewProps {
   onAddTool: (tool: { id: string; name: string; category?: any }) => void;
@@ -38,24 +39,18 @@ export const PersonalizedDomainMatchingView: React.FC<PersonalizedDomainMatching
   const [selectedDomain, setSelectedDomain] = useState<
     'All' | 'Video Editing' | 'Data Analytics' | 'Graphic Design'
   >('All');
-  const [freeOnly, setFreeOnly] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [matchData, setMatchData] = useState<PersonalizedDomainMatchingResult[]>([]);
-  const [isPersonalized, setIsPersonalized] = useState<boolean>(false);
-  const [learnerGoal, setLearnerGoal] = useState<string>('');
 
-  const fetchMatching = async (domain: string, isFree: boolean) => {
+  const fetchMatching = async (domain: string) => {
     setLoading(true);
     try {
       const response = await apiClient.getPersonalizedMatching({
         domain,
-        freeOnly: isFree,
       });
 
       if (response && response.success && Array.isArray(response.results)) {
         setMatchData(response.results);
-        setIsPersonalized(response.isPersonalized);
-        setLearnerGoal(response.learnerGoal || '');
       }
     } catch (err) {
       console.warn('Failed to fetch personalized domain matching:', err);
@@ -65,8 +60,8 @@ export const PersonalizedDomainMatchingView: React.FC<PersonalizedDomainMatching
   };
 
   useEffect(() => {
-    fetchMatching(selectedDomain, freeOnly);
-  }, [selectedDomain, freeOnly]);
+    fetchMatching(selectedDomain);
+  }, [selectedDomain]);
 
   const domainTabs = [
     { id: 'All', label: 'All 3 Required Domains', icon: Sparkles },
@@ -199,22 +194,24 @@ export const PersonalizedDomainMatchingView: React.FC<PersonalizedDomainMatching
             borderTop: '1px solid var(--aiims-border-subtle, #f1f5f9)',
           }}
         >
-          <a
-            href={item.officialWebsite}
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '4px',
-              fontSize: '12.5px',
-              color: 'var(--aiims-primary, #6366f1)',
-              textDecoration: 'none',
-              fontWeight: 700,
-            }}
-          >
-            Official Website <ExternalLink size={12} />
-          </a>
+          {sanitizeExternalNavigationUrl(item.officialWebsite) && (
+            <a
+              href={sanitizeExternalNavigationUrl(item.officialWebsite)!}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                fontSize: '12.5px',
+                color: 'var(--aiims-primary, #6366f1)',
+                textDecoration: 'none',
+                fontWeight: 700,
+              }}
+            >
+              Official Website <ExternalLink size={12} />
+            </a>
+          )}
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             {isConfirmed ? (
@@ -255,95 +252,6 @@ export const PersonalizedDomainMatchingView: React.FC<PersonalizedDomainMatching
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-      {/* Top Banner explaining personalization */}
-      <Surface
-        variant="bordered"
-        radius="lg"
-        padding="md"
-        style={{
-          backgroundColor: isPersonalized
-            ? 'rgba(99, 102, 241, 0.05)'
-            : 'var(--aiims-bg-card-subtle, #f8fafc)',
-          border: `1px solid ${
-            isPersonalized ? 'rgba(99, 102, 241, 0.2)' : 'var(--aiims-border-subtle, #e2e8f0)'
-          }`,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '12px',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <div
-            style={{
-              width: '32px',
-              height: '32px',
-              borderRadius: '8px',
-              backgroundColor: isPersonalized
-                ? 'var(--aiims-primary, #6366f1)'
-                : 'var(--aiims-text-muted, #94a3b8)',
-              color: '#ffffff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Sparkles size={16} />
-          </div>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span
-                style={{
-                  fontSize: '14px',
-                  fontWeight: 800,
-                  color: 'var(--aiims-text-primary, #0f172a)',
-                }}
-              >
-                {isPersonalized
-                  ? 'Personalized to Your AI Learner Profile'
-                  : 'Grounded Domain Recommendations'}
-              </span>
-              <Badge variant={isPersonalized ? 'primary' : 'outline'} size="sm">
-                {isPersonalized ? 'Persistent Profile' : 'General Fallback'}
-              </Badge>
-            </div>
-            <p
-              style={{
-                margin: '2px 0 0 0',
-                fontSize: '12.5px',
-                color: 'var(--aiims-text-secondary, #64748b)',
-              }}
-            >
-              {isPersonalized
-                ? `Matched against your demonstrated goal: "${learnerGoal}". Free and beginner/advanced options highlighted.`
-                : 'Profile synthesis pending in My AI Profile. Displaying verified industry recommendations with zero hallucinated data.'}
-            </p>
-          </div>
-        </div>
-
-        {/* Free-Only Filter Toggle */}
-        <label
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '8px',
-            fontSize: '13px',
-            fontWeight: 700,
-            cursor: 'pointer',
-            color: 'var(--aiims-text-primary, #0f172a)',
-          }}
-        >
-          <input
-            type="checkbox"
-            checked={freeOnly}
-            onChange={(e) => setFreeOnly(e.target.checked)}
-            style={{ accentColor: 'var(--aiims-primary, #6366f1)', width: '16px', height: '16px' }}
-          />
-          <span>Free / Freemium Only</span>
-        </label>
-      </Surface>
-
       {/* Domain Selection Tabs */}
       <div
         style={{
@@ -408,7 +316,7 @@ export const PersonalizedDomainMatchingView: React.FC<PersonalizedDomainMatching
           padding="lg"
           style={{ textAlign: 'center', color: '#64748b' }}
         >
-          No tools match the selected filters. Try unchecking "Free / Freemium Only".
+          No tools match the selected domain filter.
         </Surface>
       ) : (
         matchData.map((dResult) => (

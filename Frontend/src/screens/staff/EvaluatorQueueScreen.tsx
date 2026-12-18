@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   FileText,
   Clock,
@@ -14,7 +14,6 @@ import {
   Users,
   X,
   ArrowRight,
-  ExternalLink,
   Bell,
   Compass,
   Target,
@@ -24,6 +23,31 @@ import { useLearner } from '../../context/LearnerContext';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
+import { AppLink } from '../../components/common/AppLink';
+import { ModalOverlay } from '../../components/common/ModalOverlay';
+import { StaffLoadError } from '../../components/staff/StaffLoadError';
+import { useStaffRead } from '../../hooks/useStaffRead';
+import { usePendingSummary } from '../../services/pendingSummaryStore';
+import {
+  getEvaluatorListPath,
+  getEvaluatorSection,
+  getHistoryEmptyCopy,
+  getSubmissionsSection,
+  parseEvaluatorModule,
+  parseOption,
+  parsePageSize,
+  parseSubmissionStatus,
+  PROMPT_SORTS,
+  SEARCH_MAX_LENGTH,
+  USER_SORTS,
+  type EvaluatorListQuery,
+  type EvaluatorTab,
+  type HistoryStatus,
+  type PageSize,
+  type PromptSort,
+  type UserSort,
+} from '../../utils/evaluatorRoutes';
+import { formatDateTime } from '../../utils/formatDate';
 
 export interface LearnerAggregateRow {
   learnerId: string;
@@ -88,91 +112,65 @@ export interface HistoryItem {
 
 interface EvaluatorQueueScreenProps {
   navTick?: number;
+  /** Called after a tab or filter rewrites the URL, so the sidebar and header can follow it. */
+  onUrlChange?: () => void;
   onSelectSubmission?: (id: string) => void;
   onNavigate?: (path: string) => void;
   onSelectLearner?: (learnerId: string) => void;
 }
 
-type EvaluatorTab = 'dashboard' | 'users' | 'prompts' | 'history' | 'notifications';
+const TOP_TABS = [
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'users', label: 'Students', icon: Users },
+  { id: 'prompts', label: 'Submissions', icon: FileText },
+  { id: 'history', label: 'Review History', icon: HistoryIcon },
+  { id: 'notifications', label: 'Notifications', icon: Bell },
+] as const;
 
-function parseLocationState(): {
-  tab: EvaluatorTab;
-  promptStatus: 'all' | 'pending' | 'reviewed';
-  promptModule: 'all' | 'CLARITY' | 'FOCUS';
-  promptSearch: string;
-  promptPage: number;
-  userSearch: string;
-  userModule: 'all' | 'CLARITY' | 'FOCUS';
-  userSubStatus: 'all' | 'pending' | 'reviewed';
-  userAccountStatus: 'all' | 'active' | 'inactive';
-  userPage: number;
-  historyStatus: 'completed' | 'all' | 'revision_requested';
-  historyModule: 'all' | 'CLARITY' | 'FOCUS';
-  historySearch: string;
-  historyPage: number;
-} {
-  const path = window.location.pathname.toLowerCase();
+const ACCOUNT_STATUSES = ['all', 'active', 'inactive'] as const;
+const HISTORY_STATUSES = ['completed', 'all', 'revision_requested'] as const;
+
+function parseLocationState() {
   const params = new URLSearchParams(window.location.search);
-  const tabParam = (params.get('tab') || '').toLowerCase();
+  const { tab, navId } = getEvaluatorSection(
+    `${window.location.pathname}${window.location.search}`
+  );
 
-  let tab: EvaluatorTab = 'dashboard';
-  if (tabParam === 'users' || path.startsWith('/staff/users')) tab = 'users';
-  else if (tabParam === 'prompts' || path.startsWith('/staff/prompts')) tab = 'prompts';
-  else if (tabParam === 'history' || path.startsWith('/staff/history')) tab = 'history';
-  else if (tabParam === 'notifications' || path.startsWith('/staff/notifications'))
-    tab = 'notifications';
-  else if (tabParam === 'dashboard' || path.startsWith('/staff/dashboard')) tab = 'dashboard';
-
-  const statusParam = (params.get('status') || '').toLowerCase();
-  const modParam = (params.get('module') || '').toUpperCase();
-  const qParam = params.get('search') || '';
-  const pageParam = Math.max(1, parseInt(params.get('page') || '1', 10) || 1);
+  const forTab = (owner: EvaluatorTab, name: string) => (tab === owner ? params.get(name) : null);
+  const searchFor = (owner: EvaluatorTab) =>
+    (forTab(owner, 'search') || '').slice(0, SEARCH_MAX_LENGTH);
+  const pageFor = (owner: EvaluatorTab) =>
+    Math.max(1, parseInt(forTab(owner, 'page') || '1', 10) || 1);
 
   return {
     tab,
-    promptStatus: statusParam === 'pending' || statusParam === 'reviewed' ? statusParam : 'all',
-    promptModule: modParam === 'CLARITY' || modParam === 'FOCUS' ? modParam : 'all',
-    promptSearch: tab === 'prompts' ? qParam : '',
-    promptPage: tab === 'prompts' ? pageParam : 1,
-    userSearch: tab === 'users' ? qParam : '',
-    userModule:
-      tab === 'users' && (modParam === 'CLARITY' || modParam === 'FOCUS') ? modParam : 'all',
-    userSubStatus:
-      tab === 'users' && (statusParam === 'pending' || statusParam === 'reviewed')
-        ? statusParam
-        : 'all',
-    userAccountStatus:
-      tab === 'users' &&
-      ((params.get('accountStatus') || '').toLowerCase() === 'active' ||
-        (params.get('accountStatus') || '').toLowerCase() === 'inactive')
-        ? ((params.get('accountStatus') || '').toLowerCase() as 'active' | 'inactive')
-        : 'all',
-    userPage: tab === 'users' ? pageParam : 1,
-    historyStatus:
-      tab === 'history' && (statusParam === 'all' || statusParam === 'revision_requested')
-        ? statusParam
-        : 'completed',
-    historyModule:
-      tab === 'history' && (modParam === 'CLARITY' || modParam === 'FOCUS') ? modParam : 'all',
-    historySearch: tab === 'history' ? qParam : '',
-    historyPage: tab === 'history' ? pageParam : 1,
+    promptStatus:
+      navId === 'pending' && !params.get('status')
+        ? ('pending' as const)
+        : parseSubmissionStatus(params.get('status')),
+    promptModule: parseEvaluatorModule(params.get('module')),
+    promptSearch: searchFor('prompts'),
+    promptSort: parseOption(forTab('prompts', 'sort'), PROMPT_SORTS),
+    promptLimit: parsePageSize(forTab('prompts', 'limit')),
+    promptPage: pageFor('prompts'),
+    userSearch: searchFor('users'),
+    userModule: parseEvaluatorModule(forTab('users', 'module')),
+    userSubStatus: parseSubmissionStatus(forTab('users', 'status')),
+    userAccountStatus: parseOption(forTab('users', 'accountStatus'), ACCOUNT_STATUSES),
+    userSort: parseOption(forTab('users', 'sort'), USER_SORTS),
+    userLimit: parsePageSize(forTab('users', 'limit')),
+    userPage: pageFor('users'),
+    historyStatus: parseOption(forTab('history', 'status'), HISTORY_STATUSES),
+    historyModule: parseEvaluatorModule(forTab('history', 'module')),
+    historySearch: searchFor('history'),
+    historyLimit: parsePageSize(forTab('history', 'limit')),
+    historyPage: pageFor('history'),
   };
 }
 
-function formatDateTime(isoString?: string | null): string {
-  if (!isoString) return '—';
-  try {
-    return new Date(isoString).toLocaleString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return String(isoString);
-  }
-}
+/** Count for a heading or card: an ellipsis while it loads and a dash when it could not load. */
+const formatCount = (value: number | null | undefined, failed: boolean): string =>
+  typeof value === 'number' ? String(value) : failed ? '—' : '…';
 
 function getInitials(name: string): string {
   const parts = (name || 'S').trim().split(/\s+/);
@@ -202,12 +200,18 @@ function formatStatusLabel(status: string): {
 
 export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
   navTick = 0,
+  onUrlChange,
   onSelectSubmission,
+  onNavigate,
   onSelectLearner,
 }) => {
   const { logout } = useLearner();
   const initialLoc = React.useMemo(() => parseLocationState(), []);
   const [activeTab, setActiveTab] = useState<EvaluatorTab>(initialLoc.tab);
+  const activeTabRef = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    activeTabRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeTab]);
 
   // Banners
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -227,48 +231,19 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
     }, 5000);
   }, []);
 
-  // =========================================================================
-  // 1. Dashboard State (PostgreSQL-backed)
-  // =========================================================================
-  const [dashboardStats, setDashboardStats] = useState({
-    totalUsers: 0,
-    totalSubmissions: 0,
-    pendingReviews: 0,
-    completedReviews: 0,
-    clarityTotal: 0,
-    clarityPending: 0,
-    clarityCompleted: 0,
-    focusTotal: 0,
-    focusPending: 0,
-    focusCompleted: 0,
-  });
-  const [recentActivity, setRecentActivity] = useState<any[]>([]);
-  const [pendingNotifications, setPendingNotifications] = useState<{
-    totalPending: number;
-    clarityPending: number;
-    focusPending: number;
-    learnersWithPending: any[];
-    recentPendingSubmissions: any[];
-  }>({
-    totalPending: 0,
-    clarityPending: 0,
-    focusPending: 0,
-    learnersWithPending: [],
-    recentPendingSubmissions: [],
-  });
-  const [dashboardLoading, setDashboardLoading] = useState<boolean>(false);
+  // Account problems (wrong role, ended session) also offer a way out in the banner
+  const reportLoadError = useCallback(
+    (message: string) => {
+      if (/Role '(admin|learner)'|session has (been revoked|expired)/i.test(message)) {
+        showBanner('error', message);
+      }
+    },
+    [showBanner]
+  );
 
   // =========================================================================
   // 2. Users Directory State (Student Users Only)
   // =========================================================================
-  const [learners, setLearners] = useState<LearnerAggregateRow[]>([]);
-  const [learnersStats, setLearnersStats] = useState({
-    totalLearners: 0,
-    totalSubmissions: 0,
-    pendingReviews: 0,
-    reviewedCount: 0,
-  });
-  const [learnersLoading, setLearnersLoading] = useState<boolean>(false);
   const [learnerSearchInput, setLearnerSearchInput] = useState<string>(initialLoc.userSearch);
   const [learnerSearchQuery, setLearnerSearchQuery] = useState<string>(initialLoc.userSearch);
   const [userModuleFilter, setUserModuleFilter] = useState<'all' | 'CLARITY' | 'FOCUS'>(
@@ -280,19 +255,13 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
   const [accountStatusFilter, setAccountStatusFilter] = useState<'all' | 'active' | 'inactive'>(
     initialLoc.userAccountStatus
   );
-  const [sortBy, setSortBy] = useState<'newest' | 'highest_pending' | 'most_submissions' | 'name'>(
-    'newest'
-  );
+  const [sortBy, setSortBy] = useState<UserSort>(initialLoc.userSort);
   const [learnersPage, setLearnersPage] = useState<number>(initialLoc.userPage);
-  const [learnersLimit, setLearnersLimit] = useState<25 | 50 | 100>(25);
-  const [learnersTotal, setLearnersTotal] = useState<number>(0);
-  const [learnersTotalPages, setLearnersTotalPages] = useState<number>(1);
+  const [learnersLimit, setLearnersLimit] = useState<PageSize>(initialLoc.userLimit);
 
   // =========================================================================
   // 3. Submissions / Pending Review Queue State
   // =========================================================================
-  const [promptsList, setPromptsList] = useState<SubmittedPromptRow[]>([]);
-  const [promptsLoading, setPromptsLoading] = useState<boolean>(false);
   const [promptSearchInput, setPromptSearchInput] = useState<string>(initialLoc.promptSearch);
   const [promptSearchQuery, setPromptSearchQuery] = useState<string>(initialLoc.promptSearch);
   const [promptStatusFilter, setPromptStatusFilter] = useState<'all' | 'pending' | 'reviewed'>(
@@ -301,67 +270,69 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
   const [promptModuleFilter, setPromptModuleFilter] = useState<'all' | 'CLARITY' | 'FOCUS'>(
     initialLoc.promptModule
   );
-  const [promptSort, setPromptSort] = useState<'newest' | 'oldest' | 'score_desc'>('newest');
+  const [promptSort, setPromptSort] = useState<PromptSort>(initialLoc.promptSort);
   const [promptsPage, setPromptsPage] = useState<number>(initialLoc.promptPage);
-  const [promptsLimit, setPromptsLimit] = useState<25 | 50 | 100>(25);
-  const [promptsTotal, setPromptsTotal] = useState<number>(0);
-  const [promptsTotalPages, setPromptsTotalPages] = useState<number>(1);
+  const [promptsLimit, setPromptsLimit] = useState<PageSize>(initialLoc.promptLimit);
   const [groupByStudent, setGroupByStudent] = useState<boolean>(false);
 
   // =========================================================================
   // 4. Review History State
   // =========================================================================
-  const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
-  const [historyLoading, setHistoryLoading] = useState<boolean>(false);
   const [historySearchInput, setHistorySearchInput] = useState<string>(initialLoc.historySearch);
   const [historySearchQuery, setHistorySearchQuery] = useState<string>(initialLoc.historySearch);
-  const [historyStatusFilter, setHistoryStatusFilter] = useState<
-    'completed' | 'all' | 'revision_requested'
-  >(initialLoc.historyStatus);
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<HistoryStatus>(
+    initialLoc.historyStatus
+  );
   const [historyModuleFilter, setHistoryModuleFilter] = useState<'all' | 'CLARITY' | 'FOCUS'>(
     initialLoc.historyModule
   );
   const [historyPage, setHistoryPage] = useState<number>(initialLoc.historyPage);
-  const [historyLimit, setHistoryLimit] = useState<25 | 50 | 100>(25);
-  const [historyTotal, setHistoryTotal] = useState<number>(0);
-  const [historyTotalPages, setHistoryTotalPages] = useState<number>(1);
+  const [historyLimit, setHistoryLimit] = useState<PageSize>(initialLoc.historyLimit);
   const [viewingHistoryItem, setViewingHistoryItem] = useState<HistoryItem | null>(null);
 
-  // URL sync helper (preserves state across Back navigation)
-  const syncUrlParams = useCallback(
-    (
-      targetTab: EvaluatorTab,
-      overrides?: {
-        status?: string;
-        module?: string;
-        search?: string;
-        page?: number;
-        accountStatus?: string;
-      }
-    ) => {
-      const url = new URL(window.location.href);
-      url.pathname = '/staff/queue';
-      url.search = '';
-      url.searchParams.set('tab', targetTab);
-      if (overrides?.status && overrides.status !== 'all') {
-        url.searchParams.set('status', overrides.status);
-      }
-      if (overrides?.module && overrides.module !== 'all') {
-        url.searchParams.set('module', overrides.module);
-      }
-      if (overrides?.accountStatus && overrides.accountStatus !== 'all') {
-        url.searchParams.set('accountStatus', overrides.accountStatus);
-      }
-      if (overrides?.search && overrides.search.trim()) {
-        url.searchParams.set('search', overrides.search.trim());
-      }
-      if (overrides?.page && overrides.page > 1) {
-        url.searchParams.set('page', String(overrides.page));
-      }
-      window.history.replaceState(null, '', url.pathname + url.search);
-    },
-    []
-  );
+  // Address of a tab with the filters it has now, or with `overrides` applied to them
+  const getTabPath = (tab: EvaluatorTab, overrides: EvaluatorListQuery = {}): string => {
+    if (tab === 'users') {
+      return getEvaluatorListPath(tab, {
+        search: learnerSearchInput,
+        module: userModuleFilter,
+        status: userStatusFilter,
+        accountStatus: accountStatusFilter,
+        sort: sortBy,
+        limit: learnersLimit,
+        page: learnersPage,
+        ...overrides,
+      });
+    }
+    if (tab === 'prompts') {
+      return getEvaluatorListPath(tab, {
+        search: promptSearchInput,
+        module: promptModuleFilter,
+        status: promptStatusFilter,
+        sort: promptSort,
+        limit: promptsLimit,
+        page: promptsPage,
+        ...overrides,
+      });
+    }
+    if (tab === 'history') {
+      return getEvaluatorListPath(tab, {
+        search: historySearchInput,
+        module: historyModuleFilter,
+        status: historyStatusFilter,
+        limit: historyLimit,
+        page: historyPage,
+        ...overrides,
+      });
+    }
+    return getEvaluatorListPath(tab);
+  };
+
+  // Opens a tab, card or pill as its own history entry, so the browser's Back returns to it
+  const openPath = (path: string) => {
+    if (onNavigate) onNavigate(path);
+    else window.location.href = path;
+  };
 
   // React to header navigation or popstate
   useEffect(() => {
@@ -372,6 +343,8 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
       setPromptModuleFilter(loc.promptModule);
       setPromptSearchInput(loc.promptSearch);
       setPromptSearchQuery(loc.promptSearch);
+      setPromptSort(loc.promptSort);
+      setPromptsLimit(loc.promptLimit);
       setPromptsPage(loc.promptPage);
     } else if (loc.tab === 'users') {
       setLearnerSearchInput(loc.userSearch);
@@ -379,121 +352,91 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
       setUserModuleFilter(loc.userModule);
       setUserStatusFilter(loc.userSubStatus);
       setAccountStatusFilter(loc.userAccountStatus);
+      setSortBy(loc.userSort);
+      setLearnersLimit(loc.userLimit);
       setLearnersPage(loc.userPage);
     } else if (loc.tab === 'history') {
       setHistoryStatusFilter(loc.historyStatus);
       setHistoryModuleFilter(loc.historyModule);
       setHistorySearchInput(loc.historySearch);
       setHistorySearchQuery(loc.historySearch);
+      setHistoryLimit(loc.historyLimit);
       setHistoryPage(loc.historyPage);
     }
   }, [navTick]);
 
-  // Tab switch helper
-  const switchTab = (
-    tab: EvaluatorTab,
-    opts?: {
-      promptStatus?: 'all' | 'pending' | 'reviewed';
-      promptModule?: 'all' | 'CLARITY' | 'FOCUS';
-      historyStatus?: 'completed' | 'all' | 'revision_requested';
-      resetUsers?: boolean;
-    }
-  ) => {
-    setActiveTab(tab);
+  const submissionsSection = getSubmissionsSection(promptStatusFilter, promptModuleFilter);
 
-    if (tab === 'users') {
-      const nextSearch = opts?.resetUsers ? '' : learnerSearchQuery;
-      const nextMod = opts?.resetUsers ? 'all' : userModuleFilter;
-      const nextSubSt = opts?.resetUsers ? 'all' : userStatusFilter;
-      const nextAccSt = opts?.resetUsers ? 'all' : accountStatusFilter;
-      const nextPage = opts?.resetUsers ? 1 : learnersPage;
-      if (opts?.resetUsers) {
-        setLearnerSearchInput('');
-        setLearnerSearchQuery('');
-        setUserModuleFilter('all');
-        setUserStatusFilter('all');
-        setAccountStatusFilter('all');
-        setLearnersPage(1);
-      }
-      syncUrlParams('users', {
-        search: nextSearch,
-        module: nextMod,
-        status: nextSubSt,
-        accountStatus: nextAccSt,
-        page: nextPage,
-      });
-    } else if (tab === 'prompts') {
-      const nextStatus = opts?.promptStatus ?? promptStatusFilter;
-      const nextMod = opts?.promptModule ?? promptModuleFilter;
-      const nextPage =
-        opts?.promptStatus !== undefined || opts?.promptModule !== undefined ? 1 : promptsPage;
-      if (opts?.promptStatus !== undefined) setPromptStatusFilter(opts.promptStatus);
-      if (opts?.promptModule !== undefined) setPromptModuleFilter(opts.promptModule);
-      if (nextPage !== promptsPage) setPromptsPage(nextPage);
-      syncUrlParams('prompts', {
-        status: nextStatus,
-        module: nextMod,
-        search: promptSearchQuery,
-        page: nextPage,
-      });
-    } else if (tab === 'history') {
-      const nextStatus = opts?.historyStatus ?? historyStatusFilter;
-      const nextPage = opts?.historyStatus !== undefined ? 1 : historyPage;
-      if (opts?.historyStatus !== undefined) setHistoryStatusFilter(opts.historyStatus);
-      if (nextPage !== historyPage) setHistoryPage(nextPage);
-      syncUrlParams('history', {
-        status: nextStatus,
-        module: historyModuleFilter,
-        search: historySearchQuery,
-        page: nextPage,
-      });
-    } else {
-      syncUrlParams('dashboard');
-    }
-  };
-
-  // Keep URL updated when filters change on active tab
+  // Keep the address in step with filters changed inside the open tab
   useEffect(() => {
-    if (activeTab === 'users') {
-      syncUrlParams('users', {
-        search: learnerSearchQuery,
-        module: userModuleFilter,
-        status: userStatusFilter,
-        accountStatus: accountStatusFilter,
-        page: learnersPage,
-      });
-    } else if (activeTab === 'prompts') {
-      syncUrlParams('prompts', {
-        status: promptStatusFilter,
-        module: promptModuleFilter,
-        search: promptSearchQuery,
-        page: promptsPage,
-      });
-    } else if (activeTab === 'history') {
-      syncUrlParams('history', {
-        status: historyStatusFilter,
-        module: historyModuleFilter,
-        search: historySearchQuery,
-        page: historyPage,
-      });
-    }
+    const path =
+      activeTab === 'users'
+        ? getEvaluatorListPath('users', {
+            search: learnerSearchQuery,
+            module: userModuleFilter,
+            status: userStatusFilter,
+            accountStatus: accountStatusFilter,
+            sort: sortBy,
+            limit: learnersLimit,
+            page: learnersPage,
+          })
+        : activeTab === 'prompts'
+          ? getEvaluatorListPath('prompts', {
+              status: promptStatusFilter,
+              module: promptModuleFilter,
+              search: promptSearchQuery,
+              sort: promptSort,
+              limit: promptsLimit,
+              page: promptsPage,
+            })
+          : activeTab === 'history'
+            ? getEvaluatorListPath('history', {
+                status: historyStatusFilter,
+                module: historyModuleFilter,
+                search: historySearchQuery,
+                limit: historyLimit,
+                page: historyPage,
+              })
+            : null;
+    if (!path || path === window.location.pathname + window.location.search) return;
+    window.history.replaceState(null, '', path);
+    onUrlChange?.();
   }, [
     activeTab,
     learnerSearchQuery,
     userModuleFilter,
     userStatusFilter,
     accountStatusFilter,
+    sortBy,
+    learnersLimit,
     learnersPage,
     promptStatusFilter,
     promptModuleFilter,
     promptSearchQuery,
+    promptSort,
+    promptsLimit,
     promptsPage,
     historyStatusFilter,
     historyModuleFilter,
     historySearchQuery,
+    historyLimit,
     historyPage,
-    syncUrlParams,
+    onUrlChange,
   ]);
+
+  // A filter change also applies the search text typed so far, so one request carries both
+  const restartLearners = () => {
+    setLearnerSearchQuery(learnerSearchInput.trim());
+    setLearnersPage(1);
+  };
+  const restartPrompts = () => {
+    setPromptSearchQuery(promptSearchInput.trim());
+    setPromptsPage(1);
+  };
+  const restartHistory = () => {
+    setHistorySearchQuery(historySearchInput.trim());
+    setHistoryPage(1);
+  };
 
   // Debounce search inputs
   useEffect(() => {
@@ -530,175 +473,125 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
   }, [historySearchInput, historySearchQuery]);
 
   // =========================================================================
-  // Data Loaders (PostgreSQL via Backend APIs)
+  // Data Loaders
   // =========================================================================
-  const fetchDashboard = useCallback(async () => {
-    setDashboardLoading(true);
-    try {
-      const [res, pendingRes] = await Promise.all([
-        apiClient.getEvaluatorDashboard(),
-        apiClient.getPendingSummary().catch(() => null),
-      ]);
-      if (pendingRes && pendingRes.success) {
-        setPendingNotifications({
-          totalPending: pendingRes.totalPending ?? 0,
-          clarityPending: pendingRes.clarityPending ?? 0,
-          focusPending: pendingRes.focusPending ?? 0,
-          learnersWithPending: pendingRes.learnersWithPending || [],
-          recentPendingSubmissions: pendingRes.recentPendingSubmissions || [],
-        });
-      }
-      if (res && res.success) {
-        setDashboardStats({
-          totalUsers: res.stats?.totalStudents ?? res.stats?.totalUsers ?? 0,
-          totalSubmissions: res.stats?.totalSubmissions ?? res.stats?.totalSubmittedPrompts ?? 0,
-          pendingReviews: res.stats?.pendingReviews ?? res.stats?.pendingEvaluations ?? 0,
-          completedReviews:
-            res.stats?.completedReviews ??
-            res.stats?.completedEvaluations ??
-            res.stats?.reviewedPrompts ??
-            0,
-          clarityTotal: res.stats?.clarityTotal ?? 0,
-          clarityPending: res.stats?.clarityPending ?? pendingRes?.clarityPending ?? 0,
-          clarityCompleted: res.stats?.clarityCompleted ?? 0,
-          focusTotal: res.stats?.focusTotal ?? 0,
-          focusPending: res.stats?.focusPending ?? pendingRes?.focusPending ?? 0,
-          focusCompleted: res.stats?.focusCompleted ?? 0,
-        });
-        setRecentActivity(res.recentSubmissions || res.recentActivity || []);
-      } else {
-        showBanner('error', res?.error || 'Failed to load evaluator dashboard.');
-      }
-    } catch {
-      showBanner('error', 'Unable to connect to PostgreSQL evaluator dashboard API.');
-    } finally {
-      setDashboardLoading(false);
-    }
-  }, [showBanner]);
+  const pendingSummary = usePendingSummary();
+  const pending = pendingSummary.summary;
+  const pendingFailed = pendingSummary.error !== null;
+  const pendingRows = pending?.recentPendingSubmissions ?? [];
 
-  const fetchLearners = useCallback(async () => {
-    setLearnersLoading(true);
-    try {
-      const res = await apiClient.getEvaluatorLearners({
-        search: learnerSearchQuery,
-        module: userModuleFilter,
-        status: userStatusFilter,
-        accountStatus: accountStatusFilter,
-        includeAllStudents: true,
-        sortBy,
-        page: learnersPage,
-        limit: learnersLimit,
-      });
-      if (res && res.success) {
-        setLearners(res.learners || []);
-        setLearnersTotal(res.pagination?.total ?? 0);
-        setLearnersTotalPages(res.pagination?.totalPages ?? 1);
-        setLearnersStats({
-          totalLearners: res.stats?.totalLearners ?? 0,
-          totalSubmissions: res.stats?.totalSubmissions ?? 0,
-          pendingReviews: res.stats?.pendingReviews ?? 0,
-          reviewedCount: res.stats?.reviewedCount ?? 0,
-        });
-      } else {
-        setLearners([]);
-        showBanner('error', res?.error || 'Failed to load student directory.');
-      }
-    } catch {
-      setLearners([]);
-      showBanner('error', 'Unable to reach PostgreSQL student directory endpoint.');
-    } finally {
-      setLearnersLoading(false);
-    }
-  }, [
-    learnerSearchQuery,
-    userModuleFilter,
-    userStatusFilter,
-    accountStatusFilter,
-    sortBy,
-    learnersPage,
-    learnersLimit,
-    showBanner,
-  ]);
+  const dashboard = useStaffRead({
+    params: {},
+    enabled: activeTab === 'dashboard' || activeTab === 'notifications',
+    subject: 'The dashboard',
+    read: () => apiClient.getEvaluatorDashboard(),
+    select: (res) => ({
+      totalUsers: res.stats?.totalStudents ?? res.stats?.totalUsers,
+      totalSubmissions: res.stats?.totalSubmissions ?? res.stats?.totalSubmittedPrompts,
+      pendingReviews: res.stats?.pendingReviews ?? res.stats?.pendingEvaluations,
+      completedReviews:
+        res.stats?.completedReviews ??
+        res.stats?.completedEvaluations ??
+        res.stats?.reviewedPrompts,
+      clarityTotal: res.stats?.clarityTotal,
+      clarityPending: res.stats?.clarityPending,
+      clarityCompleted: res.stats?.clarityCompleted,
+      focusTotal: res.stats?.focusTotal,
+      focusPending: res.stats?.focusPending,
+      focusCompleted: res.stats?.focusCompleted,
+      recentActivity: (res.recentSubmissions || res.recentActivity || []) as any[],
+    }),
+    onError: reportLoadError,
+  });
+  const dashboardStats = dashboard.data;
+  const dashboardFailed = dashboard.error !== null;
+  const dashboardCount = (value: number | undefined) =>
+    dashboard.loading && !dashboardFailed ? '…' : formatCount(value, dashboardFailed);
 
-  const fetchPrompts = useCallback(async () => {
-    setPromptsLoading(true);
-    try {
-      const res = await apiClient.getSubmittedPrompts({
-        search: promptSearchQuery,
-        status: promptStatusFilter,
-        module: promptModuleFilter,
-        sort: promptSort,
-        page: promptsPage,
-        limit: promptsLimit,
-      });
-      if (res && res.success) {
-        setPromptsList(res.prompts || []);
-        setPromptsTotal(res.pagination?.total ?? 0);
-        setPromptsTotalPages(res.pagination?.totalPages ?? 1);
-      } else {
-        setPromptsList([]);
-        showBanner('error', res?.error || 'Failed to load submissions.');
-      }
-    } catch {
-      setPromptsList([]);
-      showBanner('error', 'Unable to reach PostgreSQL submissions endpoint.');
-    } finally {
-      setPromptsLoading(false);
-    }
-  }, [
-    promptSearchQuery,
-    promptStatusFilter,
-    promptModuleFilter,
-    promptSort,
-    promptsPage,
-    promptsLimit,
-    showBanner,
-  ]);
+  const students = useStaffRead({
+    params: {
+      search: learnerSearchQuery,
+      module: userModuleFilter,
+      status: userStatusFilter,
+      accountStatus: accountStatusFilter,
+      includeAllStudents: true,
+      sortBy,
+      page: learnersPage,
+      limit: learnersLimit,
+    },
+    enabled: activeTab === 'users',
+    subject: 'The student list',
+    read: (params) => apiClient.getEvaluatorLearners(params),
+    select: (res) => ({
+      items: (res.learners || []) as LearnerAggregateRow[],
+      total: (res.pagination?.total ?? 0) as number,
+      totalPages: (res.pagination?.totalPages ?? 1) as number,
+      totalLearners: res.stats?.totalLearners as number | undefined,
+      pendingReviews: res.stats?.pendingReviews as number | undefined,
+      reviewedCount: res.stats?.reviewedCount as number | undefined,
+    }),
+    onError: reportLoadError,
+  });
+  const learners = students.data?.items ?? [];
+  const learnersTotal = students.data?.total ?? 0;
+  const learnersTotalPages = students.data?.totalPages ?? 1;
+  const studentsFailed = students.error !== null;
+  const studentsFiltered =
+    learnerSearchQuery !== '' ||
+    userModuleFilter !== 'all' ||
+    userStatusFilter !== 'all' ||
+    accountStatusFilter !== 'all';
 
-  const fetchHistory = useCallback(async () => {
-    setHistoryLoading(true);
-    try {
-      const res = await apiClient.getReviewHistory({
-        search: historySearchQuery,
-        module: historyModuleFilter,
-        status: historyStatusFilter,
-        page: historyPage,
-        limit: historyLimit,
-      });
-      if (res && res.success) {
-        setHistoryItems(res.history || []);
-        setHistoryTotal(res.pagination?.total ?? 0);
-        setHistoryTotalPages(res.pagination?.totalPages ?? 1);
-      } else {
-        setHistoryItems([]);
-        showBanner('error', res?.error || 'Failed to load review history.');
-      }
-    } catch {
-      setHistoryItems([]);
-      showBanner('error', 'Unable to reach PostgreSQL review history API.');
-    } finally {
-      setHistoryLoading(false);
-    }
-  }, [
-    historySearchQuery,
-    historyModuleFilter,
+  const submissions = useStaffRead({
+    params: {
+      search: promptSearchQuery,
+      status: promptStatusFilter,
+      module: promptModuleFilter,
+      sort: promptSort,
+      page: promptsPage,
+      limit: promptsLimit,
+    },
+    enabled: activeTab === 'prompts',
+    subject: 'Submissions',
+    read: (params) => apiClient.getSubmittedPrompts(params),
+    select: (res) => ({
+      items: (res.prompts || []) as SubmittedPromptRow[],
+      total: (res.pagination?.total ?? 0) as number,
+      totalPages: (res.pagination?.totalPages ?? 1) as number,
+    }),
+    onError: reportLoadError,
+  });
+  const promptsList = submissions.data?.items ?? [];
+  const promptsTotal = submissions.data?.total ?? 0;
+  const promptsTotalPages = submissions.data?.totalPages ?? 1;
+  const submissionsFiltered =
+    promptSearchQuery !== '' || promptModuleFilter !== 'all' || promptStatusFilter !== 'all';
+
+  const history = useStaffRead({
+    params: {
+      search: historySearchQuery,
+      module: historyModuleFilter,
+      status: historyStatusFilter,
+      page: historyPage,
+      limit: historyLimit,
+    },
+    enabled: activeTab === 'history',
+    subject: 'Review history',
+    read: (params) => apiClient.getReviewHistory(params),
+    select: (res) => ({
+      items: (res.history || []) as HistoryItem[],
+      total: (res.pagination?.total ?? 0) as number,
+      totalPages: (res.pagination?.totalPages ?? 1) as number,
+    }),
+    onError: reportLoadError,
+  });
+  const historyItems = history.data?.items ?? [];
+  const historyTotal = history.data?.total ?? 0;
+  const historyTotalPages = history.data?.totalPages ?? 1;
+  const historyEmptyCopy = getHistoryEmptyCopy(
     historyStatusFilter,
-    historyPage,
-    historyLimit,
-    showBanner,
-  ]);
-
-  useEffect(() => {
-    if (activeTab === 'dashboard' || activeTab === 'notifications') {
-      fetchDashboard();
-    } else if (activeTab === 'users') {
-      fetchLearners();
-    } else if (activeTab === 'prompts') {
-      fetchPrompts();
-    } else if (activeTab === 'history') {
-      fetchHistory();
-    }
-  }, [activeTab, fetchDashboard, fetchLearners, fetchPrompts, fetchHistory]);
+    historySearchQuery !== '' || historyModuleFilter !== 'all'
+  );
 
   const handleOpenSubmissionReview = (submissionId: string) => {
     if (onSelectSubmission) {
@@ -716,11 +609,19 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
     }
   };
 
+  const activeRead =
+    activeTab === 'users'
+      ? students
+      : activeTab === 'prompts'
+        ? submissions
+        : activeTab === 'history'
+          ? history
+          : dashboard;
+  const refreshing = activeRead.loading || (activeRead === dashboard && pendingSummary.loading);
+
   const handleRefreshActive = () => {
-    if (activeTab === 'dashboard' || activeTab === 'notifications') fetchDashboard();
-    else if (activeTab === 'users') fetchLearners();
-    else if (activeTab === 'prompts') fetchPrompts();
-    else fetchHistory();
+    void activeRead.reload();
+    if (activeRead === dashboard) void pendingSummary.refresh();
   };
 
   return (
@@ -747,9 +648,18 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
             padding: '10px 16px',
             borderRadius: '8px',
             marginBottom: '16px',
-            backgroundColor: banner.type === 'success' ? '#ecfdf5' : '#fef2f2',
-            border: `1px solid ${banner.type === 'success' ? '#a7f3d0' : '#fecaca'}`,
-            color: banner.type === 'success' ? '#065f46' : '#991b1b',
+            backgroundColor:
+              banner.type === 'success'
+                ? 'var(--aiims-card-mint-bg, #ecfdf5)'
+                : 'var(--aiims-card-rose-bg, #fef2f2)',
+            border:
+              banner.type === 'success'
+                ? '1px solid var(--aiims-card-mint-border, #a7f3d0)'
+                : '1px solid var(--aiims-card-rose-border, #fecaca)',
+            color:
+              banner.type === 'success'
+                ? 'var(--aiims-card-mint-text, #065f46)'
+                : 'var(--aiims-card-rose-text, #991b1b)',
             fontSize: '13px',
             fontWeight: 600,
           }}
@@ -802,6 +712,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
           <button
             type="button"
             onClick={() => setBanner(null)}
+            aria-label="Dismiss message"
             style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}
           >
             <X size={15} />
@@ -822,133 +733,62 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
           borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)',
         }}
       >
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            onClick={() => switchTab('dashboard')}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '7px',
-              padding: '7px 14px',
-              borderRadius: '8px',
-              border: '1px solid transparent',
-              backgroundColor:
-                activeTab === 'dashboard'
-                  ? 'var(--aiims-primary, #4f46e5)'
-                  : 'var(--aiims-bg-card-subtle, #f1f5f9)',
-              color: activeTab === 'dashboard' ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
-              fontWeight: 700,
-              fontSize: '13px',
-              cursor: 'pointer',
-            }}
-          >
-            <LayoutDashboard size={15} />
-            Dashboard
-          </button>
-
-          <button
-            type="button"
-            onClick={() => switchTab('users')}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '7px',
-              padding: '7px 14px',
-              borderRadius: '8px',
-              border: '1px solid transparent',
-              backgroundColor:
-                activeTab === 'users'
-                  ? 'var(--aiims-primary, #4f46e5)'
-                  : 'var(--aiims-bg-card-subtle, #f1f5f9)',
-              color: activeTab === 'users' ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
-              fontWeight: 700,
-              fontSize: '13px',
-              cursor: 'pointer',
-            }}
-          >
-            <Users size={15} />
-            Students
-          </button>
-
-          <button
-            type="button"
-            onClick={() => switchTab('prompts')}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '7px',
-              padding: '7px 14px',
-              borderRadius: '8px',
-              border: '1px solid transparent',
-              backgroundColor:
-                activeTab === 'prompts'
-                  ? 'var(--aiims-primary, #4f46e5)'
-                  : 'var(--aiims-bg-card-subtle, #f1f5f9)',
-              color: activeTab === 'prompts' ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
-              fontWeight: 700,
-              fontSize: '13px',
-              cursor: 'pointer',
-            }}
-          >
-            <FileText size={15} />
-            Submissions
-            {dashboardStats.pendingReviews > 0 && (
-              <span
+        <div
+          className="aiims-tab-strip aiims-evaluator-tabs"
+          style={{ display: 'flex', gap: '8px', overflowX: 'auto', flex: '1 1 0' }}
+        >
+          {TOP_TABS.map(({ id, label, icon: TabIcon }) => {
+            const active = activeTab === id;
+            return (
+              <AppLink
+                key={id}
+                ref={active ? activeTabRef : undefined}
+                aria-current={active ? 'page' : undefined}
+                href={getTabPath(id)}
+                onNavigate={openPath}
                 style={{
-                  backgroundColor: activeTab === 'prompts' ? '#ffffff' : '#f59e0b',
-                  color: activeTab === 'prompts' ? '#4f46e5' : '#ffffff',
-                  fontSize: '11px',
-                  fontWeight: 800,
-                  padding: '1px 6px',
-                  borderRadius: '10px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '7px',
+                  padding: '7px 14px',
+                  borderRadius: '8px',
+                  border: '1px solid transparent',
+                  backgroundColor: active ? '#4f46e5' : 'var(--aiims-bg-card-subtle, #f1f5f9)',
+                  color: active ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
+                  fontWeight: 700,
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
                 }}
               >
-                {dashboardStats.pendingReviews}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => switchTab('history')}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '7px',
-              padding: '7px 14px',
-              borderRadius: '8px',
-              border: '1px solid transparent',
-              backgroundColor:
-                activeTab === 'history'
-                  ? 'var(--aiims-primary, #4f46e5)'
-                  : 'var(--aiims-bg-card-subtle, #f1f5f9)',
-              color: activeTab === 'history' ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
-              fontWeight: 700,
-              fontSize: '13px',
-              cursor: 'pointer',
-            }}
-          >
-            <HistoryIcon size={15} />
-            Review History
-          </button>
+                <TabIcon size={15} />
+                {label}
+                {id === 'prompts' && pending !== null && pending.totalPending > 0 && (
+                  <span
+                    style={{
+                      backgroundColor: active ? '#ffffff' : '#b45309',
+                      color: active ? '#4f46e5' : '#ffffff',
+                      fontSize: '11px',
+                      fontWeight: 800,
+                      padding: '1px 6px',
+                      borderRadius: '10px',
+                    }}
+                  >
+                    {pending.totalPending}
+                  </span>
+                )}
+              </AppLink>
+            );
+          })}
         </div>
 
         <Button
           variant="outline"
           size="sm"
           onClick={handleRefreshActive}
-          disabled={dashboardLoading || learnersLoading || promptsLoading || historyLoading}
-          icon={
-            <RefreshCw
-              size={14}
-              className={
-                dashboardLoading || learnersLoading || promptsLoading || historyLoading
-                  ? 'aiims-spin'
-                  : ''
-              }
-            />
-          }
+          disabled={refreshing}
+          icon={<RefreshCw size={14} className={refreshing ? 'aiims-spin' : ''} />}
         >
           Refresh
         </Button>
@@ -986,7 +826,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   color: 'var(--aiims-text-secondary, #64748b)',
                 }}
               >
-                Live PostgreSQL metrics. Click any summary card to open the filtered workspace.
+                Live review counts. Click any summary card to open the filtered workspace.
               </p>
             </div>
 
@@ -994,7 +834,8 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => switchTab('users', { resetUsers: true })}
+                href={getEvaluatorListPath('users')}
+                onNavigate={openPath}
                 icon={<Users size={14} />}
               >
                 View Student Directory
@@ -1002,9 +843,8 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               <Button
                 variant="primary"
                 size="sm"
-                onClick={() =>
-                  switchTab('prompts', { promptStatus: 'pending', promptModule: 'all' })
-                }
+                href={getTabPath('prompts', { status: 'pending', module: 'all', page: 1 })}
+                onNavigate={openPath}
                 icon={<ArrowRight size={14} />}
               >
                 Open Pending Queue
@@ -1012,18 +852,21 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
             </div>
           </div>
 
-          {/* 4 Interactive Clickable Summary Cards */}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-              gap: '12px',
-            }}
-          >
+          {dashboard.error && (
+            <StaffLoadError
+              message={dashboard.error}
+              onRetry={handleRefreshActive}
+              loading={refreshing}
+              stale={dashboardStats !== null}
+            />
+          )}
+
+          {/* 6 Interactive Clickable Summary Cards */}
+          <div className="aiims-evaluator-stats">
             {/* Card 1: Total Users -> Users Page */}
-            <button
-              type="button"
-              onClick={() => switchTab('users', { resetUsers: true })}
+            <AppLink
+              href={getEvaluatorListPath('users')}
+              onNavigate={openPath}
               style={{
                 textAlign: 'left',
                 padding: '16px 18px',
@@ -1052,7 +895,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   style={{
                     fontSize: '11.5px',
                     fontWeight: 800,
-                    color: '#6366f1',
+                    color: 'var(--aiims-primary, #6366f1)',
                     textTransform: 'uppercase',
                   }}
                 >
@@ -1068,14 +911,14 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   marginTop: '6px',
                 }}
               >
-                {dashboardLoading ? '…' : dashboardStats.totalUsers}
+                {dashboardCount(dashboardStats?.totalUsers)}
               </div>
               <div
                 style={{
                   marginTop: '6px',
                   fontSize: '11.5px',
                   fontWeight: 700,
-                  color: '#6366f1',
+                  color: 'var(--aiims-primary, #6366f1)',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '4px',
@@ -1083,12 +926,12 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               >
                 View all student accounts <ArrowRight size={12} />
               </div>
-            </button>
+            </AppLink>
 
             {/* Card 2: Total Submissions -> All Submissions List */}
-            <button
-              type="button"
-              onClick={() => switchTab('prompts', { promptStatus: 'all', promptModule: 'all' })}
+            <AppLink
+              href={getTabPath('prompts', { status: 'all', module: 'all', page: 1 })}
+              onNavigate={openPath}
               style={{
                 textAlign: 'left',
                 padding: '16px 18px',
@@ -1117,7 +960,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   style={{
                     fontSize: '11.5px',
                     fontWeight: 800,
-                    color: '#0284c7',
+                    color: 'var(--aiims-token-sky-accent, #0284c7)',
                     textTransform: 'uppercase',
                   }}
                 >
@@ -1133,14 +976,14 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   marginTop: '6px',
                 }}
               >
-                {dashboardLoading ? '…' : dashboardStats.totalSubmissions}
+                {dashboardCount(dashboardStats?.totalSubmissions)}
               </div>
               <div
                 style={{
                   marginTop: '6px',
                   fontSize: '11.5px',
                   fontWeight: 700,
-                  color: '#0284c7',
+                  color: 'var(--aiims-token-sky-accent, #0284c7)',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '4px',
@@ -1148,12 +991,12 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               >
                 Show all submissions <ArrowRight size={12} />
               </div>
-            </button>
+            </AppLink>
 
             {/* Card 3: Pending Reviews -> Pending Review Queue (Pending filter applied) */}
-            <button
-              type="button"
-              onClick={() => switchTab('prompts', { promptStatus: 'pending', promptModule: 'all' })}
+            <AppLink
+              href={getTabPath('prompts', { status: 'pending', module: 'all', page: 1 })}
+              onNavigate={openPath}
               style={{
                 textAlign: 'left',
                 padding: '16px 18px',
@@ -1182,7 +1025,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   style={{
                     fontSize: '11.5px',
                     fontWeight: 800,
-                    color: '#d97706',
+                    color: 'var(--aiims-token-sunshine-accent, #d97706)',
                     textTransform: 'uppercase',
                   }}
                 >
@@ -1194,18 +1037,18 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 style={{
                   fontSize: '28px',
                   fontWeight: 800,
-                  color: '#d97706',
+                  color: 'var(--aiims-token-sunshine-accent, #d97706)',
                   marginTop: '6px',
                 }}
               >
-                {dashboardLoading ? '…' : dashboardStats.pendingReviews}
+                {dashboardCount(dashboardStats?.pendingReviews)}
               </div>
               <div
                 style={{
                   marginTop: '6px',
                   fontSize: '11.5px',
                   fontWeight: 700,
-                  color: '#d97706',
+                  color: 'var(--aiims-token-sunshine-accent, #d97706)',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '4px',
@@ -1213,12 +1056,12 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               >
                 Filter pending queue <ArrowRight size={12} />
               </div>
-            </button>
+            </AppLink>
 
             {/* Card 4: Completed Reviews -> Review History (Completed filter applied) */}
-            <button
-              type="button"
-              onClick={() => switchTab('history', { historyStatus: 'completed' })}
+            <AppLink
+              href={getTabPath('history', { status: 'completed', page: 1 })}
+              onNavigate={openPath}
               style={{
                 textAlign: 'left',
                 padding: '16px 18px',
@@ -1247,7 +1090,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   style={{
                     fontSize: '11.5px',
                     fontWeight: 800,
-                    color: '#059669',
+                    color: 'var(--aiims-token-mint-accent, #059669)',
                     textTransform: 'uppercase',
                   }}
                 >
@@ -1259,18 +1102,18 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 style={{
                   fontSize: '28px',
                   fontWeight: 800,
-                  color: '#059669',
+                  color: 'var(--aiims-token-mint-accent, #059669)',
                   marginTop: '6px',
                 }}
               >
-                {dashboardLoading ? '…' : dashboardStats.completedReviews}
+                {dashboardCount(dashboardStats?.completedReviews)}
               </div>
               <div
                 style={{
                   marginTop: '6px',
                   fontSize: '11.5px',
                   fontWeight: 700,
-                  color: '#059669',
+                  color: 'var(--aiims-token-mint-accent, #059669)',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '4px',
@@ -1278,14 +1121,12 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               >
                 View completed history <ArrowRight size={12} />
               </div>
-            </button>
+            </AppLink>
 
             {/* Card 5: Clarity Pending -> Clarity Queue */}
-            <button
-              type="button"
-              onClick={() =>
-                switchTab('prompts', { promptStatus: 'pending', promptModule: 'CLARITY' })
-              }
+            <AppLink
+              href={getTabPath('prompts', { status: 'pending', module: 'CLARITY', page: 1 })}
+              onNavigate={openPath}
               style={{
                 textAlign: 'left',
                 padding: '16px 18px',
@@ -1305,7 +1146,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   style={{
                     fontSize: '11.5px',
                     fontWeight: 800,
-                    color: '#2563eb',
+                    color: 'var(--aiims-token-sky-accent, #2563eb)',
                     textTransform: 'uppercase',
                   }}
                 >
@@ -1317,18 +1158,18 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 style={{
                   fontSize: '28px',
                   fontWeight: 800,
-                  color: '#2563eb',
+                  color: 'var(--aiims-token-sky-accent, #2563eb)',
                   marginTop: '6px',
                 }}
               >
-                {dashboardLoading ? '…' : dashboardStats.clarityPending}
+                {dashboardCount(dashboardStats?.clarityPending)}
               </div>
               <div
                 style={{
                   marginTop: '6px',
                   fontSize: '11.5px',
                   fontWeight: 700,
-                  color: '#2563eb',
+                  color: 'var(--aiims-token-sky-accent, #2563eb)',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '4px',
@@ -1336,14 +1177,12 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               >
                 Review Clarity prompts <ArrowRight size={12} />
               </div>
-            </button>
+            </AppLink>
 
             {/* Card 6: Focus Pending -> Focus Queue */}
-            <button
-              type="button"
-              onClick={() =>
-                switchTab('prompts', { promptStatus: 'pending', promptModule: 'FOCUS' })
-              }
+            <AppLink
+              href={getTabPath('prompts', { status: 'pending', module: 'FOCUS', page: 1 })}
+              onNavigate={openPath}
               style={{
                 textAlign: 'left',
                 padding: '16px 18px',
@@ -1363,7 +1202,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   style={{
                     fontSize: '11.5px',
                     fontWeight: 800,
-                    color: '#7c3aed',
+                    color: 'var(--aiims-token-lavender-accent, #7c3aed)',
                     textTransform: 'uppercase',
                   }}
                 >
@@ -1375,18 +1214,18 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 style={{
                   fontSize: '28px',
                   fontWeight: 800,
-                  color: '#7c3aed',
+                  color: 'var(--aiims-token-lavender-accent, #7c3aed)',
                   marginTop: '6px',
                 }}
               >
-                {dashboardLoading ? '…' : dashboardStats.focusPending}
+                {dashboardCount(dashboardStats?.focusPending)}
               </div>
               <div
                 style={{
                   marginTop: '6px',
                   fontSize: '11.5px',
                   fontWeight: 700,
-                  color: '#7c3aed',
+                  color: 'var(--aiims-token-lavender-accent, #7c3aed)',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '4px',
@@ -1394,14 +1233,14 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               >
                 Review Focus prompts <ArrowRight size={12} />
               </div>
-            </button>
+            </AppLink>
           </div>
 
           {/* Clarity & Focus Submission Breakdown + Pending Review Notifications */}
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))',
               gap: '14px',
             }}
           >
@@ -1423,16 +1262,14 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 Clarity &amp; Focus Submission Breakdown
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                <button
-                  type="button"
-                  onClick={() =>
-                    switchTab('prompts', { promptStatus: 'all', promptModule: 'CLARITY' })
-                  }
+                <AppLink
+                  href={getTabPath('prompts', { status: 'all', module: 'CLARITY', page: 1 })}
+                  onNavigate={openPath}
                   style={{
                     textAlign: 'left',
                     padding: '12px',
                     borderRadius: '10px',
-                    border: '1px solid #bfdbfe',
+                    border: '1px solid var(--aiims-token-sky-border, #bfdbfe)',
                     backgroundColor: 'rgba(37, 99, 235, 0.05)',
                     cursor: 'pointer',
                   }}
@@ -1441,7 +1278,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                     style={{
                       fontSize: '12px',
                       fontWeight: 800,
-                      color: '#1d4ed8',
+                      color: 'var(--aiims-token-sky-text, #1d4ed8)',
                       display: 'flex',
                       alignItems: 'center',
                       gap: '6px',
@@ -1457,26 +1294,34 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                       color: 'var(--aiims-text-heading, #0f172a)',
                     }}
                   >
-                    {dashboardStats.clarityTotal} Total
+                    {formatCount(dashboardStats?.clarityTotal, dashboardFailed)} Total
                   </div>
-                  <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '4px' }}>
-                    <strong style={{ color: '#d97706' }}>{dashboardStats.clarityPending}</strong>{' '}
+                  <div
+                    style={{
+                      fontSize: '11.5px',
+                      color: 'var(--aiims-text-secondary, #475569)',
+                      marginTop: '4px',
+                    }}
+                  >
+                    <strong style={{ color: 'var(--aiims-token-sunshine-accent, #d97706)' }}>
+                      {formatCount(dashboardStats?.clarityPending, dashboardFailed)}
+                    </strong>{' '}
                     pending ·{' '}
-                    <strong style={{ color: '#059669' }}>{dashboardStats.clarityCompleted}</strong>{' '}
+                    <strong style={{ color: 'var(--aiims-token-mint-accent, #059669)' }}>
+                      {formatCount(dashboardStats?.clarityCompleted, dashboardFailed)}
+                    </strong>{' '}
                     completed
                   </div>
-                </button>
+                </AppLink>
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    switchTab('prompts', { promptStatus: 'all', promptModule: 'FOCUS' })
-                  }
+                <AppLink
+                  href={getTabPath('prompts', { status: 'all', module: 'FOCUS', page: 1 })}
+                  onNavigate={openPath}
                   style={{
                     textAlign: 'left',
                     padding: '12px',
                     borderRadius: '10px',
-                    border: '1px solid #ddd6fe',
+                    border: '1px solid var(--aiims-token-lavender-border, #ddd6fe)',
                     backgroundColor: 'rgba(124, 58, 237, 0.05)',
                     cursor: 'pointer',
                   }}
@@ -1485,7 +1330,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                     style={{
                       fontSize: '12px',
                       fontWeight: 800,
-                      color: '#6d28d9',
+                      color: 'var(--aiims-token-lavender-text, #6d28d9)',
                       display: 'flex',
                       alignItems: 'center',
                       gap: '6px',
@@ -1501,15 +1346,25 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                       color: 'var(--aiims-text-heading, #0f172a)',
                     }}
                   >
-                    {dashboardStats.focusTotal} Total
+                    {formatCount(dashboardStats?.focusTotal, dashboardFailed)} Total
                   </div>
-                  <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '4px' }}>
-                    <strong style={{ color: '#d97706' }}>{dashboardStats.focusPending}</strong>{' '}
+                  <div
+                    style={{
+                      fontSize: '11.5px',
+                      color: 'var(--aiims-text-secondary, #475569)',
+                      marginTop: '4px',
+                    }}
+                  >
+                    <strong style={{ color: 'var(--aiims-token-sunshine-accent, #d97706)' }}>
+                      {formatCount(dashboardStats?.focusPending, dashboardFailed)}
+                    </strong>{' '}
                     pending ·{' '}
-                    <strong style={{ color: '#059669' }}>{dashboardStats.focusCompleted}</strong>{' '}
+                    <strong style={{ color: 'var(--aiims-token-mint-accent, #059669)' }}>
+                      {formatCount(dashboardStats?.focusCompleted, dashboardFailed)}
+                    </strong>{' '}
                     completed
                   </div>
-                </button>
+                </AppLink>
               </div>
             </Surface>
 
@@ -1539,35 +1394,61 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   }}
                 >
                   <Bell size={15} color="#d97706" /> Pending Review Notifications (
-                  {pendingNotifications.totalPending})
+                  {formatCount(pending?.totalPending, pendingFailed)})
                 </span>
-                <button
-                  type="button"
-                  onClick={() => switchTab('notifications')}
+                <AppLink
+                  href={getTabPath('notifications')}
+                  onNavigate={openPath}
                   style={{
                     background: 'none',
                     border: 'none',
-                    color: '#0284c7',
+                    color: 'var(--aiims-token-sky-accent, #0284c7)',
                     fontSize: '12px',
                     fontWeight: 700,
                     cursor: 'pointer',
                   }}
                 >
                   View All →
-                </button>
+                </AppLink>
               </div>
-              {pendingNotifications.recentPendingSubmissions.length === 0 ? (
-                <div style={{ padding: '14px 8px', fontSize: '12.5px', color: '#64748b' }}>
-                  Zero pending reviews right now. Newly submitted Clarity &amp; Focus prompts appear
+              {pendingSummary.error && (
+                <StaffLoadError
+                  message={pendingSummary.error}
+                  onRetry={pendingSummary.refresh}
+                  loading={pendingSummary.loading}
+                  stale={pending !== null}
+                />
+              )}
+              {!pending ? (
+                !pendingSummary.error && (
+                  <div
+                    style={{
+                      padding: '14px 8px',
+                      fontSize: '12.5px',
+                      color: 'var(--aiims-text-secondary, #64748b)',
+                    }}
+                  >
+                    Loading pending reviews...
+                  </div>
+                )
+              ) : pendingRows.length === 0 ? (
+                <div
+                  style={{
+                    padding: '14px 8px',
+                    fontSize: '12.5px',
+                    color: 'var(--aiims-text-secondary, #64748b)',
+                  }}
+                >
+                  No pending reviews right now. Newly submitted Clarity &amp; Focus prompts appear
                   here immediately.
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  {pendingNotifications.recentPendingSubmissions.slice(0, 4).map((sub: any) => (
-                    <button
+                  {pendingRows.slice(0, 4).map((sub: any) => (
+                    <AppLink
                       key={sub.id}
-                      type="button"
-                      onClick={() => handleOpenSubmissionReview(sub.id)}
+                      href={`/staff/review/${sub.id}`}
+                      onNavigate={openPath}
                       style={{
                         display: 'flex',
                         justifyContent: 'space-between',
@@ -1593,7 +1474,12 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                         >
                           {sub.taskTitle || sub.taskId}
                         </div>
-                        <div style={{ fontSize: '11px', color: '#64748b' }}>
+                        <div
+                          style={{
+                            fontSize: '11px',
+                            color: 'var(--aiims-text-secondary, #64748b)',
+                          }}
+                        >
                           {sub.learnerName} · {sub.module}
                         </div>
                       </div>
@@ -1601,13 +1487,13 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                         style={{
                           fontSize: '11.5px',
                           fontWeight: 800,
-                          color: '#d97706',
+                          color: 'var(--aiims-token-sunshine-accent, #d97706)',
                           flexShrink: 0,
                         }}
                       >
                         Review →
                       </span>
-                    </button>
+                    </AppLink>
                   ))}
                 </div>
               )}
@@ -1642,9 +1528,9 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               >
                 Recent Submissions (Click any row to evaluate)
               </h2>
-              <button
-                type="button"
-                onClick={() => switchTab('prompts', { promptStatus: 'all', promptModule: 'all' })}
+              <AppLink
+                href={getTabPath('prompts', { status: 'all', module: 'all', page: 1 })}
+                onNavigate={openPath}
                 style={{
                   background: 'none',
                   border: 'none',
@@ -1658,10 +1544,29 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 }}
               >
                 All Submissions <ArrowRight size={13} />
-              </button>
+              </AppLink>
             </div>
 
-            {recentActivity.length === 0 ? (
+            {!dashboardStats ? (
+              dashboard.error ? (
+                <StaffLoadError
+                  message="Recent submissions could not be loaded."
+                  onRetry={handleRefreshActive}
+                  loading={refreshing}
+                />
+              ) : (
+                <div
+                  style={{
+                    padding: '24px 16px',
+                    textAlign: 'center',
+                    fontSize: '13px',
+                    color: 'var(--aiims-text-secondary, #64748b)',
+                  }}
+                >
+                  Loading recent submissions...
+                </div>
+              )
+            ) : dashboardStats.recentActivity.length === 0 ? (
               <div
                 style={{
                   padding: '24px 16px',
@@ -1700,7 +1605,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {recentActivity.map((item) => {
+                    {dashboardStats.recentActivity.map((item) => {
                       const st = formatStatusLabel(item.status);
                       return (
                         <tr
@@ -1728,14 +1633,20 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                               }
                             }}
                           >
-                            <span
-                              style={{
-                                color: 'var(--aiims-primary, #4f46e5)',
-                                textDecoration: 'underline',
-                              }}
-                            >
-                              {item.learnerName || 'Student'}
-                            </span>
+                            {item.learnerId ? (
+                              <AppLink
+                                href={`/staff/learner/${item.learnerId}`}
+                                onNavigate={openPath}
+                                style={{
+                                  color: 'var(--aiims-primary, #4f46e5)',
+                                  textDecoration: 'underline',
+                                }}
+                              >
+                                {item.learnerName || 'Student'}
+                              </AppLink>
+                            ) : (
+                              item.learnerName || 'Student'
+                            )}
                           </td>
                           <td style={{ padding: '9px 14px', fontWeight: 600 }}>{item.taskTitle}</td>
                           <td style={{ padding: '9px 14px' }}>
@@ -1763,7 +1674,8 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                             <Button
                               variant={item.isPending ? 'primary' : 'outline'}
                               size="sm"
-                              onClick={() => handleOpenSubmissionReview(item.id)}
+                              href={`/staff/review/${item.id}`}
+                              onNavigate={openPath}
                             >
                               {item.isPending ? 'Evaluate' : 'View'}
                             </Button>
@@ -1804,9 +1716,9 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   marginBottom: '4px',
                 }}
               >
-                <button
-                  type="button"
-                  onClick={() => switchTab('dashboard')}
+                <AppLink
+                  href={getTabPath('dashboard')}
+                  onNavigate={openPath}
                   style={{
                     background: 'none',
                     border: 'none',
@@ -1817,9 +1729,9 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   }}
                 >
                   Dashboard
-                </button>
+                </AppLink>
                 <span>/</span>
-                <span>Student Users</span>
+                <span>Student Directory</span>
               </div>
               <h1
                 style={{
@@ -1829,7 +1741,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   color: 'var(--aiims-text-heading, #0f172a)',
                 }}
               >
-                Student Directory ({learnersTotal})
+                Student Directory ({formatCount(students.data?.total, studentsFailed)})
               </h1>
               <p
                 style={{
@@ -1838,8 +1750,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   color: 'var(--aiims-text-secondary, #64748b)',
                 }}
               >
-                Existing Student accounts from PostgreSQL. Click any student row to open their
-                profile and submissions.
+                Click any student row to open their profile and submissions.
               </p>
             </div>
 
@@ -1858,7 +1769,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 }}
               >
                 <Users size={13} color="#4f46e5" />
-                Students: {learnersStats.totalLearners}
+                Students: {formatCount(students.data?.totalLearners, studentsFailed)}
               </span>
               <span
                 style={{
@@ -1867,14 +1778,14 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   gap: '6px',
                   padding: '5px 10px',
                   borderRadius: '8px',
-                  backgroundColor: '#fffbeb',
-                  border: '1px solid #fde68a',
-                  color: '#b45309',
+                  backgroundColor: 'var(--aiims-token-sunshine-bg, #fffbeb)',
+                  border: '1px solid var(--aiims-token-sunshine-border, #fde68a)',
+                  color: 'var(--aiims-token-sunshine-text, #b45309)',
                   fontSize: '12px',
                   fontWeight: 700,
                 }}
               >
-                Pending: {learnersStats.pendingReviews}
+                Pending: {formatCount(students.data?.pendingReviews, studentsFailed)}
               </span>
               <span
                 style={{
@@ -1883,14 +1794,14 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   gap: '6px',
                   padding: '5px 10px',
                   borderRadius: '8px',
-                  backgroundColor: '#ecfdf5',
-                  border: '1px solid #a7f3d0',
-                  color: '#047857',
+                  backgroundColor: 'var(--aiims-token-mint-bg, #ecfdf5)',
+                  border: '1px solid var(--aiims-token-mint-border, #a7f3d0)',
+                  color: 'var(--aiims-token-mint-text, #047857)',
                   fontSize: '12px',
                   fontWeight: 700,
                 }}
               >
-                Reviewed: {learnersStats.reviewedCount}
+                Reviewed: {formatCount(students.data?.reviewedCount, studentsFailed)}
               </span>
             </div>
           </div>
@@ -1924,6 +1835,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 type="text"
                 aria-label="Search students by name, email, or student ID"
                 placeholder="Search student name, email, or ID..."
+                maxLength={SEARCH_MAX_LENGTH}
                 value={learnerSearchInput}
                 onChange={(e) => setLearnerSearchInput(e.target.value)}
                 style={{
@@ -1957,7 +1869,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               value={accountStatusFilter}
               onChange={(e) => {
                 setAccountStatusFilter(e.target.value as any);
-                setLearnersPage(1);
+                restartLearners();
               }}
               style={{
                 padding: '7px 10px',
@@ -1979,7 +1891,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               value={userModuleFilter}
               onChange={(e) => {
                 setUserModuleFilter(e.target.value as any);
-                setLearnersPage(1);
+                restartLearners();
               }}
               style={{
                 padding: '7px 10px',
@@ -2001,7 +1913,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               value={userStatusFilter}
               onChange={(e) => {
                 setUserStatusFilter(e.target.value as any);
-                setLearnersPage(1);
+                restartLearners();
               }}
               style={{
                 padding: '7px 10px',
@@ -2023,7 +1935,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               value={sortBy}
               onChange={(e) => {
                 setSortBy(e.target.value as any);
-                setLearnersPage(1);
+                restartLearners();
               }}
               style={{
                 padding: '7px 10px',
@@ -2040,28 +1952,6 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               <option value="most_submissions">Sort: Most Submissions</option>
               <option value="name">Sort: Student Name (A–Z)</option>
             </select>
-
-            <select
-              aria-label="Students per page"
-              value={learnersLimit}
-              onChange={(e) => {
-                setLearnersLimit(Number(e.target.value) as 25 | 50 | 100);
-                setLearnersPage(1);
-              }}
-              style={{
-                padding: '7px 10px',
-                borderRadius: '8px',
-                border: '1px solid var(--aiims-border-card, #cbd5e1)',
-                backgroundColor: 'var(--aiims-bg-card, #ffffff)',
-                color: 'var(--aiims-text-heading, #0f172a)',
-                fontSize: '12.5px',
-                fontWeight: 700,
-              }}
-            >
-              <option value={25}>25 / page</option>
-              <option value={50}>50 / page</option>
-              <option value={100}>100 / page</option>
-            </select>
           </Surface>
 
           {/* Clickable Student Rows Table */}
@@ -2072,7 +1962,21 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               overflow: 'hidden',
             }}
           >
-            {learnersLoading ? (
+            {students.error && students.data && (
+              <StaffLoadError
+                message={students.error}
+                onRetry={students.reload}
+                loading={students.loading}
+                stale
+              />
+            )}
+            {students.error && !students.data ? (
+              <StaffLoadError
+                message={students.error}
+                onRetry={students.reload}
+                loading={students.loading}
+              />
+            ) : !students.data ? (
               <div
                 style={{
                   padding: '40px 20px',
@@ -2082,7 +1986,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 }}
               >
                 <RefreshCw size={22} className="aiims-spin" style={{ margin: '0 auto 10px' }} />
-                <div>Loading Student accounts from PostgreSQL...</div>
+                <div>Loading students...</div>
               </div>
             ) : learners.length === 0 ? (
               <div
@@ -2100,12 +2004,13 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                     color: 'var(--aiims-text-heading, #1e293b)',
                   }}
                 >
-                  No Student users match your filters
+                  {studentsFiltered ? 'No students match your filters' : 'No students yet'}
                 </div>
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
                 <table
+                  className="aiims-students-table"
                   style={{
                     width: '100%',
                     borderCollapse: 'collapse',
@@ -2168,8 +2073,8 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                                   width: '32px',
                                   height: '32px',
                                   borderRadius: '8px',
-                                  backgroundColor: '#e0e7ff',
-                                  color: '#4338ca',
+                                  backgroundColor: 'var(--aiims-primary-light, #e0e7ff)',
+                                  color: 'var(--aiims-primary-text, #4338ca)',
                                   fontWeight: 800,
                                   fontSize: '12px',
                                   display: 'flex',
@@ -2181,14 +2086,16 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                                 {getInitials(learner.learnerName)}
                               </div>
                               <div style={{ minWidth: 0 }}>
-                                <div
+                                <AppLink
+                                  href={`/staff/learner/${learner.learnerId}`}
+                                  onNavigate={openPath}
                                   style={{
                                     fontWeight: 800,
                                     color: 'var(--aiims-text-heading, #0f172a)',
                                   }}
                                 >
                                   {learner.learnerName}
-                                </div>
+                                </AppLink>
                                 <div
                                   style={{
                                     fontSize: '12px',
@@ -2215,8 +2122,15 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                                 borderRadius: '999px',
                                 fontWeight: 800,
                                 fontSize: '12px',
-                                backgroundColor: learner.pendingCount > 0 ? '#fef3c7' : '#f1f5f9',
-                                color: learner.pendingCount > 0 ? '#b45309' : '#64748b',
+                                textAlign: 'center',
+                                backgroundColor:
+                                  learner.pendingCount > 0
+                                    ? 'var(--aiims-token-sunshine-bg, #fef3c7)'
+                                    : 'var(--aiims-bg-card-subtle, #f1f5f9)',
+                                color:
+                                  learner.pendingCount > 0
+                                    ? 'var(--aiims-token-sunshine-text, #b45309)'
+                                    : 'var(--aiims-text-secondary, #64748b)',
                               }}
                             >
                               {learner.pendingCount}
@@ -2231,8 +2145,15 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                                 borderRadius: '999px',
                                 fontWeight: 800,
                                 fontSize: '12px',
-                                backgroundColor: learner.reviewedCount > 0 ? '#d1fae5' : '#f1f5f9',
-                                color: learner.reviewedCount > 0 ? '#047857' : '#64748b',
+                                textAlign: 'center',
+                                backgroundColor:
+                                  learner.reviewedCount > 0
+                                    ? 'var(--aiims-token-mint-bg, #d1fae5)'
+                                    : 'var(--aiims-bg-card-subtle, #f1f5f9)',
+                                color:
+                                  learner.reviewedCount > 0
+                                    ? 'var(--aiims-token-mint-text, #047857)'
+                                    : 'var(--aiims-text-secondary, #64748b)',
                               }}
                             >
                               {learner.reviewedCount}
@@ -2260,8 +2181,10 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                             <Button
                               variant="outline"
                               size="sm"
-                              icon={<ExternalLink size={13} />}
-                              onClick={() => handleOpenLearnerProfile(learner.learnerId)}
+                              icon={<ChevronRight size={13} />}
+                              style={{ whiteSpace: 'nowrap' }}
+                              href={`/staff/learner/${learner.learnerId}`}
+                              onNavigate={openPath}
                             >
                               View Details
                             </Button>
@@ -2294,7 +2217,30 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   {Math.min(learnersPage * learnersLimit, learnersTotal)} of {learnersTotal}{' '}
                   students
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div
+                  style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}
+                >
+                  <select
+                    aria-label="Students per page"
+                    value={learnersLimit}
+                    onChange={(e) => {
+                      setLearnersLimit(Number(e.target.value) as PageSize);
+                      restartLearners();
+                    }}
+                    style={{
+                      padding: '7px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--aiims-border-card, #cbd5e1)',
+                      backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+                      color: 'var(--aiims-text-heading, #0f172a)',
+                      fontSize: '12.5px',
+                      fontWeight: 700,
+                    }}
+                  >
+                    <option value={25}>25 / page</option>
+                    <option value={50}>50 / page</option>
+                    <option value={100}>100 / page</option>
+                  </select>
                   <Button
                     variant="outline"
                     size="sm"
@@ -2348,9 +2294,9 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   marginBottom: '4px',
                 }}
               >
-                <button
-                  type="button"
-                  onClick={() => switchTab('dashboard')}
+                <AppLink
+                  href={getTabPath('dashboard')}
+                  onNavigate={openPath}
                   style={{
                     background: 'none',
                     border: 'none',
@@ -2361,11 +2307,9 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   }}
                 >
                   Dashboard
-                </button>
+                </AppLink>
                 <span>/</span>
-                <span>
-                  {promptStatusFilter === 'pending' ? 'Pending Review Queue' : 'All Submissions'}
-                </span>
+                <span>{submissionsSection.label}</span>
               </div>
               <h1
                 style={{
@@ -2375,11 +2319,8 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   color: 'var(--aiims-text-heading, #0f172a)',
                 }}
               >
-                {promptStatusFilter === 'pending'
-                  ? `Pending Review Queue (${promptsTotal})`
-                  : promptStatusFilter === 'reviewed'
-                    ? `Reviewed Submissions (${promptsTotal})`
-                    : `All Submissions (${promptsTotal})`}
+                {submissionsSection.label} (
+                {formatCount(submissions.data?.total, submissions.error !== null)})
               </h1>
               <p
                 style={{
@@ -2396,20 +2337,17 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
               {(
                 [
-                  { id: 'all', label: 'All Submissions' },
-                  { id: 'pending', label: 'Pending Review' },
+                  { id: 'all', label: 'All Statuses' },
+                  { id: 'pending', label: 'Pending' },
                   { id: 'reviewed', label: 'Reviewed' },
                 ] as const
               ).map((pill) => {
                 const active = promptStatusFilter === pill.id;
                 return (
-                  <button
+                  <AppLink
                     key={pill.id}
-                    type="button"
-                    onClick={() => {
-                      setPromptStatusFilter(pill.id);
-                      setPromptsPage(1);
-                    }}
+                    href={getTabPath('prompts', { status: pill.id, page: 1 })}
+                    onNavigate={openPath}
                     style={{
                       padding: '6px 12px',
                       borderRadius: '8px',
@@ -2424,7 +2362,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                     }}
                   >
                     {pill.label}
-                  </button>
+                  </AppLink>
                 );
               })}
             </div>
@@ -2459,6 +2397,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 type="text"
                 aria-label="Search submissions by student, task, or prompt"
                 placeholder="Search by student, question, or prompt text..."
+                maxLength={SEARCH_MAX_LENGTH}
                 value={promptSearchInput}
                 onChange={(e) => setPromptSearchInput(e.target.value)}
                 style={{
@@ -2473,6 +2412,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               {promptSearchInput && (
                 <button
                   type="button"
+                  aria-label="Clear submission search"
                   onClick={() => setPromptSearchInput('')}
                   style={{
                     background: 'none',
@@ -2491,7 +2431,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               value={promptModuleFilter}
               onChange={(e) => {
                 setPromptModuleFilter(e.target.value as any);
-                setPromptsPage(1);
+                restartPrompts();
               }}
               style={{
                 padding: '7px 10px',
@@ -2513,7 +2453,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               value={promptSort}
               onChange={(e) => {
                 setPromptSort(e.target.value as any);
-                setPromptsPage(1);
+                restartPrompts();
               }}
               style={{
                 padding: '7px 10px',
@@ -2534,8 +2474,8 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               aria-label="Submissions per page"
               value={promptsLimit}
               onChange={(e) => {
-                setPromptsLimit(Number(e.target.value) as 25 | 50 | 100);
-                setPromptsPage(1);
+                setPromptsLimit(Number(e.target.value) as PageSize);
+                restartPrompts();
               }}
               style={{
                 padding: '7px 10px',
@@ -2580,7 +2520,21 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               overflow: 'hidden',
             }}
           >
-            {promptsLoading ? (
+            {submissions.error && submissions.data && (
+              <StaffLoadError
+                message={submissions.error}
+                onRetry={submissions.reload}
+                loading={submissions.loading}
+                stale
+              />
+            )}
+            {submissions.error && !submissions.data ? (
+              <StaffLoadError
+                message={submissions.error}
+                onRetry={submissions.reload}
+                loading={submissions.loading}
+              />
+            ) : !submissions.data ? (
               <div
                 style={{
                   padding: '40px 20px',
@@ -2590,7 +2544,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 }}
               >
                 <RefreshCw size={22} className="aiims-spin" style={{ margin: '0 auto 10px' }} />
-                <div>Loading submissions from PostgreSQL...</div>
+                <div>Loading submissions...</div>
               </div>
             ) : promptsList.length === 0 ? (
               <div
@@ -2608,7 +2562,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                     color: 'var(--aiims-text-heading, #1e293b)',
                   }}
                 >
-                  No submissions match your filters
+                  {submissionsFiltered ? 'No submissions match your filters' : 'No submissions yet'}
                 </div>
               </div>
             ) : groupByStudent ? (
@@ -2662,9 +2616,9 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                         borderBottom: '1px solid var(--aiims-border-card, #e2e8f0)',
                       }}
                     >
-                      <button
-                        type="button"
-                        onClick={() => handleOpenLearnerProfile(group.learnerId)}
+                      <AppLink
+                        href={`/staff/learner/${group.learnerId}`}
+                        onNavigate={openPath}
                         style={{
                           background: 'none',
                           border: 'none',
@@ -2673,13 +2627,24 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                           cursor: 'pointer',
                         }}
                       >
-                        <div style={{ fontWeight: 800, fontSize: '13.5px', color: '#4f46e5' }}>
+                        <div
+                          style={{
+                            fontWeight: 800,
+                            fontSize: '13.5px',
+                            color: 'var(--aiims-primary, #4f46e5)',
+                          }}
+                        >
                           {group.learnerName}
                         </div>
-                        <div style={{ fontSize: '11.5px', color: '#64748b' }}>
+                        <div
+                          style={{
+                            fontSize: '11.5px',
+                            color: 'var(--aiims-text-secondary, #64748b)',
+                          }}
+                        >
                           {group.learnerEmail}
                         </div>
-                      </button>
+                      </AppLink>
                       <div style={{ display: 'flex', gap: '8px' }}>
                         <Badge variant="sky" size="sm">
                           Clarity: {group.CLARITY.length}
@@ -2703,7 +2668,10 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                               style={{
                                 fontSize: '11px',
                                 fontWeight: 800,
-                                color: modKey === 'FOCUS' ? '#7c3aed' : '#0284c7',
+                                color:
+                                  modKey === 'FOCUS'
+                                    ? 'var(--aiims-token-lavender-text, #5b21b6)'
+                                    : 'var(--aiims-token-sky-text, #0369a1)',
                                 marginBottom: '6px',
                               }}
                             >
@@ -2728,14 +2696,23 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                                     }}
                                   >
                                     <div style={{ minWidth: 0, flex: 1 }}>
-                                      <div style={{ fontWeight: 700, fontSize: '12.5px' }}>
+                                      <AppLink
+                                        href={`/staff/review/${sub.id}`}
+                                        onNavigate={openPath}
+                                        style={{
+                                          display: 'block',
+                                          color: 'inherit',
+                                          fontWeight: 700,
+                                          fontSize: '12.5px',
+                                        }}
+                                      >
                                         {sub.taskTitle}{' '}
                                         {sub.difficulty ? `· ${sub.difficulty}` : ''}
-                                      </div>
+                                      </AppLink>
                                       <div
                                         style={{
                                           fontSize: '11.5px',
-                                          color: '#64748b',
+                                          color: 'var(--aiims-text-secondary, #64748b)',
                                           whiteSpace: 'nowrap',
                                           overflow: 'hidden',
                                           textOverflow: 'ellipsis',
@@ -2755,7 +2732,12 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                                       <Badge variant={st.variant} size="sm">
                                         {st.label}
                                       </Badge>
-                                      <span style={{ fontSize: '11px', color: '#64748b' }}>
+                                      <span
+                                        style={{
+                                          fontSize: '11px',
+                                          color: 'var(--aiims-text-secondary, #64748b)',
+                                        }}
+                                      >
                                         {formatDateTime(sub.submissionDate)}
                                       </span>
                                     </div>
@@ -2833,7 +2815,9 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                               handleOpenLearnerProfile(item.learnerId);
                             }}
                           >
-                            <div
+                            <AppLink
+                              href={`/staff/learner/${item.learnerId}`}
+                              onNavigate={openPath}
                               style={{
                                 fontWeight: 800,
                                 color: 'var(--aiims-primary, #4f46e5)',
@@ -2841,8 +2825,13 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                               }}
                             >
                               {item.learnerName}
-                            </div>
-                            <div style={{ fontSize: '11.5px', color: '#64748b' }}>
+                            </AppLink>
+                            <div
+                              style={{
+                                fontSize: '11.5px',
+                                color: 'var(--aiims-text-secondary, #64748b)',
+                              }}
+                            >
                               {item.learnerEmail}
                             </div>
                           </td>
@@ -2872,7 +2861,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                             <div
                               style={{
                                 fontSize: '11.5px',
-                                color: '#64748b',
+                                color: 'var(--aiims-text-secondary, #64748b)',
                                 whiteSpace: 'nowrap',
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis',
@@ -2911,7 +2900,10 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                                   style={{
                                     fontSize: '11.5px',
                                     fontWeight: 800,
-                                    color: item.score > 95 ? '#059669' : '#0284c7',
+                                    color:
+                                      item.score > 95
+                                        ? 'var(--aiims-token-mint-text, #047857)'
+                                        : 'var(--aiims-token-sky-text, #0369a1)',
                                   }}
                                 >
                                   {item.score}%
@@ -2922,7 +2914,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                           <td
                             style={{
                               padding: '10px 14px',
-                              color: '#64748b',
+                              color: 'var(--aiims-text-secondary, #64748b)',
                               whiteSpace: 'nowrap',
                             }}
                           >
@@ -2935,7 +2927,8 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                             <Button
                               variant={isPending ? 'primary' : 'outline'}
                               size="sm"
-                              onClick={() => handleOpenSubmissionReview(item.id)}
+                              href={`/staff/review/${item.id}`}
+                              onNavigate={openPath}
                             >
                               {isPending ? 'Evaluate' : 'View'}
                             </Button>
@@ -3021,9 +3014,9 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   marginBottom: '4px',
                 }}
               >
-                <button
-                  type="button"
-                  onClick={() => switchTab('dashboard')}
+                <AppLink
+                  href={getTabPath('dashboard')}
+                  onNavigate={openPath}
                   style={{
                     background: 'none',
                     border: 'none',
@@ -3034,7 +3027,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   }}
                 >
                   Dashboard
-                </button>
+                </AppLink>
                 <span>/</span>
                 <span>Review History</span>
               </div>
@@ -3046,7 +3039,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   color: 'var(--aiims-text-heading, #0f172a)',
                 }}
               >
-                Review History ({historyTotal})
+                Review History ({formatCount(history.data?.total, history.error !== null)})
               </h1>
               <p
                 style={{
@@ -3055,8 +3048,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   color: 'var(--aiims-text-secondary, #64748b)',
                 }}
               >
-                Evaluation records from PostgreSQL. Click any row to open the workspace or quick
-                preview.
+                Click any row to open the workspace or a quick preview.
               </p>
             </div>
 
@@ -3070,20 +3062,17 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               ).map((pill) => {
                 const active = historyStatusFilter === pill.id;
                 return (
-                  <button
+                  <AppLink
                     key={pill.id}
-                    type="button"
-                    onClick={() => {
-                      setHistoryStatusFilter(pill.id);
-                      setHistoryPage(1);
-                    }}
+                    href={getTabPath('history', { status: pill.id, page: 1 })}
+                    onNavigate={openPath}
                     style={{
                       padding: '6px 12px',
                       borderRadius: '8px',
                       border: active
-                        ? '1px solid #059669'
+                        ? '1px solid #047857'
                         : '1px solid var(--aiims-border-card, #cbd5e1)',
-                      backgroundColor: active ? '#059669' : 'var(--aiims-bg-card, #ffffff)',
+                      backgroundColor: active ? '#047857' : 'var(--aiims-bg-card, #ffffff)',
                       color: active ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
                       fontSize: '12.5px',
                       fontWeight: 700,
@@ -3091,7 +3080,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                     }}
                   >
                     {pill.label}
-                  </button>
+                  </AppLink>
                 );
               })}
             </div>
@@ -3125,6 +3114,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 type="text"
                 aria-label="Search review history"
                 placeholder="Search by student, task, prompt, or feedback..."
+                maxLength={SEARCH_MAX_LENGTH}
                 value={historySearchInput}
                 onChange={(e) => setHistorySearchInput(e.target.value)}
                 style={{
@@ -3139,6 +3129,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               {historySearchInput && (
                 <button
                   type="button"
+                  aria-label="Clear history search"
                   onClick={() => setHistorySearchInput('')}
                   style={{
                     background: 'none',
@@ -3157,7 +3148,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               value={historyModuleFilter}
               onChange={(e) => {
                 setHistoryModuleFilter(e.target.value as any);
-                setHistoryPage(1);
+                restartHistory();
               }}
               style={{
                 padding: '7px 10px',
@@ -3178,8 +3169,8 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               aria-label="History rows per page"
               value={historyLimit}
               onChange={(e) => {
-                setHistoryLimit(Number(e.target.value) as 25 | 50 | 100);
-                setHistoryPage(1);
+                setHistoryLimit(Number(e.target.value) as PageSize);
+                restartHistory();
               }}
               style={{
                 padding: '7px 10px',
@@ -3204,7 +3195,21 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               overflow: 'hidden',
             }}
           >
-            {historyLoading ? (
+            {history.error && history.data && (
+              <StaffLoadError
+                message={history.error}
+                onRetry={history.reload}
+                loading={history.loading}
+                stale
+              />
+            )}
+            {history.error && !history.data ? (
+              <StaffLoadError
+                message={history.error}
+                onRetry={history.reload}
+                loading={history.loading}
+              />
+            ) : !history.data ? (
               <div
                 style={{
                   padding: '40px 20px',
@@ -3214,7 +3219,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 }}
               >
                 <RefreshCw size={22} className="aiims-spin" style={{ margin: '0 auto 10px' }} />
-                <div>Loading evaluation history from PostgreSQL...</div>
+                <div>Loading review history...</div>
               </div>
             ) : historyItems.length === 0 ? (
               <div
@@ -3232,11 +3237,9 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                     color: 'var(--aiims-text-heading, #1e293b)',
                   }}
                 >
-                  No finalized evaluations found
+                  {historyEmptyCopy.title}
                 </div>
-                <p style={{ margin: '4px 0 0', fontSize: '12.5px' }}>
-                  Completed evaluations appear here automatically once finalized.
-                </p>
+                <p style={{ margin: '4px 0 0', fontSize: '12.5px' }}>{historyEmptyCopy.hint}</p>
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
@@ -3308,7 +3311,12 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                             >
                               {item.learnerName}
                             </div>
-                            <div style={{ fontSize: '11px', color: '#64748b' }}>
+                            <div
+                              style={{
+                                fontSize: '11px',
+                                color: 'var(--aiims-text-secondary, #64748b)',
+                              }}
+                            >
                               {item.learnerEmail || '—'}
                             </div>
                           </td>
@@ -3327,15 +3335,25 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                                 padding: '2px 8px',
                                 borderRadius: '6px',
                                 fontWeight: 800,
-                                backgroundColor: item.evaluationScore > 95 ? '#ecfdf5' : '#eff6ff',
-                                color: item.evaluationScore > 95 ? '#059669' : '#0284c7',
+                                backgroundColor:
+                                  item.evaluationScore > 95
+                                    ? 'var(--aiims-token-mint-bg, #ecfdf5)'
+                                    : 'var(--aiims-token-sky-bg, #eff6ff)',
+                                color:
+                                  item.evaluationScore > 95
+                                    ? 'var(--aiims-token-mint-text, #047857)'
+                                    : 'var(--aiims-token-sky-text, #0369a1)',
                               }}
                             >
                               {item.evaluationScore}%
                             </span>
                           </td>
                           <td
-                            style={{ padding: '10px 14px', color: '#64748b', whiteSpace: 'nowrap' }}
+                            style={{
+                              padding: '10px 14px',
+                              color: 'var(--aiims-text-secondary, #64748b)',
+                              whiteSpace: 'nowrap',
+                            }}
                           >
                             {formatDateTime(item.reviewedDate)}
                           </td>
@@ -3372,7 +3390,8 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                               <Button
                                 variant="primary"
                                 size="sm"
-                                onClick={() => handleOpenSubmissionReview(item.id)}
+                                href={`/staff/review/${item.id}`}
+                                onNavigate={openPath}
                               >
                                 Workspace
                               </Button>
@@ -3438,24 +3457,11 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
       {/* MODAL: VIEW FINALIZED EVALUATION DETAILS                             */}
       {/* ==================================================================== */}
       {viewingHistoryItem && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setViewingHistoryItem(null)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 1000,
-            backgroundColor: 'rgba(15, 23, 42, 0.65)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '20px',
-            backdropFilter: 'blur(3px)',
-          }}
+        <ModalOverlay
+          label={`Evaluation details: ${viewingHistoryItem.taskTitle}`}
+          onClose={() => setViewingHistoryItem(null)}
         >
           <div
-            onClick={(e) => e.stopPropagation()}
             style={{
               backgroundColor: 'var(--aiims-modal-bg, #ffffff)',
               borderRadius: '14px',
@@ -3483,7 +3489,13 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 <h2 style={{ margin: 0, fontSize: '17px', fontWeight: 800 }}>
                   {viewingHistoryItem.taskTitle}
                 </h2>
-                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                <div
+                  style={{
+                    fontSize: '12px',
+                    color: 'var(--aiims-text-secondary, #64748b)',
+                    marginTop: '2px',
+                  }}
+                >
                   Student: {viewingHistoryItem.learnerName} · Evaluated:{' '}
                   {formatDateTime(viewingHistoryItem.reviewedDate)}
                 </div>
@@ -3491,7 +3503,13 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               <button
                 type="button"
                 onClick={() => setViewingHistoryItem(null)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
+                aria-label="Close"
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                }}
               >
                 <X size={18} />
               </button>
@@ -3506,7 +3524,10 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   style={{
                     fontSize: '14px',
                     fontWeight: 800,
-                    color: viewingHistoryItem.evaluationScore > 95 ? '#059669' : '#0284c7',
+                    color:
+                      viewingHistoryItem.evaluationScore > 95
+                        ? 'var(--aiims-token-mint-text, #047857)'
+                        : 'var(--aiims-token-sky-text, #0369a1)',
                   }}
                 >
                   Final Score: {viewingHistoryItem.evaluationScore}%
@@ -3521,7 +3542,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   style={{
                     fontSize: '11.5px',
                     fontWeight: 700,
-                    color: '#64748b',
+                    color: 'var(--aiims-text-secondary, #64748b)',
                     marginBottom: '4px',
                   }}
                 >
@@ -3550,7 +3571,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   style={{
                     fontSize: '11.5px',
                     fontWeight: 700,
-                    color: '#64748b',
+                    color: 'var(--aiims-text-secondary, #64748b)',
                     marginBottom: '4px',
                   }}
                 >
@@ -3595,7 +3616,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               </div>
             </div>
           </div>
-        </div>
+        </ModalOverlay>
       )}
 
       {/* ==================================================================== */}
@@ -3621,7 +3642,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   color: 'var(--aiims-text-heading, #0f172a)',
                 }}
               >
-                Evaluator Notifications &amp; Review Alerts
+                Notifications
               </h1>
               <p
                 style={{
@@ -3630,19 +3651,19 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                   color: 'var(--aiims-text-secondary, #64748b)',
                 }}
               >
-                Real-time PostgreSQL queue alerts for awaiting student Clarity and Focus
-                evaluations.
+                Student Clarity and Focus submissions waiting for your evaluation.
               </p>
             </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={fetchDashboard}
-              icon={<RefreshCw size={14} />}
-            >
-              Refresh Alerts
-            </Button>
           </div>
+
+          {pendingSummary.error && (
+            <StaffLoadError
+              message={pendingSummary.error}
+              onRetry={pendingSummary.refresh}
+              loading={pendingSummary.loading}
+              stale={pending !== null}
+            />
+          )}
 
           <div
             style={{
@@ -3651,131 +3672,160 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               gap: 12,
             }}
           >
-            <Surface
-              style={{ padding: 16, cursor: 'pointer' }}
-              onClick={() => switchTab('prompts', { promptStatus: 'pending', promptModule: 'all' })}
+            <AppLink
+              href={getTabPath('prompts', { status: 'pending', module: 'all', page: 1 })}
+              onNavigate={openPath}
+              style={{ color: 'inherit' }}
             >
-              <div
-                style={{
-                  fontSize: 11,
-                  fontWeight: 800,
-                  color: '#d97706',
-                  textTransform: 'uppercase',
-                }}
-              >
-                Total Pending Queue
-              </div>
-              <div style={{ fontSize: 26, fontWeight: 800, marginTop: 4 }}>
-                {pendingNotifications.totalPending}
-              </div>
-              <div style={{ fontSize: 12, color: '#0284c7', fontWeight: 700, marginTop: 6 }}>
-                Open all pending →
-              </div>
-            </Surface>
-            <Surface
-              style={{ padding: 16, cursor: 'pointer' }}
-              onClick={() =>
-                switchTab('prompts', { promptStatus: 'pending', promptModule: 'CLARITY' })
-              }
-            >
-              <div
-                style={{
-                  fontSize: 11,
-                  fontWeight: 800,
-                  color: '#2563eb',
-                  textTransform: 'uppercase',
-                }}
-              >
-                Clarity Queue
-              </div>
-              <div style={{ fontSize: 26, fontWeight: 800, marginTop: 4 }}>
-                {pendingNotifications.clarityPending}
-              </div>
-              <div style={{ fontSize: 12, color: '#2563eb', fontWeight: 700, marginTop: 6 }}>
-                Open Clarity reviews →
-              </div>
-            </Surface>
-            <Surface
-              style={{ padding: 16, cursor: 'pointer' }}
-              onClick={() =>
-                switchTab('prompts', { promptStatus: 'pending', promptModule: 'FOCUS' })
-              }
-            >
-              <div
-                style={{
-                  fontSize: 11,
-                  fontWeight: 800,
-                  color: '#7c3aed',
-                  textTransform: 'uppercase',
-                }}
-              >
-                Focus Queue
-              </div>
-              <div style={{ fontSize: 26, fontWeight: 800, marginTop: 4 }}>
-                {pendingNotifications.focusPending}
-              </div>
-              <div style={{ fontSize: 12, color: '#7c3aed', fontWeight: 700, marginTop: 6 }}>
-                Open Focus reviews →
-              </div>
-            </Surface>
-          </div>
-
-          {pendingNotifications.learnersWithPending &&
-            pendingNotifications.learnersWithPending.length > 0 && (
-              <Surface style={{ padding: 18 }}>
-                <h2
-                  style={{
-                    fontSize: 15,
-                    fontWeight: 800,
-                    margin: '0 0 12px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                  }}
-                >
-                  <Users size={16} color="#4f46e5" />
-                  Student-Wise Pending Counts
-                </h2>
+              <Surface style={{ padding: 16, cursor: 'pointer' }}>
                 <div
                   style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-                    gap: 10,
+                    fontSize: 11,
+                    fontWeight: 800,
+                    color: 'var(--aiims-token-sunshine-accent, #d97706)',
+                    textTransform: 'uppercase',
                   }}
                 >
-                  {pendingNotifications.learnersWithPending.map((lr: any) => (
-                    <button
-                      key={lr.learnerId}
-                      type="button"
-                      onClick={() =>
-                        handleOpenSubmissionReview(lr.latestPendingSubmissionId || lr.learnerId)
-                      }
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        padding: '10px 12px',
-                        borderRadius: 10,
-                        border: '1px solid var(--aiims-border-card, #e2e8f0)',
-                        backgroundColor: 'var(--aiims-bg-card, #ffffff)',
-                        cursor: 'pointer',
-                        textAlign: 'left',
-                      }}
-                    >
-                      <div style={{ minWidth: 0, marginRight: 8 }}>
-                        <div style={{ fontWeight: 700, fontSize: 13 }}>{lr.learnerName}</div>
-                        <div style={{ fontSize: 11.5, color: '#64748b' }}>
-                          Clarity: {lr.clarityPending} · Focus: {lr.focusPending}
-                        </div>
-                      </div>
-                      <Badge variant="warning" size="sm">
-                        {lr.pendingCount} pending
-                      </Badge>
-                    </button>
-                  ))}
+                  Total Pending Queue
+                </div>
+                <div style={{ fontSize: 26, fontWeight: 800, marginTop: 4 }}>
+                  {formatCount(pending?.totalPending, pendingFailed)}
+                </div>
+                <div
+                  style={{
+                    fontSize: 12,
+                    color: 'var(--aiims-token-sky-accent, #0284c7)',
+                    fontWeight: 700,
+                    marginTop: 6,
+                  }}
+                >
+                  Open all pending →
                 </div>
               </Surface>
-            )}
+            </AppLink>
+            <AppLink
+              href={getTabPath('prompts', { status: 'pending', module: 'CLARITY', page: 1 })}
+              onNavigate={openPath}
+              style={{ color: 'inherit' }}
+            >
+              <Surface style={{ padding: 16, cursor: 'pointer' }}>
+                <div
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 800,
+                    color: 'var(--aiims-token-sky-accent, #2563eb)',
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  Clarity Queue
+                </div>
+                <div style={{ fontSize: 26, fontWeight: 800, marginTop: 4 }}>
+                  {formatCount(pending?.clarityPending, pendingFailed)}
+                </div>
+                <div
+                  style={{
+                    fontSize: 12,
+                    color: 'var(--aiims-token-sky-accent, #2563eb)',
+                    fontWeight: 700,
+                    marginTop: 6,
+                  }}
+                >
+                  Open Clarity reviews →
+                </div>
+              </Surface>
+            </AppLink>
+            <AppLink
+              href={getTabPath('prompts', { status: 'pending', module: 'FOCUS', page: 1 })}
+              onNavigate={openPath}
+              style={{ color: 'inherit' }}
+            >
+              <Surface style={{ padding: 16, cursor: 'pointer' }}>
+                <div
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 800,
+                    color: 'var(--aiims-token-lavender-accent, #7c3aed)',
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  Focus Queue
+                </div>
+                <div style={{ fontSize: 26, fontWeight: 800, marginTop: 4 }}>
+                  {formatCount(pending?.focusPending, pendingFailed)}
+                </div>
+                <div
+                  style={{
+                    fontSize: 12,
+                    color: 'var(--aiims-token-lavender-accent, #7c3aed)',
+                    fontWeight: 700,
+                    marginTop: 6,
+                  }}
+                >
+                  Open Focus reviews →
+                </div>
+              </Surface>
+            </AppLink>
+          </div>
+
+          {pending?.learnersWithPending && pending.learnersWithPending.length > 0 && (
+            <Surface style={{ padding: 18 }}>
+              <h2
+                style={{
+                  fontSize: 15,
+                  fontWeight: 800,
+                  margin: '0 0 12px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+              >
+                <Users size={16} color="#4f46e5" />
+                Student-Wise Pending Counts
+              </h2>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                  gap: 10,
+                }}
+              >
+                {pending.learnersWithPending.map((lr: any) => (
+                  <AppLink
+                    key={lr.learnerId}
+                    href={
+                      lr.latestPendingSubmissionId
+                        ? `/staff/review/${lr.latestPendingSubmissionId}`
+                        : `/staff/learner/${lr.learnerId}`
+                    }
+                    onNavigate={openPath}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      border: '1px solid var(--aiims-border-card, #e2e8f0)',
+                      backgroundColor: 'var(--aiims-bg-card, #ffffff)',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <div style={{ minWidth: 0, marginRight: 8 }}>
+                      <div style={{ fontWeight: 700, fontSize: 13 }}>{lr.learnerName}</div>
+                      <div
+                        style={{ fontSize: 11.5, color: 'var(--aiims-text-secondary, #64748b)' }}
+                      >
+                        Clarity: {lr.clarityPending} · Focus: {lr.focusPending}
+                      </div>
+                    </div>
+                    <Badge variant="warning" size="sm">
+                      {lr.pendingCount} pending
+                    </Badge>
+                  </AppLink>
+                ))}
+              </div>
+            </Surface>
+          )}
 
           <Surface style={{ padding: 18 }}>
             <h2
@@ -3791,17 +3841,30 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               <Bell size={16} color="#0284c7" />
               Submissions Awaiting Evaluation
             </h2>
-            {pendingNotifications.recentPendingSubmissions.length === 0 ? (
-              <div style={{ padding: 24, textAlign: 'center', color: '#64748b', fontSize: 13 }}>
-                All student submissions have been evaluated.
+            {!pending || pendingRows.length === 0 ? (
+              <div
+                style={{
+                  padding: 24,
+                  textAlign: 'center',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                  fontSize: 13,
+                }}
+              >
+                {!pending
+                  ? pendingFailed
+                    ? 'Submissions could not be loaded. Use Retry above to try again.'
+                    : 'Loading submissions...'
+                  : dashboardStats?.totalSubmissions === 0
+                    ? 'No submissions yet. New student work will appear here.'
+                    : 'All caught up. Every student submission has been evaluated.'}
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {pendingNotifications.recentPendingSubmissions.map((sub: any) => (
-                  <button
+                {pendingRows.map((sub: any) => (
+                  <AppLink
                     key={sub.id}
-                    type="button"
-                    onClick={() => handleOpenSubmissionReview(sub.id)}
+                    href={`/staff/review/${sub.id}`}
+                    onNavigate={openPath}
                     style={{
                       display: 'flex',
                       justifyContent: 'space-between',
@@ -3824,7 +3887,13 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                       >
                         {sub.taskTitle || sub.taskId}
                       </div>
-                      <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+                      <div
+                        style={{
+                          fontSize: 12,
+                          color: 'var(--aiims-text-secondary, #64748b)',
+                          marginTop: 2,
+                        }}
+                      >
                         {sub.learnerName} ({sub.learnerEmail}) • {sub.module}
                       </div>
                     </div>
@@ -3832,7 +3901,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                       style={{
                         fontSize: 12,
                         fontWeight: 700,
-                        color: '#0284c7',
+                        color: 'var(--aiims-token-sky-accent, #0284c7)',
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: 4,
@@ -3840,7 +3909,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                     >
                       Evaluate Now <ArrowRight size={13} />
                     </span>
-                  </button>
+                  </AppLink>
                 ))}
               </div>
             )}

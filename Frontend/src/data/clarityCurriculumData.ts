@@ -38,7 +38,7 @@ export interface ClarityRichMetadata {
   expectedOutputType:
     'prompt' | 'website' | 'schema' | 'workflow' | 'image' | 'code' | 'markdown' | 'svg';
   expectedOutputPreview: string;
-  visualReference: ClarityVisualReference;
+  visualReference?: ClarityVisualReference;
 }
 
 export const CLARITY_30_METADATA: Record<string, ClarityRichMetadata> = {
@@ -1042,6 +1042,25 @@ Transaction Log: Signed with HMAC hash for audit.`,
 
 export const CLARITY_CURRICULUM_DATA: Record<string, ClarityRichMetadata> = CLARITY_30_METADATA;
 
+type CourseContext = Pick<
+  ClarityRichMetadata,
+  'industry' | 'whoNeedsIt' | 'problem' | 'whyItMatters'
+>;
+
+const SECURITY_COURSE_CONTEXT: CourseContext = {
+  industry: 'Cybersecurity & AI Defense',
+  whoNeedsIt: 'Anyone who builds, approves or uses AI systems that handle real data.',
+  problem: 'AI systems can leak data or be tricked into actions that nobody approved.',
+  whyItMatters: 'Finding weaknesses early is cheaper and safer than dealing with an incident.',
+};
+
+const IOT_COURSE_CONTEXT: CourseContext = {
+  industry: 'IoT & Edge AI',
+  whoNeedsIt: 'Anyone who plans, builds or runs connected devices.',
+  problem: 'Devices have little power and memory, and networks and sensors fail.',
+  whyItMatters: 'Good choices at the start decide whether devices keep working in the field.',
+};
+
 /**
  * Returns rich real-world metadata for any Clarity question, with robust fallback.
  */
@@ -1051,6 +1070,27 @@ export function getClarityQuestionMetadata(
 ): ClarityRichMetadata {
   if (CLARITY_30_METADATA[questionId]) {
     return CLARITY_30_METADATA[questionId];
+  }
+
+  const courseContext = questionId.startsWith('clarity-sec-')
+    ? SECURITY_COURSE_CONTEXT
+    : questionId.startsWith('clarity-iot-')
+      ? IOT_COURSE_CONTEXT
+      : null;
+  if (courseContext) {
+    return {
+      questionId,
+      ...courseContext,
+      missionSummary: title || 'Answer the question using the scenario.',
+      missionSteps: [
+        'Read the scenario and note the facts and figures it gives you.',
+        'Answer every part of the task and give your reasons.',
+        'Check that you covered every part of the task before you submit.',
+      ],
+      expectedOutputType: 'prompt',
+      expectedOutputPreview:
+        'A short written answer that refers to the scenario.\nCover every part of the task, and show your working for any calculation.',
+    };
   }
 
   // Graceful fallback for any dynamic or newly added question

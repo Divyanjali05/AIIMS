@@ -27,6 +27,7 @@ export interface JwtPayload {
   userId?: string;
   email?: string;
   role?: UserRole;
+  purpose?: string;
   sessionId?: string;
   deviceIdHash?: string;
   iat?: number;
@@ -93,6 +94,10 @@ export const authenticateStudent = async (
 
     // 3. Verify token signature and expiration cryptographically (empty token fails to catch)
     const decoded = jwt.verify(token, config.jwtSecret) as JwtPayload;
+    if (decoded && decoded.purpose) {
+      // Domain-scoped challenge tokens (e.g. 'totp_login') must never authenticate API requests
+      return next();
+    }
     if (decoded && decoded.email && typeof decoded.email === 'string') {
       const email = decoded.email.toLowerCase().trim();
       req.userEmail = email;
@@ -124,16 +129,6 @@ export const authenticateStudent = async (
             status: 403,
             error: 'Account has been disabled. Please contact support.',
             code: 'ACCOUNT_DISABLED',
-          };
-          return next();
-        }
-
-        // 4b. Unverified Learner Guard (Email OTP must be completed before accessing protected routes)
-        if (dbUser.role === 'learner' && dbUser.emailVerified === false) {
-          req.authError = {
-            status: 403,
-            error: 'Please verify your email address before accessing AIIMS.',
-            code: 'EMAIL_NOT_VERIFIED',
           };
           return next();
         }

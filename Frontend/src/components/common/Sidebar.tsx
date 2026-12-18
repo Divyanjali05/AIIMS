@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   Home,
   Route,
@@ -30,7 +30,11 @@ import {
   isWalletUnlocked,
   getCompletedQuestionsCount,
 } from '../../config/canonicalCurriculum';
+import { FEATURE_NAMES, NamedFeature } from '../../config/featureNames';
 import { AiimsLogo } from './AiimsLogo';
+import { Button } from './Button';
+import { Modal } from './Modal';
+import { TabLink } from './TabLink';
 
 export interface SidebarProps {
   activeTab: string;
@@ -73,7 +77,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     targetTab: string;
     featureTab: string;
   } | null>(null);
-  const [hoveredItemId, setHoveredItemId] = useState<string | null>(null);
+  // The tooltip is positioned against the viewport because the nav list clips overflow
+  const [hoveredItem, setHoveredItem] = useState<{ id: string; top: number; left: number } | null>(
+    null
+  );
 
   const isAssessmentDone = state?.assessment?.status === 'completed';
   const userName = state?.profile?.name ? state.profile.name.split(' ')[0] : 'Learner';
@@ -81,11 +88,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const walletUnlocked = isWalletUnlocked(state);
   const completedQuestionsCount = getCompletedQuestionsCount(state);
 
-  const createNavItem = (id: string, label: string, icon: any, customBadge?: string): NavItem => {
+  const createNavItem = (id: NamedFeature, icon: any, customBadge?: string): NavItem => {
     const access = getFeatureAccess(id, state);
     return {
       id,
-      label,
+      label: FEATURE_NAMES[id],
       icon,
       locked: !access.unlocked,
       badge: customBadge,
@@ -112,26 +119,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const navGroups: NavGroup[] = [
     {
       group: 'WORKSPACE',
-      items: [
-        createNavItem('home', 'Home', Home),
-        createNavItem('journey', 'My AI Journey', Route),
-      ],
+      items: [createNavItem('home', Home), createNavItem('journey', Route)],
     },
     {
       group: 'LEVEL 1: UNDERSTAND & DEVELOP',
       items: [
-        createNavItem(
-          'assessment',
-          'Baseline Assessment',
-          ClipboardCheck,
-          isAssessmentDone ? '✓' : 'Start'
-        ),
-        createNavItem('analysis', 'My AI Profile', BarChart3),
-        createNavItem('clarity', 'Clarity', Compass),
-        createNavItem('focus', 'Focus', Target),
+        createNavItem('assessment', ClipboardCheck, isAssessmentDone ? '✓' : 'Start'),
+        createNavItem('analysis', BarChart3),
+        createNavItem('clarity', Compass),
+        createNavItem('focus', Target),
         createNavItem(
           'wallet',
-          'AI Tools',
           Wallet,
           !walletUnlocked
             ? `${completedQuestionsCount}/${MIN_COMPLETED_QUESTIONS_FOR_WALLET}`
@@ -141,42 +139,43 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       group: 'LEVEL 2: DISCOVER & INVESTIGATE',
-      items: [
-        createNavItem('radar', 'AI Radar', Radar),
-        createNavItem('relevance', 'AI Relevance', Sparkles),
-      ],
+      items: [createNavItem('radar', Radar), createNavItem('relevance', Sparkles)],
     },
     {
       group: 'LEVEL 3: BUILD & SOLVE',
-      items: [createNavItem('solver', 'Solve', Wrench), createNavItem('build', 'Build', Layers)],
+      items: [createNavItem('solver', Wrench), createNavItem('build', Layers)],
     },
     {
       group: 'LEVEL 4: IMPROVE & MASTER',
-      items: [createNavItem('mentor', 'Improve', MessageCircle)],
+      items: [createNavItem('mentor', MessageCircle)],
     },
     {
       group: 'SUBMISSIONS & RESULTS',
-      items: [
-        createNavItem('submissions', 'My Submissions', FileText),
-        createNavItem('results', 'My Results / Feedback', Award),
-      ],
+      items: [createNavItem('submissions', FileText), createNavItem('results', Award)],
     },
     {
       group: 'ACCOUNT',
       items: [
         createNavItem(
           'credits',
-          'AI Wallet / Credits',
           Coins,
           !isAuthLoading &&
             typeof (state?.credits?.balance ?? state?.profile?.aiimsCredits) === 'number'
             ? `${state?.credits?.balance ?? state?.profile?.aiimsCredits}`
             : undefined
         ),
-        createNavItem('settings', 'Profile / Settings', Settings),
+        createNavItem('settings', Settings),
       ],
     },
   ];
+
+  const closeLockedModal = useCallback(() => setLockedModal(null), []);
+
+  const leaveLockedModalFor = (tab: string) => {
+    setLockedModal(null);
+    setActiveTab(tab);
+    if (onClose) onClose();
+  };
 
   const handleNavClick = (item: NavItem) => {
     if (item.locked) {
@@ -207,6 +206,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     >
       {/* Scrollable Navigation Groups */}
       <div
+        className={collapsed ? 'aiims-hide-scrollbar' : undefined}
         style={{
           display: 'flex',
           flexDirection: 'column',
@@ -271,13 +271,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <div
                       key={item.id}
                       style={{ position: 'relative' }}
-                      onMouseEnter={() => setHoveredItemId(item.id)}
-                      onMouseLeave={() => setHoveredItemId(null)}
+                      onMouseEnter={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        setHoveredItem({
+                          id: item.id,
+                          top: rect.top + rect.height / 2,
+                          left: rect.right + 10,
+                        });
+                      }}
+                      onMouseLeave={() => setHoveredItem(null)}
                     >
-                      <button
-                        type="button"
-                        onClick={() => handleNavClick(item)}
-                        aria-label={item.label}
+                      <TabLink
+                        tab={item.id}
+                        onNavigate={() => handleNavClick(item)}
+                        aria-label={item.locked ? `${item.label} (locked)` : item.label}
+                        aria-current={isActive ? 'page' : undefined}
                         title={
                           !collapsed
                             ? item.locked && item.lockMsg
@@ -443,18 +451,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             ) : null}
                           </div>
                         )}
-                      </button>
+                      </TabLink>
 
                       {/* Floating Tooltip in Collapsed Mode */}
-                      {collapsed && hoveredItemId === item.id && (
+                      {collapsed && hoveredItem?.id === item.id && (
                         <div
                           className="aiims-nav-tooltip"
                           style={{
-                            position: 'absolute',
-                            left: '100%',
-                            top: '50%',
+                            position: 'fixed',
+                            left: `${hoveredItem.left}px`,
+                            top: `${hoveredItem.top}px`,
                             transform: 'translateY(-50%)',
-                            marginLeft: '10px',
                             backgroundColor: 'var(--aiims-modal-bg, #ffffff)',
                             border: '1px solid var(--aiims-modal-border, #e2e8f0)',
                             borderRadius: '8px',
@@ -729,6 +736,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Navigation Content Area */}
         <div
+          className={isCollapsed ? 'aiims-hide-scrollbar' : undefined}
           style={{
             flex: 1,
             padding: isCollapsed ? '12px 8px' : '14px 12px',
@@ -803,153 +811,43 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Locked Feature Guidance Modal */}
       {lockedModal && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            width: '100%',
-            height: '100%',
-            backgroundColor: 'rgba(15, 23, 42, 0.65)',
-            backdropFilter: 'blur(3px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 10000,
-            padding: '16px',
-          }}
-        >
-          <div
-            style={{
-              backgroundColor: 'var(--aiims-modal-bg, #ffffff)',
-              borderRadius: '16px',
-              border: '1px solid var(--aiims-modal-border, #e2e8f0)',
-              boxShadow: 'var(--aiims-shadow-modal, 0 20px 40px rgba(0, 0, 0, 0.2))',
-              maxWidth: '440px',
-              width: '100%',
-              padding: '24px',
-              position: 'relative',
-            }}
-          >
-            <button
-              onClick={() => setLockedModal(null)}
-              style={{
-                position: 'absolute',
-                top: '16px',
-                right: '16px',
-                border: 'none',
-                background: 'none',
-                cursor: 'pointer',
-                color: 'var(--aiims-text-muted, #94a3b8)',
-              }}
-            >
-              <X size={18} />
-            </button>
-
-            <div
-              style={{
-                width: '42px',
-                height: '42px',
-                borderRadius: '10px',
-                backgroundColor: 'var(--aiims-accent-glow, #eef2ff)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                marginBottom: '14px',
-              }}
-            >
-              <Lock size={20} color="var(--aiims-primary, #6366f1)" />
-            </div>
-
-            <h3
-              style={{
-                margin: '0 0 6px 0',
-                fontSize: '18px',
-                fontWeight: 800,
-                color: 'var(--aiims-text-heading, #0f172a)',
-                fontFamily: "'Fredoka', sans-serif",
-              }}
-            >
+        <Modal
+          isOpen
+          onClose={closeLockedModal}
+          title={
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+              <Lock size={18} color="var(--aiims-primary, #6366f1)" aria-hidden="true" />
               {lockedModal.title} is Locked
-            </h3>
-
-            <p
-              style={{
-                margin: '0 0 20px 0',
-                fontSize: '13.5px',
-                color: 'var(--aiims-text-secondary, #475569)',
-                lineHeight: 1.5,
-              }}
-            >
-              {lockedModal.message}
-            </p>
-
+            </span>
+          }
+          maxWidth="440px"
+          zIndex={10000}
+          footer={
             <div
               style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', flexWrap: 'wrap' }}
             >
-              <button
-                type="button"
-                onClick={() => setLockedModal(null)}
-                style={{
-                  padding: '8px 14px',
-                  borderRadius: '8px',
-                  border: '1px solid var(--aiims-border-card, #cbd5e1)',
-                  backgroundColor: 'var(--aiims-bg-card, #ffffff)',
-                  color: 'var(--aiims-text-secondary, #475569)',
-                  fontSize: '13px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
+              <Button variant="ghost" size="sm" onClick={closeLockedModal}>
                 Close
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab(lockedModal.featureTab);
-                  setLockedModal(null);
-                  if (onClose) onClose();
-                }}
-                style={{
-                  padding: '8px 14px',
-                  borderRadius: '8px',
-                  border: '1px solid var(--aiims-border-card, #cbd5e1)',
-                  backgroundColor: 'var(--aiims-bg-card-hover, #f8fafc)',
-                  color: 'var(--aiims-text-secondary, #475569)',
-                  fontSize: '13px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => leaveLockedModalFor(lockedModal.featureTab)}
               >
                 Explore Details
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab(lockedModal.targetTab);
-                  setLockedModal(null);
-                  if (onClose) onClose();
-                }}
-                style={{
-                  padding: '8px 16px',
-                  borderRadius: '8px',
-                  border: 'none',
-                  backgroundColor: 'var(--aiims-primary, #6366f1)',
-                  color: '#ffffff',
-                  fontSize: '13px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                }}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => leaveLockedModalFor(lockedModal.targetTab)}
               >
-                <span>{lockedModal.unlockAction}</span>
-                <ArrowRight size={14} />
-              </button>
+                {lockedModal.unlockAction} <ArrowRight size={14} aria-hidden="true" />
+              </Button>
             </div>
-          </div>
-        </div>
+          }
+        >
+          {lockedModal.message}
+        </Modal>
       )}
     </>
   );

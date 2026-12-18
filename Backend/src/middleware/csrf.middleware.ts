@@ -1,10 +1,23 @@
+import crypto from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import { doubleCsrf } from 'csrf-csrf';
 import { config } from '../config/env';
 import { isAllowedOrigin } from '../config/cors';
 import { getTrustedClientIp } from '../utils/clientIp';
 
-const CSRF_SECRET = config.jwtSecret || 'aiims-default-csrf-secret-key-32chars!';
+export function resolveCsrfSecret(): string {
+  const dedicated = process.env.CSRF_SECRET?.trim();
+  if (dedicated && dedicated.length >= 32) {
+    return dedicated;
+  }
+  const jwtSecret = config.jwtSecret?.trim();
+  if (!jwtSecret) {
+    throw new Error('FATAL: Missing cryptographic secret material for CSRF protection.');
+  }
+  return crypto.createHmac('sha256', jwtSecret).update('aiims-csrf-double-submit-v1').digest('hex');
+}
+
+const CSRF_SECRET = resolveCsrfSecret();
 
 /**
  * Double-submit cookie CSRF protection instance.
@@ -163,6 +176,6 @@ export const csrfMiddleware = (req: Request, res: Response, next: NextFunction) 
  * Controller to issue a fresh CSRF token to frontend clients.
  */
 export const getCsrfTokenHandler = (req: Request, res: Response) => {
-  const token = generateCsrfToken(req, res);
+  const token = generateCsrfToken(req, res, { overwrite: true });
   return res.json({ csrfToken: token });
 };

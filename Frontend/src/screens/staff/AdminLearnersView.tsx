@@ -34,6 +34,11 @@ import {
   validateCreditAdjustmentInput,
   createAdjustmentIdempotencyKey,
 } from '../../utils/adminCreditAdjustment';
+import { ModalOverlay } from '../../components/common/ModalOverlay';
+import { InlineAlert } from '../../components/common/InlineAlert';
+import { formatDate, formatDateTime } from '../../utils/formatDate';
+import { LEGACY_SCORE_LABELS, LEGACY_SCORE_ORDER } from '../../services/assessmentScoring';
+import { REVIEW_STAGE_LABEL, getReviewStage } from '../../utils/submissionStatus';
 
 export interface LearnerSummary {
   id: string;
@@ -89,6 +94,9 @@ export const AdminLearnersView: React.FC = () => {
   // Safe Delete Confirmation Modal
   const [deleteTarget, setDeleteTarget] = useState<LearnerSummary | null>(null);
   const [submittingDelete, setSubmittingDelete] = useState<boolean>(false);
+
+  // Error from the open status, device or delete dialog
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Admin Credit Adjustment Modal
   const [creditAdjustTarget, setCreditAdjustTarget] = useState<{
@@ -180,6 +188,11 @@ export const AdminLearnersView: React.FC = () => {
     fetchBillingSummary();
   }, []);
 
+  // Each dialog starts without the previous dialog's error
+  useEffect(() => {
+    setActionError(null);
+  }, [statusActionTarget, deviceResetTarget, deleteTarget]);
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setPage(1);
@@ -205,6 +218,7 @@ export const AdminLearnersView: React.FC = () => {
   const handleToggleStatus = async () => {
     if (!statusActionTarget) return;
     setSubmittingStatus(true);
+    setActionError(null);
     try {
       const targetState = !statusActionTarget.isActive;
       const res = await apiClient.adminUpdateLearnerStatus(
@@ -225,10 +239,10 @@ export const AdminLearnersView: React.FC = () => {
           });
         }
       } else {
-        setErrorBanner(res?.error || 'Failed to update status.');
+        setActionError(res?.error || 'Failed to update status.');
       }
     } catch (err: any) {
-      setErrorBanner(err?.message || 'Error modifying account status.');
+      setActionError(err?.message || 'Error modifying account status.');
     } finally {
       setSubmittingStatus(false);
     }
@@ -237,6 +251,7 @@ export const AdminLearnersView: React.FC = () => {
   const handleDeviceReset = async () => {
     if (!deviceResetTarget) return;
     setSubmittingDeviceReset(true);
+    setActionError(null);
     try {
       const res = await apiClient.adminResetUserDevice(
         deviceResetTarget.id,
@@ -249,10 +264,10 @@ export const AdminLearnersView: React.FC = () => {
         setDeviceResetTarget(null);
         fetchLearners();
       } else {
-        setErrorBanner(res?.error || 'Failed to reset device binding.');
+        setActionError(res?.error || 'Failed to reset device binding.');
       }
     } catch (err: any) {
-      setErrorBanner(err?.message || 'Error resetting device.');
+      setActionError(err?.message || 'Error resetting device.');
     } finally {
       setSubmittingDeviceReset(false);
     }
@@ -261,6 +276,7 @@ export const AdminLearnersView: React.FC = () => {
   const handleDeleteUser = async () => {
     if (!deleteTarget) return;
     setSubmittingDelete(true);
+    setActionError(null);
     try {
       const res = await apiClient.adminDeleteUser(deleteTarget.id);
       if (res && res.success) {
@@ -268,10 +284,10 @@ export const AdminLearnersView: React.FC = () => {
         setDeleteTarget(null);
         fetchLearners();
       } else {
-        setErrorBanner(res?.error || 'Failed to delete user account.');
+        setActionError(res?.error || 'Failed to delete user account.');
       }
     } catch (err: any) {
-      setErrorBanner(err?.message || 'Error deleting user account.');
+      setActionError(err?.message || 'Error deleting user account.');
     } finally {
       setSubmittingDelete(false);
     }
@@ -429,7 +445,7 @@ export const AdminLearnersView: React.FC = () => {
             Users (Students)
           </h2>
           <p style={{ color: 'var(--text-secondary, #64748b)', fontSize: 13, margin: '4px 0 0' }}>
-            Directory of registered Student accounts in PostgreSQL.
+            Directory of registered Student accounts.
           </p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -463,7 +479,14 @@ export const AdminLearnersView: React.FC = () => {
           <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary, #64748b)' }}>
             CIRCULATING BALANCES
           </div>
-          <div style={{ fontSize: 20, fontWeight: 800, marginTop: 4, color: '#6366f1' }}>
+          <div
+            style={{
+              fontSize: 20,
+              fontWeight: 800,
+              marginTop: 4,
+              color: 'var(--aiims-primary, #6366f1)',
+            }}
+          >
             {billingLoading && !billingSummary
               ? 'Loading...'
               : billingError && !billingSummary
@@ -472,10 +495,23 @@ export const AdminLearnersView: React.FC = () => {
           </div>
         </Surface>
         <Surface style={{ padding: 14, borderRadius: 12 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: '#059669' }}>
+          <div
+            style={{
+              fontSize: 11,
+              fontWeight: 700,
+              color: 'var(--aiims-token-mint-accent, #059669)',
+            }}
+          >
             TOTAL CREDIT REWARDS
           </div>
-          <div style={{ fontSize: 20, fontWeight: 800, marginTop: 4, color: '#059669' }}>
+          <div
+            style={{
+              fontSize: 20,
+              fontWeight: 800,
+              marginTop: 4,
+              color: 'var(--aiims-token-mint-accent, #059669)',
+            }}
+          >
             {billingLoading && !billingSummary
               ? 'Loading...'
               : billingError && !billingSummary
@@ -484,8 +520,23 @@ export const AdminLearnersView: React.FC = () => {
           </div>
         </Surface>
         <Surface style={{ padding: 14, borderRadius: 12 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: '#d97706' }}>TOTAL CREDITS USED</div>
-          <div style={{ fontSize: 20, fontWeight: 800, marginTop: 4, color: '#d97706' }}>
+          <div
+            style={{
+              fontSize: 11,
+              fontWeight: 700,
+              color: 'var(--aiims-token-sunshine-accent, #d97706)',
+            }}
+          >
+            TOTAL CREDITS USED
+          </div>
+          <div
+            style={{
+              fontSize: 20,
+              fontWeight: 800,
+              marginTop: 4,
+              color: 'var(--aiims-token-sunshine-accent, #d97706)',
+            }}
+          >
             {billingLoading && !billingSummary
               ? 'Loading...'
               : billingError && !billingSummary
@@ -514,7 +565,37 @@ export const AdminLearnersView: React.FC = () => {
         </Surface>
       </div>
       {billingError && (
-        <div style={{ fontSize: 12, color: '#b45309' }}>Wallet summary notice: {billingError}</div>
+        <div style={{ fontSize: 12, color: 'var(--aiims-card-amber-text, #b45309)' }}>
+          Wallet summary notice: {billingError}
+        </div>
+      )}
+      {billingSummary && (
+        <div
+          style={{
+            fontSize: 12,
+            color: 'var(--text-secondary, #64748b)',
+            marginTop: -8,
+            marginBottom: 16,
+            lineHeight: 1.5,
+          }}
+        >
+          {/* Scope of each card, so the figures can be reconciled (BUG-019) */}
+          Circulating balances = wallets of active learners. Rewards and usage = every ledger entry
+          on the platform, all time. Net ledger (rewards − usage + refunds):{' '}
+          {(
+            billingSummary.netLedgerBalance ??
+            billingSummary.totalEarned - billingSummary.totalSpent + billingSummary.totalRefunded
+          ).toLocaleString()}{' '}
+          AC, of which{' '}
+          {(
+            (billingSummary.netLedgerBalance ??
+              billingSummary.totalEarned -
+                billingSummary.totalSpent +
+                billingSummary.totalRefunded) - billingSummary.circulatingCredits
+          ).toLocaleString()}{' '}
+          AC is outside active learner wallets (staff, deactivated or deleted accounts, and balances
+          set without a ledger entry).
+        </div>
       )}
 
       {/* Notifications / Alerts */}
@@ -526,9 +607,9 @@ export const AdminLearnersView: React.FC = () => {
             justifyContent: 'space-between',
             padding: '12px 16px',
             borderRadius: 8,
-            background: '#fee2e2',
-            border: '1px solid #fecaca',
-            color: '#991b1b',
+            background: 'var(--aiims-card-rose-bg, #fee2e2)',
+            border: '1px solid var(--aiims-card-rose-border, #fecaca)',
+            color: 'var(--aiims-card-rose-text, #991b1b)',
             fontSize: 13,
           }}
         >
@@ -537,8 +618,14 @@ export const AdminLearnersView: React.FC = () => {
             <span>{errorBanner}</span>
           </div>
           <button
+            aria-label="Close"
             onClick={() => setErrorBanner(null)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#991b1b' }}
+            style={{
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--aiims-card-rose-text, #991b1b)',
+            }}
           >
             <X size={14} />
           </button>
@@ -553,9 +640,9 @@ export const AdminLearnersView: React.FC = () => {
             justifyContent: 'space-between',
             padding: '12px 16px',
             borderRadius: 8,
-            background: '#dcfce7',
-            border: '1px solid #bbf7d0',
-            color: '#166534',
+            background: 'var(--aiims-card-mint-bg, #dcfce7)',
+            border: '1px solid var(--aiims-card-mint-border, #bbf7d0)',
+            color: 'var(--aiims-card-mint-text, #166534)',
             fontSize: 13,
           }}
         >
@@ -564,8 +651,14 @@ export const AdminLearnersView: React.FC = () => {
             <span>{successBanner}</span>
           </div>
           <button
+            aria-label="Close"
             onClick={() => setSuccessBanner(null)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#166534' }}
+            style={{
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--aiims-card-mint-text, #166534)',
+            }}
           >
             <X size={14} />
           </button>
@@ -591,6 +684,7 @@ export const AdminLearnersView: React.FC = () => {
               }}
             />
             <input
+              aria-label="Search by learner name, email, or institution..."
               type="text"
               placeholder="Search by learner name, email, or institution..."
               value={search}
@@ -616,6 +710,7 @@ export const AdminLearnersView: React.FC = () => {
               User Type:
             </span>
             <select
+              aria-label="User Type"
               value={trackFilter}
               onChange={(e) => {
                 setTrackFilter(e.target.value);
@@ -643,6 +738,7 @@ export const AdminLearnersView: React.FC = () => {
               Status:
             </span>
             <select
+              aria-label="Status"
               value={statusFilter}
               onChange={(e) => {
                 setStatusFilter(e.target.value);
@@ -752,7 +848,10 @@ export const AdminLearnersView: React.FC = () => {
                     {/* Track & College */}
                     <td style={{ padding: '14px 16px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <GraduationCap size={14} style={{ color: '#0284c7' }} />
+                        <GraduationCap
+                          size={14}
+                          style={{ color: 'var(--aiims-token-sky-accent, #0284c7)' }}
+                        />
                         <span style={{ fontWeight: 500 }}>
                           {learner.track === 'Entrepreneur'
                             ? 'Student'
@@ -808,7 +907,10 @@ export const AdminLearnersView: React.FC = () => {
                         <Smartphone
                           size={14}
                           style={{
-                            color: learner.bindingStatus === 'BOUND' ? '#10b981' : '#94a3b8',
+                            color:
+                              learner.bindingStatus === 'BOUND'
+                                ? 'var(--aiims-token-mint-accent, #10b981)'
+                                : 'var(--aiims-text-muted, #94a3b8)',
                           }}
                         />
                         <span style={{ fontSize: 12, fontWeight: 500 }}>
@@ -828,7 +930,17 @@ export const AdminLearnersView: React.FC = () => {
 
                     {/* Actions */}
                     <td style={{ padding: '14px 16px', textAlign: 'right' }}>
-                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                      {/* Wraps onto two rows instead of pushing past the table edge (BUG-038) */}
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'flex-end',
+                          flexWrap: 'wrap',
+                          gap: 6,
+                          maxWidth: 200,
+                          marginLeft: 'auto',
+                        }}
+                      >
                         <Button
                           onClick={() => handleOpenDetails(learner.id)}
                           variant="secondary"
@@ -859,10 +971,12 @@ export const AdminLearnersView: React.FC = () => {
                           variant={learner.isActive ? 'secondary' : 'primary'}
                           size="sm"
                           title={learner.isActive ? 'Disable Account' : 'Activate Account'}
+                          aria-label={learner.isActive ? 'Disable Account' : 'Activate Account'}
                         >
                           {learner.isActive ? <XCircle size={13} /> : <CheckCircle2 size={13} />}
                         </Button>
                         <Button
+                          aria-label="Delete / Deactivate Account"
                           onClick={() => setDeleteTarget(learner)}
                           variant="danger"
                           size="sm"
@@ -870,16 +984,20 @@ export const AdminLearnersView: React.FC = () => {
                         >
                           <Trash2 size={13} />
                         </Button>
-                        {learner.bindingStatus === 'BOUND' && (
-                          <Button
-                            onClick={() => setDeviceResetTarget(learner)}
-                            variant="secondary"
-                            size="sm"
-                            title="Reset Device Binding"
-                          >
-                            <RotateCcw size={13} />
-                          </Button>
-                        )}
+                        <Button
+                          aria-label="Reset Device Binding"
+                          onClick={() => setDeviceResetTarget(learner)}
+                          disabled={learner.bindingStatus !== 'BOUND'}
+                          variant="secondary"
+                          size="sm"
+                          title={
+                            learner.bindingStatus === 'BOUND'
+                              ? 'Reset Device Binding'
+                              : 'No device is bound to this account'
+                          }
+                        >
+                          <RotateCcw size={13} />
+                        </Button>
                       </div>
                     </td>
                   </tr>
@@ -927,17 +1045,10 @@ export const AdminLearnersView: React.FC = () => {
 
       {/* Learner Profile Details Modal */}
       {selectedLearner && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.65)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: 16,
-          }}
+        <ModalOverlay
+          onClose={() => setSelectedLearner(null)}
+          label={selectedLearner.learner.name}
+          zIndex={1000}
         >
           <Surface
             style={{
@@ -984,6 +1095,7 @@ export const AdminLearnersView: React.FC = () => {
                 </div>
               </div>
               <button
+                aria-label="Close"
                 onClick={() => setSelectedLearner(null)}
                 style={{
                   background: 'none',
@@ -1082,7 +1194,7 @@ export const AdminLearnersView: React.FC = () => {
                     <span style={{ color: 'var(--text-secondary, #64748b)' }}>
                       AI Wallet Balance:
                     </span>
-                    <span style={{ fontWeight: 800, color: '#4f46e5' }}>
+                    <span style={{ fontWeight: 800, color: 'var(--aiims-primary, #4f46e5)' }}>
                       {(selectedLearner.learner.aiimsCredits ?? 0).toLocaleString()} AC
                     </span>
                   </div>
@@ -1098,7 +1210,7 @@ export const AdminLearnersView: React.FC = () => {
                     <span style={{ color: 'var(--text-secondary, #64748b)' }}>
                       Registration Date:
                     </span>
-                    <span>{new Date(selectedLearner.learner.createdAt).toLocaleDateString()}</span>
+                    <span>{formatDate(selectedLearner.learner.createdAt)}</span>
                   </div>
                 </div>
 
@@ -1117,8 +1229,13 @@ export const AdminLearnersView: React.FC = () => {
                 </h4>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12 }}>
                   {selectedLearner.learner.assessmentData?.scores ? (
-                    Object.entries(selectedLearner.learner.assessmentData.scores).map(
-                      ([key, val]: any) => (
+                    Object.entries(selectedLearner.learner.assessmentData.scores)
+                      .sort(
+                        ([a], [b]) =>
+                          (LEGACY_SCORE_ORDER.indexOf(a) + 1 || 99) -
+                          (LEGACY_SCORE_ORDER.indexOf(b) + 1 || 99)
+                      )
+                      .map(([key, val]: any) => (
                         <div key={key}>
                           <div
                             style={{
@@ -1133,7 +1250,7 @@ export const AdminLearnersView: React.FC = () => {
                                 color: 'var(--text-primary, #0f172a)',
                               }}
                             >
-                              {key.replace(/([A-Z])/g, ' $1')}
+                              {LEGACY_SCORE_LABELS[key] || key.replace(/([A-Z])/g, ' $1')}
                             </span>
                             <span style={{ fontWeight: 700 }}>{val}%</span>
                           </div>
@@ -1155,8 +1272,7 @@ export const AdminLearnersView: React.FC = () => {
                             />
                           </div>
                         </div>
-                      )
-                    )
+                      ))
                   ) : (
                     <div style={{ color: 'var(--text-secondary, #64748b)' }}>
                       No diagnostic scores recorded.
@@ -1206,11 +1322,19 @@ export const AdminLearnersView: React.FC = () => {
                             {sub.taskTitle || sub.taskId}
                           </div>
                           <div style={{ fontSize: 11, color: 'var(--text-secondary, #64748b)' }}>
-                            {new Date(sub.submittedAt).toLocaleDateString()} • {sub.status}
+                            {formatDate(sub.submittedAt)} •{' '}
+                            {REVIEW_STAGE_LABEL[getReviewStage(sub.status)]}
                           </div>
                         </div>
                         {typeof sub.score === 'number' && sub.score > 0 && (
-                          <span style={{ fontWeight: 700, color: '#059669' }}>{sub.score}/100</span>
+                          <span
+                            style={{
+                              fontWeight: 700,
+                              color: 'var(--aiims-token-mint-accent, #059669)',
+                            }}
+                          >
+                            {sub.score}/100
+                          </span>
                         )}
                       </div>
                     ))
@@ -1258,7 +1382,10 @@ export const AdminLearnersView: React.FC = () => {
                         </span>
                         <span
                           style={{
-                            color: att.score >= 80 ? '#10b981' : '#f59e0b',
+                            color:
+                              att.score >= 80
+                                ? 'var(--aiims-token-mint-accent, #10b981)'
+                                : 'var(--aiims-token-sunshine-accent, #f59e0b)',
                             fontWeight: 700,
                           }}
                         >
@@ -1272,7 +1399,7 @@ export const AdminLearnersView: React.FC = () => {
                           marginTop: 2,
                         }}
                       >
-                        {new Date(att.submittedAt).toLocaleString()}
+                        {formatDateTime(att.submittedAt)}
                       </div>
                     </div>
                   ))}
@@ -1331,15 +1458,16 @@ export const AdminLearnersView: React.FC = () => {
                             </div>
                             <div style={{ fontSize: 11, color: 'var(--text-secondary, #64748b)' }}>
                               {tx.type} • {tx.balanceBefore} → {tx.balanceAfter} AC •{' '}
-                              {tx.status || 'COMPLETED'} •{' '}
-                              {new Date(tx.createdAt).toLocaleDateString()}
+                              {tx.status || 'COMPLETED'} • {formatDate(tx.createdAt)}
                             </div>
                           </div>
                           <span
                             style={{
                               fontWeight: 700,
                               whiteSpace: 'nowrap',
-                              color: isDebit ? '#d97706' : '#059669',
+                              color: isDebit
+                                ? 'var(--aiims-token-sunshine-accent, #d97706)'
+                                : 'var(--aiims-token-mint-accent, #059669)',
                             }}
                           >
                             {tx.amount === 0
@@ -1388,22 +1516,15 @@ export const AdminLearnersView: React.FC = () => {
               </Button>
             </div>
           </Surface>
-        </div>
+        </ModalOverlay>
       )}
 
       {/* Delete Account Confirmation Modal */}
       {deleteTarget && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1100,
-            padding: 16,
-          }}
+        <ModalOverlay
+          onClose={() => setDeleteTarget(null)}
+          label="Confirm Account Deletion"
+          busy={submittingDelete}
         >
           <Surface style={{ width: '100%', maxWidth: 440, borderRadius: 12, padding: 24 }}>
             <h3
@@ -1419,10 +1540,16 @@ export const AdminLearnersView: React.FC = () => {
             <p style={{ fontSize: 13, color: 'var(--text-secondary, #64748b)', marginBottom: 18 }}>
               Are you sure you want to deactivate <strong>{deleteTarget.name}</strong> (
               {deleteTarget.email}) and revoke all active sessions? Existing prompt submissions and
-              assignments remain preserved in PostgreSQL.
+              assignments remain preserved.
             </p>
+            <InlineAlert message={actionError} style={{ marginBottom: 14 }} />
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-              <Button onClick={() => setDeleteTarget(null)} variant="secondary" size="sm">
+              <Button
+                onClick={() => setDeleteTarget(null)}
+                disabled={submittingDelete}
+                variant="secondary"
+                size="sm"
+              >
                 Cancel
               </Button>
               <Button
@@ -1435,22 +1562,15 @@ export const AdminLearnersView: React.FC = () => {
               </Button>
             </div>
           </Surface>
-        </div>
+        </ModalOverlay>
       )}
 
       {/* Account Status Confirmation Modal */}
       {statusActionTarget && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1100,
-            padding: 16,
-          }}
+        <ModalOverlay
+          onClose={() => setStatusActionTarget(null)}
+          label={statusActionTarget.isActive ? 'Deactivate Account' : 'Activate Account'}
+          busy={submittingStatus}
         >
           <Surface style={{ width: '100%', maxWidth: 440, borderRadius: 12, padding: 24 }}>
             <h3
@@ -1469,10 +1589,14 @@ export const AdminLearnersView: React.FC = () => {
             </p>
 
             <div style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+              <label
+                htmlFor="admin-learners-view-field-1"
+                style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+              >
                 Reason (Optional):
               </label>
               <input
+                id="admin-learners-view-field-1"
                 type="text"
                 placeholder="Reason for status change..."
                 value={statusReason}
@@ -1487,8 +1611,14 @@ export const AdminLearnersView: React.FC = () => {
               />
             </div>
 
+            <InlineAlert message={actionError} style={{ marginBottom: 14 }} />
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-              <Button onClick={() => setStatusActionTarget(null)} variant="secondary" size="sm">
+              <Button
+                onClick={() => setStatusActionTarget(null)}
+                disabled={submittingStatus}
+                variant="secondary"
+                size="sm"
+              >
                 Cancel
               </Button>
               <Button
@@ -1505,22 +1635,15 @@ export const AdminLearnersView: React.FC = () => {
               </Button>
             </div>
           </Surface>
-        </div>
+        </ModalOverlay>
       )}
 
       {/* Device Reset Confirmation Modal */}
       {deviceResetTarget && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1100,
-            padding: 16,
-          }}
+        <ModalOverlay
+          onClose={() => setDeviceResetTarget(null)}
+          label="Reset Device Binding"
+          busy={submittingDeviceReset}
         >
           <Surface style={{ width: '100%', maxWidth: 440, borderRadius: 12, padding: 24 }}>
             <h3
@@ -1540,10 +1663,14 @@ export const AdminLearnersView: React.FC = () => {
             </p>
 
             <div style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+              <label
+                htmlFor="admin-learners-view-field-2"
+                style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}
+              >
                 Reason for Reset:
               </label>
               <input
+                id="admin-learners-view-field-2"
                 type="text"
                 value={deviceResetReason}
                 onChange={(e) => setDeviceResetReason(e.target.value)}
@@ -1557,8 +1684,14 @@ export const AdminLearnersView: React.FC = () => {
               />
             </div>
 
+            <InlineAlert message={actionError} style={{ marginBottom: 14 }} />
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-              <Button onClick={() => setDeviceResetTarget(null)} variant="secondary" size="sm">
+              <Button
+                onClick={() => setDeviceResetTarget(null)}
+                disabled={submittingDeviceReset}
+                variant="secondary"
+                size="sm"
+              >
                 Cancel
               </Button>
               <Button
@@ -1571,23 +1704,15 @@ export const AdminLearnersView: React.FC = () => {
               </Button>
             </div>
           </Surface>
-        </div>
+        </ModalOverlay>
       )}
 
       {/* Admin Credit Adjustment Modal */}
       {creditAdjustTarget && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.55)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1100,
-            padding: 16,
-          }}
+        <ModalOverlay
+          onClose={handleCloseCreditAdjust}
+          label="Adjust Learner AI Credits"
+          busy={submittingCreditAdjust}
         >
           <Surface padding="lg" style={{ width: '100%', maxWidth: 460, borderRadius: 16 }}>
             {!creditAdjustConfirming ? (
@@ -1598,7 +1723,7 @@ export const AdminLearnersView: React.FC = () => {
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-                  <Coins size={20} style={{ color: '#6366f1' }} />
+                  <Coins size={20} style={{ color: 'var(--aiims-primary, #6366f1)' }} />
                   <h3
                     style={{
                       margin: 0,
@@ -1629,9 +1754,9 @@ export const AdminLearnersView: React.FC = () => {
                       marginBottom: 12,
                       padding: '10px 12px',
                       borderRadius: 8,
-                      background: '#fee2e2',
-                      border: '1px solid #fecaca',
-                      color: '#991b1b',
+                      background: 'var(--aiims-card-rose-bg, #fee2e2)',
+                      border: '1px solid var(--aiims-card-rose-border, #fecaca)',
+                      color: 'var(--aiims-card-rose-text, #991b1b)',
                       fontSize: 12.5,
                       display: 'flex',
                       alignItems: 'center',
@@ -1692,7 +1817,7 @@ export const AdminLearnersView: React.FC = () => {
                             fontSize: 12,
                             color:
                               creditAdjustValidation.resultingBalance < 0
-                                ? '#b91c1c'
+                                ? 'var(--aiims-card-rose-text, #b91c1c)'
                                 : 'var(--text-secondary, #475569)',
                           }}
                         >
@@ -1763,7 +1888,10 @@ export const AdminLearnersView: React.FC = () => {
             ) : (
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-                  <AlertTriangle size={20} style={{ color: '#d97706' }} />
+                  <AlertTriangle
+                    size={20}
+                    style={{ color: 'var(--aiims-token-sunshine-accent, #d97706)' }}
+                  />
                   <h3
                     style={{
                       margin: 0,
@@ -1792,9 +1920,9 @@ export const AdminLearnersView: React.FC = () => {
                       marginBottom: 12,
                       padding: '10px 12px',
                       borderRadius: 8,
-                      background: '#fee2e2',
-                      border: '1px solid #fecaca',
-                      color: '#991b1b',
+                      background: 'var(--aiims-card-rose-bg, #fee2e2)',
+                      border: '1px solid var(--aiims-card-rose-border, #fecaca)',
+                      color: 'var(--aiims-card-rose-text, #991b1b)',
                       fontSize: 12.5,
                       display: 'flex',
                       alignItems: 'center',
@@ -1838,7 +1966,10 @@ export const AdminLearnersView: React.FC = () => {
                     <span style={{ color: 'var(--text-secondary, #475569)' }}>Amount</span>
                     <strong
                       style={{
-                        color: (creditAdjustValidation?.delta ?? 0) > 0 ? '#15803d' : '#b45309',
+                        color:
+                          (creditAdjustValidation?.delta ?? 0) > 0
+                            ? 'var(--aiims-card-mint-text, #15803d)'
+                            : 'var(--aiims-card-amber-text, #b45309)',
                       }}
                     >
                       {(creditAdjustValidation?.delta ?? 0) > 0
@@ -1892,7 +2023,7 @@ export const AdminLearnersView: React.FC = () => {
               </div>
             )}
           </Surface>
-        </div>
+        </ModalOverlay>
       )}
     </div>
   );

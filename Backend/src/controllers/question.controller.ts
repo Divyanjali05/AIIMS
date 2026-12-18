@@ -10,7 +10,11 @@ import {
   adminUpdateStatusSchema,
   adminExclusionConfigSchema,
 } from '../schemas/question.schema';
-import { questionBankService } from '../services/questionBank.service';
+import {
+  questionBankService,
+  normalizeClarityTopic,
+  getCanonicalClarityLevel,
+} from '../services/questionBank.service';
 import { aiQuestionGeneratorService } from '../services/aiQuestionGenerator.service';
 import { creditsLedgerService } from '../services/creditsLedger.service';
 import { writeAuditLog } from '../services/auditLog.service';
@@ -23,6 +27,7 @@ import {
   getCompletedQuestionsCount,
   isWalletUnlocked,
 } from '../config/walletUnlock.config';
+import { escapeLikePattern } from '../utils/queryParams';
 
 function isDbUnavailableError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
@@ -50,10 +55,20 @@ export const serveQuestionHandler = async (req: AuthenticatedRequest, res: Respo
 
     const learnerId = String(req.user.id || req.user._id);
     const { topic, level, track } = parseResult.data;
+    const normalizedTopic = normalizeClarityTopic(topic);
+    const canonicalLevel = getCanonicalClarityLevel(normalizedTopic);
+
+    if (canonicalLevel !== null && level !== canonicalLevel) {
+      return res.status(400).json({
+        error: `Invalid difficulty level "${level}" for canonical Clarity topic "${normalizedTopic}". Expected "${canonicalLevel}".`,
+        code: 'CANONICAL_TOPIC_LEVEL_MISMATCH',
+        expectedLevel: canonicalLevel,
+      });
+    }
 
     const result = await questionBankService.serveQuestion({
       learnerId,
-      topic,
+      topic: normalizedTopic,
       level,
       track: track || 'General',
       userCollege: req.user.college,
@@ -80,6 +95,13 @@ export const serveQuestionHandler = async (req: AuthenticatedRequest, res: Respo
       return res.status(503).json({
         error: 'PostgreSQL database is unavailable.',
         code: 'DATABASE_UNAVAILABLE',
+      });
+    }
+    if (err?.code === 'BANK_EXHAUSTED' || err?.status === 409) {
+      return res.status(409).json({
+        error:
+          err.message || 'No eligible static questions remain for this canonical Clarity topic.',
+        code: 'BANK_EXHAUSTED',
       });
     }
     console.error('[QuestionController] serveQuestion error:', err);
@@ -295,13 +317,18 @@ export const adminListQuestionsHandler = async (req: AuthenticatedRequest, res: 
     if (topic) where.topic = topic;
     if (level) where.level = level;
     if (track) where.track = track;
-    if (status) where.status = status;
+    // ACTIVE is the older name for APPROVED; the admin console shows and filters them as one
+    if (status) {
+      where.status = ['APPROVED', 'ACTIVE'].includes(status)
+        ? { in: ['APPROVED', 'ACTIVE'] }
+        : status;
+    }
     if (source) where.source = source;
     if (search && search.trim()) {
       where.OR = [
-        { title: { contains: search.trim(), mode: 'insensitive' } },
-        { promptText: { contains: search.trim(), mode: 'insensitive' } },
-        { questionId: { contains: search.trim(), mode: 'insensitive' } },
+        { title: { contains: escapeLikePattern(search.trim()), mode: 'insensitive' } },
+        { promptText: { contains: escapeLikePattern(search.trim()), mode: 'insensitive' } },
+        { questionId: { contains: escapeLikePattern(search.trim()), mode: 'insensitive' } },
       ];
     }
 
@@ -320,6 +347,7 @@ export const adminListQuestionsHandler = async (req: AuthenticatedRequest, res: 
 
     const questions = rows.map((q) => ({
       ...withLegacyId(q),
+      status: q.status === 'ACTIVE' ? 'APPROVED' : q.status,
       scoringRubric: toArray(q.scoringRubric),
       expectedCriteria: toArray(q.expectedCriteria),
       assignmentsCount: (q as any)._count?.assignments ?? 0,

@@ -23,11 +23,12 @@
  * ============================================================================
  */
 
-import { describe, it, expect, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import { prisma } from '../../config/prisma';
 import { resetPrismaTestDouble, uninstallPrismaTestDouble } from './helpers/prismaTestDouble';
 import { initSeedQuestions } from '../seedQuestions';
 import { creditsLedgerService } from '../creditsLedger.service';
+import { aiQuestionGeneratorService } from '../aiQuestionGenerator.service';
 import { rubricEvaluatorService } from '../rubricEvaluator.service';
 import {
   getClarityLevels,
@@ -40,6 +41,8 @@ import {
   adminCreateClarityQuestion,
   adminUpdateClarityQuestionStatus,
   adminGetClarityStats,
+  getActiveClarityTask,
+  serveNextClarityTask,
 } from '../../controllers/clarity.controller';
 import { AuthenticatedRequest } from '../../middleware/auth.middleware';
 import { CLARITY_30_APPROVED_QUESTIONS } from '../../data/clarityQuestionBank';
@@ -122,6 +125,10 @@ describe('AIIMS Phase 4: Clarity AI Task Lab Test Suite', () => {
     });
   });
 
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   afterAll(() => {
     uninstallPrismaTestDouble();
   });
@@ -178,16 +185,29 @@ describe('AIIMS Phase 4: Clarity AI Task Lab Test Suite', () => {
       }
     });
 
-    it('provides a balanced distribution of Easy, Medium, and Hard difficulty in each level', () => {
-      for (const levelTopic of ['Understanding', 'Workflow', 'AI Agents']) {
-        const levelQuestions = CLARITY_30_APPROVED_QUESTIONS.filter((q) => q.topic === levelTopic);
+    it('aligns each learning level topic exclusively with its canonical difficulty tier', () => {
+      const expectedByTopic: ReadonlyArray<{
+        topic: 'Understanding' | 'Workflow' | 'AI Agents';
+        easy: number;
+        medium: number;
+        hard: number;
+      }> = [
+        { topic: 'Understanding', easy: 10, medium: 0, hard: 0 },
+        { topic: 'Workflow', easy: 0, medium: 10, hard: 0 },
+        { topic: 'AI Agents', easy: 0, medium: 0, hard: 10 },
+      ];
+
+      for (const expected of expectedByTopic) {
+        const levelQuestions = CLARITY_30_APPROVED_QUESTIONS.filter(
+          (q) => q.topic === expected.topic
+        );
         const easy = levelQuestions.filter((q) => q.level === 'Easy');
         const med = levelQuestions.filter((q) => q.level === 'Medium');
         const hard = levelQuestions.filter((q) => q.level === 'Hard');
 
-        expect(easy.length).toBeGreaterThanOrEqual(3);
-        expect(med.length).toBeGreaterThanOrEqual(3);
-        expect(hard.length).toBeGreaterThanOrEqual(3);
+        expect(easy.length).toBe(expected.easy);
+        expect(med.length).toBe(expected.medium);
+        expect(hard.length).toBe(expected.hard);
       }
     });
   });
@@ -937,6 +957,222 @@ describe('AIIMS Phase 4: Clarity AI Task Lab Test Suite', () => {
 
       expect(statsRes.statusCode).toBe(200);
       expect(statsRes.body.stats.Understanding.approved).toBe(11); // 10 seeded + 1 approved
+    });
+  });
+
+  // =========================================================================
+  // 9. ADAPTIVE CLARITY ROUTING & CANONICAL EXHAUSTION GUARD
+  // =========================================================================
+  describe('9. Canonical Clarity Adaptive Routing & Exhaustion Guard', () => {
+    it('routes Understanding->Easy, Workflow->Medium, AI Agents->Hard even when progression defaults to Easy or escalates', async () => {
+      const genSpy = vi.spyOn(aiQuestionGeneratorService, 'generateQuestion');
+
+      const learner = await prisma.user.create({
+        data: {
+          id: 'learner-adaptive-routing',
+          email: 'adaptive-routing@example.com',
+          name: 'Adaptive Routing Learner',
+          passwordHash: 'dummy',
+          role: 'learner',
+          aiimsCredits: 500,
+        },
+      });
+
+      // Seed escalated progression states that differ from canonical levels
+      await prisma.learnerClarityProgression.create({
+        data: {
+          learnerId: learner.id,
+          topic: 'Understanding',
+          currentLevel: 'Medium',
+          consecutiveHighScores: 0,
+          totalAttempts: 2,
+        },
+      });
+      await prisma.learnerClarityProgression.create({
+        data: {
+          learnerId: learner.id,
+          topic: 'Workflow',
+          currentLevel: 'Hard',
+          consecutiveHighScores: 0,
+          totalAttempts: 4,
+        },
+      });
+
+      // 1. Understanding resolves Easy even though progression escalated to Medium
+      const undRes = createMockRes();
+      await getActiveClarityTask(createMockReq(learner, { topic: 'Understanding' }), undRes);
+      expect(undRes.statusCode).toBe(200);
+      expect(undRes.body.currentLevel).toBe('Easy');
+      expect(undRes.body.question.topic).toBe('Understanding');
+      expect(undRes.body.question.level).toBe('Easy');
+
+      // Mark active assignment submitted before testing next topic on a clean assignment check
+      await prisma.questionAssignment.update({
+        where: { assignmentId: undRes.body.assignmentId },
+        data: { status: 'SUBMITTED' },
+      });
+
+      // 2. Workflow (with alias 'workflow') resolves Medium even when progression is Hard or absent
+      const wfRes = createMockRes();
+      await serveNextClarityTask(createMockReq(learner, { topic: 'workflow' }), wfRes);
+      expect(wfRes.statusCode).toBe(200);
+      expect(wfRes.body.currentLevel).toBe('Medium');
+      expect(wfRes.body.question.topic).toBe('Workflow');
+      expect(wfRes.body.question.level).toBe('Medium');
+
+      // 3. AI Agents resolves Hard on initial call even though progression defaults to Easy
+      const agtRes = createMockRes();
+      await getActiveClarityTask(createMockReq(learner, { topic: 'AI Agents' }), agtRes);
+      expect(agtRes.statusCode).toBe(200);
+      expect(agtRes.body.currentLevel).toBe('Hard');
+      expect(agtRes.body.question.topic).toBe('AI Agents');
+      expect(agtRes.body.question.level).toBe('Hard');
+
+      expect(genSpy).not.toHaveBeenCalled();
+    });
+
+    it('returns 409 BANK_EXHAUSTED on exhausted canonical Clarity topics without AI generation, Task Lab pollution, or progression/credit side effects', async () => {
+      const genSpy = vi.spyOn(aiQuestionGeneratorService, 'generateQuestion');
+
+      const learner = await prisma.user.create({
+        data: {
+          id: 'learner-adaptive-exhaust',
+          email: 'adaptive-exhaust@example.com',
+          name: 'Exhaustion Learner',
+          passwordHash: 'dummy',
+          role: 'learner',
+          aiimsCredits: 500,
+        },
+      });
+
+      // Serve all 10 static AI Agents (Hard) questions via serveNextClarityTask
+      for (let i = 0; i < 10; i++) {
+        const res = createMockRes();
+        await serveNextClarityTask(createMockReq(learner, { topic: 'AI Agents' }), res);
+        expect(res.statusCode).toBe(200);
+        expect(res.body.question.level).toBe('Hard');
+        await prisma.questionAssignment.update({
+          where: { assignmentId: res.body.assignmentId },
+          data: { status: 'SUBMITTED' },
+        });
+      }
+
+      const qbCountBefore = await prisma.questionBank.count();
+      const assignmentsBefore = await prisma.questionAssignment.count({
+        where: { learnerId: learner.id },
+      });
+
+      // 11th serveNextClarityTask must return 409 BANK_EXHAUSTED with zero side effects
+      const exhaustedNext = createMockRes();
+      await serveNextClarityTask(createMockReq(learner, { topic: 'AI Agents' }), exhaustedNext);
+      expect(exhaustedNext.statusCode).toBe(409);
+      expect(exhaustedNext.body.code).toBe('BANK_EXHAUSTED');
+
+      // When no existing assignment exists for an exhausted learner+topic, getActiveClarityTask also returns 409
+      const secondLearner = await prisma.user.create({
+        data: {
+          id: 'learner-adaptive-exhaust-active',
+          email: 'adaptive-exhaust-active@example.com',
+          name: 'Exhaustion Active Learner',
+          passwordHash: 'dummy',
+          role: 'learner',
+          aiimsCredits: 500,
+        },
+      });
+      const wfQuestions = await prisma.questionBank.findMany({ where: { topic: 'Workflow' } });
+      for (const q of wfQuestions) {
+        await prisma.questionAssignment.create({
+          data: {
+            assignmentId: `pre-exh-${q.questionId}`,
+            learnerId: secondLearner.id,
+            questionId: q.questionId,
+            topic: 'Workflow',
+            level: 'Medium',
+            track: 'General',
+            college: 'OTHER COLLEGE',
+            status: 'SUBMITTED',
+          },
+        });
+      }
+      // Remove existingAssignment edge so step 2 (serveQuestion) executes directly with all Workflow IDs served via college/learner exclusion
+      await prisma.questionAssignment.deleteMany({ where: { learnerId: secondLearner.id } });
+      for (const q of wfQuestions) {
+        await prisma.questionAssignment.create({
+          data: {
+            assignmentId: `college-exh-${q.questionId}`,
+            learnerId: 'other-same-college-learner',
+            questionId: q.questionId,
+            topic: 'Workflow',
+            level: 'Medium',
+            track: 'General',
+            college: 'ENGINEERING & TECHNOLOGY COLLEGE',
+            status: 'SUBMITTED',
+          },
+        });
+      }
+      const exhaustedActive = createMockRes();
+      await getActiveClarityTask(
+        createMockReq(secondLearner, { topic: 'Workflow' }),
+        exhaustedActive
+      );
+      expect(exhaustedActive.statusCode).toBe(409);
+      expect(exhaustedActive.body.code).toBe('BANK_EXHAUSTED');
+
+      expect(genSpy).not.toHaveBeenCalled();
+      expect(await prisma.questionBank.count()).toBe(qbCountBefore);
+      expect(await prisma.questionAssignment.count({ where: { learnerId: learner.id } })).toBe(
+        assignmentsBefore
+      );
+      expect(
+        await prisma.questionAssignment.count({ where: { learnerId: secondLearner.id } })
+      ).toBe(0);
+
+      // Clarity Task Lab still returns strictly the 10 approved questions with zero synthetic AI pollution
+      const labRes = createMockRes();
+      await getLevelQuestions(createMockReq(learner, {}, {}, { level: 'AI Agents' }), labRes);
+      expect(labRes.statusCode).toBe(200);
+      expect(labRes.body.totalQuestions).toBe(10);
+      expect(labRes.body.questions.every((q: any) => q.source === 'Human')).toBe(true);
+
+      const learnerAfter = await prisma.user.findUnique({ where: { id: learner.id } });
+      expect(learnerAfter?.aiimsCredits).toBe(500);
+    });
+
+    it('preserves legacy adaptive topic progression and AI exhaustion fallback', async () => {
+      const learner = await prisma.user.create({
+        data: {
+          id: 'learner-legacy-adaptive',
+          email: 'legacy-adaptive@example.com',
+          name: 'Legacy Adaptive Learner',
+          passwordHash: 'dummy',
+          role: 'learner',
+          aiimsCredits: 500,
+        },
+      });
+
+      await prisma.learnerClarityProgression.create({
+        data: {
+          learnerId: learner.id,
+          topic: 'AI Agents & Autonomous Workflows',
+          currentLevel: 'Medium',
+          consecutiveHighScores: 0,
+          totalAttempts: 2,
+        },
+      });
+      await prisma.questionBank.deleteMany({
+        where: { topic: 'AI Agents & Autonomous Workflows', level: 'Medium' },
+      });
+
+      const legacyRes = createMockRes();
+      await serveNextClarityTask(
+        createMockReq(learner, { topic: 'AI Agents & Autonomous Workflows' }),
+        legacyRes
+      );
+      expect(legacyRes.statusCode).toBe(200);
+      expect(legacyRes.body.currentLevel).toBe('Medium');
+      expect(legacyRes.body.question.topic).toBe('AI Agents & Autonomous Workflows');
+      expect(legacyRes.body.question.level).toBe('Medium');
+      expect(legacyRes.body.question.questionId).toMatch(/^qb-ai-/);
     });
   });
 });
