@@ -13,6 +13,7 @@
  */
 
 import {
+  getAwaitingReviewAttemptIds,
   getSubmissionScore,
   getSubmissionStage,
   isFocusAttempt,
@@ -134,13 +135,17 @@ export interface ClarityProgressResult {
     consecutiveHighScores: number;
     totalAttempts: number;
     lastScore?: number | null;
+    /** The latest attempt on this topic is still awaiting evaluator review. */
+    lastScorePending?: boolean;
     history: IClarityAttemptHistoryItem[];
   }>;
   recentSubmittedAttempts: Array<{
     attemptId: string;
     topic: string;
     level: string;
-    score: number;
+    /** Null while the attempt is awaiting evaluator review. */
+    score: number | null;
+    pendingReview: boolean;
     submittedAt: string;
     rubricCount: number;
   }>;
@@ -793,6 +798,11 @@ export class JourneyService {
 
     const progressions = await this.getLearnerClarityProgressions(learnerId);
     const attempts = await this.getLearnerQuestionAttempts(learnerId);
+    const submissions = await this.getLearnerSubmissions(learnerId);
+    // An attempt awaiting review only has the AI pre-check score: keep it out of the numbers
+    const pendingIds = getAwaitingReviewAttemptIds(attempts, submissions);
+    const clarityAttempts = attempts.filter((a) => !isFocusAttempt(a));
+    const pendingClarityCount = clarityAttempts.filter((a) => pendingIds.has(a.attemptId)).length;
 
     let highestLevel = 'Easy';
     let totalAttemptsCount = 0;
@@ -802,28 +812,37 @@ export class JourneyService {
       if (prog.currentLevel === 'Hard') highestLevel = 'Hard';
       else if (prog.currentLevel === 'Medium' && highestLevel !== 'Hard') highestLevel = 'Medium';
 
+      const latestOnTopic = clarityAttempts.find((a) => a.topic === prog.topic);
+      const lastScorePending = Boolean(latestOnTopic && pendingIds.has(latestOnTopic.attemptId));
       return {
         topic: prog.topic,
         currentLevel: prog.currentLevel,
         consecutiveHighScores: prog.consecutiveHighScores,
         totalAttempts: prog.totalAttempts,
-        lastScore: prog.lastScore,
+        lastScore: lastScorePending ? null : prog.lastScore,
+        lastScorePending,
         history: prog.history || [],
       };
     });
 
-    const recentSubmittedAttempts = attempts.slice(0, 10).map((a) => ({
-      attemptId: a.attemptId,
-      topic: a.topic,
-      level: a.level,
-      score: a.score,
-      submittedAt: a.submittedAt ? new Date(a.submittedAt).toISOString() : new Date().toISOString(),
-      rubricCount: a.rubricFeedback?.length || 0,
-    }));
+    const recentSubmittedAttempts = attempts.slice(0, 10).map((a) => {
+      const pendingReview = pendingIds.has(a.attemptId);
+      return {
+        attemptId: a.attemptId,
+        topic: a.topic,
+        level: a.level,
+        score: pendingReview ? null : a.score,
+        pendingReview,
+        submittedAt: a.submittedAt
+          ? new Date(a.submittedAt).toISOString()
+          : new Date().toISOString(),
+        rubricCount: a.rubricFeedback?.length || 0,
+      };
+    });
 
-    // Every scored attempt counts once. Per-topic last scores would leave out earlier attempts.
-    const clarityScores = attempts
-      .filter((a) => !isFocusAttempt(a) && typeof a.score === 'number')
+    // Every evaluated attempt counts once. Per-topic last scores would leave out earlier attempts.
+    const clarityScores = clarityAttempts
+      .filter((a) => !pendingIds.has(a.attemptId) && typeof a.score === 'number')
       .map((a) => a.score);
     const averageSubmittedScore =
       clarityScores.length > 0
@@ -833,7 +852,8 @@ export class JourneyService {
     return {
       learnerId,
       overallCurrentLevel: highestLevel,
-      totalAttempts: totalAttemptsCount,
+      // Evaluated attempts only: submissions awaiting review are not counted yet
+      totalAttempts: Math.max(0, totalAttemptsCount - pendingClarityCount),
       averageSubmittedScore,
       topics,
       recentSubmittedAttempts,
@@ -932,7 +952,11 @@ export class JourneyService {
     }
 
     const isAssessmentDone = learner.assessment?.status === 'completed';
-    const attempts = await this.getLearnerQuestionAttempts(learnerId);
+    const allAttempts = await this.getLearnerQuestionAttempts(learnerId);
+    const submissions = await this.getLearnerSubmissions(learnerId);
+    // The AI pre-check score of an attempt awaiting review is not a skill result
+    const pendingIds = getAwaitingReviewAttemptIds(allAttempts, submissions);
+    const attempts = allAttempts.filter((a) => !pendingIds.has(a.attemptId));
 
     if (!isAssessmentDone && attempts.length < 2) {
       return {

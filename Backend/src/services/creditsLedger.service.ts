@@ -570,8 +570,11 @@ export class CreditsLedgerService {
       userId: string;
       type?: string;
       category?: string;
+      amount?: { not: number };
     } = { userId: resolvedUserId };
     if (options?.type) whereClause.type = options.type;
+    // A free (0 AC) entry took nothing from the balance, so it is not listed or counted as a debit
+    if (options?.type === 'SPEND') whereClause.amount = { not: 0 };
     if (options?.category) whereClause.category = String(options.category);
 
     const [transactions, total, allEntries] = await Promise.all([
@@ -598,6 +601,7 @@ export class CreditsLedgerService {
     if (transactions.length === 0 && legacyTxs.length > 0) {
       const mapped = legacyTxs
         .filter((t) => (!options?.type ? true : t.type === options.type))
+        .filter((t) => options?.type !== 'SPEND' || Number(t.amount) !== 0)
         .map((t) => ({
           id: t.id,
           userId: resolvedUserId,
@@ -643,11 +647,13 @@ export class CreditsLedgerService {
       }
     }
 
-    const countedEntries: Array<{ type?: unknown }> =
+    const countedEntries: Array<{ type?: unknown; amount?: unknown }> =
       allEntries.length > 0 ? allEntries : legacyTxs;
     const typeCounts = { ALL: countedEntries.length, EARN: 0, SPEND: 0, REFUND: 0 };
     for (const entry of countedEntries) {
       const entryType = String(entry.type || 'EARN');
+      // Same rule as the SPEND filter above: free entries stay in All but are not debits
+      if (entryType === 'SPEND' && Number(entry.amount) === 0) continue;
       if (entryType === 'EARN' || entryType === 'SPEND' || entryType === 'REFUND') {
         typeCounts[entryType] += 1;
       }

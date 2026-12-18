@@ -413,7 +413,7 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
             }}
           >
             <AppLink
-              href="/staff/queue?tab=dashboard"
+              href="/staff/queue"
               onNavigate={onNavigateToSection}
               style={{ color: 'var(--aiims-text-secondary, #64748b)', fontWeight: 600 }}
             >

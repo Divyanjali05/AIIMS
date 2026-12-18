@@ -21,8 +21,8 @@ describe('evaluator list addresses', () => {
       limit: 50,
       page: 3,
     });
+    expect(new URL(path, 'https://x.test').pathname).toBe('/staff/users');
     expect(Object.fromEntries(new URL(path, 'https://x.test').searchParams)).toEqual({
-      tab: 'users',
       status: 'pending',
       module: 'FOCUS',
       accountStatus: 'active',
@@ -44,16 +44,12 @@ describe('evaluator list addresses', () => {
         limit: 25,
         page: 1,
       })
-    ).toBe('/staff/queue?tab=users');
+    ).toBe('/staff/users');
   });
 
   it('distinguishes all evaluated work from completed reviews in the history', () => {
-    expect(getEvaluatorListPath('history', { status: 'completed' })).toBe(
-      '/staff/queue?tab=history'
-    );
-    expect(getEvaluatorListPath('history', { status: 'all' })).toBe(
-      '/staff/queue?tab=history&status=all'
-    );
+    expect(getEvaluatorListPath('history', { status: 'completed' })).toBe('/staff/history');
+    expect(getEvaluatorListPath('history', { status: 'all' })).toBe('/staff/history?status=all');
   });
 
   it('ignores unknown sort and page size values', () => {
@@ -66,7 +62,10 @@ describe('evaluator list addresses', () => {
   it('returns to the latest student list with its filters', () => {
     const list = '/staff/queue?tab=users&sort=name&limit=50';
     expect(getLastStudentsPath([list, '/staff/learner/a', '/staff/queue?tab=prompts'])).toBe(list);
-    expect(getLastStudentsPath(['/staff/learner/a'])).toBe('/staff/queue?tab=users');
+    expect(getLastStudentsPath(['/staff/learner/a'])).toBe('/staff/users');
+    // Older bookmarked addresses still count as the student list
+    const legacy = '/staff/queue?tab=users&sort=name';
+    expect(getLastStudentsPath([legacy, '/staff/learner/a'])).toBe(legacy);
   });
 });
 

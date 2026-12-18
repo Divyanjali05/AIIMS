@@ -267,7 +267,7 @@ export const EvaluatorHeader: React.FC<EvaluatorHeaderProps> = ({
                 }}
               >
                 <AppLink
-                  href="/staff/queue?tab=prompts&status=pending&module=CLARITY"
+                  href="/staff/prompts?status=pending&module=CLARITY"
                   onNavigate={openFromPanel}
                   style={{
                     padding: '4px 10px',
@@ -283,7 +283,7 @@ export const EvaluatorHeader: React.FC<EvaluatorHeaderProps> = ({
                   Clarity: {summary?.clarityPending ?? pendingLabel}
                 </AppLink>
                 <AppLink
-                  href="/staff/queue?tab=prompts&status=pending&module=FOCUS"
+                  href="/staff/prompts?status=pending&module=FOCUS"
                   onNavigate={openFromPanel}
                   style={{
                     padding: '4px 10px',
@@ -460,7 +460,7 @@ export const EvaluatorHeader: React.FC<EvaluatorHeaderProps> = ({
                 }}
               >
                 <AppLink
-                  href="/staff/queue?tab=notifications"
+                  href="/staff/notifications"
                   onNavigate={openFromPanel}
                   style={{
                     background: 'none',

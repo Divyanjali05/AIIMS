@@ -716,8 +716,13 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                   : setCard.completionStatus === 'completed'
                     ? { label: 'Completed', variant: 'success' as const }
                     : setCard.completionStatus === 'attempted'
-                      ? { label: 'Attempted', variant: 'warning' as const }
+                      ? { label: 'Not finished', variant: 'warning' as const }
                       : { label: 'Not Started', variant: 'neutral' as const };
+              const finishedAttempts = setCard.previousAttemptsCount ?? 0;
+              const unfinishedAttempts = Math.max(
+                0,
+                (setCard.totalAttemptsCount ?? finishedAttempts) - finishedAttempts
+              );
 
               return (
                 <Surface key={setCard.id} variant="bordered" radius="lg" padding="md">
@@ -794,11 +799,12 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                             {setCard.bestScore !== null ? `${setCard.bestScore}%` : '—'}
                           </strong>
                         </div>
+                        {/* Only finished attempts have a score; say how many were left unfinished */}
                         <div>
-                          Attempts:{' '}
-                          <strong>
-                            {setCard.totalAttemptsCount ?? setCard.previousAttemptsCount}
-                          </strong>
+                          Attempts: <strong>{finishedAttempts} finished</strong>
+                          {unfinishedAttempts > 0 && (
+                            <span> · {unfinishedAttempts} unfinished</span>
+                          )}
                         </div>
                       </div>
                     </div>

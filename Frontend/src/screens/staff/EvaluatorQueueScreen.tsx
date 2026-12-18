@@ -499,6 +499,9 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
       focusTotal: res.stats?.focusTotal,
       focusPending: res.stats?.focusPending,
       focusCompleted: res.stats?.focusCompleted,
+      clarityRevision: res.stats?.clarityRevision,
+      focusRevision: res.stats?.focusRevision,
+      revisionRequested: res.stats?.revisionRequested,
       recentActivity: (res.recentSubmissions || res.recentActivity || []) as any[],
     }),
     onError: reportLoadError,
@@ -1108,6 +1111,19 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               >
                 {dashboardCount(dashboardStats?.completedReviews)}
               </div>
+              {/* Completed counts finalized reviews; revision requests are reviews too, so name them */}
+              {typeof dashboardStats?.revisionRequested === 'number' &&
+                dashboardStats.revisionRequested > 0 && (
+                  <div
+                    style={{
+                      marginTop: '2px',
+                      fontSize: '11.5px',
+                      color: 'var(--aiims-text-secondary, #475569)',
+                    }}
+                  >
+                    Finalized · plus {dashboardStats.revisionRequested} sent back for revision
+                  </div>
+                )}
               <div
                 style={{
                   marginTop: '6px',
@@ -1310,7 +1326,11 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                     <strong style={{ color: 'var(--aiims-token-mint-accent, #059669)' }}>
                       {formatCount(dashboardStats?.clarityCompleted, dashboardFailed)}
                     </strong>{' '}
-                    completed
+                    completed ·{' '}
+                    <strong style={{ color: 'var(--aiims-token-coral-accent, #ea580c)' }}>
+                      {formatCount(dashboardStats?.clarityRevision, dashboardFailed)}
+                    </strong>{' '}
+                    revision requested
                   </div>
                 </AppLink>
 
@@ -1362,7 +1382,11 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                     <strong style={{ color: 'var(--aiims-token-mint-accent, #059669)' }}>
                       {formatCount(dashboardStats?.focusCompleted, dashboardFailed)}
                     </strong>{' '}
-                    completed
+                    completed ·{' '}
+                    <strong style={{ color: 'var(--aiims-token-coral-accent, #ea580c)' }}>
+                      {formatCount(dashboardStats?.focusRevision, dashboardFailed)}
+                    </strong>{' '}
+                    revision requested
                   </div>
                 </AppLink>
               </div>
@@ -2756,11 +2780,22 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                 <table
                   style={{
                     width: '100%',
+                    minWidth: '760px',
                     borderCollapse: 'collapse',
                     textAlign: 'left',
                     fontSize: '12.5px',
+                    // Fixed columns: long prompt previews are cut instead of widening the table
+                    tableLayout: 'fixed',
                   }}
                 >
+                  <colgroup>
+                    <col style={{ width: '19%' }} />
+                    <col style={{ width: '31%' }} />
+                    <col style={{ width: '12%' }} />
+                    <col style={{ width: '14%' }} />
+                    <col style={{ width: '13%' }} />
+                    <col style={{ width: '11%' }} />
+                  </colgroup>
                   <thead>
                     <tr
                       style={{
@@ -2830,12 +2865,13 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                               style={{
                                 fontSize: '11.5px',
                                 color: 'var(--aiims-text-secondary, #64748b)',
+                                overflowWrap: 'anywhere',
                               }}
                             >
                               {item.learnerEmail}
                             </div>
                           </td>
-                          <td style={{ padding: '10px 14px', maxWidth: '360px' }}>
+                          <td style={{ padding: '10px 14px' }}>
                             <div
                               style={{
                                 fontWeight: 700,
@@ -2873,7 +2909,14 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                             </div>
                           </td>
                           <td style={{ padding: '10px 12px' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '4px 6px',
+                                flexWrap: 'wrap',
+                              }}
+                            >
                               <Badge variant={isFocus ? 'purple' : 'sky'} size="sm">
                                 {isFocus ? 'Focus' : 'Clarity'}
                               </Badge>
@@ -2891,7 +2934,14 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                             </div>
                           </td>
                           <td style={{ padding: '10px 12px' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '4px 6px',
+                                flexWrap: 'wrap',
+                              }}
+                            >
                               <Badge variant={st.variant} size="sm">
                                 {st.label}
                               </Badge>
@@ -2915,7 +2965,6 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                             style={{
                               padding: '10px 14px',
                               color: 'var(--aiims-text-secondary, #64748b)',
-                              whiteSpace: 'nowrap',
                             }}
                           >
                             {formatDateTime(item.submissionDate)}
@@ -3251,8 +3300,19 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                     borderCollapse: 'collapse',
                     textAlign: 'left',
                     fontSize: '12.5px',
+                    // Fixed columns: long feedback is cut instead of widening the table
+                    tableLayout: 'fixed',
                   }}
                 >
+                  <colgroup>
+                    <col style={{ width: '16%' }} />
+                    <col style={{ width: '21%' }} />
+                    <col style={{ width: '9%' }} />
+                    <col style={{ width: '9%' }} />
+                    <col style={{ width: '13%' }} />
+                    <col style={{ width: '15%' }} />
+                    <col style={{ width: '17%' }} />
+                  </colgroup>
                   <thead>
                     <tr
                       style={{
@@ -3317,6 +3377,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                               style={{
                                 fontSize: '11px',
                                 color: 'var(--aiims-text-secondary, #64748b)',
+                                overflowWrap: 'anywhere',
                               }}
                             >
                               {item.learnerEmail || '—'}
@@ -3354,18 +3415,27 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                             style={{
                               padding: '10px 14px',
                               color: 'var(--aiims-text-secondary, #64748b)',
-                              whiteSpace: 'nowrap',
                             }}
                           >
                             {formatDateTime(item.reviewedDate)}
                           </td>
-                          <td style={{ padding: '10px 14px', maxWidth: '280px' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <td style={{ padding: '10px 14px' }}>
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '4px 6px',
+                                flexWrap: 'wrap',
+                                minWidth: 0,
+                              }}
+                            >
                               <Badge variant={st.variant} size="sm">
                                 {st.label}
                               </Badge>
                               <span
                                 style={{
+                                  minWidth: 0,
+                                  maxWidth: '100%',
                                   whiteSpace: 'nowrap',
                                   overflow: 'hidden',
                                   textOverflow: 'ellipsis',
@@ -3380,7 +3450,14 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                             style={{ padding: '10px 14px', textAlign: 'right' }}
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <div style={{ display: 'inline-flex', gap: '6px' }}>
+                            <div
+                              style={{
+                                display: 'inline-flex',
+                                gap: '6px',
+                                flexWrap: 'wrap',
+                                justifyContent: 'flex-end',
+                              }}
+                            >
                               <Button
                                 variant="outline"
                                 size="sm"

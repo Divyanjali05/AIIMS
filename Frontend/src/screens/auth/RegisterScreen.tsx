@@ -186,6 +186,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   const [step1SubmitAttempted, setStep1SubmitAttempted] = useState(false);
   // Server-side email problem (e.g. already registered), shown next to the email field (BUG-032)
   const [serverEmailError, setServerEmailError] = useState('');
+  const [isCheckingEmail, setIsCheckingEmail] = useState(false);
   const [focusEmailOnStep1, setFocusEmailOnStep1] = useState(false);
   useEffect(() => {
     if (!focusEmailOnStep1 || step !== 1) return;
@@ -357,7 +358,8 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
     return null;
   };
 
-  const handleNextStep = () => {
+  const handleNextStep = async () => {
+    if (isCheckingEmail) return;
     setErrorMessage('');
     setErrorField('');
     setStep1SubmitAttempted(true);
@@ -370,6 +372,18 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
       } else {
         setErrorMessage(err);
       }
+      return;
+    }
+    // Flag an already-registered email now, not after the whole education step is filled
+    setIsCheckingEmail(true);
+    const availability = await apiClient.checkEmailAvailable(email.trim().toLowerCase());
+    setIsCheckingEmail(false);
+    if (availability && !availability.available) {
+      setErrorField('email');
+      setServerEmailError(
+        availability.error || 'An account with this email already exists. Please sign in.'
+      );
+      setFocusEmailOnStep1(true);
       return;
     }
     setStep(2);
@@ -1470,8 +1484,11 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                 style={{
                   ...btnPrimary,
                   width: '100%',
+                  opacity: isCheckingEmail ? 0.7 : 1,
                 }}
                 onClick={handleNextStep}
+                disabled={isCheckingEmail}
+                aria-busy={isCheckingEmail}
                 aria-describedby="register-consent-notice"
               >
                 <span>
@@ -2040,6 +2057,56 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                           ))}
                         </div>
                       )}
+                      {/* No matches: point to the Other option instead of showing nothing */}
+                      {instituteDropdownOpen &&
+                        instituteOptions.length === 0 &&
+                        !isLoadingInstitutes &&
+                        !selectedInstitute &&
+                        instituteQuery.trim().length >= 2 && (
+                          <div className="institute-dropdown" role="status">
+                            <div style={{ padding: '10px 12px', fontSize: '13px' }}>
+                              <div
+                                style={{
+                                  fontWeight: 600,
+                                  color: 'var(--aiims-text-heading, #0F172A)',
+                                }}
+                              >
+                                No matching college found
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: '12px',
+                                  color: 'var(--aiims-text-muted, #64748B)',
+                                  marginTop: '2px',
+                                }}
+                              >
+                                Check the spelling, or add yours with{' '}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setIsCustomCollege(true);
+                                    setCustomCollegeName(instituteQuery.trim());
+                                    setInstituteDropdownOpen(false);
+                                  }}
+                                  style={{
+                                    background: 'none',
+                                    border: 'none',
+                                    padding: 0,
+                                    color: '#5B4BFF',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    fontFamily: 'inherit',
+                                    fontSize: 'inherit',
+                                    textDecoration: 'underline',
+                                  }}
+                                >
+                                  + Other
+                                </button>
+                                .
+                              </div>
+                            </div>
+                          </div>
+                        )}
                     </div>
                   ) : (
                     <div style={{ display: 'flex', gap: '8px' }}>

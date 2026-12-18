@@ -33,6 +33,8 @@ import {
 
 /** Shortest prompt that can be run or submitted; the server applies the same limit. */
 const MIN_PROMPT_LENGTH = 15;
+/** Same limit the server applies to Clarity run and submit requests. */
+const MAX_PROMPT_LENGTH = 5000;
 
 interface ClarityQuestionDetailViewProps {
   question: ClarityQuestionSummary;
@@ -130,7 +132,9 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
   onStartedRef.current = onStarted;
 
   const promptLength = userAnswer.trim().length;
-  const isPromptLongEnough = promptLength >= MIN_PROMPT_LENGTH;
+  const isPromptTooLong = promptLength > MAX_PROMPT_LENGTH;
+  // A valid prompt is between the minimum and the server's maximum length
+  const isPromptLongEnough = promptLength >= MIN_PROMPT_LENGTH && !isPromptTooLong;
 
   // Difficulty badge styling
   const difficultyBadge = {
@@ -387,7 +391,9 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
     if (isLocked) return;
     if (!isPromptLongEnough) {
       setErrorMessage(
-        'Please write a substantive response (at least 15 characters) before submitting.'
+        isPromptTooLong
+          ? `Your prompt is too long. Shorten it to ${MAX_PROMPT_LENGTH.toLocaleString()} characters or fewer before submitting.`
+          : 'Please write a substantive response (at least 15 characters) before submitting.'
       );
       setShowConfirmModal(false);
       return;
@@ -1266,14 +1272,21 @@ Include:
           <div
             style={{
               fontSize: '12px',
-              color: isPromptLongEnough
-                ? 'var(--aiims-tint-emerald-text)'
-                : 'var(--aiims-text-secondary)',
+              color: isPromptTooLong
+                ? 'var(--aiims-tint-rose-text, #be123c)'
+                : isPromptLongEnough
+                  ? 'var(--aiims-tint-emerald-text)'
+                  : 'var(--aiims-text-secondary)',
               fontWeight: 600,
             }}
+            aria-live="polite"
           >
-            {promptLength} {promptLength === 1 ? 'character' : 'characters'}{' '}
-            {isPromptLongEnough ? '✓ Valid length' : `(Min ${MIN_PROMPT_LENGTH} required)`}
+            {promptLength.toLocaleString()} / {MAX_PROMPT_LENGTH.toLocaleString()} characters{' '}
+            {isPromptTooLong
+              ? `(${(promptLength - MAX_PROMPT_LENGTH).toLocaleString()} over the limit)`
+              : isPromptLongEnough
+                ? '✓ Valid length'
+                : `(Min ${MIN_PROMPT_LENGTH} required)`}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>

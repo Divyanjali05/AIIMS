@@ -2763,6 +2763,27 @@ export const apiClient = {
     return data;
   },
 
+  /**
+   * Registration step 1: whether an email is still free. Returns null when the check could not
+   * run, so the form can carry on and the final registration request decides.
+   */
+  async checkEmailAvailable(email: string): Promise<{ available: boolean; error?: string } | null> {
+    try {
+      const res = await apiFetch(`${API_BASE}/auth/email-available`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
+      if (!res.ok) return null;
+      const data = await parseApiJsonResponse(res);
+      return typeof data?.available === 'boolean'
+        ? { available: data.available, error: data.error }
+        : null;
+    } catch {
+      return null;
+    }
+  },
+
   /** Resends an email OTP challenge, enforcing 60s cooldown. */
   async resendEmailOtp(challengeId: string) {
     const res = await apiFetch(`${API_BASE}/auth/otp/resend`, {

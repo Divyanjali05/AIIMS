@@ -11,7 +11,7 @@ import { questionLookupService } from '../services/questionLookup.service';
 import { isValidId, toArray, toRecord, withLegacyId } from '../utils/id';
 import { adminCorrectSubmissionSchema } from '../schemas/submission.schema';
 import { toJsonInput } from '../utils/userMapper';
-import { isFeedbackStoredAsOutput } from '../utils/submissionStage';
+import { getSubmissionStage, isFeedbackStoredAsOutput } from '../utils/submissionStage';
 import { CREDIT_ECONOMY_CONFIG } from '../config/creditEconomy.config';
 import {
   escapeLikePattern,
@@ -215,6 +215,8 @@ function submissionToDTO(row: any, dbLevelOrMeta?: string | null | DbQuestionMet
     rewardAmount: typeof meta.rewardAmount === 'number' ? meta.rewardAmount : undefined,
     evaluatedAt: row.reviewedAt || row.evaluatedAt || undefined,
     focusSection: row.sectionName || qDetails.sectionName || undefined,
+    // Clarity topic (e.g. AI Security), shown with the difficulty in the evaluation workspace
+    topic: typeof meta.topic === 'string' ? meta.topic : undefined,
     inputRequirements: qDetails.inputRequirements,
     outputRequirements: qDetails.outputRequirements,
     scoringRubric: effectiveScoringRubric,
@@ -2652,23 +2654,29 @@ export const getEvaluatorDashboardSummary = async (req: AuthenticatedRequest, re
     let clarityTotal = 0;
     let clarityPending = 0;
     let clarityCompleted = 0;
+    let clarityRevision = 0;
     let focusTotal = 0;
     let focusPending = 0;
     let focusCompleted = 0;
+    let focusRevision = 0;
 
     for (const row of allSubmissionsForBreakdown) {
       const effMod = resolveEffectiveModule(row);
       const stLower = String(row.status || '').toLowerCase();
       const isPend = PENDING_STATUSES.includes(stLower);
       const isDone = REVIEWED_STATUSES.includes(stLower);
+      // Sent back to the student: neither waiting for review nor finalized, so it has its own bucket
+      const isRevision = getSubmissionStage(stLower) === 'revision_requested';
       if (effMod === 'FOCUS') {
         focusTotal += 1;
         if (isPend) focusPending += 1;
         if (isDone) focusCompleted += 1;
+        if (isRevision) focusRevision += 1;
       } else if (effMod === 'CLARITY') {
         clarityTotal += 1;
         if (isPend) clarityPending += 1;
         if (isDone) clarityCompleted += 1;
+        if (isRevision) clarityRevision += 1;
       }
     }
 
@@ -2700,9 +2708,12 @@ export const getEvaluatorDashboardSummary = async (req: AuthenticatedRequest, re
         clarityTotal,
         clarityPending,
         clarityCompleted,
+        clarityRevision,
         focusTotal,
         focusPending,
         focusCompleted,
+        focusRevision,
+        revisionRequested: clarityRevision + focusRevision,
         totalAssignedSubmissions: totalSubmittedPrompts,
         pendingEvaluations: awaitingReviewCount,
         inProgressEvaluations,

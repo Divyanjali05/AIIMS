@@ -1319,15 +1319,24 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
+                          gap: '10px',
                           cursor: 'pointer',
                           outline: 'none',
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '12px',
+                            minWidth: 0,
+                          }}
+                        >
                           <span
                             style={{
                               width: '26px',
                               height: '26px',
+                              flexShrink: 0,
                               borderRadius: '50%',
                               backgroundColor: isCompleted
                                 ? 'rgba(16, 185, 129, 0.15)'
@@ -1349,8 +1358,15 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                             {stage.order}
                           </span>
 
-                          <div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <div style={{ minWidth: 0 }}>
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '6px 8px',
+                                flexWrap: 'wrap',
+                              }}
+                            >
                               <h4
                                 style={{
                                   margin: 0,
@@ -1394,7 +1410,14 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                           </div>
                         </div>
 
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '10px',
+                            flexShrink: 0,
+                          }}
+                        >
                           {stage.completionDate && (
                             <span
                               style={{
@@ -2323,11 +2346,18 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
 
                     <div style={{ fontSize: '12px', color: 'var(--aiims-text-body)' }}>
                       Total Attempts: <span style={{ fontWeight: 700 }}>{t.totalAttempts}</span>
-                      {t.lastScore !== undefined && (
+                      {t.lastScorePending ? (
                         <span>
                           {' '}
-                          · Last Score: <span style={{ fontWeight: 700 }}>{t.lastScore}%</span>
+                          · Last Score: <span style={{ fontWeight: 700 }}>Awaiting review</span>
                         </span>
+                      ) : (
+                        typeof t.lastScore === 'number' && (
+                          <span>
+                            {' '}
+                            · Last Score: <span style={{ fontWeight: 700 }}>{t.lastScore}%</span>
+                          </span>
+                        )
                       )}
                     </div>
 

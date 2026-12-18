@@ -189,7 +189,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
           {!isAdmin && (
             <>
               <button
-                onClick={() => onNavigate('/staff/queue?tab=dashboard')}
+                onClick={() => onNavigate('/staff/queue')}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -220,7 +220,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
               </button>
 
               <button
-                onClick={() => onNavigate('/staff/queue?tab=users')}
+                onClick={() => onNavigate('/staff/users')}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -251,7 +251,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
               </button>
 
               <button
-                onClick={() => onNavigate('/staff/queue?tab=prompts')}
+                onClick={() => onNavigate('/staff/prompts')}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -260,13 +260,11 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                   borderRadius: '8px',
                   border: 'none',
                   background:
-                    currentPath.includes('tab=prompts') ||
-                    currentPath.startsWith('/staff/prompts')
+                    currentPath.includes('tab=prompts') || currentPath.startsWith('/staff/prompts')
                       ? 'var(--aiims-sky-subtle, #e0f2fe)'
                       : 'transparent',
                   color:
-                    currentPath.includes('tab=prompts') ||
-                    currentPath.startsWith('/staff/prompts')
+                    currentPath.includes('tab=prompts') || currentPath.startsWith('/staff/prompts')
                       ? 'var(--aiims-sky-text, #0369a1)'
                       : 'var(--aiims-text-secondary, #64748b)',
                   fontWeight: 700,
@@ -280,7 +278,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
               </button>
 
               <button
-                onClick={() => onNavigate('/staff/queue?tab=history')}
+                onClick={() => onNavigate('/staff/history')}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -493,7 +491,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                     type="button"
                     onClick={() => {
                       setShowPendingDropdown(false);
-                      onNavigate('/staff/queue?tab=prompts&status=pending');
+                      onNavigate('/staff/prompts?status=pending');
                     }}
                     style={{
                       padding: '4px 10px',
@@ -512,7 +510,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                     type="button"
                     onClick={() => {
                       setShowPendingDropdown(false);
-                      onNavigate('/staff/queue?tab=prompts&status=pending&module=CLARITY');
+                      onNavigate('/staff/prompts?status=pending&module=CLARITY');
                     }}
                     style={{
                       padding: '4px 10px',
@@ -531,7 +529,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                     type="button"
                     onClick={() => {
                       setShowPendingDropdown(false);
-                      onNavigate('/staff/queue?tab=prompts&status=pending&module=FOCUS');
+                      onNavigate('/staff/prompts?status=pending&module=FOCUS');
                     }}
                     style={{
                       padding: '4px 10px',
@@ -624,7 +622,9 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                                 >
                                   {item.learnerName}
                                 </div>
-                                <div style={{ fontSize: '11px', color: '#b45309', fontWeight: 600 }}>
+                                <div
+                                  style={{ fontSize: '11px', color: '#b45309', fontWeight: 600 }}
+                                >
                                   {item.pendingCount} Pending ({item.clarityPending} Clarity,{' '}
                                   {item.focusPending} Focus)
                                 </div>
@@ -754,7 +754,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                     type="button"
                     onClick={() => {
                       setShowPendingDropdown(false);
-                      onNavigate('/staff/queue?tab=prompts&status=pending');
+                      onNavigate('/staff/prompts?status=pending');
                     }}
                     style={{
                       background: 'none',

@@ -65,52 +65,52 @@ export const EvaluatorSidebar: React.FC<EvaluatorSidebarProps> = ({
       id: 'dashboard',
       label: 'Evaluator Dashboard',
       icon: LayoutDashboard,
-      path: '/staff/queue?tab=dashboard',
+      path: '/staff/queue',
     },
     {
       id: 'users',
       label: 'Students',
       icon: Users,
-      path: '/staff/queue?tab=users',
+      path: '/staff/users',
     },
     {
       id: 'pending',
       label: 'Pending Reviews',
       icon: Clock,
-      path: '/staff/queue?tab=prompts&status=pending',
+      path: '/staff/prompts?status=pending',
       badge: summary?.totalPending || undefined,
     },
     {
       id: 'submissions',
       label: 'All Submissions',
       icon: FileText,
-      path: '/staff/queue?tab=prompts',
+      path: '/staff/prompts',
     },
     {
       id: 'clarity',
       label: 'Clarity Reviews',
       icon: Compass,
-      path: '/staff/queue?tab=prompts&module=CLARITY',
+      path: '/staff/prompts?module=CLARITY',
       badge: summary?.clarityPending || undefined,
     },
     {
       id: 'focus',
       label: 'Focus Reviews',
       icon: Target,
-      path: '/staff/queue?tab=prompts&module=FOCUS',
+      path: '/staff/prompts?module=FOCUS',
       badge: summary?.focusPending || undefined,
     },
     {
       id: 'history',
       label: 'Review History',
       icon: History,
-      path: '/staff/queue?tab=history',
+      path: '/staff/history',
     },
     {
       id: 'notifications',
       label: 'Notifications',
       icon: Bell,
-      path: '/staff/queue?tab=notifications',
+      path: '/staff/notifications',
       badge: summary?.totalPending || undefined,
     },
   ];
@@ -151,7 +151,7 @@ export const EvaluatorSidebar: React.FC<EvaluatorSidebarProps> = ({
           }}
         >
           <AppLink
-            href="/staff/queue?tab=dashboard"
+            href="/staff/queue"
             onNavigate={onNavigate}
             aria-label="AIIMS Evaluator dashboard"
             style={{ display: 'flex', alignItems: 'center', gap: 10 }}

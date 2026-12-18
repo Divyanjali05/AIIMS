@@ -128,7 +128,7 @@ describe('Student QA report of 17 Dec 2026', () => {
     });
   });
 
-  it('lists one record per attempt with its review stage, and averages every score', async () => {
+  it('lists one record per attempt with its review stage, and averages evaluated scores', async () => {
     await createLearner();
     await submitChallenge(1, 0, 'submitted');
     await submitChallenge(2, 40, 'submitted');
@@ -154,7 +154,10 @@ describe('Student QA report of 17 Dec 2026', () => {
 
     const overview = await JourneyService.getJourneyOverview(LEARNER_ID);
     const progress = await JourneyService.getClarityProgress(LEARNER_ID);
-    expect(progress.averageSubmittedScore).toBe(13);
+    // QA report of 18 Dec 2026 (BUG-001): attempts still awaiting review are not scores yet,
+    // so only the accepted attempt (0%) is averaged
+    expect(progress.averageSubmittedScore).toBe(0);
+    expect(progress.totalAttempts).toBeLessThanOrEqual(1);
     const focusStage = overview.milestones.find((m) => /focus/i.test(`${m.id} ${m.title}`));
     expect(focusStage?.status).not.toBe('completed');
   });

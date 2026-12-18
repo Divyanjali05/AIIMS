@@ -51,6 +51,8 @@ export { generateCsrfToken, doubleCsrfProtection };
 const CSRF_EXEMPT_PATHS = new Set([
   '/api/auth/login',
   '/api/auth/register',
+  // Read-only registration step 1 check; changes nothing
+  '/api/auth/email-available',
   '/api/auth/otp/verify',
   '/api/auth/otp/resend',
   '/api/auth/totp/verify',

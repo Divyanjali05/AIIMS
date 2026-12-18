@@ -25,6 +25,15 @@ export interface EvaluatorSection {
   label: string;
 }
 
+/** Own address of each workspace tab, so a section survives reload and can be bookmarked. */
+export const EVALUATOR_TAB_PATH: Record<EvaluatorTab, string> = {
+  dashboard: '/staff/queue',
+  users: '/staff/users',
+  prompts: '/staff/prompts',
+  history: '/staff/history',
+  notifications: '/staff/notifications',
+};
+
 const SECTION_PATH = /^\/staff\/(queue|dashboard|users|prompts|history|notifications)\/?$/;
 const DETAIL_PATH = /^\/staff\/(learner|review)\/[^/]+\/?$/;
 
@@ -144,7 +153,7 @@ export interface EvaluatorListQuery {
  * without parameters and a reset list are the same page.
  */
 export const getEvaluatorListPath = (tab: EvaluatorTab, query: EvaluatorListQuery = {}): string => {
-  const params = new URLSearchParams({ tab });
+  const params = new URLSearchParams();
   const add = (key: string, value: string | number | undefined, defaultValue: string | number) => {
     if (value !== undefined && value !== '' && value !== defaultValue) {
       params.set(key, String(value));
@@ -157,7 +166,8 @@ export const getEvaluatorListPath = (tab: EvaluatorTab, query: EvaluatorListQuer
   add('sort', query.sort, 'newest');
   add('limit', query.limit, PAGE_SIZES[0]);
   add('page', query.page, 1);
-  return `/staff/queue?${params.toString()}`;
+  const search = params.toString();
+  return search ? `${EVALUATOR_TAB_PATH[tab]}?${search}` : EVALUATOR_TAB_PATH[tab];
 };
 
 /** Latest Students list among the addresses visited, so "Back to Students" restores its filters. */
@@ -168,7 +178,26 @@ export const getLastStudentsPath = (visited: readonly string[]): string => {
       return visited[i];
     }
   }
-  return '/staff/queue?tab=users';
+  return EVALUATOR_TAB_PATH.users;
+};
+
+/**
+ * Where a submission review was opened from, for its breadcrumb: a student's page, or a list
+ * such as All Submissions. Null when the visit history does not say.
+ */
+export type ReviewOrigin =
+  { kind: 'learner' } | { kind: 'section'; path: string; label: string; tab: EvaluatorTab };
+
+export const getReviewOrigin = (visited: readonly string[]): ReviewOrigin | null => {
+  for (let i = visited.length - 1; i >= 0; i -= 1) {
+    const { path } = splitAddress(visited[i]);
+    if (path.startsWith('/staff/review/')) continue;
+    if (path.startsWith('/staff/learner/')) return { kind: 'learner' };
+    if (!SECTION_PATH.test(path)) return null;
+    const section = getEvaluatorSection(visited[i]);
+    return { kind: 'section', path: visited[i], label: section.label, tab: section.tab };
+  }
+  return null;
 };
 
 export interface FailedRead {

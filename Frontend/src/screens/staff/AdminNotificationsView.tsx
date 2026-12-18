@@ -455,7 +455,13 @@ export const AdminNotificationsView: React.FC = () => {
                 >
                   Cancel
                 </Button>
-                <Button type="submit" disabled={submitting} variant="primary" size="sm">
+                {/* Spaces alone are not a title or a message */}
+                <Button
+                  type="submit"
+                  disabled={submitting || !title.trim() || !message.trim()}
+                  variant="primary"
+                  size="sm"
+                >
                   {submitting ? 'Broadcasting...' : 'Broadcast Announcement'}
                 </Button>
               </div>

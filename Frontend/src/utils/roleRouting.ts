@@ -35,8 +35,10 @@ const CATALOG_BLOCKED_PATHS = new Set(['/catalog', '/market', '/market-tools', '
 const EVALUATOR_ALLOWED_PREFIXES = [
   '/staff/queue',
   '/staff/dashboard',
+  '/staff/users',
   '/staff/prompts',
   '/staff/history',
+  '/staff/notifications',
   '/staff/review',
   '/staff/learner',
 ];

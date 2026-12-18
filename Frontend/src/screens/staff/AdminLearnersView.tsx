@@ -1382,14 +1382,17 @@ export const AdminLearnersView: React.FC = () => {
                         </span>
                         <span
                           style={{
-                            color:
-                              att.score >= 80
+                            color: att.pendingReview
+                              ? 'var(--text-secondary, #64748b)'
+                              : att.score >= 80
                                 ? 'var(--aiims-token-mint-accent, #10b981)'
                                 : 'var(--aiims-token-sunshine-accent, #f59e0b)',
                             fontWeight: 700,
                           }}
                         >
-                          Score: {att.score}%
+                          {att.pendingReview
+                            ? `Awaiting review · AI pre-check ${att.score}%`
+                            : `Score: ${att.score}%`}
                         </span>
                       </div>
                       <div

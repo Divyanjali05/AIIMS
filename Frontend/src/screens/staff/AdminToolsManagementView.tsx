@@ -2125,7 +2125,13 @@ export const AdminToolsManagementView: React.FC = () => {
                 >
                   Cancel
                 </Button>
-                <Button type="submit" disabled={submitting} variant="primary" size="sm">
+                {/* Spaces alone are not a tool name or a provider */}
+                <Button
+                  type="submit"
+                  disabled={submitting || !formName.trim() || !formProvider.trim()}
+                  variant="primary"
+                  size="sm"
+                >
                   {submitting ? 'Saving Tool...' : editingTool ? 'Save Changes' : 'Register Tool'}
                 </Button>
               </div>

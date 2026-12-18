@@ -44,6 +44,7 @@ import {
 } from '../utils/toolTaxonomy';
 import { CREDIT_ECONOMY_CONFIG, FREE_QUESTIONS_DEFINITIONS } from '../config/creditEconomy.config';
 import { escapeLikePattern, parsePagination, validateDateRange } from '../utils/queryParams';
+import { getAwaitingReviewAttemptIds } from '../utils/submissionStage';
 
 const ADMIN_SUBMISSION_SAFE_SELECT = {
   id: true,
@@ -2259,12 +2260,29 @@ export const adminGetLearnerById = async (req: AuthenticatedRequest, res: Respon
     delete sanitizedUser.totpEncryptedSecret;
     delete sanitizedUser.totpBackupCodeHashes;
 
+    // An attempt awaiting evaluator review has only its AI pre-check score, not a result
+    const attemptReviews =
+      recentAttempts.length > 0
+        ? await prisma.submission.findMany({
+            where: {
+              learnerId: user.id,
+              taskId: { in: Array.from(new Set(recentAttempts.map((a) => a.questionId))) },
+            },
+            orderBy: { createdAt: 'desc' },
+            select: { taskId: true, status: true },
+          })
+        : [];
+    const pendingAttemptIds = getAwaitingReviewAttemptIds(recentAttempts, attemptReviews);
+
     return res.json({
       success: true,
       learner: sanitizedUser,
       activity: {
         recentSubmissions,
-        recentAttempts,
+        recentAttempts: recentAttempts.map((a) => ({
+          ...a,
+          pendingReview: pendingAttemptIds.has(a.attemptId),
+        })),
         recentLedger,
       },
     });

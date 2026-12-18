@@ -180,9 +180,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
           ELEMENT A2: LIVE STUDENT SNAPSHOT CARDS
           ========================================================================= */}
       <div
+        className="aiims-home-kpi-grid"
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
           gap: '12px',
           marginBottom: '20px',
         }}
@@ -312,7 +312,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
           >
             Alerts
           </div>
-          <div style={{ fontSize: '18px', fontWeight: 800, color: '#0f172a', marginTop: '4px' }}>
+          <div
+            style={{
+              fontSize: '18px',
+              fontWeight: 800,
+              color: 'var(--aiims-text-heading, #0f172a)',
+              marginTop: '4px',
+            }}
+          >
             {(state.notifications || []).filter((n) => !n.read).length} Unread
           </div>
           <div style={{ fontSize: '11.5px', color: '#4f46e5', fontWeight: 700, marginTop: '2px' }}>

@@ -346,7 +346,7 @@ export const ClarityQuestionListView: React.FC<ClarityQuestionListViewProps> = (
             const hasScore = typeof q.lastScore === 'number';
             const stage = q.reviewStage || (isSubmitted ? 'awaiting_review' : 'evaluated');
             const reviewLabel = hasScore
-              ? `${REVIEW_STAGE_LABEL[stage]} · ${stage === 'evaluated' ? '' : 'AI '}${q.lastScore}%`
+              ? `${REVIEW_STAGE_LABEL[stage]} · ${stage === 'evaluated' ? '' : 'AI pre-check '}${q.lastScore}%`
               : REVIEW_STAGE_LABEL[stage];
 
             // Status Badge details

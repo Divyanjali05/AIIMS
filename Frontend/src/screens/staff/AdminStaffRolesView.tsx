@@ -776,7 +776,13 @@ export const AdminStaffRolesView: React.FC = () => {
                   >
                     Cancel
                   </Button>
-                  <Button type="submit" disabled={submitting} variant="primary" size="sm">
+                  {/* Spaces alone are not a name or an email */}
+                  <Button
+                    type="submit"
+                    disabled={submitting || !name.trim() || !email.trim()}
+                    variant="primary"
+                    size="sm"
+                  >
                     {submitting ? 'Inviting...' : 'Send Activation Invite'}
                   </Button>
                 </div>

@@ -2546,6 +2546,29 @@ export const deleteAccount = async (req: AuthenticatedRequest, res: Response) =>
 };
 
 /**
+ * POST /auth/email-available
+ * Lets registration flag an email that already has an account on step 1, instead of after the
+ * whole form is filled. Body is validated by emailAvailabilitySchema.
+ */
+export const checkEmailAvailability = async (req: Request, res: Response) => {
+  if (!isDatabaseConnected()) {
+    return res.status(503).json({ error: 'Service temporarily unavailable.' });
+  }
+  try {
+    const email = String(req.body.email);
+    const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+    return res.json({
+      success: true,
+      available: !existing,
+      ...(existing ? { error: 'An account with this email already exists. Please sign in.' } : {}),
+    });
+  } catch (err) {
+    logger.error('[AuthController] email availability check failed:', err);
+    return res.status(500).json({ error: 'Could not check this email right now.' });
+  }
+};
+
+/**
  * Public configuration endpoint for clients (support email, feature flags, etc.)
  */
 export const getPublicConfig = (_req: Request, res: Response) => {

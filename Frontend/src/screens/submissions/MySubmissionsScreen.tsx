@@ -24,6 +24,7 @@ import {
   extractEvaluatorFeedback,
 } from '../../components/clarity/LearnerSubmissionsSection';
 import { formatDateTime } from '../../utils/formatDate';
+import { pushViewParams } from '../../utils/viewParams';
 import { FormattedText } from '../../components/common/FormattedText';
 import { ModalOverlay } from '../../components/common/ModalOverlay';
 import {
@@ -566,6 +567,58 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
             {(() => {
               const evalDone = isEvaluated(selectedSub.status);
               const fb = extractEvaluatorFeedback(selectedSub);
+              if (getReviewStage(selectedSub.status) === 'revision_requested') {
+                const moduleTab = resolveMod(selectedSub) === 'FOCUS' ? 'focus' : 'clarity';
+                return (
+                  <div
+                    style={{
+                      padding: '14px',
+                      borderRadius: '10px',
+                      backgroundColor: '#fff7ed',
+                      border: '1px solid #fed7aa',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '8px',
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: '13.5px',
+                        fontWeight: 800,
+                        color: '#9a3412',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <AlertCircle size={15} /> Revision requested by your evaluator
+                    </span>
+                    {fb.writtenFeedback ? (
+                      <div style={{ fontSize: '13px', color: '#7c2d12', lineHeight: 1.5 }}>
+                        <FormattedText text={fb.writtenFeedback} />
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: '13px', color: '#7c2d12' }}>
+                        Your evaluator asked for changes. Open the task to revise and resubmit it.
+                      </div>
+                    )}
+                    <EvaluatorFeedbackLists strengths={fb.strengths} suggestions={fb.suggestions} />
+                    <div>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => {
+                          setSelectedSub(null);
+                          setActiveTab(moduleTab);
+                          pushViewParams({ view: 'submissions' }, { replace: true });
+                        }}
+                      >
+                        Revise &amp; Resubmit
+                      </Button>
+                    </div>
+                  </div>
+                );
+              }
               if (!evalDone || !fb.hasMeaningfulFeedback) {
                 return (
                   <div

@@ -4,6 +4,7 @@ import {
   authRateLimiter,
   loginRateLimiter,
   registrationRateLimiter,
+  emailAvailabilityRateLimiter,
   otpVerifyRateLimiter,
   otpResendRateLimiter,
   accountDeletionRateLimiter,
@@ -14,6 +15,7 @@ import { validateBody } from '../middleware/validate.middleware';
 import {
   loginSchema,
   registerSchema,
+  emailAvailabilitySchema,
   updateProfileSchema,
   deleteAccountSchema,
 } from '../schemas/auth.schema';
@@ -32,6 +34,7 @@ import {
   getPublicConfig,
   verifyEmailOtp,
   resendEmailOtp,
+  checkEmailAvailability,
 } from '../controllers/auth.controller';
 
 const router = Router();
@@ -41,6 +44,12 @@ router.get('/config/public', getPublicConfig);
 
 router.post('/auth/login', loginRateLimiter, validateBody(loginSchema), login);
 router.post('/auth/register', registrationRateLimiter, validateBody(registerSchema), register);
+router.post(
+  '/auth/email-available',
+  emailAvailabilityRateLimiter,
+  validateBody(emailAvailabilitySchema),
+  checkEmailAvailability
+);
 router.post('/auth/otp/verify', otpVerifyRateLimiter, verifyEmailOtp);
 router.post('/auth/otp/resend', otpResendRateLimiter, resendEmailOtp);
 router.post('/auth/logout', authenticateStudent, logout);

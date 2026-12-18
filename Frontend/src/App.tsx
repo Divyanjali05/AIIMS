@@ -128,7 +128,7 @@ const StaffPortalFallback: React.FC = () => (
 import { NotFoundScreen } from './screens/common/NotFoundScreen';
 import { getSafeRedirectPath } from './utils/formValidation';
 import { formatPageTitle } from './utils/pageTitle';
-import { getLastStudentsPath, isEvaluatorPath } from './utils/evaluatorRoutes';
+import { getLastStudentsPath, getReviewOrigin, isEvaluatorPath } from './utils/evaluatorRoutes';
 import { mapTabToPath } from './utils/tabRoutes';
 import { ADMIN_BASE_PATH, parseAdminPath } from './utils/adminRoutes';
 import { FEATURE_NAMES } from './config/featureNames';
@@ -365,10 +365,7 @@ const AppContent: React.FC = () => {
       return;
     }
     if (userRole === 'evaluator') {
-      const target =
-        tab.startsWith('staff/') && tab !== 'staff/admin'
-          ? `/${tab}`
-          : '/staff/queue?tab=dashboard';
+      const target = tab.startsWith('staff/') && tab !== 'staff/admin' ? `/${tab}` : '/staff/queue';
       setActiveTabState(mapPathToTab(target));
       if (`${window.location.pathname}${window.location.search}` !== target) {
         window.history.pushState(null, '', target);
@@ -473,7 +470,7 @@ const AppContent: React.FC = () => {
         if (isUnknownPathForStaff(currentPath)) {
           setActiveTabState('staff/queue');
         } else if (!isEvaluatorPath(currentPath)) {
-          window.history.replaceState(null, '', '/staff/queue?tab=dashboard');
+          window.history.replaceState(null, '', '/staff/queue');
           setActiveTabState('staff/queue');
         } else {
           setActiveTabState(mapPathToTab(currentPath));
@@ -483,9 +480,12 @@ const AppContent: React.FC = () => {
         return;
       }
 
-      // 3. Learner (Student) role: block /staff/* and market catalog routes
+      // 3. Learner (Student) role: block /staff/* and market catalog routes. The landing-page
+      // preview routes are for signed-out visitors, so signed-in learners go to their home.
       if (
         currentPath.startsWith('/staff') ||
+        currentPath === '/hero' ||
+        currentPath === '/preview-hero' ||
         currentPath === '/catalog' ||
         currentPath === '/market' ||
         currentPath === '/market-tools' ||
@@ -675,8 +675,7 @@ const AppContent: React.FC = () => {
         setActiveTabState('staff/admin');
         setStaffNavTick((t) => t + 1);
       } else if (role === 'evaluator') {
-        const target =
-          nextPath && isEvaluatorPath(nextPathname) ? nextPath : '/staff/queue?tab=dashboard';
+        const target = nextPath && isEvaluatorPath(nextPathname) ? nextPath : '/staff/queue';
         window.history.pushState(null, '', target);
         setActiveTabState(mapPathToTab(target.split('?')[0]));
         setStaffNavTick((t) => t + 1);
@@ -741,14 +740,14 @@ const AppContent: React.FC = () => {
     return (
       <NotFoundScreen
         homeLabel={isAdmin ? 'Go to Admin Dashboard' : 'Go to Evaluator Dashboard'}
-        onGoHome={() => navigatePublic(isAdmin ? ADMIN_BASE_PATH : '/staff/queue?tab=dashboard')}
+        onGoHome={() => navigatePublic(isAdmin ? ADMIN_BASE_PATH : '/staff/queue')}
       />
     );
   }
 
   // Staff read legal pages on their own, without the student sidebar, header and page links
   if ((userRole === 'admin' || userRole === 'evaluator') && isLegalRoute) {
-    const staffHome = userRole === 'admin' ? ADMIN_BASE_PATH : '/staff/queue?tab=dashboard';
+    const staffHome = userRole === 'admin' ? ADMIN_BASE_PATH : '/staff/queue';
     return (
       <LegalScreen
         key={currentPath}
@@ -831,6 +830,7 @@ const AppContent: React.FC = () => {
     };
 
     const studentsPath = getLastStudentsPath(staffBackStackRef.current);
+    const reviewOrigin = getReviewOrigin(staffBackStackRef.current);
 
     return (
       <div
@@ -916,8 +916,9 @@ const AppContent: React.FC = () => {
                     key={reviewId}
                     submissionId={reviewId}
                     studentsPath={studentsPath}
+                    origin={reviewOrigin}
                     onBackToQueue={() => {
-                      navigateStaffBack('/staff/queue?tab=prompts');
+                      navigateStaffBack('/staff/prompts');
                     }}
                     onNavigateToSection={(path) => {
                       navigateStaff(path);

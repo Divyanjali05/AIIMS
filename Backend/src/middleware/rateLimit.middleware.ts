@@ -122,6 +122,14 @@ export const registrationRateLimiter = createRateLimiter({
   message: 'Too many registration attempts. Please try again later.',
 });
 
+// Registration step 1 email check. It reveals no more than POST /auth/register already does,
+// but is bounded per IP so it cannot be used to sweep addresses quickly.
+export const emailAvailabilityRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  message: 'Too many email checks. Please try again later.',
+});
+
 // 1c. Email OTP Verify & Resend Rate Limiters (dedicated strict per-IP bounds)
 export const otpVerifyRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,

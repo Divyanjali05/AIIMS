@@ -44,10 +44,10 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({ showDropdown = false, 
           alignItems: 'center',
           justifyContent: 'center',
           cursor: 'pointer',
-          color: isLight ? '#D97706' : '#FBBF24',
+          color: isLight ? '#4f46e5' : '#FBBF24',
           transition: 'all 0.2s ease',
           outline: 'none',
-          boxShadow: isLight ? '0 1px 3px rgba(0, 0, 0, 0.05)' : 'none'
+          boxShadow: isLight ? '0 1px 3px rgba(0, 0, 0, 0.05)' : 'none',
         }}
         onMouseEnter={(e) => {
           e.currentTarget.style.transform = 'scale(1.05)';
@@ -58,11 +58,8 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({ showDropdown = false, 
           e.currentTarget.style.borderColor = isLight ? '#E2E8F0' : 'rgba(255, 255, 255, 0.12)';
         }}
       >
-        {isLight ? (
-          <Sun size={size === 'sm' ? 16 : 18} />
-        ) : (
-          <Moon size={size === 'sm' ? 16 : 18} />
-        )}
+        {/* Shows the theme it switches to, like every other header toggle in the app */}
+        {isLight ? <Moon size={size === 'sm' ? 16 : 18} /> : <Sun size={size === 'sm' ? 16 : 18} />}
       </button>
     );
   }
@@ -71,7 +68,7 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({ showDropdown = false, 
   const options: { mode: ThemeMode; label: string; icon: React.ReactNode }[] = [
     { mode: 'light', label: 'Light', icon: <Sun size={15} /> },
     { mode: 'dark', label: 'Dark', icon: <Moon size={15} /> },
-    { mode: 'system', label: 'System', icon: <Laptop size={15} /> }
+    { mode: 'system', label: 'System', icon: <Laptop size={15} /> },
   ];
 
   return (
@@ -94,10 +91,16 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({ showDropdown = false, 
           fontWeight: 600,
           cursor: 'pointer',
           outline: 'none',
-          transition: 'all 0.2s ease'
+          transition: 'all 0.2s ease',
         }}
       >
-        {mode === 'system' ? <Laptop size={14} /> : isLight ? <Sun size={14} color="#D97706" /> : <Moon size={14} color="#FBBF24" />}
+        {mode === 'system' ? (
+          <Laptop size={14} />
+        ) : isLight ? (
+          <Sun size={14} color="#D97706" />
+        ) : (
+          <Moon size={14} color="#FBBF24" />
+        )}
         <span style={{ textTransform: 'capitalize' }}>{mode}</span>
         <ChevronDown size={12} style={{ opacity: 0.7 }} />
       </button>
@@ -118,7 +121,7 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({ showDropdown = false, 
               : '0 16px 40px rgba(0, 0, 0, 0.6), 0 0 20px rgba(139, 92, 246, 0.15)',
             padding: '6px',
             zIndex: 300,
-            backdropFilter: 'blur(16px)'
+            backdropFilter: 'blur(16px)',
           }}
         >
           {options.map((opt) => {
@@ -149,13 +152,13 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({ showDropdown = false, 
                       ? '#6D5DFB'
                       : '#C4B5FD'
                     : isLight
-                    ? '#475569'
-                    : '#CBD5E1',
+                      ? '#475569'
+                      : '#CBD5E1',
                   fontSize: '12.5px',
                   fontWeight: isSelected ? 700 : 500,
                   cursor: 'pointer',
                   textAlign: 'left',
-                  transition: 'background 0.15s ease'
+                  transition: 'background 0.15s ease',
                 }}
               >
                 {opt.icon}

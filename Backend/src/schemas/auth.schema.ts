@@ -16,6 +16,11 @@ export const loginSchema = z.object({
 
 export type LoginInput = z.infer<typeof loginSchema>;
 
+/** Registration step 1: is this email still free for a new account? */
+export const emailAvailabilitySchema = z.object({
+  email: z.string().trim().toLowerCase().email('Enter a valid email address.').max(254),
+});
+
 export type LearnerTrack = 'Student' | 'Entrepreneur';
 
 // Full name: letters (any script), combining marks, spaces, apostrophes, hyphens and periods; 2-100 chars.

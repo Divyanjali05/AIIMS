@@ -22,6 +22,16 @@ import { PublicHeroScreen } from '../home/PublicHeroScreen';
 import { SUPPORT_EMAIL, ENTREPRENEUR_MODE_ENABLED } from '../../config/appConfig';
 import { calculatePasswordStrength, isCommonPassword } from '../../utils/passwordSecurity';
 import { usePageTitle } from '../../utils/pageTitle';
+import { getEmailError } from '../../utils/formValidation';
+
+// Same look as the registration form's inline field messages
+const loginFieldErrorStyle: React.CSSProperties = {
+  margin: '4px 0 0 0',
+  fontSize: '12px',
+  fontWeight: 600,
+  color: '#DC2626',
+  lineHeight: 1.4,
+};
 
 interface LoginScreenProps {
   onSuccess?: (role?: string) => void;
@@ -54,6 +64,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
   // QA BUG-025: /staff/* sign-in is the staff portal entry (provisioned accounts, no self-registration)
   const isStaffPortal = window.location.pathname.toLowerCase().startsWith('/staff');
   const goToSignIn = (path: '/login' | '/staff/login') => {
+    // The other portal starts with an empty form: never carry a typed password across
+    setEmail('');
+    setPassword('');
+    setShowPassword(false);
+    setLoginFieldErrors({});
     window.history.pushState(null, '', path);
     window.dispatchEvent(new PopStateEvent('popstate'));
   };
@@ -131,6 +146,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
 
   // UI State
   const [showPassword, setShowPassword] = useState(false);
+  const [loginFieldErrors, setLoginFieldErrors] = useState<{ email?: string; password?: string }>(
+    {}
+  );
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const isSubmittingRef = React.useRef(false);
@@ -172,12 +190,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
     setResendSuccessMessage('');
 
     const cleanEmail = email.trim();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      setErrorMessage('Enter a valid email address.');
-      return;
-    }
-    if (!password) {
-      setErrorMessage('Email or password is incorrect.');
+    // Inline field messages, styled like registration, instead of the browser's pop-ups
+    const fieldErrors = {
+      email: getEmailError(cleanEmail) || undefined,
+      password: password ? undefined : 'Password is required.',
+    };
+    setLoginFieldErrors(fieldErrors);
+    if (fieldErrors.email || fieldErrors.password) {
+      document.getElementById(fieldErrors.email ? 'login-email' : 'login-password')?.focus();
       return;
     }
 
@@ -1297,6 +1317,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
 
               <form
                 onSubmit={handleLoginSubmit}
+                noValidate
                 style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}
               >
                 {/* Email */}
@@ -1322,10 +1343,23 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                     className="aiims-input"
                     placeholder="you@example.com"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (loginFieldErrors.email) {
+                        setLoginFieldErrors((prev) => ({ ...prev, email: undefined }));
+                      }
+                    }}
                     disabled={isLoading}
                     required
+                    aria-invalid={Boolean(loginFieldErrors.email)}
+                    aria-describedby={loginFieldErrors.email ? 'login-email-error' : undefined}
+                    style={loginFieldErrors.email ? { borderColor: '#EF4444' } : undefined}
                   />
+                  {loginFieldErrors.email && (
+                    <p id="login-email-error" role="alert" style={loginFieldErrorStyle}>
+                      {loginFieldErrors.email}
+                    </p>
+                  )}
                 </div>
 
                 {/* Password */}
@@ -1351,9 +1385,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                       className="aiims-input"
                       placeholder="Enter your password"
                       value={password}
-                      onChange={(e) => setPassword(e.target.value)}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        if (loginFieldErrors.password) {
+                          setLoginFieldErrors((prev) => ({ ...prev, password: undefined }));
+                        }
+                      }}
                       disabled={isLoading}
                       required
+                      aria-invalid={Boolean(loginFieldErrors.password)}
+                      aria-describedby={
+                        loginFieldErrors.password ? 'login-password-error' : undefined
+                      }
+                      style={loginFieldErrors.password ? { borderColor: '#EF4444' } : undefined}
                     />
                     <button
                       type="button"
@@ -1378,6 +1422,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                       {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                     </button>
                   </div>
+                  {loginFieldErrors.password && (
+                    <p id="login-password-error" role="alert" style={loginFieldErrorStyle}>
+                      {loginFieldErrors.password}
+                    </p>
+                  )}
                 </div>
 
                 {/* Primary Action Button */}

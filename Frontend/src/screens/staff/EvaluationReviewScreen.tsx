@@ -28,7 +28,7 @@ import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 import { ModalOverlay } from '../../components/common/ModalOverlay';
 import { AppLink } from '../../components/common/AppLink';
-import { getLoadErrorMessage } from '../../utils/evaluatorRoutes';
+import { getLoadErrorMessage, type ReviewOrigin } from '../../utils/evaluatorRoutes';
 import { formatDateTime } from '../../utils/formatDate';
 
 export { RUBRIC_CRITERIA_LIST };
@@ -38,6 +38,8 @@ interface EvaluationReviewScreenProps {
   onBackToQueue: () => void;
   /** Student list to return to, with the filters it had. */
   studentsPath: string;
+  /** View the review was opened from, so the breadcrumb leads back there. */
+  origin?: ReviewOrigin | null;
   onNavigateToSection: (path: string) => void;
   onNextPending?: (nextSubmissionId: string) => void;
 }
@@ -54,6 +56,7 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
   submissionId,
   onBackToQueue,
   studentsPath,
+  origin,
   onNavigateToSection,
   onNextPending,
 }) => {
@@ -482,21 +485,38 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
             }}
           >
             <AppLink
-              href="/staff/queue?tab=dashboard"
+              href="/staff/queue"
               onNavigate={onNavigateToSection}
               style={{ color: 'var(--aiims-text-secondary, #64748b)', fontWeight: 600 }}
             >
               Dashboard
             </AppLink>
-            <ChevronRight size={13} />
-            <AppLink
-              href={studentsPath}
-              onNavigate={onNavigateToSection}
-              style={{ color: 'var(--aiims-text-secondary, #64748b)', fontWeight: 600 }}
-            >
-              Students
-            </AppLink>
-            {learnerIdRef && (
+            {origin?.kind === 'section' ? (
+              origin.tab !== 'dashboard' && (
+                <>
+                  <ChevronRight size={13} />
+                  <AppLink
+                    href={origin.path}
+                    onNavigate={onNavigateToSection}
+                    style={{ color: 'var(--aiims-text-secondary, #64748b)', fontWeight: 600 }}
+                  >
+                    {origin.label}
+                  </AppLink>
+                </>
+              )
+            ) : (
+              <>
+                <ChevronRight size={13} />
+                <AppLink
+                  href={studentsPath}
+                  onNavigate={onNavigateToSection}
+                  style={{ color: 'var(--aiims-text-secondary, #64748b)', fontWeight: 600 }}
+                >
+                  Students
+                </AppLink>
+              </>
+            )}
+            {learnerIdRef && origin?.kind !== 'section' && (
               <>
                 <ChevronRight size={13} />
                 <AppLink
@@ -785,7 +805,14 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
             </div>
             <div>
               <span style={{ color: 'var(--aiims-text-secondary, #64748b)' }}>Level / Set:</span>{' '}
-              <strong>{submission.focusSection || submission.difficulty || 'Standard'}</strong>
+              <strong>
+                {/* Clarity questions have a difficulty and topic; a Focus section name is not theirs */}
+                {moduleName === 'CLARITY'
+                  ? [submission.difficulty, (submission as { topic?: string }).topic]
+                      .filter(Boolean)
+                      .join(' · ') || 'Standard'
+                  : submission.focusSection || submission.difficulty || 'Standard'}
+              </strong>
             </div>
             <div>
               <span style={{ color: 'var(--aiims-text-secondary, #64748b)' }}>Student:</span>{' '}

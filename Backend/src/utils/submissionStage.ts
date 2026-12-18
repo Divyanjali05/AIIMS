@@ -35,6 +35,30 @@ export function getSubmissionScore(rubricScores: unknown): number | null {
 }
 
 /**
+ * Ids of attempts still awaiting an evaluator: the latest attempt on each question whose review
+ * row is awaiting review. Their stored score is only the AI pre-check, not a result.
+ * `attempts` and `submissions` are expected newest first.
+ */
+export function getAwaitingReviewAttemptIds(
+  attempts: ReadonlyArray<{ attemptId: string; questionId: string }>,
+  submissions: ReadonlyArray<{ taskId: string; status?: string | null }>
+): Set<string> {
+  const stageByTask = new Map<string, SubmissionStage>();
+  for (const sub of submissions) {
+    const taskId = String(sub.taskId);
+    if (!stageByTask.has(taskId)) stageByTask.set(taskId, getSubmissionStage(sub.status));
+  }
+  const seenQuestions = new Set<string>();
+  const pending = new Set<string>();
+  for (const attempt of attempts) {
+    if (seenQuestions.has(attempt.questionId)) continue;
+    seenQuestions.add(attempt.questionId);
+    if (stageByTask.get(attempt.questionId) === 'awaiting_review') pending.add(attempt.attemptId);
+  }
+  return pending;
+}
+
+/**
  * Earlier Clarity submissions stored the AI evaluator's feedback in `aiOutput`. Those rows carry
  * rubric feedback and no model name; a real prompt run always records the model.
  */

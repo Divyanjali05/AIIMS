@@ -824,7 +824,8 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
             }}
           >
             <span>
-              Page {page} of {totalPages} • {totalCount} submissions
+              Page {page} of {totalPages} • {totalCount}{' '}
+              {totalCount === 1 ? 'submission' : 'submissions'}
             </span>
             <div style={{ display: 'flex', gap: '8px' }}>
               <Button
