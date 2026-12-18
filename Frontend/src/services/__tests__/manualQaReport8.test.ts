@@ -8,6 +8,8 @@ import { getEvaluatorSection } from '../../utils/evaluatorRoutes';
 import { LEGACY_SCORE_LABELS } from '../assessmentScoring';
 import { getAssessmentToolInsights, isSubstantivePrompt } from '../assessmentToolMatcher';
 import { SubmissionItem } from '../../types';
+import { getRankMetric } from '../../utils/rankMetric';
+import { resolveLearnerNextAction } from '../journeyResolver';
 
 /** Evaluator-finalized row as the backend stores it: 5 criteria plus reward bookkeeping. */
 const finalizedRubric = {
@@ -110,5 +112,53 @@ describe('Manual QA report (18 Dec 2026) regressions', () => {
     );
     const perplexity = insights.suggestedTools.find((t) => t.toolId === 'tool-perplexity');
     expect(perplexity?.matchScore).toBeNull();
+  });
+});
+
+describe('BUG-028: rank metric respects the progression stage', () => {
+  it('caps a Recognising learner with 350 XP at Competent Explorer', () => {
+    expect(getRankMetric(350, 'Recognising')).toBe('Competent Explorer');
+  });
+  it('keeps XP tiers for later stages and unknown stages', () => {
+    expect(getRankMetric(350, 'Applying')).toBe('Advanced Practitioner');
+    expect(getRankMetric(150, 'Adapting')).toBe('Competent Explorer');
+    expect(getRankMetric(350, undefined)).toBe('Advanced Practitioner');
+    expect(getRankMetric(50, 'Applying')).toBe('Apprentice Learner');
+  });
+  it('never ranks Knowing/Understanding learners above Apprentice', () => {
+    expect(getRankMetric(900, 'Knowing')).toBe('Apprentice Learner');
+  });
+});
+
+describe('BUG-027: stage completed ahead of an open earlier stage is flagged', () => {
+  const clarityIds = ['c1', 'c2', 'c3'];
+  const state: any = {
+    profile: { id: 'l1', role: 'learner', stage: 'Recognising', xpPoints: 350, aiimsCredits: 100 },
+    assessment: { status: 'completed' },
+    analysis: { status: 'viewed' },
+    completedQuestionIds: clarityIds,
+    clarity: { status: 'completed', completedTopics: [], completedQuestionIds: clarityIds },
+    focus: {
+      status: 'unlocked',
+      selectedTrack: null,
+      completedQuestionIds: [],
+      sessionHistory: [],
+    },
+    aiWallet: { userTools: [{ id: 't1' }, { id: 't2' }, { id: 't3' }] },
+    credits: { balance: 100, transactions: [], claimedActions: [] },
+    notifications: [],
+  };
+  it('marks AI Wallet as completed early while Focus is still open', () => {
+    const stages = resolveLearnerNextAction(state).journeyStages;
+    const focus = stages.find((s) => s.id === 'focus')!;
+    const wallet = stages.find((s) => s.id === 'wallet')!;
+    expect(focus.status).not.toBe('completed');
+    expect(wallet.status).toBe('completed');
+    expect(wallet.completedEarly).toBe(true);
+  });
+  it('does not flag stages completed in order', () => {
+    const stages = resolveLearnerNextAction(state).journeyStages;
+    expect(stages.find((s) => s.id === 'understand')!.completedEarly).toBeUndefined();
+    expect(stages.find((s) => s.id === 'clarity')!.completedEarly).toBeUndefined();
   });
 });

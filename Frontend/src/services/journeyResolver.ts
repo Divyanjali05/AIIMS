@@ -14,6 +14,8 @@ export interface JourneyStageItem {
   name: string;
   subtitle: string;
   status: 'completed' | 'current' | 'upcoming' | 'locked';
+  /** Completed while an earlier stage is still open (e.g. AI Wallet before Focus). */
+  completedEarly?: boolean;
   description: string;
   targetTab: string;
 }
@@ -425,6 +427,18 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
       targetTab: 'mentor',
     },
   ];
+
+  // Some stages unlock on activity rather than strict order (AI Wallet unlocks from
+  // question count, before a Focus track is chosen). Flag those so the UI never shows a
+  // plain "Completed" after an earlier stage that is still current.
+  journeyStages.forEach((stage, index) => {
+    if (
+      stage.status === 'completed' &&
+      journeyStages.slice(0, index).some((earlier) => earlier.status !== 'completed')
+    ) {
+      stage.completedEarly = true;
+    }
+  });
 
   return {
     currentStageKey,

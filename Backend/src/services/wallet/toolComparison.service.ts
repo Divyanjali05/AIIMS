@@ -85,6 +85,22 @@ const REQUIREMENT_STOP_WORDS = new Set([
   'with',
 ]);
 
+/**
+ * True when `input` is a catalog tool name followed only by a model/version suffix,
+ * e.g. "gemini 1.5 pro" or "midjourney v6" for "Gemini"/"Midjourney". Catalog names are
+ * version-neutral, so learners who type a specific version still match the verified tool.
+ * "Claude Code" is not a version of "Claude", so plain words without a digit do not match.
+ */
+export const isVersionedNameOf = (input: string, catalogName: string): boolean => {
+  const base = catalogName.trim().toLowerCase();
+  const value = input.trim().toLowerCase();
+  if (!base || !value.startsWith(base + ' ')) return false;
+  const suffix = value.slice(base.length).trim();
+  return (
+    /\d/.test(suffix) || /^\(?(pro|ultra|flash|mini|plus|turbo|sonnet|opus|haiku)\)?$/.test(suffix)
+  );
+};
+
 export class ToolComparisonService {
   private static extractRequirementKeywords(requirement: string): string[] {
     return Array.from(
@@ -449,13 +465,14 @@ export class ToolComparisonService {
       const lower = trimmedName.toLowerCase();
 
       // If the custom tool actually exists in the verified catalog, promote it automatically
-      const catalogMatch = catalog.find(
-        (t) =>
-          t.name.toLowerCase() === lower ||
-          t.id.toLowerCase() === lower ||
-          (lower !== 'copilot' && t.id.toLowerCase() === `tool-${lower}`) ||
-          (lower === 'copilot' && t.id === 'tool-microsoft-copilot')
-      );
+      const catalogMatch =
+        catalog.find(
+          (t) =>
+            t.name.toLowerCase() === lower ||
+            t.id.toLowerCase() === lower ||
+            (lower !== 'copilot' && t.id.toLowerCase() === `tool-${lower}`) ||
+            (lower === 'copilot' && t.id === 'tool-microsoft-copilot')
+        ) || catalog.find((t) => isVersionedNameOf(lower, t.name));
       if (catalogMatch) {
         if (!seenCatalogIds.has(catalogMatch.id)) {
           seenCatalogIds.add(catalogMatch.id);

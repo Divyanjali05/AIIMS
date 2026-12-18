@@ -3113,7 +3113,8 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
               <input
                 type="text"
                 aria-label="Search review history"
-                placeholder="Search by student, task, prompt, or feedback..."
+                placeholder="Search history..."
+                title="Search by student, task, prompt, or feedback"
                 maxLength={SEARCH_MAX_LENGTH}
                 value={historySearchInput}
                 onChange={(e) => setHistorySearchInput(e.target.value)}
@@ -3244,6 +3245,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
             ) : (
               <div style={{ overflowX: 'auto' }}>
                 <table
+                  className="aiims-review-history-table"
                   style={{
                     width: '100%',
                     borderCollapse: 'collapse',

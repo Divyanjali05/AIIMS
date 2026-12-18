@@ -52,7 +52,7 @@ export class DomainExplorerService {
       learningTrackLevel: 'Level 1 to Level 3',
       topTools: [
         {
-          name: 'Claude 3.5 Sonnet',
+          name: 'Claude',
           provider: 'Anthropic',
           officialUrl: 'https://claude.ai',
           pricingType: 'Freemium',
@@ -157,7 +157,7 @@ export class DomainExplorerService {
       learningTrackLevel: 'Level 1 & Level 2',
       topTools: [
         {
-          name: 'Claude 3.5 Sonnet',
+          name: 'Claude',
           provider: 'Anthropic',
           officialUrl: 'https://claude.ai',
           pricingType: 'Freemium',
@@ -287,7 +287,7 @@ export class DomainExplorerService {
       learningTrackLevel: 'Level 3',
       topTools: [
         {
-          name: 'Claude 3.5 Sonnet',
+          name: 'Claude',
           provider: 'Anthropic',
           officialUrl: 'https://claude.ai',
           pricingType: 'Freemium',

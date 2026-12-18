@@ -481,7 +481,7 @@ ${raw}
     if (isCode) {
       tools.push({
         toolId: 'claude-3-5-sonnet',
-        name: 'Claude 3.5 Sonnet',
+        name: 'Claude',
         category: 'Code & Architecture',
         suitabilityScore: 95,
         rationale:
@@ -522,7 +522,7 @@ ${raw}
       });
       tools.push({
         toolId: 'gemini-1-5-pro',
-        name: 'Gemini 1.5 Pro',
+        name: 'Gemini',
         category: 'Multimodal & Long Context',
         suitabilityScore: 91,
         rationale:
@@ -534,7 +534,7 @@ ${raw}
     if (isCreative || tools.length === 0) {
       tools.push({
         toolId: 'claude-3-5-sonnet',
-        name: 'Claude 3.5 Sonnet',
+        name: 'Claude',
         category: 'Reasoning & Synthesis',
         suitabilityScore: 94,
         rationale: 'Exceptional nuance, tone modulation, and natural prose generation.',
@@ -542,7 +542,7 @@ ${raw}
       });
       tools.push({
         toolId: 'chatgpt-plus',
-        name: 'ChatGPT Plus (GPT-4o)',
+        name: 'ChatGPT Plus',
         category: 'General Intelligence',
         suitabilityScore: 90,
         rationale:

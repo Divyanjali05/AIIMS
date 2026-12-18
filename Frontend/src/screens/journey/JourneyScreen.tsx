@@ -1363,7 +1363,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                               </h4>
                               {isCompleted && (
                                 <Badge variant="success" style={{ fontSize: '9px' }}>
-                                  ✓ Completed
+                                  {stage.completedEarly ? '✓ Completed early' : '✓ Completed'}
                                 </Badge>
                               )}
                               {isCurrent && (

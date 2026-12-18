@@ -1635,7 +1635,10 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
                 textOverflow: 'ellipsis',
               }}
             >
-              {state.focus.selectedTrack || 'None Selected'}
+              {state.focus.selectedTrack ||
+                ((state.focus as { completedQuestionIds?: string[] }).completedQuestionIds?.length
+                  ? 'Practice in progress'
+                  : 'Not started yet')}
             </div>
           </div>
         </div>

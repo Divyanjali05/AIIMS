@@ -115,3 +115,31 @@ describe('Manual QA report (18 Dec 2026) backend regressions', () => {
     );
   });
 });
+
+describe('BUG-030: version-neutral catalog names still match versioned input', () => {
+  it('matches a catalog name followed by a model/version suffix', async () => {
+    const { isVersionedNameOf } = await import('../wallet/toolComparison.service');
+    expect(isVersionedNameOf('gemini 1.5 pro', 'Gemini')).toBe(true);
+    expect(isVersionedNameOf('midjourney v6', 'Midjourney')).toBe(true);
+    expect(isVersionedNameOf('chatgpt (gpt-4o)', 'ChatGPT')).toBe(true);
+    expect(isVersionedNameOf('claude sonnet', 'Claude')).toBe(true);
+  });
+  it('does not match different products that share a prefix', async () => {
+    const { isVersionedNameOf } = await import('../wallet/toolComparison.service');
+    expect(isVersionedNameOf('claude code', 'Claude')).toBe(false);
+    expect(isVersionedNameOf('geminiapp', 'Gemini')).toBe(false);
+    expect(isVersionedNameOf('gemini', 'Gemini')).toBe(false);
+  });
+  it('seed catalog no longer names outdated model versions', async () => {
+    const { SEED_TOOL_CATALOG } = await import('../../data/aiimsCatalog');
+    const names = SEED_TOOL_CATALOG.map((t) => t.name);
+    for (const stale of [
+      'ChatGPT (GPT-4o)',
+      'Claude 3.5 Sonnet',
+      'Gemini 1.5 Pro',
+      'Midjourney v6',
+    ]) {
+      expect(names).not.toContain(stale);
+    }
+  });
+});

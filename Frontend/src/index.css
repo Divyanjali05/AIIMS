@@ -998,6 +998,67 @@ textarea {
   display: none;
 }
 
+/* Phones: fade the right edge so a tab strip reads as scrollable rather than cut off (BUG-039) */
+@media (max-width: 640px) {
+  .aiims-tab-strip {
+    -webkit-mask-image: linear-gradient(to right, #000 85%, transparent);
+    mask-image: linear-gradient(to right, #000 85%, transparent);
+    padding-right: 32px;
+  }
+}
+
+/* Phones: evaluator Review History rows become labelled cards instead of a wide table (BUG-039) */
+@media (max-width: 640px) {
+  .aiims-review-history-table,
+  .aiims-review-history-table tbody,
+  .aiims-review-history-table tr,
+  .aiims-review-history-table td {
+    display: block;
+    width: 100%;
+  }
+  .aiims-review-history-table thead {
+    display: none;
+  }
+  .aiims-review-history-table tr {
+    padding: 12px 4px;
+    border-bottom: 1px solid var(--aiims-border-card);
+  }
+  .aiims-review-history-table td {
+    padding: 3px 4px !important;
+    max-width: none !important;
+    text-align: left !important;
+    white-space: normal !important;
+  }
+  .aiims-review-history-table td:nth-child(n + 2)::before {
+    display: block;
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: var(--aiims-text-muted);
+  }
+  .aiims-review-history-table td:nth-child(2)::before {
+    content: 'Question / Task';
+  }
+  .aiims-review-history-table td:nth-child(3)::before {
+    content: 'Module';
+  }
+  .aiims-review-history-table td:nth-child(4)::before {
+    content: 'Final Score';
+  }
+  .aiims-review-history-table td:nth-child(5)::before {
+    content: 'Evaluation Date';
+  }
+  .aiims-review-history-table td:nth-child(6)::before {
+    content: 'Feedback / Status';
+  }
+  .aiims-review-history-table td:nth-child(7)::before {
+    content: none;
+  }
+  .aiims-review-history-table td:nth-child(6) span {
+    white-space: normal !important;
+  }
+}
+
 /* Phones open evaluator pages from the menu; tablets wrap the tabs so none is cut off */
 @media (max-width: 1023px) {
   .aiims-evaluator-tabs {

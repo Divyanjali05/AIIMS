@@ -457,7 +457,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
                         }}
                       >
                         <CheckCircle2 size={13} color="#059669" />
-                        Completed
+                        {stage.completedEarly ? 'Completed early' : 'Completed'}
                       </span>
                     ) : isCurrent ? (
                       <span

@@ -80,7 +80,7 @@ export function getDefaultFocusAreas(): FocusArea[] {
 export const DEFAULT_RADAR_SIGNALS: readonly RadarSignal[] = [
   {
     id: 'sig-1',
-    title: 'Claude 3.5 Sonnet & Computer Use OS Automation',
+    title: 'Claude Computer Use & OS Automation',
     summary:
       'AI models can now interact directly with desktop OS environments via screenshot visual grounding and native mouse/keyboard emulation loops.',
     category: 'Agentic AI',
@@ -497,7 +497,7 @@ export const SEED_INSTITUTES: readonly SeedInstituteDefinition[] = [
 export const SEED_TOOL_CATALOG: readonly AITool[] = [
   {
     id: 'tool-chatgpt',
-    name: 'ChatGPT (GPT-4o)',
+    name: 'ChatGPT',
     provider: 'OpenAI',
     description:
       'Versatile conversational AI model optimized for general reasoning, brainstorming, coding snippets, and multi-turn task execution.',
@@ -548,7 +548,8 @@ export const SEED_TOOL_CATALOG: readonly AITool[] = [
       summary: 'Free tier available • Plus at $20/mo',
       freeTierAvailable: true,
       freeTrialAvailable: false,
-      freeTierLimitations: 'Rate-limited GPT-4o usage; fallback to mini model',
+      freeTierLimitations:
+        'Rate-limited access to the flagship model; falls back to a smaller model',
       startingPriceMonthlyUsd: 20,
       verified: true,
       lastVerifiedAt: SEED_TIMESTAMP,
@@ -585,7 +586,7 @@ export const SEED_TOOL_CATALOG: readonly AITool[] = [
         levelName: 'ADVANCED',
         title: 'Level 4 — Advanced Prompting',
         description:
-          'Leverage multi-modal vision inputs, Custom Instructions, and API GPT-4o integration.',
+          'Leverage multi-modal vision inputs, Custom Instructions, and API integration.',
         keyTopics: ['API Integration', 'Vision Inputs'],
         suggestedWorkflow: 'Integrate API keys into automated Python scripts.',
       },
@@ -753,7 +754,7 @@ export const SEED_TOOL_CATALOG: readonly AITool[] = [
   },
   {
     id: 'tool-claude',
-    name: 'Claude 3.5 Sonnet',
+    name: 'Claude',
     provider: 'Anthropic',
     description:
       'Advanced reasoning model with 200k context window, exceptional technical writing, code architecture, and Computer Use OS automation.',
@@ -822,7 +823,7 @@ export const SEED_TOOL_CATALOG: readonly AITool[] = [
         levelName: 'DISCOVER',
         title: 'Level 1 — Discover Claude',
         description:
-          'Understand Claude 3.5 Sonnet strengths in long document analysis and Artifact rendering.',
+          'Understand Claude strengths in long document analysis and Artifact rendering.',
         keyTopics: ['Artifacts', '200k Context'],
         suggestedWorkflow: 'Paste long documents and request structured summaries.',
       },
@@ -1360,7 +1361,7 @@ export const SEED_TOOL_CATALOG: readonly AITool[] = [
   },
   {
     id: 'tool-gemini-pro',
-    name: 'Gemini 1.5 Pro',
+    name: 'Gemini',
     provider: 'Google',
     description:
       'Google multi-modal model with 2M token context window capable of ingesting full video streams, hour-long audio, and large repositories.',
@@ -1690,7 +1691,7 @@ export const SEED_TOOL_CATALOG: readonly AITool[] = [
   },
   {
     id: 'tool-midjourney',
-    name: 'Midjourney v6',
+    name: 'Midjourney',
     provider: 'Midjourney Inc',
     description:
       'State-of-the-art generative image model famous for photorealistic detail, artistic control, and stylization.',

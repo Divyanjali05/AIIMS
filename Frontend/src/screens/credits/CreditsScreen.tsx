@@ -23,6 +23,7 @@ import {
 import { formatDateTime, formatTime } from '../../utils/formatDate';
 import { describeSubmissionPrice, useCreditPrices } from '../../hooks/useCreditPrices';
 import { ModalOverlay } from '../../components/common/ModalOverlay';
+import { getRankMetric } from '../../utils/rankMetric';
 import { describeLedgerReason, splitLedgerTotals } from '../../utils/ledgerText';
 
 export interface LedgerItem {
@@ -459,11 +460,7 @@ export const CreditsScreen: React.FC = () => {
                 fontWeight: 800,
               }}
             >
-              {xpBalance >= 300
-                ? 'Advanced Practitioner'
-                : xpBalance >= 100
-                  ? 'Competent Explorer'
-                  : 'Apprentice Learner'}
+              {getRankMetric(xpBalance, state.profile?.stage)}
             </span>
           </div>
         </Card>

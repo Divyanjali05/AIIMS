@@ -116,7 +116,7 @@ export const LEARN_AI_RESOURCES: LearnAIResource[] = [
     id: 'res-prompt-anthropic-claude',
     title: 'Anthropic Claude Interactive Prompt Engineering Tutorial',
     description:
-      'Comprehensive best practices for Claude 3.5 Sonnet, covering XML tags, system prompts, role prompting, and chaining.',
+      'Comprehensive best practices for Claude models, covering XML tags, system prompts, role prompting, and chaining.',
     type: 'website',
     language: 'English',
     difficulty: 'Intermediate',
