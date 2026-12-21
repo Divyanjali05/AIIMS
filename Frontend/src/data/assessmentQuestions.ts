@@ -168,7 +168,7 @@ export const ASSESSMENT_QUESTIONS: QuestionData[] = [
         id: 'q1_b',
         label: 'Once or twice a day',
         sublabel: 'I consult AI regularly for routine tasks',
-        icon: '◷',
+        icon: '🕐',
       },
       {
         id: 'q1_c',

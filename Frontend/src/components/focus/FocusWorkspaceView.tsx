@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { draftKeyFor } from '../../utils/draftStorage';
 import {
   ArrowLeft,
   ArrowRight,
@@ -74,7 +75,7 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
   const { completeFocusTask, refreshLearnerState, setAuthoritativeBalance } = useLearner();
   const meta = getFocusTaskMetadata(question.questionId, question.title, tier);
 
-  const draftKey = `aiims_focus_draft_${question.questionId}`;
+  const draftKey = draftKeyFor(`aiims_focus_draft_${question.questionId}`);
   const initialDuration = tier === 'Hard' ? 1800 : tier === 'Medium' ? 1200 : 600;
 
   // Active assignment & server session state

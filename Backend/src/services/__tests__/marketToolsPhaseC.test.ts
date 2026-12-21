@@ -106,6 +106,7 @@ describe('AIIMS Market AI Tools Catalog — Phase C Backend APIs & Business Logi
     const testTools = [
       {
         id: 'tier1-starter-tool',
+        officialWebsite: 'https://example.com/tier1-starter-tool',
         name: 'Aider AI',
         provider: 'Paul Gauthier',
         description: 'Command-line AI pair programming terminal tool',
@@ -131,6 +132,7 @@ describe('AIIMS Market AI Tools Catalog — Phase C Backend APIs & Business Logi
       },
       {
         id: 'tier2-growth-tool',
+        officialWebsite: 'https://example.com/tier2-growth-tool',
         name: 'Cursor Editor',
         provider: 'Anysphere',
         description: 'AI-first code editor fork of VS Code',
@@ -157,6 +159,7 @@ describe('AIIMS Market AI Tools Catalog — Phase C Backend APIs & Business Logi
       },
       {
         id: 'tier3-leading-tool',
+        officialWebsite: 'https://example.com/tier3-leading-tool',
         name: 'GitHub Copilot',
         provider: 'GitHub / Microsoft',
         description: 'Industry-leading AI developer pair programmer',
@@ -183,6 +186,7 @@ describe('AIIMS Market AI Tools Catalog — Phase C Backend APIs & Business Logi
       },
       {
         id: 'tier4-enterprise-tool',
+        officialWebsite: 'https://example.com/tier4-enterprise-tool',
         name: 'Amazon Q Developer',
         provider: 'Amazon Web Services',
         description: 'Enterprise-grade generative AI assistant for software development',
@@ -209,6 +213,7 @@ describe('AIIMS Market AI Tools Catalog — Phase C Backend APIs & Business Logi
       },
       {
         id: 'unrated-candidate-tool',
+        officialWebsite: 'https://example.com/unrated-candidate-tool',
         name: 'Zeta Video AI',
         provider: 'Zeta Labs',
         description: 'Emerging AI video generation tool pending market verification',

@@ -679,7 +679,7 @@ Return ONLY valid JSON with this exact shape:
       typeof aiParsed?.overallSynthesis === 'string' &&
       aiParsed.overallSynthesis.trim()
         ? aiParsed.overallSynthesis.trim()
-        : `Unverified custom comparison for ${allTools.map((t) => t.name).join(' vs ')}${cleanRequirement ? ` ("${cleanRequirement}")` : ''}: ${unlistedNamesList} ${customBuilt.length === 1 ? 'is' : 'are'} not yet in the verified 57-tool AIIMS catalog, and live AI evaluation is currently unavailable — showing verified catalog data where present alongside unverified placeholders.`;
+        : `Unverified custom comparison for ${allTools.map((t) => t.name).join(' vs ')}${cleanRequirement ? ` ("${cleanRequirement}")` : ''}: ${unlistedNamesList} ${customBuilt.length === 1 ? 'is' : 'are'} not yet in the verified AIIMS catalog, and live AI evaluation is currently unavailable — showing verified catalog data where present alongside unverified placeholders.`;
 
     const taskDomain =
       typeof aiParsed?.taskDomain === 'string' && aiParsed.taskDomain.trim()

@@ -23,6 +23,7 @@ import { apiClient } from '../../api/client';
 import { ModalOverlay } from '../common/ModalOverlay';
 import { useLearner } from '../../context/LearnerContext';
 import { formatTime } from '../../utils/formatDate';
+import { draftKeyFor } from '../../utils/draftStorage';
 import { FormattedText } from '../common/FormattedText';
 import {
   REVIEW_STAGE_LABEL,
@@ -69,7 +70,9 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
   } = useLearner();
 
   const richMeta = getClarityQuestionMetadata(question.questionId, question.title);
-  const draftStorageKey = `aiims_clarity_draft_${question.questionId}`;
+  const isAnswerTask = richMeta.responseType === 'answer';
+  const responseNoun = isAnswerTask ? 'answer' : 'prompt';
+  const draftStorageKey = draftKeyFor(`aiims_clarity_draft_${question.questionId}`);
 
   // Answer state (persisted locally)
   const [userAnswer, setUserAnswer] = useState<string>(() => {
@@ -81,6 +84,7 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
   });
 
   const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
+  const [hasStoredDraft, setHasStoredDraft] = useState(() => userAnswer.length > 0);
   const [copiedInput, setCopiedInput] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [copiedOutput, setCopiedOutput] = useState(false);
@@ -283,6 +287,7 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
         localStorage.setItem(draftStorageKey, userAnswer);
         const timeStr = formatTime(new Date());
         setDraftSavedAt(timeStr);
+        setHasStoredDraft(true);
       }
     }, 1200);
 
@@ -321,6 +326,7 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
     localStorage.setItem(draftStorageKey, userAnswer);
     const timeStr = formatTime(new Date());
     setDraftSavedAt(timeStr);
+    setHasStoredDraft(true);
     void ensureStarted();
     setSuccessMessage('Draft saved locally.');
     setTimeout(() => setSuccessMessage(null), 3000);
@@ -386,13 +392,40 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
     }
   };
 
+  /**
+   * A request can end without an answer after the server saved the work. Ask the server before
+   * telling the learner that it failed.
+   */
+  const wasSubmissionReceived = async (): Promise<boolean> => {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 3000));
+      try {
+        const res = await apiClient.startClarityAttempt(question.questionId);
+        if (res?.isLocked) return true;
+      } catch {
+        // Try again; the connection may still be recovering
+      }
+    }
+    return false;
+  };
+
+  const showAsReceived = async () => {
+    setIsLocked(true);
+    setReviewStage('awaiting_review');
+    setEvaluatorReview(null);
+    localStorage.removeItem(draftStorageKey);
+    setSuccessMessage('Your solution was received and is awaiting evaluator review.');
+    await Promise.allSettled([refreshCredits?.(), refreshLearnerState?.()]);
+    onSubmitSuccess?.();
+  };
+
   // Submit Answer for Certified Evaluator Review
   const handleConfirmSubmit = async () => {
     if (isLocked) return;
     if (!isPromptLongEnough) {
       setErrorMessage(
         isPromptTooLong
-          ? `Your prompt is too long. Shorten it to ${MAX_PROMPT_LENGTH.toLocaleString()} characters or fewer before submitting.`
+          ? `Your ${responseNoun} is too long. Shorten it to ${MAX_PROMPT_LENGTH.toLocaleString()} characters or fewer before submitting.`
           : 'Please write a substantive response (at least 15 characters) before submitting.'
       );
       setShowConfirmModal(false);
@@ -447,13 +480,23 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
         const msg =
           cost > 0
             ? `Task successfully submitted! ${cost} AC deducted${balSuffix}. Awaiting evaluator review.`
-            : `Free question successfully submitted! (0 AC deducted)${balSuffix}. Awaiting evaluator review.`;
+            : res.score === null
+              ? `Your solution was submitted. The AI pre-check was not available, so no AC was deducted${balSuffix}. Awaiting evaluator review.`
+              : `Free question successfully submitted! (0 AC deducted)${balSuffix}. Awaiting evaluator review.`;
         setSuccessMessage(msg);
         if (onSubmitSuccess) {
           onSubmitSuccess();
         }
+      } else if (
+        res?.code === 'TASK_LOCKED' ||
+        // A gateway timeout has no answer from the app itself
+        (res?.status === 504 && (await wasSubmissionReceived()))
+      ) {
+        await showAsReceived();
       } else {
-        setErrorMessage(res?.error || 'Submission failed.');
+        setErrorMessage(
+          `${res?.error || 'Submission failed.'} Your ${responseNoun} is saved on this device.`
+        );
       }
     } catch (err: any) {
       console.error('[Clarity] Submit error:', err);
@@ -461,8 +504,15 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
         setErrorMessage(
           err.message || 'You do not have enough AIIMS Credits to submit this challenge.'
         );
+      } else if (
+        err.code === 'TASK_LOCKED' ||
+        ((!err.status || err.status === 504) && (await wasSubmissionReceived()))
+      ) {
+        await showAsReceived();
       } else {
-        setErrorMessage(err.message || 'Submission failed.');
+        setErrorMessage(
+          `${err.message || 'Submission failed.'} Your ${responseNoun} is saved on this device.`
+        );
       }
     } finally {
       setIsSubmitting(false);
@@ -658,11 +708,13 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
                   borderRadius: '6px',
                 }}
               >
-                {startState === 'started'
-                  ? 'In Progress'
-                  : startState === 'failed' || startState === 'idle'
-                    ? 'Not Started'
-                    : 'Opening...'}
+                {hasStoredDraft
+                  ? 'Draft Saved'
+                  : startState === 'started'
+                    ? 'In Progress'
+                    : startState === 'failed' || startState === 'idle'
+                      ? 'Not Started'
+                      : 'Opening...'}
               </span>
             )}
           </div>
@@ -747,26 +799,6 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
           >
             Retry
           </button>
-        </div>
-      )}
-
-      {errorMessage && (
-        <div
-          style={{
-            padding: '12px 16px',
-            borderRadius: '8px',
-            backgroundColor: 'var(--aiims-tint-rose-bg)',
-            border: '1px solid var(--aiims-tint-rose-border)',
-            color: 'var(--aiims-tint-rose-text)',
-            fontSize: '13px',
-            fontWeight: 600,
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-          }}
-        >
-          <AlertCircle size={16} />
-          <span>{errorMessage}</span>
         </div>
       )}
 
@@ -1097,7 +1129,9 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
                 color: 'var(--aiims-text-secondary)',
               }}
             >
-              Structure your prompt to guide the AI toward the output format and schema below:
+              {isAnswerTask
+                ? 'Your answer should have this form:'
+                : 'Structure your prompt to guide the AI toward the output format and schema below:'}
             </p>
 
             <div
@@ -1156,10 +1190,11 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
                 color: 'var(--aiims-text-heading)',
               }}
             >
-              Prompt Editor
+              {isAnswerTask ? 'Answer Editor' : 'Prompt Editor'}
             </h2>
             <span style={{ fontSize: '12px', color: 'var(--aiims-text-secondary)' }}>
-              Formulate your prompt solution below. Drafts are autosaved locally.
+              {isAnswerTask ? 'Write your answer below.' : 'Formulate your prompt solution below.'}{' '}
+              Drafts are autosaved locally.
             </span>
           </div>
 
@@ -1220,7 +1255,9 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
                 }}
               >
                 {copiedPrompt ? <Check size={13} /> : <Copy size={13} />}
-                <span>{copiedPrompt ? 'Copied' : 'Copy Prompt'}</span>
+                <span>
+                  {copiedPrompt ? 'Copied' : isAnswerTask ? 'Copy Answer' : 'Copy Prompt'}
+                </span>
               </button>
             )}
           </div>
@@ -1234,13 +1271,17 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
           disabled={isLocked}
           readOnly={isLocked}
           onChange={(e) => setUserAnswer(e.target.value)}
-          placeholder={`Formulate your prompt solution here...
+          placeholder={
+            isAnswerTask
+              ? 'Write your answer to every part of the task, with your reasons.'
+              : `Formulate your prompt solution here...
 
 Include:
 1. Target Role & Persona Definition
 2. Clear Objective & Task Scope
 3. Explicit Boundaries & Negative Constraints
-4. Strict Output Format & Schema Rules`}
+4. Strict Output Format & Schema Rules`
+          }
           style={{
             width: '100%',
             padding: '14px 16px',
@@ -1316,8 +1357,12 @@ Include:
                 {isLocked
                   ? 'Locked on Submission'
                   : isRunning
-                    ? 'Executing Prompt...'
-                    : 'Run Prompt'}
+                    ? isAnswerTask
+                      ? 'Asking AI...'
+                      : 'Executing Prompt...'
+                    : isAnswerTask
+                      ? 'Try with AI'
+                      : 'Run Prompt'}
               </span>
             </button>
           </div>
@@ -1448,7 +1493,9 @@ Include:
             <span>
               {isLocked
                 ? 'No AI preview recorded for this submission.'
-                : "Click 'Run Prompt' above to test your prompt with AI and preview the formatted output here."}
+                : isAnswerTask
+                  ? "Optional: click 'Try with AI' to see how an AI model responds to your text."
+                  : "Click 'Run Prompt' above to test your prompt with AI and preview the formatted output here."}
             </span>
           </div>
         )}
@@ -1645,6 +1692,27 @@ Include:
             </p>
           </div>
 
+          {/* Next to the button that caused it, where the learner is looking */}
+          {errorMessage && (
+            <p
+              role="alert"
+              style={{
+                order: 1,
+                flexBasis: '100%',
+                margin: 0,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                fontSize: '13px',
+                fontWeight: 600,
+                color: 'var(--aiims-tint-rose-text)',
+              }}
+            >
+              <AlertCircle size={16} style={{ flexShrink: 0 }} />
+              {errorMessage}
+            </p>
+          )}
+
           <button
             type="button"
             onClick={() => setShowConfirmModal(true)}
@@ -1666,7 +1734,7 @@ Include:
             }}
           >
             {isSubmitting ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
-            <span>Submit Solution</span>
+            <span>{isSubmitting ? 'Submitting...' : 'Submit Solution'}</span>
           </button>
         </div>
       )}
@@ -1702,7 +1770,7 @@ Include:
                 lineHeight: 1.5,
               }}
             >
-              Are you ready to submit your prompt solution for certified evaluator review? Once
+              Are you ready to submit your {responseNoun} for certified evaluator review? Once
               submitted, your solution will be locked.
             </p>
 

@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
 import { prisma, isDatabaseConnected } from '../config/prisma';
 import { RUBRIC_CRITERIA, validateRubricEvaluation } from '../config/rubric.config';
+import { syncAssignmentReview } from '../services/courseAssignmentReview.service';
 import { writeAuditLog } from '../services/auditLog.service';
 import { creditsLedgerService } from '../services/creditsLedger.service';
 import { claudeService } from '../services/anthropic/claude.service';
@@ -12,6 +13,7 @@ import { isValidId, toArray, toRecord, withLegacyId } from '../utils/id';
 import { adminCorrectSubmissionSchema } from '../schemas/submission.schema';
 import { toJsonInput } from '../utils/userMapper';
 import { getSubmissionStage, isFeedbackStoredAsOutput } from '../utils/submissionStage';
+import { findLearnerIdsMatching, withLearnerIdentity } from '../utils/learnerIdentity';
 import { CREDIT_ECONOMY_CONFIG } from '../config/creditEconomy.config';
 import {
   escapeLikePattern,
@@ -328,6 +330,7 @@ export const getEvaluationQueue = async (req: AuthenticatedRequest, res: Respons
           { taskTitle: { contains: escapeLikePattern(q), mode: 'insensitive' } },
           { learnerName: { contains: escapeLikePattern(q), mode: 'insensitive' } },
           { learnerEmail: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+          { learnerId: { in: await findLearnerIdsMatching(q) } },
           { id: { contains: escapeLikePattern(q), mode: 'insensitive' } },
         ],
       });
@@ -379,7 +382,7 @@ export const getEvaluationQueue = async (req: AuthenticatedRequest, res: Respons
     }
 
     const totalFiltered = filteredQueueItems.length;
-    const queueItems = filteredQueueItems.slice(skip, skip + limitNum);
+    const queueItems = await withLearnerIdentity(filteredQueueItems.slice(skip, skip + limitNum));
 
     // 4. Calculate 8 Executive Dashboard Metrics
     const currentEvaluatorId = String(req.user?.id || req.user?._id || '');
@@ -1155,7 +1158,7 @@ export const getPendingSummary = async (req: AuthenticatedRequest, res: Response
 
   try {
     const accessWhere = await getStudentScopedSubmissionWhere(req);
-    const pendingSubmissions = await prisma.submission.findMany({
+    const pendingRows = await prisma.submission.findMany({
       where: {
         AND: [accessWhere, { status: { in: PENDING_STATUSES } }],
       },
@@ -1173,6 +1176,8 @@ export const getPendingSummary = async (req: AuthenticatedRequest, res: Response
       },
       orderBy: [{ submittedAt: 'desc' }, { createdAt: 'desc' }],
     });
+
+    const pendingSubmissions = await withLearnerIdentity(pendingRows);
 
     const totalPending = pendingSubmissions.length;
     const clarityPending = pendingSubmissions.filter(
@@ -1324,9 +1329,10 @@ export const getSubmissionById = async (req: AuthenticatedRequest, res: Response
       },
     });
 
+    const [identified] = await withLearnerIdentity([submission]);
     return res.json({
       success: true,
-      submission: submissionToDTO(submission, qbRow || null),
+      submission: submissionToDTO(identified, qbRow || null),
     });
   } catch (err: any) {
     return res
@@ -2121,6 +2127,12 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
           // Non-blocking if submission came from standalone Task catalog without QuestionAttempt
         }
 
+        await syncAssignmentReview(tx, submission, {
+          percentage: finalScore,
+          feedback: writtenFeedback.trim(),
+          approved: isApprovedFinal,
+        });
+
         // Send idempotent in-app notification to the Student's notification center
         try {
           const targetLearner = await tx.user.findUnique({
@@ -2441,6 +2453,12 @@ export const adminCorrectSubmission = async (req: AuthenticatedRequest, res: Res
           },
         });
 
+        await syncAssignmentReview(tx, submission, {
+          percentage: finalScore,
+          feedback: writtenFeedback,
+          approved: finalDecision === 'finalized',
+        });
+
         const effModule = resolveEffectiveModule(submission);
         const modLabel = effModule === 'FOCUS' ? 'Focus' : 'Clarity';
         const targetLearner = await tx.user.findUnique({
@@ -2695,7 +2713,7 @@ export const getEvaluatorDashboardSummary = async (req: AuthenticatedRequest, re
       reviewedAt: row.reviewedAt ?? null,
     });
 
-    const recentActivity = recentRows.map(mapCompactRow);
+    const recentActivity = (await withLearnerIdentity(recentRows)).map(mapCompactRow);
 
     return res.json({
       success: true,
@@ -2783,6 +2801,7 @@ export const getSubmittedPromptsList = async (req: AuthenticatedRequest, res: Re
         OR: [
           { learnerName: { contains: escapeLikePattern(q), mode: 'insensitive' } },
           { learnerEmail: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+          { learnerId: { in: await findLearnerIdsMatching(q) } },
           { learnerId: { contains: escapeLikePattern(q), mode: 'insensitive' } },
           { taskTitle: { contains: escapeLikePattern(q), mode: 'insensitive' } },
           { answerContent: { contains: escapeLikePattern(q), mode: 'insensitive' } },
@@ -2812,7 +2831,7 @@ export const getSubmittedPromptsList = async (req: AuthenticatedRequest, res: Re
     }
 
     const total = filteredPrompts.length;
-    const prompts = filteredPrompts.slice(skip, skip + limitNum);
+    const prompts = await withLearnerIdentity(filteredPrompts.slice(skip, skip + limitNum));
 
     const taskIds = Array.from(new Set(prompts.map((p) => p.taskId).filter(Boolean)));
     const qbLevels = taskIds.length
@@ -2924,6 +2943,7 @@ export const getReviewHistoryList = async (req: AuthenticatedRequest, res: Respo
         OR: [
           { learnerName: { contains: escapeLikePattern(q), mode: 'insensitive' } },
           { learnerEmail: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+          { learnerId: { in: await findLearnerIdsMatching(q) } },
           { learnerId: { contains: escapeLikePattern(q), mode: 'insensitive' } },
           { taskTitle: { contains: escapeLikePattern(q), mode: 'insensitive' } },
           { answerContent: { contains: escapeLikePattern(q), mode: 'insensitive' } },
@@ -2947,7 +2967,7 @@ export const getReviewHistoryList = async (req: AuthenticatedRequest, res: Respo
       : rawHistory;
 
     const total = filteredHistory.length;
-    const history = filteredHistory.slice(skip, skip + limitNum);
+    const history = await withLearnerIdentity(filteredHistory.slice(skip, skip + limitNum));
 
     const taskIds = Array.from(new Set(history.map((h) => h.taskId).filter(Boolean)));
     const qbLevels = taskIds.length

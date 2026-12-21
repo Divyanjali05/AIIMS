@@ -1,3 +1,4 @@
+import { getMissingToolDetails } from '../utils/toolCompleteness';
 import { Request, Response, NextFunction } from 'express';
 import { randomUUID } from 'crypto';
 import { prisma, isDatabaseConnected } from '../config/prisma';
@@ -49,6 +50,22 @@ export const matchTools = (req: Request, res: Response) => {
     return res
       .status(400)
       .json({ error: 'Valid taskDescription of at least 3 characters is required.' });
+  }
+
+  if (!ToolMatchingService.describesKnownTask(taskDescription)) {
+    return res.json({
+      success: true,
+      taskDescription: taskDescription.trim(),
+      desiredOutput: desiredOutput || null,
+      inputFormat: inputFormat || null,
+      totalMatches: 0,
+      matches: [],
+      toolCombinations: [],
+      suggestionsIfNoMatches: [
+        'We could not recognise a task in this text.',
+        'Say what you want to make or do, for example "summarise a research paper" or "edit a short video".',
+      ],
+    });
   }
 
   const queryParts = [taskDescription.trim()];
@@ -1247,6 +1264,17 @@ export const verifyCandidate = async (req: Request, res: Response) => {
     const verifyResult = await toolVerificationService.verifyTool(toolId);
 
     if (activate) {
+      const tool = await prisma.aiTool.findUnique({ where: { id: toolId } });
+      const missing = tool
+        ? getMissingToolDetails({ ...tool, pricingDetails: toRecord(tool.pricingDetails) })
+        : [];
+      if (missing.length > 0) {
+        return res.status(400).json({
+          error: `Add the ${missing.join(', ')} before activating this tool.`,
+          code: 'TOOL_DETAILS_INCOMPLETE',
+          missing,
+        });
+      }
       const nowIso = new Date().toISOString();
       await prisma.aiTool.updateMany({
         where: { id: toolId },

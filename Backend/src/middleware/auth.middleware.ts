@@ -286,6 +286,19 @@ export const requireRole = (...roles: UserRole[]) => {
       });
     }
 
+    // Setup itself runs on /auth/totp/*, which must stay reachable
+    if (
+      config.staffMfaRequired &&
+      (userRole === 'admin' || userRole === 'evaluator') &&
+      !req.user.totp?.enabled &&
+      !req.path.startsWith('/auth/totp/')
+    ) {
+      return res.status(403).json({
+        error: 'Set up two-step verification to continue.',
+        code: 'STAFF_MFA_SETUP_REQUIRED',
+      });
+    }
+
     next();
   };
 };

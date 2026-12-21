@@ -769,6 +769,7 @@ export const AdminLearnersView: React.FC = () => {
       <Surface style={{ overflow: 'hidden', padding: 0 }}>
         <div style={{ overflowX: 'auto' }}>
           <table
+            className="aiims-card-table"
             style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}
           >
             <thead>

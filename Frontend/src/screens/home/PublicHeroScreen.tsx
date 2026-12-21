@@ -400,7 +400,7 @@ export const PublicHeroScreen: React.FC<PublicHeroScreenProps> = ({ onStartJourn
               onClick={onStartJourney}
               style={{ padding: '14px 32px' }}
             >
-              Start Free Assessment
+              Start Assessment
               <ArrowRight size={17} />
             </button>
           </div>

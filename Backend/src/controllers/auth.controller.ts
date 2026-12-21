@@ -231,6 +231,37 @@ const isMobileClient = (req: Request): boolean =>
   (req.headers['x-client'] as string | undefined)?.toLowerCase() === 'mobile';
 
 /**
+ * Records a sign-in or registration event for the admin audit log. A failed sign-in for an
+ * address without an account keeps the address, so repeated guessing is visible to admins.
+ */
+async function auditAuthEvent(
+  req: Request,
+  action: 'LOGIN_SUCCESS' | 'STAFF_LOGIN_SUCCESS' | 'LOGIN_FAILED' | 'ACCOUNT_REGISTERED',
+  account: { id?: string | null; name?: string | null; email: string; role?: string | null },
+  details: Record<string, unknown> = {}
+): Promise<void> {
+  await writeAuditLog({
+    actor: account.id || account.email,
+    actorName: account.name || undefined,
+    actorRole: account.role || 'unknown',
+    action,
+    target: account.id || undefined,
+    targetType: 'User',
+    details: { email: account.email, clientIp: getTrustedClientIp(req), ...details },
+  });
+}
+
+const auditLoginSuccess = (
+  req: Request,
+  user: Pick<IUser, 'id' | 'name' | 'email' | 'role'>
+): Promise<void> =>
+  auditAuthEvent(
+    req,
+    user.role === 'admin' || user.role === 'evaluator' ? 'STAFF_LOGIN_SUCCESS' : 'LOGIN_SUCCESS',
+    { ...user, id: String(user.id) }
+  );
+
+/**
  * Strict One Account – One Device validation & session creation helper.
  */
 async function verifyAndBindDevice(
@@ -445,12 +476,14 @@ export const login = async (req: Request, res: Response) => {
     const row = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (!row) {
       loginSecurityService.recordFailedLogin(normalizedEmail, clientIp);
+      await auditAuthEvent(req, 'LOGIN_FAILED', { email: normalizedEmail });
       return res.status(401).json({ error: 'Email or password is incorrect.' });
     }
 
     const { match } = await verifyPassword(row.password, password);
     if (!match) {
       loginSecurityService.recordFailedLogin(normalizedEmail, clientIp);
+      await auditAuthEvent(req, 'LOGIN_FAILED', row);
       return res.status(401).json({ error: 'Email or password is incorrect.' });
     }
 
@@ -487,7 +520,10 @@ export const login = async (req: Request, res: Response) => {
       });
     }
 
-    if (dbUser.mustChangePassword === true) {
+    // Staff must meet the password rule that already applies to learner registration
+    const hasWeakStaffPassword =
+      (dbUser.role === 'evaluator' || dbUser.role === 'admin') && isCommonPassword(password);
+    if (dbUser.mustChangePassword === true || hasWeakStaffPassword) {
       const pwChallenge = issuePasswordChangeChallenge(String(dbUser.id), dbUser.email, {
         totpVerified: false,
       });
@@ -529,6 +565,7 @@ export const login = async (req: Request, res: Response) => {
       deviceResult.deviceIdHash
     );
     setAuthCookie(res, token, req);
+    await auditLoginSuccess(req, dbUser);
     const userState = formatUserState(dbUser);
     let academicProfile: any = undefined;
     let entrepreneurProfile: any = undefined;
@@ -1131,6 +1168,13 @@ export const register = async (req: Request, res: Response) => {
 
     const finalDbUser = userRecordToIUser(txResult.createdUser);
 
+    await auditAuthEvent(
+      req,
+      'ACCOUNT_REGISTERED',
+      { ...finalDbUser, id: String(finalDbUser.id) },
+      { track: finalDbUser.track }
+    );
+
     if (requireEmailVerification) {
       const outcome = await dispatchEmailOtpChallenge(
         res,
@@ -1167,7 +1211,18 @@ export const register = async (req: Request, res: Response) => {
       return outcome.response;
     }
 
-    const token = generateAuthToken(String(finalDbUser.id), finalDbUser.email, finalDbUser.role);
+    // Bind this device now, exactly as sign-in does
+    const deviceResult = await verifyAndBindDevice(finalDbUser, req, res);
+    if (!deviceResult.success) {
+      return;
+    }
+    const token = generateAuthToken(
+      String(finalDbUser.id),
+      finalDbUser.email,
+      finalDbUser.role,
+      deviceResult.sessionId,
+      deviceResult.deviceIdHash
+    );
     setAuthCookie(res, token, req);
     const userState = formatUserState(finalDbUser);
 
@@ -2431,6 +2486,7 @@ export const totpVerifyLogin = async (req: Request, res: Response) => {
   );
   const mobile = isMobileClient(req);
   setAuthCookie(res, token, req);
+  await auditLoginSuccess(req, dbUser);
   const userState = formatUserState(dbUser);
 
   return res.json({
@@ -2729,6 +2785,7 @@ export const verifyEmailOtp = async (req: Request, res: Response) => {
       deviceResult.deviceIdHash
     );
     setAuthCookie(res, token, req);
+    await auditLoginSuccess(req, dbUser);
     const userState = formatUserState(dbUser);
     let academicProfile: any = undefined;
     let entrepreneurProfile: any = undefined;

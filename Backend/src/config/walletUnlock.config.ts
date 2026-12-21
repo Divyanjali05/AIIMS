@@ -24,13 +24,17 @@ export function getCompletedQuestionsCount(user: any): number {
 
   // Collect from clarity state
   if (user.clarity) {
+    const hasQuestionIds =
+      Array.isArray(user.clarity.completedQuestionIds) &&
+      user.clarity.completedQuestionIds.length > 0;
     if (Array.isArray(user.clarity.completedQuestionIds)) {
       user.clarity.completedQuestionIds.forEach((id: string) => {
         if (typeof id === 'string' && id.trim()) completedIds.add(id.trim());
       });
     }
-    // Also include questions with recorded task scores
-    if (user.clarity.taskScores && typeof user.clarity.taskScores === 'object') {
+    // Older accounts only have task scores. The keys differ from question ids, so counting both
+    // would count one submission twice.
+    if (!hasQuestionIds && user.clarity.taskScores && typeof user.clarity.taskScores === 'object') {
       Object.keys(user.clarity.taskScores).forEach((topicOrId) => {
         const item = user.clarity.taskScores[topicOrId];
         if (item && typeof item === 'object') {

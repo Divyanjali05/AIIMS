@@ -23,6 +23,7 @@ export interface AssessmentToolInsights {
   architecturePrompt: string;
   prototypePrompt: string;
   selectedToolIds: string[];
+  /** Only the tools the learner selected in Challenge 2; everything else is a suggestion. */
   autoAddTools: UserToolItem[];
   suggestedTools: AssessmentPromptMatch[];
 }
@@ -87,11 +88,7 @@ export const getAssessmentToolInsights = (
   rawQ2Answers.forEach((ansId: string) => {
     const mapping = q2ToolMappings[ansId];
     if (mapping) {
-      let toolObj = catalogMap.get(mapping.toolId);
-      // Fallback for gemini
-      if (!toolObj && mapping.toolId === 'tool-gemini-pro') {
-        toolObj = catalogMap.get('tool-chatgpt');
-      }
+      const toolObj = catalogMap.get(mapping.toolId);
       if (toolObj && !addedToolIdSet.has(toolObj.id)) {
         addedToolIdSet.add(toolObj.id);
         autoAddTools.push({
@@ -135,16 +132,6 @@ export const getAssessmentToolInsights = (
     const snippet =
       rawProtoPrompt.length > 80 ? `${rawProtoPrompt.slice(0, 80)}...` : rawProtoPrompt;
 
-    if (hasProtoPrompt)
-      autoAddTools.push({
-        toolId: cursorTool.id,
-        addedAt: nowStr,
-        familiarity: 'practicing',
-        primaryCategory: cursorTool.category,
-        userNotes: `Auto-added from Assessment: Matched Prototype Prompt (Challenge 12: "${snippet}")`,
-        customTags: ['assessment-prompt', 'prototype-generator'],
-      });
-
     suggestedTools.push({
       toolId: cursorTool.id,
       toolName: cursorTool.name,
@@ -163,7 +150,7 @@ export const getAssessmentToolInsights = (
         ? `A widely used AI code editor for building prototypes. Your Challenge 12 answer was too short to match against.`
         : `Your prototype prompt directly required multi-file code generation and iterative feature building. Cursor IDE's Composer agent executes full-stack MVPs directly inside the codebase.`,
       recommendedFamiliarity: 'practicing',
-      isAutoAddCandidate: true,
+      isAutoAddCandidate: false,
     });
   }
 
@@ -174,16 +161,6 @@ export const getAssessmentToolInsights = (
   if (claudeTool && !addedToolIdSet.has(claudeTool.id)) {
     addedToolIdSet.add(claudeTool.id);
     const snippet = rawArchPrompt.length > 80 ? `${rawArchPrompt.slice(0, 80)}...` : rawArchPrompt;
-
-    if (hasArchPrompt)
-      autoAddTools.push({
-        toolId: claudeTool.id,
-        addedAt: nowStr,
-        familiarity: 'practicing',
-        primaryCategory: claudeTool.category,
-        userNotes: `Auto-added from Assessment: Matched Architecture Prompt (Challenge 11: "${snippet}")`,
-        customTags: ['assessment-prompt', 'system-architect'],
-      });
 
     suggestedTools.push({
       toolId: claudeTool.id,
@@ -203,7 +180,7 @@ export const getAssessmentToolInsights = (
         ? `A general assistant for technical reasoning and long documents. Your Challenge 11 answer was too short to match against.`
         : `Your architecture prompt required technical system design. Claude's long context window and technical reasoning excel at generating schemas, documentation, and Artifacts.`,
       recommendedFamiliarity: 'practicing',
-      isAutoAddCandidate: true,
+      isAutoAddCandidate: false,
     });
   }
 
@@ -250,24 +227,6 @@ export const getAssessmentToolInsights = (
       reason: `Zero-hallucination research grounded strictly in your uploaded project requirements, PDFs, and technical specifications.`,
       recommendedFamiliarity: 'exploring',
       isAutoAddCandidate: false,
-    });
-  }
-
-  // Fallback: If no tools were added yet (e.g. fresh account with completed status), seed top 3 default tools
-  if (autoAddTools.length === 0) {
-    const defaultIds = ['tool-chatgpt', 'tool-cursor', 'tool-claude'];
-    defaultIds.forEach((id) => {
-      const tool = catalogMap.get(id);
-      if (tool) {
-        autoAddTools.push({
-          toolId: tool.id,
-          addedAt: nowStr,
-          familiarity: id === 'tool-chatgpt' ? 'proficient' : 'practicing',
-          primaryCategory: tool.category,
-          userNotes: `Auto-added from Assessment: Core baseline AI toolkit matching your engineering profile`,
-          customTags: ['assessment-baseline'],
-        });
-      }
     });
   }
 

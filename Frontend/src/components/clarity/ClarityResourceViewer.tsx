@@ -17,11 +17,41 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { ClarityCourseMaterialItem } from '../../types';
-import { FormattedText } from '../common/FormattedText';
+import { FormattedText, renderInline } from '../common/FormattedText';
 import { sanitizeExternalNavigationUrl, sanitizeInternalOrHttpUrl } from '../../utils/urlSecurity';
-import { getYouTubeId, parseCsvRows, splitSlides } from '../../utils/materialContent';
+import {
+  getYouTubeId,
+  parseCsvRows,
+  splitColumnBlocks,
+  splitSlides,
+} from '../../utils/materialContent';
 import { PdfPageCanvas } from './PdfViewer';
 import { useElementWidth, usePdfDocument } from '../../hooks/usePdfDocument';
+
+/** Material text, with columns that were lined up by spaces shown as a real table. */
+const MaterialText: React.FC<{ text?: string | null }> = ({ text }) => (
+  <>
+    {splitColumnBlocks(text).map((block, i) =>
+      'rows' in block ? (
+        <div key={i} style={{ overflowX: 'auto', margin: '6px 0' }}>
+          <table className="aiims-viewer-table" style={{ fontSize: 'inherit' }}>
+            <tbody>
+              {block.rows.map((row, r) => (
+                <tr key={r}>
+                  {row.map((cell, c) => (
+                    <td key={c}>{renderInline(cell)}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <FormattedText key={i} text={block.text} />
+      )
+    )}
+  </>
+);
 
 export interface ResourceGroupInfo {
   type: string;
@@ -461,7 +491,7 @@ const SlideNotesView: React.FC<{
         </div>
         <h4 className="aiims-slide-title">{slide.title}</h4>
         <div className="aiims-slide-body">
-          <FormattedText text={slide.body} />
+          <MaterialText text={slide.body} />
         </div>
       </div>
     </div>
@@ -691,7 +721,7 @@ export const ClarityResourceViewer: React.FC<ClarityResourceViewerProps> = ({
     } else if (material.contentBody) {
       main = (
         <div className="aiims-reader-page">
-          <FormattedText text={material.contentBody} />
+          <MaterialText text={material.contentBody} />
         </div>
       );
     } else if (hasFile) {

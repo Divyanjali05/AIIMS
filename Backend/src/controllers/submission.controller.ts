@@ -5,6 +5,10 @@ import { prisma, isDatabaseConnected } from '../config/prisma';
 import { getDefaultTasks } from '../data/aiimsCatalog';
 import { isValidId, toArray, toRecord, withLegacyId } from '../utils/id';
 import { toJsonInput } from '../utils/userMapper';
+import {
+  COURSE_ASSIGNMENT_TASK_PREFIX,
+  isCourseAssignmentTask,
+} from '../services/courseAssignmentReview.service';
 import { getSubmissionStage, isFeedbackStoredAsOutput } from '../utils/submissionStage';
 
 const SUBMISSION_SAFE_SELECT = {
@@ -446,6 +450,18 @@ export const resubmitTask = async (req: AuthenticatedRequest, res: Response) => 
       },
       select: SUBMISSION_SAFE_SELECT,
     });
+
+    // A course assignment also shows its latest version on the course page
+    if (isCourseAssignmentTask(submission.taskId)) {
+      await prisma.clarityAssignmentSubmission.create({
+        data: {
+          assignmentId: submission.taskId.slice(COURSE_ASSIGNMENT_TASK_PREFIX.length),
+          learnerId: userId,
+          submissionText: answerContent.trim(),
+          status: 'submitted',
+        },
+      });
+    }
 
     return res.json({
       success: true,

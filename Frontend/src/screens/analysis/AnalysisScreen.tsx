@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Compass,
 } from 'lucide-react';
+import { GrowthAreas } from '../../components/analysis/GrowthAreas';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { PageHeader } from '../../components/common/PageHeader';
@@ -558,6 +559,7 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
                       </ul>
                     </div>
                   )}
+                <GrowthAreas capability={capabilities.usingAI} answers={userAnswers} />
               </Surface>
 
               {/* 2. UNDERSTANDING AI */}
@@ -641,6 +643,7 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
                       </ul>
                     </div>
                   )}
+                <GrowthAreas capability={capabilities.understandingAI} answers={userAnswers} />
               </Surface>
 
               {/* 3. SOLVING WITH AI */}
@@ -722,6 +725,11 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
                       </ul>
                     </div>
                   )}
+                <GrowthAreas
+                  capability={capabilities.solvingWithAI}
+                  answers={userAnswers}
+                  listsGaps
+                />
               </Surface>
 
               {/* 4. CHECKING AI */}
@@ -802,6 +810,7 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
                       </ul>
                     </div>
                   )}
+                <GrowthAreas capability={capabilities.checkingAI} answers={userAnswers} />
               </Surface>
 
               {/* 5. ADAPTING TO AI */}
@@ -882,6 +891,7 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
                       </ul>
                     </div>
                   )}
+                <GrowthAreas capability={capabilities.adaptingToAI} answers={userAnswers} />
               </Surface>
             </div>
           </Surface>

@@ -38,6 +38,8 @@ export interface ClarityRichMetadata {
   expectedOutputType:
     'prompt' | 'website' | 'schema' | 'workflow' | 'image' | 'code' | 'markdown' | 'svg';
   expectedOutputPreview: string;
+  /** `answer` when the task asks for a written answer instead of a prompt. */
+  responseType?: 'prompt' | 'answer';
   visualReference?: ClarityVisualReference;
 }
 
@@ -1088,6 +1090,7 @@ export function getClarityQuestionMetadata(
         'Check that you covered every part of the task before you submit.',
       ],
       expectedOutputType: 'prompt',
+      responseType: 'answer',
       expectedOutputPreview:
         'A short written answer that refers to the scenario.\nCover every part of the task, and show your working for any calculation.',
     };

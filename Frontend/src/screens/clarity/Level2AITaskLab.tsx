@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { draftKeyFor } from '../../utils/draftStorage';
 import {
   Sparkles,
   Play,
@@ -111,8 +112,8 @@ export const Level2AITaskLab: React.FC<Level2AITaskLabProps> = ({ topicName, onT
 
   // Draft key in localStorage for auto-saving drafts before submission
   const draftStorageKey = activeAssignment?.assignmentId
-    ? `aiims_clarity_draft_${activeAssignment.assignmentId}`
-    : `aiims_clarity_draft_${topicName}`;
+    ? draftKeyFor(`aiims_clarity_draft_${activeAssignment.assignmentId}`)
+    : draftKeyFor(`aiims_clarity_draft_${topicName}`);
 
   // Fetch or initialize active clarity task from Question Bank
   const loadActiveTask = async () => {
@@ -169,7 +170,9 @@ export const Level2AITaskLab: React.FC<Level2AITaskLabProps> = ({ topicName, onT
         } else {
           setIsLocked(false);
           // Restore draft safely from localStorage
-          const savedDraft = localStorage.getItem(`aiims_clarity_draft_${res.assignmentId}`);
+          const savedDraft = localStorage.getItem(
+            draftKeyFor(`aiims_clarity_draft_${res.assignmentId}`)
+          );
           setPromptText(savedDraft || '');
           setSubmissionResult(null);
           setRunOutput(null);
@@ -427,7 +430,7 @@ export const Level2AITaskLab: React.FC<Level2AITaskLabProps> = ({ topicName, onT
         setDoubtSubmitted(false);
 
         try {
-          localStorage.removeItem(`aiims_clarity_draft_${res.assignmentId}`);
+          localStorage.removeItem(draftKeyFor(`aiims_clarity_draft_${res.assignmentId}`));
         } catch {}
 
         setNotification({

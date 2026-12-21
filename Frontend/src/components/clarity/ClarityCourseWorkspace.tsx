@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { draftKeyFor } from '../../utils/draftStorage';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -35,6 +36,12 @@ import { ModalOverlay } from '../common/ModalOverlay';
 import { ClarityResourceViewer } from './ClarityResourceViewer';
 import { countWords, parseWordRange } from '../../utils/wordRange';
 import { sanitizeExternalNavigationUrl } from '../../utils/urlSecurity';
+
+const ASSIGNMENT_STATUS_LABEL: Record<string, string> = {
+  submitted: 'Waiting for review',
+  reviewed: 'Reviewed',
+  revision_requested: 'Changes requested',
+};
 
 interface ClarityCourseWorkspaceProps {
   stream: {
@@ -111,7 +118,7 @@ const MATERIAL_SEARCH_THRESHOLD = 8;
 /** A linked document still needs a real summary; the server applies the same minimum. */
 const MIN_LINK_SUMMARY_WORDS = 10;
 
-const assignmentDraftKey = (id: string) => `aiims_clarity_assignment_draft_${id}`;
+const assignmentDraftKey = (id: string) => draftKeyFor(`aiims_clarity_assignment_draft_${id}`);
 
 const readAssignmentDraft = (id: string): { text: string; url: string } | null => {
   try {
@@ -294,6 +301,8 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
     (!assignmentWordRange ||
       (hasAssignmentLink && assignmentWords >= MIN_LINK_SUMMARY_WORDS) ||
       (assignmentWords >= assignmentWordRange.min && assignmentWords <= assignmentWordRange.max));
+  // An evaluated assignment is final: the server accepts no new version
+  const isAssignmentReviewed = activeAssignment?.latestSubmission?.status === 'reviewed';
   const assignmentDirty =
     assignmentText !== (activeAssignment?.latestSubmission?.submissionText || '') ||
     assignmentUrl !== (activeAssignment?.latestSubmission?.attachmentUrl || '');
@@ -985,11 +994,21 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
                     </div>
                     <div style={{ fontSize: '12px', color: 'var(--aiims-text-muted)' }}>
                       {asg.deliverableFormat} · Max {asg.maxScore} pts
-                      {asg.latestSubmission ? ` · Status: ${asg.latestSubmission.status}` : ''}
+                      {asg.latestSubmission
+                        ? ` · Status: ${ASSIGNMENT_STATUS_LABEL[asg.latestSubmission.status] || asg.latestSubmission.status}`
+                        : ''}
+                      {asg.latestSubmission?.status === 'reviewed' &&
+                      typeof asg.latestSubmission.score === 'number'
+                        ? ` · Score: ${asg.latestSubmission.score}/${asg.maxScore}`
+                        : ''}
                     </div>
                   </div>
                   <Button variant="primary" size="sm" onClick={() => handleOpenAssignment(asg)}>
-                    {asg.latestSubmission ? 'View / Resubmit' : 'Submit'}
+                    {asg.latestSubmission?.status === 'reviewed'
+                      ? 'View Result'
+                      : asg.latestSubmission
+                        ? 'View / Resubmit'
+                        : 'Submit'}
                   </Button>
                 </div>
               ))}
@@ -1446,6 +1465,23 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
               >
                 {activeAssignment.instructions || activeAssignment.description}
               </p>
+              {activeAssignment.latestSubmission?.feedback && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid var(--aiims-border-card)',
+                    backgroundColor: 'var(--aiims-bg-card-subtle)',
+                    color: 'var(--aiims-text-body)',
+                    fontSize: '13px',
+                    whiteSpace: 'pre-wrap',
+                  }}
+                >
+                  <strong>Evaluator feedback</strong>
+                  {'\n'}
+                  {activeAssignment.latestSubmission.feedback}
+                </div>
+              )}
               {assignmentError && (
                 <div
                   style={{
@@ -1481,6 +1517,7 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
                 aria-describedby="assignment-word-count"
                 placeholder="Write your assignment response or solution summary..."
                 value={assignmentText}
+                readOnly={isAssignmentReviewed}
                 onChange={(e) => setAssignmentText(e.target.value)}
                 style={{
                   width: '100%',
@@ -1517,6 +1554,7 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
                 aria-invalid={isAssignmentLinkInvalid}
                 placeholder="Optional deliverable link (GitHub / Doc / Slides URL)"
                 value={assignmentUrl}
+                readOnly={isAssignmentReviewed}
                 onChange={(e) => setAssignmentUrl(e.target.value)}
                 style={{
                   width: '100%',
@@ -1544,19 +1582,21 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
                   Your unsent draft was restored on this device.
                 </div>
               )}
-              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={
-                    assignmentSubmitting || !isAssignmentLengthValid || isAssignmentLinkInvalid
-                  }
-                  onClick={handleSubmitAssignment}
-                  icon={<Send size={14} />}
-                >
-                  {assignmentSubmitting ? 'Submitting...' : 'Submit Assignment'}
-                </Button>
-              </div>
+              {!isAssignmentReviewed && (
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={
+                      assignmentSubmitting || !isAssignmentLengthValid || isAssignmentLinkInvalid
+                    }
+                    onClick={handleSubmitAssignment}
+                    icon={<Send size={14} />}
+                  >
+                    {assignmentSubmitting ? 'Submitting...' : 'Submit Assignment'}
+                  </Button>
+                </div>
+              )}
             </div>
           </Surface>
         </ModalOverlay>

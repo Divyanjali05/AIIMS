@@ -384,8 +384,8 @@ export function runHomeTaskSyncTestSuite(): {
         'Task Completed'
   );
   assert(
-    '8.3: Sequential journey progression advances to AI Wallet or Radar without regression',
-    nextActionBoth.currentStageKey === 'radar' || nextActionBoth.currentStageKey === 'wallet'
+    '8.3: Journey reports all available stages complete instead of an unreleased stage',
+    nextActionBoth.currentStageKey === 'complete'
   );
 
   return {

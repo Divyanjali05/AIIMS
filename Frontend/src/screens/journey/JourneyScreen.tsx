@@ -993,9 +993,11 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                     <div style={{ fontSize: '12px', marginTop: '4px', opacity: 0.85 }}>
                       Status:{' '}
                       <span style={{ fontWeight: 700 }}>
-                        {overviewData?.nextBestAction?.actionButtonLabel
-                          ? 'Active Priority'
-                          : 'In Progress'}
+                        {nextAction.currentStageKey === 'complete'
+                          ? 'New stages are coming later'
+                          : overviewData?.nextBestAction?.actionButtonLabel
+                            ? 'Active Priority'
+                            : 'In Progress'}
                       </span>
                     </div>
                   </div>
@@ -1389,7 +1391,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                               )}
                               {isLocked && (
                                 <Badge variant="neutral" style={{ fontSize: '9px' }}>
-                                  Locked
+                                  {stage.comingLater ? 'Coming later' : 'Locked'}
                                 </Badge>
                               )}
                               {stage.score !== null && stage.score !== undefined && (
@@ -1888,12 +1890,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                                           : 'var(--aiims-tint-rose-text, #ef4444)',
                                   }}
                                 >
-                                  {item.score}%
-                                </span>
-                                <span
-                                  style={{ fontSize: '11px', color: 'var(--aiims-text-muted)' }}
-                                >
-                                  / {item.maxScore ?? 100}
+                                  {item.score}/{item.maxScore ?? 100}
                                 </span>
                               </div>
                             ) : (

@@ -47,6 +47,10 @@ import { LockedInterfaceScreen } from './components/common/LockedInterfaceScreen
 import { getFeatureAccess } from './services/featureAccessService';
 import { EvaluatorSidebar } from './components/staff/EvaluatorSidebar';
 import { EvaluatorHeader } from './components/staff/EvaluatorHeader';
+import {
+  StaffTwoStepNotice,
+  StaffTwoStepRequiredScreen,
+} from './components/staff/StaffTwoStepSetup';
 import { lazyScreen } from './utils/lazyScreen';
 
 // Student screens load when first opened, so visitors and staff never download them
@@ -132,6 +136,7 @@ import { getLastStudentsPath, getReviewOrigin, isEvaluatorPath } from './utils/e
 import { mapTabToPath } from './utils/tabRoutes';
 import { ADMIN_BASE_PATH, parseAdminPath } from './utils/adminRoutes';
 import { FEATURE_NAMES } from './config/featureNames';
+import { ModalOverlay } from './components/common/ModalOverlay';
 import { TabLink } from './components/common/TabLink';
 import { formatDateTime } from './utils/formatDate';
 
@@ -785,6 +790,12 @@ const AppContent: React.FC = () => {
     );
   }
 
+  // The server refuses every staff request until two-step sign-in is on, so set it up first
+  const twoStep = state.profile?.twoStepVerification;
+  if ((userRole === 'admin' || userRole === 'evaluator') && twoStep?.required && !twoStep.enabled) {
+    return <StaffTwoStepRequiredScreen />;
+  }
+
   // ROLE 1: SUPER ADMIN LAYOUT (Completely Dedicated AdminSidebar + AdminHeader)
   if (userRole === 'admin' && currentPath.startsWith('/staff/admin')) {
     return (
@@ -878,6 +889,9 @@ const AppContent: React.FC = () => {
               paddingBottom: 'calc(32px + env(safe-area-inset-bottom, 0px))',
             }}
           >
+            <div style={{ padding: '16px 24px 0' }}>
+              <StaffTwoStepNotice />
+            </div>
             <ErrorBoundary fallbackTitle="Evaluator Portal encountered a rendering error">
               <Suspense fallback={<StaffPortalFallback />}>
                 {(currentPath.startsWith('/staff/queue') ||
@@ -1339,9 +1353,10 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
             marginBottom: '20px',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '16px', minWidth: 0 }}>
             <div
               style={{
+                flexShrink: 0,
                 width: '64px',
                 height: '64px',
                 borderRadius: '20px',
@@ -1359,7 +1374,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
               {initials}
             </div>
 
-            <div>
+            <div style={{ minWidth: 0 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 <h2
                   style={{
@@ -1403,12 +1418,19 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
                   margin: '4px 0 0',
                   fontSize: '13px',
                   color: 'var(--aiims-text-secondary)',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: '2px 14px',
+                  overflowWrap: 'anywhere',
                 }}
               >
-                {state.profile.email} • ID:{' '}
-                <code style={{ fontSize: '12px', color: 'var(--aiims-text-muted)' }}>
-                  {state.profile.id || 'usr_active'}
-                </code>
+                <span>{state.profile.email}</span>
+                <span>
+                  ID:{' '}
+                  <code style={{ fontSize: '12px', color: 'var(--aiims-text-muted)' }}>
+                    {state.profile.id || 'usr_active'}
+                  </code>
+                </span>
               </p>
             </div>
           </div>
@@ -2432,24 +2454,12 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
 
       {/* Account Deletion Confirmation Modal */}
       {isDeleteModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.65)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: '16px',
-            boxSizing: 'border-box',
-          }}
+        <ModalOverlay
+          label="Confirm account deletion"
+          busy={isDeleting}
+          closeOnBackdrop={false}
+          onClose={() => setIsDeleteModalOpen(false)}
+          zIndex={9999}
         >
           <div
             style={{
@@ -2673,7 +2683,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
               </button>
             </div>
           </div>
-        </div>
+        </ModalOverlay>
       )}
     </div>
   );

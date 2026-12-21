@@ -1604,6 +1604,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
             ) : (
               <div style={{ overflowX: 'auto' }}>
                 <table
+                  className="aiims-card-table"
                   style={{
                     width: '100%',
                     borderCollapse: 'collapse',
@@ -2034,7 +2035,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
             ) : (
               <div style={{ overflowX: 'auto' }}>
                 <table
-                  className="aiims-students-table"
+                  className="aiims-students-table aiims-card-table"
                   style={{
                     width: '100%',
                     borderCollapse: 'collapse',
@@ -2137,7 +2138,10 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                           <td style={{ padding: '10px 10px', textAlign: 'right', fontWeight: 700 }}>
                             {learner.focusCount}
                           </td>
-                          <td style={{ padding: '10px 10px', textAlign: 'right' }}>
+                          <td
+                            data-label="Pending reviews:"
+                            style={{ padding: '10px 10px', textAlign: 'right' }}
+                          >
                             <span
                               style={{
                                 display: 'inline-block',
@@ -2160,7 +2164,10 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
                               {learner.pendingCount}
                             </span>
                           </td>
-                          <td style={{ padding: '10px 10px', textAlign: 'right' }}>
+                          <td
+                            data-label="Completed reviews:"
+                            style={{ padding: '10px 10px', textAlign: 'right' }}
+                          >
                             <span
                               style={{
                                 display: 'inline-block',
@@ -2778,6 +2785,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
             ) : (
               <div style={{ overflowX: 'auto' }}>
                 <table
+                  className="aiims-card-table"
                   style={{
                     width: '100%',
                     minWidth: '760px',

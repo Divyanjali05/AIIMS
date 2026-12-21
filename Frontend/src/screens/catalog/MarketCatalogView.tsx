@@ -169,8 +169,7 @@ export const MarketCatalogView: React.FC<MarketCatalogViewProps> = ({ onNavigate
   const handleConfirmRemove = async (toolId: string) => {
     setIsRemoving(true);
     try {
-      removeToolFromWallet(toolId);
-      await apiClient.removeFromWallet(toolId);
+      await removeToolFromWallet(toolId);
       showToast('Tool removed from AI Wallet.', 'info');
       setRemoveTarget(null);
     } catch (err: any) {

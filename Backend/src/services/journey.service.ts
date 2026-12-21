@@ -266,14 +266,21 @@ export class JourneyService {
     const walletUnlocked = isWalletUnlocked(learner);
     const completedQuestionsCount = getCompletedQuestionsCount(learner);
     const isWalletCompleted =
-      walletUnlocked && (walletCount >= 3 || (learner.aiWallet as any)?.status === 'completed');
+      walletUnlocked &&
+      ((learner.aiWallet as any)?.status === 'completed' ||
+        // Tools copied from the assessment are not proof that AI Wallet was used
+        toArray<{ customTags?: string[] }>(learner.aiWallet?.userTools).some(
+          (tool) => !(tool.customTags || []).some((tag) => tag.startsWith('assessment-'))
+        ));
 
     // Other advanced stages
     const isRadarDone = (learner.radar?.investigatedSignalIds?.length || 0) > 0;
     const isRelevanceDone = learner.relevance?.status === 'completed';
     const isSolverDone = (learner.solver?.history?.length || 0) > 0;
     const isBuildDone = (learner.build?.projects?.length || 0) > 0;
-    const isMentorAvailable = isAssessmentDone;
+
+    // Stages 6 to 10 are not released to learners, so none of them can be the current stage
+    const COMING_LATER = 'Coming later';
 
     // Canonical 10-Stage Milestones (Single Source of Truth)
     const milestones: MilestoneItem[] = [
@@ -364,11 +371,11 @@ export class JourneyService {
         order: 6,
         name: 'AI Radar',
         subtitle: 'Emerging AI Breakthroughs',
-        status: isRadarDone ? 'completed' : isWalletCompleted ? 'current' : 'locked',
+        status: isRadarDone ? 'completed' : 'locked',
         description:
           'Continuous intelligence feed of foundation model releases and technical tool breakthroughs.',
         targetTab: 'radar',
-        actionLabel: isWalletCompleted ? 'Investigate Signals' : 'Locked (Prerequisites)',
+        actionLabel: COMING_LATER,
         highlight: isRadarDone
           ? `${learner.radar?.investigatedSignalIds?.length} Signals Investigated`
           : undefined,
@@ -378,42 +385,42 @@ export class JourneyService {
         order: 7,
         name: 'AI Relevance',
         subtitle: 'Personal Impact Synthesis',
-        status: isRelevanceDone ? 'completed' : isRadarDone ? 'current' : 'locked',
+        status: isRelevanceDone ? 'completed' : 'locked',
         description:
           'Map emerging AI capabilities directly to your academic and professional workflow.',
         targetTab: 'relevance',
-        actionLabel: isRadarDone ? 'Synthesize Payoff' : 'Locked (Prerequisites)',
+        actionLabel: COMING_LATER,
       },
       {
         id: 'solver',
         order: 8,
         name: 'Problem Solver',
         subtitle: 'AI Workflow Architecture',
-        status: isSolverDone ? 'completed' : isRelevanceDone ? 'current' : 'locked',
+        status: isSolverDone ? 'completed' : 'locked',
         description:
           'Architect multi-agent and tool-routing workflows for complex business problems.',
         targetTab: 'solver',
-        actionLabel: isRelevanceDone ? 'Synthesize Workflow' : 'Locked (Prerequisites)',
+        actionLabel: COMING_LATER,
       },
       {
         id: 'build',
         order: 9,
         name: 'Projects',
         subtitle: 'Production Scaffolding',
-        status: isBuildDone ? 'completed' : isSolverDone ? 'current' : 'locked',
+        status: isBuildDone ? 'completed' : 'locked',
         description: 'Translate architecture blueprints into production codebase templates.',
         targetTab: 'build',
-        actionLabel: isSolverDone ? 'Open Projects' : 'Locked (Prerequisites)',
+        actionLabel: COMING_LATER,
       },
       {
         id: 'mentor',
         order: 10,
         name: 'Mentor Workspace',
         subtitle: 'Continuous Calibration',
-        status: isMentorAvailable ? 'current' : 'locked',
+        status: 'locked',
         description: 'Adaptive AI mentorship and personalized growth trajectory recommendations.',
         targetTab: 'mentor',
-        actionLabel: isMentorAvailable ? 'Open Mentor Workspace' : 'Locked (Complete Assessment)',
+        actionLabel: COMING_LATER,
       },
     ];
 
@@ -424,8 +431,8 @@ export class JourneyService {
     const currentMilestone = milestones.find((m) => m.status === 'current');
     if (currentMilestone) {
       currentStage = currentMilestone.name;
-    } else if (completedMilestonesCount === 10) {
-      currentStage = 'Continuous Mastery';
+    } else if (completedMilestonesCount >= 5) {
+      currentStage = 'All available stages complete';
     }
 
     const nextBestAction = this.computeNextBestAction(

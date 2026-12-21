@@ -23,15 +23,44 @@ export interface OpenEndedEvaluationResult {
   status: 'evaluated' | 'unavailable';
 }
 
+/** Longest wait for one Gemini request, and for all models tried on behalf of one call. */
+const GEMINI_ATTEMPT_TIMEOUT_MS = 20_000;
+const GEMINI_TOTAL_TIMEOUT_MS = 40_000;
+const ANTHROPIC_TIMEOUT_MS = 30_000;
+
+/** Tried in order after GEMINI_MODEL. Lite models first: they answer in seconds. */
+const GEMINI_FALLBACK_MODELS = [
+  'gemini-3.1-flash-lite',
+  'gemini-3.5-flash-lite',
+  'gemini-flash-lite-latest',
+  'gemini-3.8-flash',
+  'gemini-flash-latest',
+];
+
+const isModelNotFound = (err: any): boolean =>
+  err?.status === 404 || /\b404\b|is not found|no longer available/i.test(err?.message || '');
+
+const isInvalidKey = (err: any): boolean =>
+  err?.status === 401 ||
+  err?.status === 403 ||
+  /API[_ ]key[_ ](not[_ ]valid|invalid)/i.test(err?.message || '');
+
 export class ClaudeService {
   private client: Anthropic | null = null;
   private geminiClient: GoogleGenerativeAI | null = null;
   private requestLimiter: ProviderRequestLimiter | null = null;
   private controlledMode: { primaryModel: string; disableFallbacks: boolean } | null = null;
+  /** Last Gemini model that answered; tried first so a retired default costs one request only. */
+  private workingGeminiModel: string | null = null;
+  private readonly retiredGeminiModels = new Set<string>();
 
   constructor() {
-    if (config.anthropicApiKey && config.anthropicApiKey !== 'mock-claude-key') {
-      this.client = new Anthropic({ apiKey: config.anthropicApiKey });
+    if (config.anthropicApiKey && !config.anthropicApiKey.startsWith('mock')) {
+      this.client = new Anthropic({
+        apiKey: config.anthropicApiKey,
+        timeout: ANTHROPIC_TIMEOUT_MS,
+        maxRetries: 1,
+      });
     }
     const geminiKey =
       process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || config.geminiApiKey;
@@ -613,6 +642,8 @@ Please generate the response strictly based on the user's actual instructions.
     taskTitle: string;
     userPrompt: string;
     output: string;
+    /** Longest wait for the AI grade before the deterministic rubric is used instead. */
+    timeoutMs?: number;
   }): Promise<{
     score: number;
     breakdown: { clarity: number; constraints: number; structure: number; reliability: number };
@@ -663,13 +694,16 @@ Return valid JSON adhering strictly to:
       try {
         let rawJson = '';
         if (this.geminiClient) {
-          rawJson = await this.generateWithGemini(evalPrompt, 700, 0.1, true);
+          rawJson = await this.generateWithGemini(evalPrompt, 700, 0.1, true, params.timeoutMs);
         } else if (this.client) {
-          const res = await this.client.messages.create({
-            model: config.claudeModel || 'claude-3-5-sonnet-20240620',
-            max_tokens: 700,
-            messages: [{ role: 'user', content: evalPrompt }],
-          });
+          const res = await this.client.messages.create(
+            {
+              model: config.claudeModel || 'claude-3-5-sonnet-20240620',
+              max_tokens: 700,
+              messages: [{ role: 'user', content: evalPrompt }],
+            },
+            params.timeoutMs ? { timeout: params.timeoutMs, maxRetries: 0 } : undefined
+          );
           rawJson = res.content[0].type === 'text' ? res.content[0].text : '';
         }
 
@@ -757,7 +791,8 @@ Return valid JSON adhering strictly to:
     prompt: string,
     maxTokens: number = 800,
     temperature: number = 0.1,
-    jsonMode: boolean = false
+    jsonMode: boolean = false,
+    totalTimeoutMs: number = GEMINI_TOTAL_TIMEOUT_MS
   ): Promise<string> {
     if (!this.geminiClient) throw new Error('Gemini client not configured');
 
@@ -798,22 +833,17 @@ Return valid JSON adhering strictly to:
 
     const candidateModels = Array.from(
       new Set(
-        [
-          config.geminiModel,
-          'gemini-1.5-flash',
-          'gemini-2.0-flash',
-          'gemini-1.5-pro',
-          'gemini-1.5-flash-8b',
-          'gemini-3.1-flash-lite',
-          'gemini-flash-latest',
-          'gemini-3.8-flash',
-          'gemini-3.5-flash-lite',
-        ].filter(Boolean) as string[]
+        [this.workingGeminiModel, config.geminiModel, ...GEMINI_FALLBACK_MODELS].filter(
+          Boolean
+        ) as string[]
       )
-    );
+    ).filter((m) => !this.retiredGeminiModels.has(m));
 
+    const deadline = Date.now() + totalTimeoutMs;
     let lastErr: any = null;
     for (const m of candidateModels) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) break;
       try {
         const generationConfig: any = {
           temperature,
@@ -822,17 +852,26 @@ Return valid JSON adhering strictly to:
         if (jsonMode) {
           generationConfig.responseMimeType = 'application/json';
         }
-        const genModel = this.geminiClient.getGenerativeModel({
-          model: m,
-          generationConfig,
-        });
+        const genModel = this.geminiClient.getGenerativeModel(
+          { model: m, generationConfig },
+          { timeout: Math.min(remainingMs, GEMINI_ATTEMPT_TIMEOUT_MS) }
+        );
         const res = await genModel.generateContent(prompt);
-        return res.response.text();
+        const text = res.response.text();
+        if (!text?.trim()) throw new Error(`Gemini model ${m} returned an empty response.`);
+        this.workingGeminiModel = m;
+        return text;
       } catch (err: any) {
         lastErr = err;
+        if (isInvalidKey(err)) break;
+        if (isModelNotFound(err)) this.retiredGeminiModels.add(m);
+        if (this.workingGeminiModel === m) this.workingGeminiModel = null;
       }
     }
-    throw lastErr;
+    if (Date.now() >= deadline) {
+      throw new Error('The AI provider timed out before it returned an answer.');
+    }
+    throw lastErr || new Error('No Gemini model is available.');
   }
 
   /**
@@ -847,7 +886,13 @@ Return valid JSON adhering strictly to:
    */
   public async generateCompletion(
     prompt: string,
-    options?: { maxTokens?: number; temperature?: number; jsonMode?: boolean }
+    options?: {
+      maxTokens?: number;
+      temperature?: number;
+      jsonMode?: boolean;
+      /** Longest wait for an answer, across every model tried. */
+      timeoutMs?: number;
+    }
   ): Promise<string> {
     const maxTokens = options?.maxTokens ?? 1200;
     const temperature = options?.temperature ?? 0.1;
@@ -856,19 +901,28 @@ Return valid JSON adhering strictly to:
     // Strict controlled mode: Claude is disabled, strictly Gemini primary
     if (this.controlledMode) {
       if (this.geminiClient) {
-        return this.generateWithGemini(prompt, maxTokens, temperature, jsonMode);
+        return this.generateWithGemini(
+          prompt,
+          maxTokens,
+          temperature,
+          jsonMode,
+          options?.timeoutMs
+        );
       }
       throw new Error('Gemini client not configured in controlled mode');
     }
 
     if (this.client) {
       try {
-        const res = await this.client.messages.create({
-          model: config.claudeModel || 'claude-3-5-sonnet-20241022',
-          max_tokens: maxTokens,
-          temperature,
-          messages: [{ role: 'user', content: prompt }],
-        });
+        const res = await this.client.messages.create(
+          {
+            model: config.claudeModel || 'claude-3-5-sonnet-20241022',
+            max_tokens: maxTokens,
+            temperature,
+            messages: [{ role: 'user', content: prompt }],
+          },
+          options?.timeoutMs ? { timeout: options.timeoutMs, maxRetries: 0 } : undefined
+        );
         return res.content[0].type === 'text' ? res.content[0].text : '';
       } catch (anthropicErr) {
         console.warn(
@@ -882,7 +936,7 @@ Return valid JSON adhering strictly to:
     }
 
     if (this.geminiClient) {
-      return this.generateWithGemini(prompt, maxTokens, temperature, jsonMode);
+      return this.generateWithGemini(prompt, maxTokens, temperature, jsonMode, options?.timeoutMs);
     }
 
     throw new Error('No AI provider configured (neither Anthropic nor Gemini).');

@@ -50,6 +50,9 @@ interface IntelligentToolMatchingSectionProps {
   currentAudienceMode?: 'student' | 'entrepreneur';
 }
 
+/** The server accepts at most this many characters. */
+const MAX_TASK_LENGTH = 500;
+
 const DESIRED_OUTPUTS = [
   'All Outputs',
   'Document / Report',
@@ -142,6 +145,10 @@ export const IntelligentToolMatchingSection: React.FC<IntelligentToolMatchingSec
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [hasSearched, setHasSearched] = useState<boolean>(false);
   const [addedToolId, setAddedToolId] = useState<string | null>(null);
+  const [matchError, setMatchError] = useState<string | null>(null);
+
+  const taskLength = taskDescription.trim().length;
+  const isTooLong = taskLength > MAX_TASK_LENGTH;
 
   const handleRunMatch = async (
     customTask?: string,
@@ -149,7 +156,7 @@ export const IntelligentToolMatchingSection: React.FC<IntelligentToolMatchingSec
     customInput?: string
   ) => {
     const task = (customTask !== undefined ? customTask : taskDescription).trim();
-    if (!task || task.length < 3 || isMatching) return;
+    if (!task || task.length < 3 || task.length > MAX_TASK_LENGTH || isMatching) return;
 
     if (customTask) setTaskDescription(customTask);
     const outputParam = customOutput !== undefined ? customOutput : desiredOutput;
@@ -159,6 +166,11 @@ export const IntelligentToolMatchingSection: React.FC<IntelligentToolMatchingSec
 
     setIsMatching(true);
     setHasSearched(true);
+    // Never leave the previous task's results on screen for a new task
+    setMatchError(null);
+    setMatches([]);
+    setCombinations([]);
+    setSuggestions([]);
 
     try {
       const res = await apiClient.matchTools({
@@ -172,9 +184,15 @@ export const IntelligentToolMatchingSection: React.FC<IntelligentToolMatchingSec
         setMatches(res.matches);
         setCombinations(res.toolCombinations || []);
         setSuggestions(res.suggestionsIfNoMatches || []);
+      } else {
+        const detail = Array.isArray(res?.details) ? res.details[0]?.message : undefined;
+        setMatchError(
+          detail || res?.error || 'Tool matching is not available right now. Please try again.'
+        );
       }
     } catch (err) {
       console.error('Intelligent tool matching failed:', err);
+      setMatchError('We could not reach the server. Check your connection and try again.');
     } finally {
       setIsMatching(false);
     }
@@ -305,7 +323,25 @@ export const IntelligentToolMatchingSection: React.FC<IntelligentToolMatchingSec
                 backgroundColor: 'var(--aiims-input-bg)',
                 boxShadow: 'var(--aiims-shadow-card)',
               }}
+              aria-label="Describe your task"
+              aria-invalid={isTooLong}
+              aria-describedby="tool-match-length"
             />
+            <div
+              id="tool-match-length"
+              aria-live={isTooLong ? 'polite' : 'off'}
+              style={{
+                marginTop: '4px',
+                textAlign: 'right',
+                fontSize: '12px',
+                fontWeight: isTooLong ? 700 : 500,
+                color: isTooLong ? 'var(--aiims-tint-rose-text)' : 'var(--aiims-text-secondary)',
+              }}
+            >
+              {isTooLong
+                ? `Your task is ${taskLength.toLocaleString()} characters. Shorten it to ${MAX_TASK_LENGTH} or fewer.`
+                : `${taskLength} / ${MAX_TASK_LENGTH} characters`}
+            </div>
           </div>
 
           {/* DESIRED OUTPUT FILTER CHIPS */}
@@ -411,7 +447,7 @@ export const IntelligentToolMatchingSection: React.FC<IntelligentToolMatchingSec
               </label>
             </div>
 
-            {taskDescription.trim().length < 3 && (
+            {taskLength < 3 && (
               <span style={{ fontSize: '12px', color: 'var(--aiims-text-secondary)' }}>
                 Describe your task in at least 3 characters to match tools.
               </span>
@@ -419,7 +455,7 @@ export const IntelligentToolMatchingSection: React.FC<IntelligentToolMatchingSec
             <Button
               variant="primary"
               size="md"
-              disabled={isMatching || taskDescription.trim().length < 3}
+              disabled={isMatching || taskLength < 3 || isTooLong}
               icon={<Sparkles size={16} />}
               onClick={() => handleRunMatch()}
             >
@@ -429,8 +465,22 @@ export const IntelligentToolMatchingSection: React.FC<IntelligentToolMatchingSec
         </div>
       </Surface>
 
+      {matchError && (
+        <Surface radius="lg" padding="lg">
+          <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <AlertCircle
+              size={20}
+              style={{ color: 'var(--aiims-tint-rose-text)', flexShrink: 0 }}
+            />
+            <span style={{ fontSize: '14px', color: 'var(--aiims-text-heading)' }}>
+              {matchError}
+            </span>
+          </div>
+        </Surface>
+      )}
+
       {/* 2. MATCHING RESULTS LIST */}
-      {hasSearched && (
+      {hasSearched && !isMatching && !matchError && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <div
             style={{

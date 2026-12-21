@@ -43,6 +43,7 @@ import { AdminAssignmentsView } from './AdminAssignmentsView';
 import { AdminClarityCoursesView } from './AdminClarityCoursesView';
 import { AdminFocusSetsView } from './AdminFocusSetsView';
 import { AdminRecycleBinView } from './AdminRecycleBinView';
+import { StaffTwoStepNotice } from '../../components/staff/StaffTwoStepSetup';
 import { useTheme } from '../../context/ThemeContext';
 import { useCreditPrices } from '../../hooks/useCreditPrices';
 import { useLearner } from '../../context/LearnerContext';
@@ -699,7 +700,7 @@ export const AdminDashboardScreen: React.FC = () => {
           ))}
         </div>
 
-        {/* Sidebar Footer — My Account / Logout */}
+        {/* Sidebar Footer — account and Sign Out */}
         <div
           style={{
             padding: '14px',
@@ -775,12 +776,12 @@ export const AdminDashboardScreen: React.FC = () => {
                 }}
               >
                 <LogOut size={14} />
-                My Account / Logout
+                Sign Out
               </button>
             </>
           ) : (
             <button
-              aria-label="Logout"
+              aria-label="Sign Out"
               type="button"
               onClick={handleAdminLogout}
               title="Logout"
@@ -1008,6 +1009,8 @@ export const AdminDashboardScreen: React.FC = () => {
 
         {/* Tab Content Views */}
         <main style={{ flex: 1, padding: 'clamp(12px, 3vw, 24px)' }}>
+          <StaffTwoStepNotice />
+
           {/* TAB: DASHBOARD OVERVIEW */}
           {activeTab === 'overview' && (
             <AdminOverviewDashboardView

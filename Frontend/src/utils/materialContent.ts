@@ -86,3 +86,57 @@ export function parseCsvRows(text: string, maxRows = Infinity): string[][] {
   if (rows.length < maxRows && (cell !== '' || row.length > 0)) endRow();
   return rows;
 }
+
+export type MaterialBlock = { text: string } | { rows: string[][] };
+
+/** Where each column after the first starts, for a line laid out with two or more spaces. */
+const columnStarts = (line: string): number[] =>
+  [...line.matchAll(/\S {2,}(?=\S)/g)].map((gap) => (gap.index ?? 0) + gap[0].length);
+
+/** Cuts a line at the given columns, or returns null when it does not follow them. */
+const cutAtColumns = (line: string, starts: number[]): string[] | null => {
+  const follows = starts.every(
+    (at) => line[at - 1] === ' ' && line[at] !== undefined && line[at] !== ' '
+  );
+  if (!follows) return null;
+  const cells = [0, ...starts].map((at, i) => line.slice(at, starts[i]).trim());
+  return cells.every(Boolean) ? cells : null;
+};
+
+/**
+ * Finds columns that were lined up with spaces, which only align in a fixed-width font, so the
+ * reader can show them as a table. Everything else is returned unchanged as text.
+ */
+export function splitColumnBlocks(text?: string | null): MaterialBlock[] {
+  const lines = (text || '').split(/\r?\n/);
+  const blocks: MaterialBlock[] = [];
+  let plain: string[] = [];
+  const flushPlain = () => {
+    if (plain.length > 0) blocks.push({ text: plain.join('\n') });
+    plain = [];
+  };
+  let inCode = false;
+  let i = 0;
+  while (i < lines.length) {
+    if (lines[i].trim().startsWith('```')) inCode = !inCode;
+    const starts = inCode ? [] : columnStarts(lines[i]);
+    const rows: string[][] = [];
+    if (starts.length > 0) {
+      for (let j = i; j < lines.length; j += 1) {
+        const cells = cutAtColumns(lines[j], starts);
+        if (!cells) break;
+        rows.push(cells);
+      }
+    }
+    if (rows.length >= 2) {
+      flushPlain();
+      blocks.push({ rows });
+      i += rows.length;
+    } else {
+      plain.push(lines[i]);
+      i += 1;
+    }
+  }
+  flushPlain();
+  return blocks;
+}

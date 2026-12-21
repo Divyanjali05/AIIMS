@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { SubmissionItem, RUBRIC_CRITERIA_LIST, RubricCriterion } from '../../types';
+import { FormattedText, toPlainText } from '../../components/common/FormattedText';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
@@ -637,14 +638,7 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
       )}
 
       {/* 3-PANEL MAIN EVALUATION WORKSPACE */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(min(360px, 100%), 1fr))',
-          gap: '18px',
-          alignItems: 'start',
-        }}
-      >
+      <div className="aiims-review-panels">
         {/* PANEL 1 (LEFT): QUESTION, INSTRUCTIONS & EVALUATION RUBRIC */}
         <Surface style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <div
@@ -836,8 +830,18 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
                   marginBottom: '8px',
                 }}
               >
-                Question-Specific Scoring Rubric
+                Guidance for This Question
               </div>
+              <p
+                style={{
+                  margin: '0 0 8px',
+                  fontSize: '12.5px',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                }}
+              >
+                Use these points to judge the work. The score itself comes from the five criteria in
+                panel 3.
+              </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                 {submission.scoringRubric.map((item, idx) => (
                   <div
@@ -1363,10 +1367,9 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
                     fontSize: '13.5px',
                     lineHeight: 1.65,
                     color: 'var(--aiims-text-body, #1e293b)',
-                    whiteSpace: 'pre-wrap',
                   }}
                 >
-                  {activeOutput}
+                  <FormattedText text={activeOutput} />
                 </div>
               )}
             </div>
@@ -1471,7 +1474,8 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
                 : activeOutput
                   ? isHtmlOutput
                     ? 'HTML interactive output generated — view live isolated sandbox preview.'
-                    : activeOutput.slice(0, 220) + (activeOutput.length > 220 ? '…' : '')
+                    : toPlainText(activeOutput).slice(0, 220) +
+                      (activeOutput.length > 220 ? '…' : '')
                   : 'Run Prompt in Panel 2 to preview AI output before finalizing.'}
             </div>
           </div>
@@ -1870,18 +1874,13 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
                 style={{ width: '100%', height: '100%', border: 'none' }}
               />
             ) : (
-              <pre
-                style={{
-                  margin: 0,
-                  padding: '24px',
-                  whiteSpace: 'pre-wrap',
-                  color: '#0f172a',
-                  fontSize: '14px',
-                  lineHeight: 1.6,
-                }}
-              >
-                {activeOutput}
-              </pre>
+              <div style={{ padding: '24px', color: '#0f172a', fontSize: '14px', lineHeight: 1.6 }}>
+                {isCodeOutput ? (
+                  <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{activeOutput}</pre>
+                ) : (
+                  <FormattedText text={activeOutput} />
+                )}
+              </div>
             )}
           </div>
         </ModalOverlay>

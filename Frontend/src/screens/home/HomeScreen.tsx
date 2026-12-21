@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { hasOwnDraft } from '../../utils/draftStorage';
 import { ArrowRight, CheckCircle2, Lock, Flame } from 'lucide-react';
 import { useLearner } from '../../context/LearnerContext';
 import { Badge } from '../../components/common/Badge';
@@ -61,9 +62,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
       return hasClarityActivity(state) ? 'Resume Task' : 'Start Task';
     }
     if (stageId === 'focus') {
-      const hasDraft =
-        typeof window !== 'undefined' &&
-        Object.keys(localStorage).some((k) => k.startsWith('aiims_prompt_draft_focus'));
+      const hasDraft = hasOwnDraft('aiims_prompt_draft_focus');
       return state.focus?.activeSession || hasDraft ? 'Resume Task' : 'Start Task';
     }
     if (stageId === 'understand') {
@@ -192,6 +191,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
           onClick={() => setActiveTab('credits')}
           style={{
             textAlign: 'left',
+            // Buttons centre their content; a wrapped value must not move the label
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'flex-start',
             padding: '14px 16px',
             borderRadius: '12px',
             backgroundColor: 'var(--aiims-bg-card, #ffffff)',
@@ -224,6 +227,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
           }
           style={{
             textAlign: 'left',
+            // Buttons centre their content; a wrapped value must not move the label
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'flex-start',
             padding: '14px 16px',
             borderRadius: '12px',
             backgroundColor: 'var(--aiims-bg-card, #ffffff)',
@@ -245,18 +252,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
             style={{
               fontSize: '18px',
               fontWeight: 800,
-              color: state.assessment?.status === 'completed' ? '#059669' : '#d97706',
+              color:
+                state.assessment?.status === 'completed'
+                  ? 'var(--aiims-tint-emerald-text, #059669)'
+                  : 'var(--aiims-tint-amber-text, #d97706)',
               marginTop: '4px',
             }}
           >
             {state.assessment?.status === 'completed'
-              ? `Completed${typeof state.assessment?.evaluationResult?.overallScore === 'number' ? ` · ${state.assessment.evaluationResult.overallScore}/100` : ''}`
+              ? typeof state.assessment?.evaluationResult?.overallScore === 'number'
+                ? `${state.assessment.evaluationResult.overallScore}/100`
+                : 'Completed'
               : state.assessment?.status === 'in_progress'
                 ? 'In Progress'
                 : 'Not Started'}
           </div>
           <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
-            {state.assessment?.status === 'completed' ? 'View AI Profile →' : 'Start diagnostic →'}
+            {state.assessment?.status === 'completed'
+              ? 'Completed. View AI Profile →'
+              : 'Start diagnostic →'}
           </div>
         </button>
 
@@ -265,6 +279,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
           onClick={() => setActiveTab('clarity')}
           style={{
             textAlign: 'left',
+            // Buttons centre their content; a wrapped value must not move the label
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'flex-start',
             padding: '14px 16px',
             borderRadius: '12px',
             backgroundColor: 'var(--aiims-bg-card, #ffffff)',
@@ -295,6 +313,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
           onClick={() => window.dispatchEvent(new Event(OPEN_NOTIFICATIONS_EVENT))}
           style={{
             textAlign: 'left',
+            // Buttons centre their content; a wrapped value must not move the label
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'flex-start',
             padding: '14px 16px',
             borderRadius: '12px',
             backgroundColor: 'var(--aiims-bg-card, #ffffff)',
@@ -322,7 +344,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
           >
             {(state.notifications || []).filter((n) => !n.read).length} Unread
           </div>
-          <div style={{ fontSize: '11.5px', color: '#4f46e5', fontWeight: 700, marginTop: '2px' }}>
+          <div
+            style={{
+              fontSize: '11.5px',
+              color: 'var(--aiims-primary-text, #4f46e5)',
+              fontWeight: 700,
+              marginTop: '2px',
+            }}
+          >
             View Notifications →
           </div>
         </button>
@@ -511,7 +540,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
                         }}
                       >
                         <Lock size={12} color="#94a3b8" />
-                        Locked
+                        {stage.comingLater ? 'Coming later' : 'Locked'}
                       </span>
                     )}
                   </div>
@@ -582,7 +611,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
                           : 'var(--aiims-primary, #6366f1)',
                     }}
                   >
-                    {getStageActionLabel(stage.id, stage.status)}
+                    {stage.comingLater
+                      ? 'Coming later'
+                      : getStageActionLabel(stage.id, stage.status)}
                   </span>
                   {!isLocked && (
                     <ArrowRight

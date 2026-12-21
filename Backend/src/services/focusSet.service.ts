@@ -828,8 +828,10 @@ export class FocusSetService {
       string,
       { score: number; feedback: string; criteria: unknown[] }
     >();
-    for (const q of answeredQuestions) {
-      if (q.questionType !== 'MCQ') {
+    // Graded together: one after another, a full set could outlast the request
+    await Promise.all(
+      answeredQuestions.map(async (q) => {
+        if (q.questionType === 'MCQ') return;
         const rubric =
           (toArray(q.scoringRubric) as unknown as RubricCriterionInput[]).length > 0
             ? (toArray(q.scoringRubric) as unknown as RubricCriterionInput[])
@@ -854,14 +856,15 @@ export class FocusSetService {
           },
           rubric,
           learnerAnswer: mergedAnswers[q.id].trim(),
+          timeoutMs: 40_000,
         });
         promptEvalMap.set(q.id, {
           score: evalRes.overallScore,
           feedback: evalRes.overallFeedback,
           criteria: evalRes.criteria,
         });
-      }
-    }
+      })
+    );
 
     const timeSpentSeconds = Math.min(
       attempt.durationSeconds,
@@ -887,6 +890,14 @@ export class FocusSetService {
       submittedAt: Date | null;
       questionResults: unknown;
     } | null = null;
+
+    // Staff screens list and search submissions by the student's name and email
+    const learnerIdentity = isValidId(learnerId)
+      ? await prisma.user.findUnique({
+          where: { id: learnerId },
+          select: { name: true, email: true },
+        })
+      : null;
 
     await prisma.$transaction(async (tx) => {
       // Lock attempt row for idempotent single submission
@@ -1107,6 +1118,8 @@ export class FocusSetService {
             data: {
               id: `sub-foc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
               learnerId,
+              learnerName: learnerIdentity?.name ?? null,
+              learnerEmail: learnerIdentity?.email ?? null,
               taskId: q.questionId,
               taskTitle: q.title,
               module: 'FOCUS',
@@ -1205,6 +1218,14 @@ export class FocusSetService {
     });
 
     const newBalance = await creditsLedgerService.getBalance(learnerId);
+    await writeAuditLog({
+      actor: learnerId,
+      actorRole: 'learner',
+      action: 'FOCUS_SET_SUBMITTED',
+      target: attempt.setId,
+      targetType: 'FocusSet',
+      details: { attemptId },
+    });
     const updatedUser = isValidId(learnerId)
       ? await prisma.user.findUnique({ where: { id: learnerId } })
       : null;

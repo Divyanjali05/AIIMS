@@ -56,10 +56,20 @@ function describeToolFit(tool: AITool): string[] {
   if (reasons.length === 0 && tool.capabilities?.length) {
     reasons.push(`Main features: ${tool.capabilities.slice(0, 2).join(', ')}.`);
   }
-  if (tool.pricingDetails.summary)
-    reasons.push(`Price: ${withSinglePeriod(tool.pricingDetails.summary)}`);
   return reasons;
 }
+
+/** Common short words that say nothing about a task. */
+const STOP_WORDS = new Set(
+  (
+    'the and for you are can any all not but was has had its our out use get got let may one two ' +
+    'new now how who why with from that this your into will have they them than then when what ' +
+    'which where there some such each more most only over also just very been were want need'
+  ).split(' ')
+);
+
+const toWords = (text: string): string[] =>
+  (text.toLowerCase().match(/[a-z]{3,}/g) || []).filter((word) => !STOP_WORDS.has(word));
 
 /** Ends a sentence with exactly one period, whatever punctuation it already had (BUG-029). */
 export function withSinglePeriod(text: string): string {
@@ -85,6 +95,35 @@ export function withSinglePeriod(text: string): string {
  */
 export class ToolMatchingService {
   /**
+   * True when the text names something the catalog knows about. Filler such as "zzzz qqqq" shares
+   * no word with any tool, task or capability, so it must not be scored on its filters alone.
+   */
+  public static describesKnownTask(text: string): boolean {
+    const vocabulary = new Set<string>();
+    const prefixes = new Set<string>();
+    for (const tool of ToolCatalogService.getCatalog()) {
+      const entry = [
+        tool.name,
+        tool.category,
+        tool.description,
+        ...(tool.capabilities || []),
+        ...(tool.tasks || []),
+        ...(tool.useCases || []),
+        ...(tool.domains || []),
+        ...(tool.tags || []),
+      ].join(' ');
+      for (const word of toWords(entry)) {
+        vocabulary.add(word);
+        if (word.length >= 4) prefixes.add(word.slice(0, 4));
+      }
+    }
+    // "summarise" and "summary", "designing" and "design": same first letters, same meaning
+    return toWords(text).some(
+      (word) => vocabulary.has(word) || (word.length >= 5 && prefixes.has(word.slice(0, 4)))
+    );
+  }
+
+  /**
    * Primary entry point for requirement-first tool search
    */
   public static searchTools(query: string, _userWalletToolIds: string[] = []): ToolSearchResult {
@@ -102,6 +141,7 @@ export class ToolMatchingService {
       (t) =>
         t.activeStatus &&
         t.verificationStatus !== 'UNVERIFIED' &&
+        t.verificationStatus !== 'PENDING_VERIFICATION' &&
         t.verificationStatus !== 'DISCOVERED' &&
         t.verificationStatus !== 'REJECTED'
     );
@@ -332,6 +372,7 @@ export class ToolMatchingService {
       (t) =>
         t.activeStatus &&
         t.verificationStatus !== 'UNVERIFIED' &&
+        t.verificationStatus !== 'PENDING_VERIFICATION' &&
         t.verificationStatus !== 'DISCOVERED' &&
         t.verificationStatus !== 'REJECTED'
     );

@@ -1,10 +1,12 @@
 import React from 'react';
 
-const INLINE_PATTERN = /(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`)/g;
+const INLINE_PATTERN =
+  /(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|(?<![\w*])\*[^\s*](?:[^*\n]*[^\s*])?\*(?![\w*]))/g;
 
-const renderInline = (line: string): React.ReactNode =>
+export const renderInline = (line: string): React.ReactNode =>
   line.split(INLINE_PATTERN).map((part, i) => {
     if (/^(\*\*|__).+\1$/.test(part)) return <strong key={i}>{part.slice(2, -2)}</strong>;
+    if (/^\*[^*]+\*$/.test(part)) return <em key={i}>{part.slice(1, -1)}</em>;
     if (/^`.+`$/.test(part)) return <code key={i}>{part.slice(1, -1)}</code>;
     return part;
   });
@@ -14,6 +16,7 @@ export const toPlainText = (text?: string | null): string =>
   (text || '')
     .replace(/^\s*(#{1,6}|[-*])\s+/gm, '')
     .replace(/\*\*|__|`/g, '')
+    .replace(/(?<![\w*])\*([^\s*][^*\n]*)\*(?![\w*])/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
 

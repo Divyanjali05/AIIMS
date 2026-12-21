@@ -22,6 +22,8 @@ export interface EvaluateAnswerParams {
   submissionType?: 'prompt' | 'answer';
   completionRunner?: (prompt: string) => Promise<string>;
   disableRetries?: boolean;
+  /** Longest total wait for the AI provider, including the retry. */
+  timeoutMs?: number;
 }
 
 export interface EvaluatedCriterion {
@@ -153,12 +155,18 @@ export class RubricEvaluatorService {
     }
 
     // 2. Select completion runner
+    const deadline = params.timeoutMs ? Date.now() + params.timeoutMs : null;
     const runner =
       params.completionRunner ||
       this.defaultRunner ||
       (this.claude.hasAvailableProvider()
         ? (p: string) =>
-            this.claude.generateCompletion(p, { maxTokens: 1200, temperature: 0.1, jsonMode: true })
+            this.claude.generateCompletion(p, {
+              maxTokens: 1200,
+              temperature: 0.1,
+              jsonMode: true,
+              ...(deadline ? { timeoutMs: Math.max(1, deadline - Date.now()) } : {}),
+            })
         : null);
 
     // If no AI runner or provider is available, throw clean structured error.

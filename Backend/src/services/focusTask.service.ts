@@ -741,6 +741,14 @@ export class FocusTaskService {
     let isFirstAttemptFree = prePricing.isFree;
     let creditTransactionId: string | null = null;
 
+    // Staff screens list and search submissions by the student's name and email
+    const learnerIdentity = isValidId(learnerId)
+      ? await prisma.user.findUnique({
+          where: { id: learnerId },
+          select: { name: true, email: true },
+        })
+      : null;
+
     await prisma.$transaction(async (tx) => {
       if (typeof (tx as any).$executeRaw === 'function' && isValidId(learnerId)) {
         await tx.$executeRaw`SELECT id FROM "users" WHERE id = ${learnerId} FOR UPDATE`;
@@ -843,6 +851,8 @@ export class FocusTaskService {
         data: {
           id: subId,
           learnerId,
+          learnerName: learnerIdentity?.name ?? null,
+          learnerEmail: learnerIdentity?.email ?? null,
           taskId: assignment.questionId,
           taskTitle: question.title,
           module: 'FOCUS',
@@ -899,6 +909,14 @@ export class FocusTaskService {
     });
 
     const currentBalance = await creditsLedgerService.getBalance(learnerId);
+    await writeAuditLog({
+      actor: learnerId,
+      actorRole: 'learner',
+      action: 'FOCUS_TASK_SUBMITTED',
+      target: assignment.questionId,
+      targetType: 'Question',
+      details: { attemptId },
+    });
 
     return {
       success: true,

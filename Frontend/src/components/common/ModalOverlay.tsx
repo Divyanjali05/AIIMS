@@ -14,6 +14,8 @@ export interface ModalOverlayProps {
   style?: React.CSSProperties;
 }
 
+const DOUBLE_CLICK_MS = 500;
+
 /**
  * Backdrop and dialog semantics for panels that bring their own card layout.
  * Mount it only while the dialog is open. Use `Modal` when the standard header/body layout fits.
@@ -30,6 +32,7 @@ export const ModalOverlay: React.FC<ModalOverlayProps> = ({
   const dialogRef = useRef<HTMLDivElement>(null);
   // A drag that starts inside the card (selecting text) must not count as a backdrop click
   const pressedOnBackdrop = useRef(false);
+  const openedAt = useRef(Date.now());
   const requestClose = () => {
     if (!busy) onClose();
   };
@@ -43,7 +46,9 @@ export const ModalOverlay: React.FC<ModalOverlayProps> = ({
       aria-label={label}
       tabIndex={-1}
       onMouseDown={(e) => {
-        pressedOnBackdrop.current = e.target === e.currentTarget;
+        // The second click of a double-click on the opening button lands here; ignore it
+        pressedOnBackdrop.current =
+          e.target === e.currentTarget && Date.now() - openedAt.current > DOUBLE_CLICK_MS;
       }}
       onClick={(e) => {
         if (closeOnBackdrop && pressedOnBackdrop.current && e.target === e.currentTarget) {

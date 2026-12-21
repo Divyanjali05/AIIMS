@@ -1,3 +1,4 @@
+import { hasOwnDraft } from '../utils/draftStorage';
 import { LearnerState } from '../context/LearnerContext';
 import { buildLearnerProfileContext } from './learnerProfileContext';
 import { getFeatureAccess } from './featureAccessService';
@@ -16,6 +17,8 @@ export interface JourneyStageItem {
   status: 'completed' | 'current' | 'upcoming' | 'locked';
   /** Completed while an earlier stage is still open (e.g. AI Wallet before Focus). */
   completedEarly?: boolean;
+  /** The page exists but is not released to learners yet. */
+  comingLater?: boolean;
   description: string;
   targetTab: string;
 }
@@ -31,7 +34,9 @@ export interface LearnerNextAction {
     | 'relevance'
     | 'solver'
     | 'build'
-    | 'mentor';
+    | 'mentor'
+    /** Every released stage is finished. */
+    | 'complete';
   currentStageTitle: string;
   nextActionTitle: string;
   nextActionReason: string;
@@ -73,10 +78,6 @@ export interface ResolvedJourney {
   };
 }
 
-const hasSavedDraft = (...prefixes: string[]): boolean =>
-  typeof window !== 'undefined' &&
-  Object.keys(localStorage).some((key) => prefixes.some((prefix) => key.startsWith(prefix)));
-
 /**
  * True once the learner has really worked in Clarity. Choosing an area also turns `clarity.status`
  * to in_progress, so that status counts only when the topic was not merely chosen.
@@ -87,7 +88,7 @@ export const hasClarityActivity = (state: LearnerState): boolean =>
   Object.keys(state.clarity?.taskScores || {}).length > 0 ||
   (state.clarity?.status === 'in_progress' &&
     !(state.clarity.selectedAreas || []).includes(state.clarity.selectedTopic || '')) ||
-  hasSavedDraft('aiims_clarity_draft_', 'aiims_prompt_draft_clarity');
+  hasOwnDraft('aiims_clarity_draft_', 'aiims_prompt_draft_clarity');
 
 /** Distinct questions attempted in each module. The server lists Focus questions separately. */
 export const getPracticeCounts = (state: LearnerState): { clarity: number; focus: number } => {
@@ -109,6 +110,13 @@ const hasPracticeActivity = (state: LearnerState): boolean => {
   const counts = getPracticeCounts(state);
   return state.assessment?.status === 'completed' && counts.clarity + counts.focus > 0;
 };
+
+/** Tools copied from the assessment are not proof that the learner has used AI Wallet. */
+const hasUsedWallet = (state: LearnerState): boolean =>
+  (state.aiWallet as any)?.status === 'completed' ||
+  (state.aiWallet?.userTools || []).some(
+    (tool) => !(tool.customTags || []).some((tag) => tag.startsWith('assessment-'))
+  );
 
 /**
  * Journey Resolver Service — Canonical 10-Stage Learner Journey Logic
@@ -146,10 +154,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
   // AI Wallet unlock and completion logic
   const completedQuestionsCount = getCompletedQuestionsCount(state);
   const walletUnlocked = isWalletUnlocked(state);
-  const isWalletCompleted =
-    walletUnlocked &&
-    ((state.aiWallet?.userTools?.length || 0) >= 3 ||
-      (state.aiWallet as any)?.status === 'completed');
+  const isWalletCompleted = walletUnlocked && hasUsedWallet(state);
 
   const isRadarInvestigated =
     (state.radar?.investigatedSignalIds?.length || 0) > 0 ||
@@ -158,6 +163,8 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
   const hasSolvedWorkflow =
     !!state.solver?.latestWorkflow || (state.solver?.history?.length || 0) > 0;
   const hasBuildProject = (state.build?.projects?.length || 0) > 0;
+
+  const isReleased = (featureId: string) => !getFeatureAccess(featureId, state).isUnresolved;
 
   // Determine stage key and single recommended next action in canonical sequence
   let currentStageKey: LearnerNextAction['currentStageKey'] = 'assessment';
@@ -202,9 +209,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
   } else if (!isFocusSelected) {
     currentStageKey = 'focus';
     currentStageTitle = '4. FOCUS';
-    const hasFocusDraft =
-      typeof window !== 'undefined' &&
-      Object.keys(localStorage).some((k) => k.startsWith('aiims_prompt_draft_focus'));
+    const hasFocusDraft = hasOwnDraft('aiims_prompt_draft_focus');
     const isFocusInProgress = Boolean(state.focus?.activeSession || hasFocusDraft);
 
     nextActionTitle = isFocusInProgress
@@ -232,7 +237,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
     targetTab = 'wallet';
     actionButtonLabel = 'Explore AI Wallet';
     progressPercent = 50;
-  } else if (!isRadarInvestigated) {
+  } else if (!isRadarInvestigated && isReleased('radar')) {
     currentStageKey = 'radar';
     currentStageTitle = '6. AI RADAR';
     nextActionTitle = 'Discover AI opportunities';
@@ -241,7 +246,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
     targetTab = 'radar';
     actionButtonLabel = 'Investigate Radar';
     progressPercent = 60;
-  } else if (!isRelevanceCompleted) {
+  } else if (!isRelevanceCompleted && isReleased('relevance')) {
     currentStageKey = 'relevance';
     currentStageTitle = '7. AI RELEVANCE';
     nextActionTitle = 'Synthesize personal relevance';
@@ -250,7 +255,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
     targetTab = 'relevance';
     actionButtonLabel = 'Synthesize Relevance';
     progressPercent = 70;
-  } else if (!hasSolvedWorkflow) {
+  } else if (!hasSolvedWorkflow && isReleased('solver')) {
     currentStageKey = 'solver';
     currentStageTitle = '8. PROBLEM SOLVER';
     nextActionTitle = 'Solve a real problem';
@@ -258,7 +263,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
     targetTab = 'solver';
     actionButtonLabel = 'Open Problem Solver';
     progressPercent = 80;
-  } else if (!hasBuildProject) {
+  } else if (!hasBuildProject && isReleased('build')) {
     currentStageKey = 'build';
     currentStageTitle = '9. PROJECTS';
     nextActionTitle = 'Create a project';
@@ -266,7 +271,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
     targetTab = 'build';
     actionButtonLabel = 'Open Projects';
     progressPercent = 90;
-  } else {
+  } else if (isReleased('mentor')) {
     currentStageKey = 'mentor';
     currentStageTitle = '10. MENTOR WORKSPACE';
     nextActionTitle = 'Continuous AI mastery';
@@ -275,6 +280,15 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
     targetTab = 'mentor';
     actionButtonLabel = 'View Mentorship Insights';
     progressPercent = 100;
+  } else {
+    currentStageKey = 'complete';
+    currentStageTitle = 'ALL AVAILABLE STAGES COMPLETE';
+    nextActionTitle = 'You have finished every stage that is open today';
+    nextActionReason =
+      'The next stages are coming later. Keep practising in Focus and Clarity until they open.';
+    targetTab = 'focus';
+    actionButtonLabel = 'Practise in Focus';
+    progressPercent = 50;
   }
 
   // Canonical 10-Stage Journey Statuses aligned with featureAccessService
@@ -369,7 +383,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
           : isWalletCompleted
             ? 'current'
             : 'upcoming',
-      description: 'Discover AI opportunities and tech shifts (Activity-Gated).',
+      description: 'Discover AI opportunities and tech shifts.',
       targetTab: 'radar',
     },
     {
@@ -384,7 +398,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
           : isRadarInvestigated
             ? 'current'
             : 'upcoming',
-      description: 'Understand why emerging opportunities matter to your work (Activity-Gated).',
+      description: 'Understand why emerging opportunities matter to your work.',
       targetTab: 'relevance',
     },
     {
@@ -399,7 +413,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
           : isRelevanceCompleted
             ? 'current'
             : 'upcoming',
-      description: 'Apply AI tools to derive workflows for real tasks (Activity-Gated).',
+      description: 'Apply AI tools to derive workflows for real tasks.',
       targetTab: 'solver',
     },
     {
@@ -414,7 +428,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
           : hasSolvedWorkflow
             ? 'current'
             : 'upcoming',
-      description: 'Turn your solved workflows into reusable projects (Activity-Gated).',
+      description: 'Turn your solved workflows into reusable projects.',
       targetTab: 'build',
     },
     {
@@ -423,7 +437,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
       name: 'MENTOR WORKSPACE',
       subtitle: 'Continuous Improvement',
       status: !mentorAccess.unlocked ? 'locked' : hasBuildProject ? 'current' : 'upcoming',
-      description: 'Review updated insights and continuous growth guidance (Activity-Gated).',
+      description: 'Review updated insights and continuous growth guidance.',
       targetTab: 'mentor',
     },
   ];
@@ -432,6 +446,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
   // question count, before a Focus track is chosen). Flag those so the UI never shows a
   // plain "Completed" after an earlier stage that is still current.
   journeyStages.forEach((stage, index) => {
+    if (stage.status === 'locked' && !isReleased(stage.targetTab)) stage.comingLater = true;
     if (
       stage.status === 'completed' &&
       journeyStages.slice(0, index).some((earlier) => earlier.status !== 'completed')
@@ -539,10 +554,7 @@ export const resolveJourneyState = (state: LearnerState): ResolvedJourney => {
 
   const completedQuestionsCount = getCompletedQuestionsCount(state);
   const walletUnlocked = isWalletUnlocked(state);
-  const isWalletCompleted =
-    walletUnlocked &&
-    ((state.aiWallet?.userTools?.length || 0) >= 3 ||
-      (state.aiWallet as any)?.status === 'completed');
+  const isWalletCompleted = walletUnlocked && hasUsedWallet(state);
 
   const stagesDefinition = [
     {

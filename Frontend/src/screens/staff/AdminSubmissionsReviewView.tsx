@@ -229,6 +229,14 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
       ? promptHistory[selectedVersionIdx].model
       : selectedSubmission?.modelUsed || meta.modelUsed || 'Recorded Output';
 
+  // Until an evaluator has reviewed the work, writtenFeedback holds the AI grader's note
+  const reviewedByEvaluator =
+    Boolean(selectedSubmission) && getReviewStage(selectedSubmission?.status) !== 'awaiting_review';
+  const evaluatorFeedback = reviewedByEvaluator ? selectedSubmission?.writtenFeedback : '';
+  const aiPreCheckNote = String(
+    meta.overallFeedback || (reviewedByEvaluator ? '' : selectedSubmission?.writtenFeedback) || ''
+  );
+
   const detailScore =
     selectedSubmission && getReviewStage(selectedSubmission.status) === 'awaiting_review'
       ? null
@@ -625,6 +633,7 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
       <Surface variant="bordered" radius="lg" padding="none" style={{ overflow: 'hidden' }}>
         <div style={{ overflowX: 'auto' }}>
           <table
+            className="aiims-card-table"
             style={{
               width: '100%',
               borderCollapse: 'collapse',
@@ -640,12 +649,12 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                   color: 'var(--aiims-text-secondary, #475569)',
                 }}
               >
-                <th style={{ padding: '14px 18px', fontWeight: 700 }}>User</th>
-                <th style={{ padding: '14px 18px', fontWeight: 700 }}>Question & Module</th>
-                <th style={{ padding: '14px 18px', fontWeight: 700 }}>Submitted Date</th>
-                <th style={{ padding: '14px 18px', fontWeight: 700 }}>Evaluator / Score</th>
-                <th style={{ padding: '14px 18px', fontWeight: 700 }}>Status</th>
-                <th style={{ padding: '14px 18px', fontWeight: 700, textAlign: 'right' }}>
+                <th style={{ padding: '14px 12px', fontWeight: 700 }}>User</th>
+                <th style={{ padding: '14px 12px', fontWeight: 700 }}>Question & Module</th>
+                <th style={{ padding: '14px 12px', fontWeight: 700 }}>Submitted Date</th>
+                <th style={{ padding: '14px 12px', fontWeight: 700 }}>Evaluator / Score</th>
+                <th style={{ padding: '14px 12px', fontWeight: 700 }}>Status</th>
+                <th style={{ padding: '14px 12px', fontWeight: 700, textAlign: 'right' }}>
                   Details
                 </th>
               </tr>
@@ -707,16 +716,20 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                         borderBottom: '1px solid var(--border-color, #f1f5f9)',
                       }}
                     >
-                      <td style={{ padding: '14px 18px' }}>
+                      <td style={{ padding: '14px 12px' }}>
                         <div style={{ fontWeight: 700 }}>{sub.learnerName || 'User'}</div>
                         <div
-                          style={{ fontSize: '12px', color: 'var(--aiims-text-muted, #64748b)' }}
+                          style={{
+                            fontSize: '12px',
+                            color: 'var(--aiims-text-muted, #64748b)',
+                            overflowWrap: 'anywhere',
+                          }}
                         >
                           {sub.learnerEmail || String(sub.learner).slice(-8)}
                         </div>
                       </td>
 
-                      <td style={{ padding: '14px 18px' }}>
+                      <td style={{ padding: '14px 12px' }}>
                         <div
                           style={{
                             display: 'flex',
@@ -760,7 +773,7 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
 
                       <td
                         style={{
-                          padding: '14px 18px',
+                          padding: '14px 12px',
                           color: 'var(--aiims-text-secondary, #475569)',
                         }}
                       >
@@ -777,7 +790,7 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                         </div>
                       </td>
 
-                      <td style={{ padding: '14px 18px' }}>
+                      <td style={{ padding: '14px 12px' }}>
                         <div style={{ fontSize: '12px', fontWeight: 600 }}>
                           {(sub as any).evaluatorName || 'Unassigned'}
                         </div>
@@ -796,10 +809,15 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                         </div>
                       </td>
 
-                      <td style={{ padding: '14px 18px' }}>{renderStatusBadge(sub.status)}</td>
+                      <td style={{ padding: '14px 12px' }}>{renderStatusBadge(sub.status)}</td>
 
-                      <td style={{ padding: '14px 18px', textAlign: 'right' }}>
-                        <Button variant="outline" size="sm" onClick={() => handleOpenDetail(sub)}>
+                      <td style={{ padding: '14px 12px', textAlign: 'right' }}>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          style={{ whiteSpace: 'nowrap' }}
+                          onClick={() => handleOpenDetail(sub)}
+                        >
                           <Eye size={13} style={{ marginRight: 5 }} />
                           View Submission
                         </Button>
@@ -1276,6 +1294,30 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                   </div>
                 </div>
 
+                {aiPreCheckNote && (
+                  <div
+                    style={{
+                      padding: '16px 18px',
+                      borderRadius: '12px',
+                      border: '1px dashed var(--border-color, #e2e8f0)',
+                    }}
+                  >
+                    <div style={{ marginBottom: '8px', fontSize: '13px', fontWeight: 800 }}>
+                      AI pre-check (not a final evaluation)
+                    </div>
+                    <p
+                      style={{
+                        margin: 0,
+                        fontSize: '13px',
+                        color: 'var(--aiims-text-secondary, #475569)',
+                        lineHeight: 1.6,
+                      }}
+                    >
+                      {aiPreCheckNote}
+                    </p>
+                  </div>
+                )}
+
                 {/* Read-Only Evaluator Assessment Outcome */}
                 <div
                   style={{
@@ -1305,8 +1347,8 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
                       lineHeight: 1.6,
                     }}
                   >
-                    {selectedSubmission.writtenFeedback ? (
-                      <p style={{ margin: 0 }}>{selectedSubmission.writtenFeedback}</p>
+                    {evaluatorFeedback ? (
+                      <p style={{ margin: 0 }}>{evaluatorFeedback}</p>
                     ) : (
                       <p
                         style={{

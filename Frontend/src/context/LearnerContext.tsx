@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { clearAllDrafts, setDraftOwner } from '../utils/draftStorage';
 import {
   UserProfile,
   AcademicProfile,
@@ -383,7 +384,7 @@ interface LearnerContextType {
     userNotes?: string
   ) => void;
   addMultipleToolsToWallet: (tools: UserToolItem[]) => void;
-  removeToolFromWallet: (toolId: string) => void;
+  removeToolFromWallet: (toolId: string) => Promise<void>;
   updateToolFamiliarity: (toolId: string, familiarity: ToolFamiliarity, userNotes?: string) => void;
   dismissRecommendation: (recommendationId: string) => void;
   saveSolvedWorkflow: (workflow: Omit<SolvedWorkflow, 'id' | 'createdAt'>) => void;
@@ -868,6 +869,8 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Start clean from initialLearnerState until /api/auth/me verifies the active session
   const [state, setState] = useState<LearnerState>(initialLearnerState);
+  // Set while rendering, so every screen below reads only this learner's drafts
+  setDraftOwner(isAuthenticated ? state.profile.id : null);
 
   const syncSessionFromServer = useCallback(
     async (
@@ -1350,38 +1353,10 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
           balance: newBalance,
           claimedActions: Array.from(new Set([...prev.credits.claimedActions, actionKey])),
         },
+        // AI Wallet adds the tools selected in Challenge 2 when it is first opened
         aiWallet: {
           ...prev.aiWallet,
-          userTools:
-            prev.aiWallet?.userTools && prev.aiWallet.userTools.length > 0
-              ? prev.aiWallet.userTools
-              : [
-                  {
-                    toolId: 'tool-chatgpt',
-                    addedAt: nowStr,
-                    familiarity: 'proficient',
-                    primaryCategory: 'Reasoning & Writing',
-                    userNotes: 'Auto-added from Assessment: Daily reasoning & prompt engineering',
-                    customTags: ['assessment-baseline'],
-                  },
-                  {
-                    toolId: 'tool-cursor',
-                    addedAt: nowStr,
-                    familiarity: 'practicing',
-                    primaryCategory: 'Agentic Coding',
-                    userNotes: 'Auto-added from Assessment: Matched Challenge 12 Prototype Prompt',
-                    customTags: ['assessment-prompt'],
-                  },
-                  {
-                    toolId: 'tool-claude',
-                    addedAt: nowStr,
-                    familiarity: 'practicing',
-                    primaryCategory: 'Reasoning & Writing',
-                    userNotes:
-                      'Auto-added from Assessment: Matched Challenge 11 Architecture Prompt',
-                    customTags: ['assessment-prompt'],
-                  },
-                ],
+          userTools: prev.aiWallet?.userTools || [],
         },
         // Reminders to take the assessment are no longer news
         notifications: [
@@ -2806,6 +2781,7 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const logout = async (): Promise<void> => {
+    clearAllDrafts();
     sessionSyncCoordinatorRef.current.bumpEpoch();
     lastSyncedPayloadRef.current = null;
     setAuthToken(null);
@@ -2884,7 +2860,7 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
   };
 
-  const removeToolFromWallet = (toolId: string) => {
+  const removeToolFromWallet = async (toolId: string): Promise<void> => {
     setState((prev) => ({
       ...prev,
       aiWallet: {
@@ -2893,7 +2869,8 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
       },
     }));
     // Authoritatively persist wallet removal via Phase C backend API
-    apiClient.removeFromWallet(toolId).catch((err) => {
+    // (the only request for a removal: callers must not send another one)
+    await apiClient.removeFromWallet(toolId).catch((err) => {
       console.warn('Backend wallet tool removal warning:', err);
     });
   };

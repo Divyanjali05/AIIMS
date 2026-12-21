@@ -521,6 +521,12 @@ interface CapabilityKeywordMapping {
   explanation: string;
 }
 
+/** Words only, with a space on both sides, so a name can be found as whole words. */
+const toWords = (value: string): string => ` ${value.replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+
+/** Weaker matches than this are not shown. */
+const MIN_RELEVANCE_SCORE = 40;
+
 const CAPABILITY_MAPPINGS: CapabilityKeywordMapping[] = [
   {
     keywords:
@@ -639,46 +645,37 @@ export function suggestTools(
     const reasons: string[] = [];
 
     const toolName = (tool.name || '').toLowerCase();
-    const toolDesc = (tool.description || '').toLowerCase();
     const toolCat = (tool.category || '').toLowerCase();
     const toolTasks = (tool.tasks || []).map((t) => t.toLowerCase());
     const toolCapabilities = (tool.capabilities || []).map((c) => c.toLowerCase());
-    const toolStrengths = (tool.strengths || []).map((s) => s.toLowerCase());
-    const toolDomains = (tool.domains || []).map((d) => d.toLowerCase());
 
     // 1. Direct tool name match in prompt (+40 pts)
-    if (toolName && query.includes(toolName)) {
+    // (as a whole word, so "chatbot" is not a mention of a tool called "Chat")
+    if (toolName && toWords(query).includes(toWords(toolName))) {
       score += 40;
       reasons.push(`Direct mention of "${tool.name}" in prompt.`);
     }
 
-    // 2. Capability keyword & synonym matches (+25 pts per match)
+    // 2. Capability matches. The tool's own category, or at least two of its tasks and
+    //    capabilities, must cover the need: a passing mention in the description, or a loose
+    //    domain tag, is not enough to call a tool a match.
     for (const cap of detectedCapabilities) {
-      const matchInCat =
+      const matchesCapability = (value: string) =>
+        cap.keywords.test(value) || cap.aliases.some((a) => value.includes(a));
+
+      const inCategory =
         toolCat.includes(cap.category.toLowerCase()) ||
         cap.aliases.some((a) => toolCat.includes(a));
-      const matchInDesc = cap.keywords.test(toolDesc);
-      const matchInTasks = toolTasks.some(
-        (t) => cap.keywords.test(t) || cap.aliases.some((a) => t.includes(a))
-      );
-      const matchInCapabilities = toolCapabilities.some(
-        (c) => cap.keywords.test(c) || cap.aliases.some((a) => c.includes(a))
-      );
-      const matchInStrengths = toolStrengths.some((s) => cap.keywords.test(s));
-      const matchInDomains = toolDomains.some((d) => cap.keywords.test(d));
+      const coveredCount = [...toolTasks, ...toolCapabilities].filter(matchesCapability).length;
 
-      if (
-        matchInCat ||
-        matchInDesc ||
-        matchInTasks ||
-        matchInCapabilities ||
-        matchInStrengths ||
-        matchInDomains
-      ) {
-        score += 25;
+      if (inCategory || coveredCount >= 2) {
+        score += (inCategory ? 50 : 30) + Math.min(coveredCount, 4) * 5;
         reasons.push(cap.explanation);
       }
     }
+
+    // Nothing in the prompt points to this tool
+    if (reasons.length === 0) continue;
 
     // 3. Free or Freemium bonus (+5 pts for student accessibility)
     const isFree =
@@ -699,7 +696,7 @@ export function suggestTools(
       score += 5;
     }
 
-    if (score >= 20) {
+    if (score >= MIN_RELEVANCE_SCORE) {
       const categoryLabel = tool.category || 'General AI';
       scoredTools.push({
         tool,

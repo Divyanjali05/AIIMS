@@ -63,6 +63,11 @@ export const AdminToolsManagementView: React.FC = () => {
 
   // Pagination, Filtering & Sorting (Zero 20-tool limit)
   const [page, setPage] = useState<number>(1);
+  const tableTopRef = useRef<HTMLDivElement>(null);
+  const goToPage = (next: number) => {
+    setPage(next);
+    tableTopRef.current?.scrollIntoView({ block: 'start' });
+  };
   const [limit, setLimit] = useState<number | string>(25);
   const [totalPages, setTotalPages] = useState<number>(1);
   const [totalCount, setTotalCount] = useState<number>(0);
@@ -914,6 +919,7 @@ export const AdminToolsManagementView: React.FC = () => {
           </Surface>
 
           {/* Tools Table */}
+          <div ref={tableTopRef} style={{ scrollMarginTop: 80 }} />
           <Surface style={{ overflow: 'hidden', padding: 0 }}>
             <div style={{ overflowX: 'auto' }}>
               <table
@@ -1197,7 +1203,7 @@ export const AdminToolsManagementView: React.FC = () => {
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <Button
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  onClick={() => goToPage(Math.max(1, page - 1))}
                   disabled={page <= 1}
                   variant="secondary"
                   size="sm"
@@ -1205,7 +1211,7 @@ export const AdminToolsManagementView: React.FC = () => {
                   <ChevronLeft size={14} style={{ marginRight: 4 }} /> Previous
                 </Button>
                 <Button
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  onClick={() => goToPage(Math.min(totalPages, page + 1))}
                   disabled={page >= totalPages}
                   variant="secondary"
                   size="sm"

@@ -523,6 +523,8 @@ let pendingSummaryRead: { at: number; data: any } | null = null;
 // Submission prices change rarely; several widgets on one page ask for them (BUG-037)
 let creditCostsRead: { at: number; data: any } | null = null;
 const CREDIT_COSTS_MAX_AGE_MS = 30_000;
+/** Requests that wait for an AI model; the server itself gives up before this. */
+const AI_REQUEST_TIMEOUT_MS = 60_000;
 
 const noteWrite = () => {
   inflightGets.clear();
@@ -1586,6 +1588,7 @@ export const apiClient = {
   }) {
     const res = await apiFetch(`${API_BASE}/clarity/run`, {
       method: 'POST',
+      timeoutMs: AI_REQUEST_TIMEOUT_MS,
       headers: getAuthHeaders(),
       body: JSON.stringify(params),
     });
@@ -1716,6 +1719,7 @@ export const apiClient = {
   }) {
     const res = await apiFetch(`${API_BASE}/clarity/attempts/submit`, {
       method: 'POST',
+      timeoutMs: AI_REQUEST_TIMEOUT_MS,
       headers: getAuthHeaders(),
       body: JSON.stringify(params),
     });
@@ -3237,6 +3241,7 @@ export const apiClient = {
       `${API_BASE}/focus/sets/attempts/${encodeURIComponent(attemptId)}/submit`,
       {
         method: 'POST',
+        timeoutMs: AI_REQUEST_TIMEOUT_MS,
         headers: getAuthHeaders(),
         body: JSON.stringify(payload),
       }

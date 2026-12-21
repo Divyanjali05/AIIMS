@@ -145,7 +145,6 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   const [step, setStep] = useState<Step>(1);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
-  const [errorField, setErrorField] = useState('');
 
   // Email OTP verification step for new registrations
   const [isEmailOtpStep, setIsEmailOtpStep] = useState(false);
@@ -195,6 +194,17 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
     input?.focus();
     setFocusEmailOnStep1(false);
   }, [focusEmailOnStep1, step]);
+
+  // Each step opens at its heading, not at the scroll position of the previous one
+  const stepHeadingRef = useRef<HTMLHeadingElement>(null);
+  const previousStep = useRef(step);
+  useEffect(() => {
+    if (previousStep.current === step) return;
+    previousStep.current = step;
+    if (focusEmailOnStep1) return;
+    window.scrollTo(0, 0);
+    stepHeadingRef.current?.focus({ preventScroll: true });
+  }, [step, focusEmailOnStep1]);
 
   const getPasswordError = (value: string): string | null => {
     if (!value) return 'Password is required.';
@@ -326,12 +336,10 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   // ── Validation ───────────────────────────────────────────────────────────
   const validateStep1 = (): string | null => {
     if (!ENTREPRENEUR_MODE_ENABLED && track === 'Entrepreneur') {
-      setErrorField('track');
       return 'Entrepreneur registration is currently unavailable. Please register as a Student.';
     }
     const firstInvalid = STEP1_FIELD_ORDER.find((field) => step1FieldErrors[field]);
     if (firstInvalid) {
-      setErrorField(firstInvalid);
       return step1FieldErrors[firstInvalid];
     }
     return null;
@@ -341,16 +349,13 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
     if (track === 'Student') {
       if (educationCategory === 'DEGREE' || educationCategory === 'POSTGRADUATE') {
         if (!programId) {
-          setErrorField('programId');
           return 'Please select your degree program.';
         }
         if (!specializationId && !customSpecialization.trim()) {
-          setErrorField('specializationId');
           return 'Please select or enter your branch/specialization.';
         }
         // The college field is marked required (BUG-033)
         if (isCustomCollege ? !customCollegeName.trim() : !selectedInstitute) {
-          setErrorField('college');
           return 'Please select your college or university from the list, or type its full name.';
         }
       }
@@ -361,7 +366,6 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   const handleNextStep = async () => {
     if (isCheckingEmail) return;
     setErrorMessage('');
-    setErrorField('');
     setStep1SubmitAttempted(true);
     const err = validateStep1();
     if (err) {
@@ -379,7 +383,6 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
     const availability = await apiClient.checkEmailAvailable(email.trim().toLowerCase());
     setIsCheckingEmail(false);
     if (availability && !availability.available) {
-      setErrorField('email');
       setServerEmailError(
         availability.error || 'An account with this email already exists. Please sign in.'
       );
@@ -391,7 +394,6 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
 
   const handlePrevStep = () => {
     setErrorMessage('');
-    setErrorField('');
     setStep(1);
   };
 
@@ -399,7 +401,6 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   const handleSubmit = async () => {
     if (isLoading) return;
     setErrorMessage('');
-    setErrorField('');
 
     const err = validateStep2();
     if (err) {
@@ -531,7 +532,6 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
           res.error || 'Registration failed. Please check your details and try again.'
         );
         if (res.field) {
-          setErrorField(res.field);
           if (['name', 'email', 'password', 'confirmPassword', 'track'].includes(res.field)) {
             setStep(1);
           }
@@ -1048,15 +1048,25 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
 
         {/* ─── STEP 1: ACCOUNT ─────────────────────────────────────────────── */}
         {!isEmailOtpStep && step === 1 && (
-          <div className="reg-fade">
+          <form
+            className="reg-fade"
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleNextStep();
+            }}
+          >
             <div style={{ marginBottom: '22px' }}>
               <h2
+                ref={stepHeadingRef}
+                tabIndex={-1}
                 style={{
                   fontSize: '22px',
                   fontWeight: 800,
                   color: 'var(--aiims-text-heading, #0F172A)',
                   letterSpacing: '-0.4px',
                   margin: '0 0 4px',
+                  outline: 'none',
                 }}
               >
                 Create your AIIMS Account
@@ -1217,10 +1227,9 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                   }
                   style={{
                     ...inputStyle,
-                    borderColor:
-                      errorField === 'name' || getVisibleFieldError('name')
-                        ? '#EF4444'
-                        : 'var(--aiims-input-border, #E2E8F0)',
+                    borderColor: getVisibleFieldError('name')
+                      ? '#EF4444'
+                      : 'var(--aiims-input-border, #E2E8F0)',
                   }}
                 />
                 {getVisibleFieldError('name') && (
@@ -1250,14 +1259,16 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                     setServerEmailError('');
                   }}
                   onBlur={() => markFieldTouched('email')}
-                  aria-invalid={Boolean(getVisibleFieldError('email'))}
+                  aria-invalid={Boolean(serverEmailError || getVisibleFieldError('email'))}
                   aria-describedby={
-                    getVisibleFieldError('email') ? `${STEP1_FIELD_IDS.email}-error` : undefined
+                    serverEmailError || getVisibleFieldError('email')
+                      ? `${STEP1_FIELD_IDS.email}-error`
+                      : undefined
                   }
                   style={{
                     ...inputStyle,
                     borderColor:
-                      errorField === 'email' || getVisibleFieldError('email')
+                      serverEmailError || getVisibleFieldError('email')
                         ? '#EF4444'
                         : 'var(--aiims-input-border, #E2E8F0)',
                   }}
@@ -1268,7 +1279,11 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                   </p>
                 ) : (
                   serverEmailError && (
-                    <p role="alert" style={fieldErrorTextStyle}>
+                    <p
+                      id={`${STEP1_FIELD_IDS.email}-error`}
+                      role="alert"
+                      style={fieldErrorTextStyle}
+                    >
                       {serverEmailError}
                     </p>
                   )
@@ -1300,10 +1315,9 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                     style={{
                       ...inputStyle,
                       paddingRight: '40px',
-                      borderColor:
-                        errorField === 'password' || getVisibleFieldError('password')
-                          ? '#EF4444'
-                          : 'var(--aiims-input-border, #E2E8F0)',
+                      borderColor: getVisibleFieldError('password')
+                        ? '#EF4444'
+                        : 'var(--aiims-input-border, #E2E8F0)',
                     }}
                   />
                   <button
@@ -1403,10 +1417,9 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                     style={{
                       ...inputStyle,
                       paddingRight: '40px',
-                      borderColor:
-                        errorField === 'confirmPassword' || getVisibleFieldError('confirmPassword')
-                          ? '#EF4444'
-                          : 'var(--aiims-input-border, #E2E8F0)',
+                      borderColor: getVisibleFieldError('confirmPassword')
+                        ? '#EF4444'
+                        : 'var(--aiims-input-border, #E2E8F0)',
                     }}
                   />
                   <button
@@ -1479,14 +1492,13 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
             {/* Continue Button: stays enabled; clicking validates, shows inline errors and focuses the first invalid field */}
             <div style={{ marginTop: '16px' }}>
               <button
-                type="button"
+                type="submit"
                 className="reg-btn-primary"
                 style={{
                   ...btnPrimary,
                   width: '100%',
                   opacity: isCheckingEmail ? 0.7 : 1,
                 }}
-                onClick={handleNextStep}
                 disabled={isCheckingEmail}
                 aria-busy={isCheckingEmail}
                 aria-describedby="register-consent-notice"
@@ -1497,20 +1509,30 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                 <ArrowRight size={17} />
               </button>
             </div>
-          </div>
+          </form>
         )}
 
         {/* ─── STEP 2: EDUCATION (STUDENT) ─────────────────────────────────── */}
         {!isEmailOtpStep && step === 2 && track === 'Student' && (
-          <div className="reg-fade">
+          <form
+            className="reg-fade"
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSubmit();
+            }}
+          >
             <div style={{ marginBottom: '20px' }}>
               <h2
+                ref={stepHeadingRef}
+                tabIndex={-1}
                 style={{
                   fontSize: '22px',
                   fontWeight: 800,
                   color: 'var(--aiims-text-heading, #0F172A)',
                   letterSpacing: '-0.4px',
                   margin: '0 0 4px',
+                  outline: 'none',
                 }}
               >
                 Select Education Level
@@ -1551,7 +1573,11 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                     <button
                       key={cat.id}
                       type="button"
-                      onClick={() => setEducationCategory(cat.id)}
+                      onClick={() => {
+                        setEducationCategory(cat.id);
+                        // The last message was about the previous level's fields
+                        setErrorMessage('');
+                      }}
                       style={{
                         padding: '10px 8px',
                         borderRadius: '10px',
@@ -2144,10 +2170,9 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
               </button>
 
               <button
-                type="button"
+                type="submit"
                 className="reg-btn-primary"
                 style={{ ...btnPrimary, opacity: isLoading ? 0.7 : 1 }}
-                onClick={handleSubmit}
                 disabled={isLoading}
               >
                 {isLoading ? (
@@ -2163,20 +2188,30 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                 )}
               </button>
             </div>
-          </div>
+          </form>
         )}
 
         {/* ─── STEP 2: VENTURE DETAILS (ENTREPRENEUR) ───────────────────────── */}
         {!isEmailOtpStep && step === 2 && track === 'Entrepreneur' && (
-          <div className="reg-fade">
+          <form
+            className="reg-fade"
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSubmit();
+            }}
+          >
             <div style={{ marginBottom: '22px' }}>
               <h2
+                ref={stepHeadingRef}
+                tabIndex={-1}
                 style={{
                   fontSize: '22px',
                   fontWeight: 800,
                   color: 'var(--aiims-text-heading, #0F172A)',
                   letterSpacing: '-0.4px',
                   margin: '0 0 4px',
+                  outline: 'none',
                 }}
               >
                 Your Venture Profile
@@ -2280,10 +2315,9 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
               </button>
 
               <button
-                type="button"
+                type="submit"
                 className="reg-btn-primary"
                 style={{ ...btnPrimary, opacity: isLoading ? 0.7 : 1 }}
-                onClick={handleSubmit}
                 disabled={isLoading}
               >
                 {isLoading ? (
@@ -2299,7 +2333,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                 )}
               </button>
             </div>
-          </div>
+          </form>
         )}
 
         {/* Footer Link to Sign In */}

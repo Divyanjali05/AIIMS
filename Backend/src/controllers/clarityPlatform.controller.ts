@@ -31,6 +31,11 @@ import { CREDIT_ECONOMY_CONFIG } from '../config/creditEconomy.config';
 import { escapeLikePattern } from '../utils/queryParams';
 import { countWords, parseWordRange } from '../utils/wordRange';
 import { parseByteRange } from '../utils/byteRange';
+import {
+  COURSE_ASSIGNMENT_TASK_PREFIX,
+  getAssignmentReviewBlock,
+  saveAssignmentReviewEntry,
+} from '../services/courseAssignmentReview.service';
 
 const APPROVED_QUESTION_STATUSES = ['APPROVED', 'ACTIVE'];
 
@@ -1059,14 +1064,48 @@ export const submitClarityAssignment = async (req: AuthenticatedRequest, res: Re
       }
     }
 
-    const submission = await prisma.clarityAssignmentSubmission.create({
-      data: {
-        assignmentId: assignment.id,
-        learnerId,
+    const reviewEntry = await prisma.submission.findFirst({
+      where: { learnerId, taskId: `${COURSE_ASSIGNMENT_TASK_PREFIX}${assignment.id}` },
+      orderBy: { submittedAt: 'desc' },
+      select: { status: true },
+    });
+    const block = getAssignmentReviewBlock(reviewEntry?.status);
+    if (block) {
+      return res.status(409).json({
+        error:
+          block === 'UNDER_REVIEW'
+            ? 'An evaluator is reviewing this assignment now, so it cannot be changed.'
+            : 'This assignment has already been evaluated, so it cannot be submitted again.',
+        code: `ASSIGNMENT_${block}`,
+      });
+    }
+
+    const submission = await prisma.$transaction(async (tx) => {
+      const created = await tx.clarityAssignmentSubmission.create({
+        data: {
+          assignmentId: assignment.id,
+          learnerId,
+          submissionText: parsed.data.submissionText,
+          attachmentUrl: parsed.data.attachmentUrl || null,
+          status: 'submitted',
+        },
+      });
+      await saveAssignmentReviewEntry(tx, {
+        learner: { id: learnerId, name: req.user?.name, email: req.user?.email },
+        assignment,
         submissionText: parsed.data.submissionText,
-        attachmentUrl: parsed.data.attachmentUrl || null,
-        status: 'submitted',
-      },
+        attachmentUrl: parsed.data.attachmentUrl,
+      });
+      return created;
+    });
+    await writeAuditLog({
+      actor: learnerId,
+      actorName: req.user.name,
+      actorRole: req.user.role,
+      action: 'ASSIGNMENT_SUBMITTED',
+      target: assignment.id,
+      targetType: 'ClarityAssignment',
+      details: { title: assignment.title },
     });
 
     return res.status(201).json({

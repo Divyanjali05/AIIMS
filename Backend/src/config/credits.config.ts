@@ -1,3 +1,4 @@
+import { config } from './env';
 import type { IUser } from '../types/models';
 
 export const STARTING_CREDITS = 500;
@@ -170,6 +171,14 @@ export const formatUserState = (dbUser: IUser) => {
       xpPoints: dbUser.xpPoints,
       aiimsCredits: dbUser.aiimsCredits,
       deviceBinding: toPublicDeviceBinding(dbUser.deviceBinding),
+      ...(dbUser.role === 'admin' || dbUser.role === 'evaluator'
+        ? {
+            twoStepVerification: {
+              enabled: Boolean(dbUser.totp?.enabled),
+              required: config.staffMfaRequired,
+            },
+          }
+        : {}),
     },
     assessment: dbUser.assessment
       ? {

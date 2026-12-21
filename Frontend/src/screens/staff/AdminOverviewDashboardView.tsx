@@ -16,6 +16,7 @@ import { apiClient } from '../../api/client';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
+import { getReviewStage } from '../../utils/submissionStatus';
 import { formatDate } from '../../utils/formatDate';
 
 interface OverviewData {
@@ -781,17 +782,18 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                    {typeof sub.score === 'number' && sub.score > 0 && (
-                      <span
-                        style={{
-                          fontSize: 12,
-                          fontWeight: 700,
-                          color: 'var(--aiims-token-mint-accent, #059669)',
-                        }}
-                      >
-                        {sub.score}/100
-                      </span>
-                    )}
+                    {typeof sub.score === 'number' &&
+                      getReviewStage(sub.status) !== 'awaiting_review' && (
+                        <span
+                          style={{
+                            fontSize: 12,
+                            fontWeight: 700,
+                            color: 'var(--aiims-token-mint-accent, #059669)',
+                          }}
+                        >
+                          {sub.score}/100
+                        </span>
+                      )}
                     {getSubmissionStatusBadge(sub.status)}
                   </div>
                 </div>

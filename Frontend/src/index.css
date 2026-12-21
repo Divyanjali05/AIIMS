@@ -339,9 +339,17 @@ body {
   overflow-x: hidden;
 }
 
-/* Browsers default multi-line inputs to a monospace font */
+/* Browsers give form controls their own font (Arial, or monospace for multi-line inputs) */
+button,
+input,
+select,
 textarea {
   font-family: inherit;
+}
+
+/* Keeps the scrollbar's space while a dialog locks scrolling, so the page does not shift */
+html {
+  scrollbar-gutter: stable;
 }
 
 /* ==========================================================================
@@ -696,13 +704,13 @@ textarea {
     height: 100vh !important;
     z-index: 9999 !important;
     background-color: var(--aiims-bg-card) !important;
-    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.15) !important;
     transform: translateX(-100%);
     transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
   }
 
   .aiims-sidebar-drawer.open {
     transform: translateX(0) !important;
+    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.15) !important;
   }
 
   .aiims-drawer-backdrop {
@@ -952,7 +960,7 @@ textarea {
 
 /* Horizontal tab strips scroll on small screens without showing a scrollbar */
 /* Below this width each history row becomes a card, so no column is cut off */
-@media (max-width: 720px) {
+@media (max-width: 1023px) {
   .aiims-history-table,
   .aiims-history-table tbody,
   .aiims-history-table tr {
@@ -1004,6 +1012,74 @@ textarea {
     -webkit-mask-image: linear-gradient(to right, #000 85%, transparent);
     mask-image: linear-gradient(to right, #000 85%, transparent);
     padding-right: 32px;
+  }
+}
+
+/* Phones and tablets: staff tables become cards, so no status or action is off-screen */
+@media (max-width: 1023px) {
+  .aiims-card-table {
+    min-width: 0 !important;
+  }
+  .aiims-card-table,
+  .aiims-card-table tbody {
+    display: block;
+  }
+  .aiims-card-table thead,
+  .aiims-card-table colgroup {
+    display: none;
+  }
+  .aiims-card-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    padding: 14px 16px;
+  }
+  .aiims-card-table td {
+    padding: 0 !important;
+    max-width: 100%;
+    text-align: left !important;
+  }
+  .aiims-card-table td:first-child,
+  .aiims-card-table td:last-child {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .aiims-card-table td:last-child > div {
+    justify-content: flex-start !important;
+    max-width: none !important;
+    margin-left: 0 !important;
+  }
+  .aiims-card-table td[data-label]::before {
+    content: attr(data-label) ' ';
+    font-size: 12px;
+    color: var(--aiims-text-muted);
+  }
+}
+
+/* Evaluator review: three columns when they fit; otherwise scoring sits under the submission */
+.aiims-review-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+@media (min-width: 1024px) {
+  .aiims-review-panels {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto 1fr;
+  }
+  .aiims-review-panels > :first-child {
+    grid-row: 1 / span 2;
+  }
+}
+@media (min-width: 1500px) {
+  .aiims-review-panels {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: auto;
+  }
+  .aiims-review-panels > :first-child {
+    grid-row: auto;
   }
 }
 

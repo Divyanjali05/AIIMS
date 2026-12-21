@@ -106,13 +106,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
     groupName: string
   ): { accent: string; bg: string; text: string } | null => {
     if (groupName.includes('LEVEL 1'))
-      return { accent: '#7c3aed', bg: 'rgba(124, 58, 237, 0.1)', text: '#5b21b6' };
+      return {
+        accent: '#7c3aed',
+        bg: 'rgba(124, 58, 237, 0.1)',
+        text: 'var(--aiims-token-lavender-text)',
+      };
     if (groupName.includes('LEVEL 2'))
-      return { accent: '#0284c7', bg: 'rgba(2, 132, 199, 0.1)', text: '#0369a1' };
+      return {
+        accent: '#0284c7',
+        bg: 'rgba(2, 132, 199, 0.1)',
+        text: 'var(--aiims-token-sky-text)',
+      };
     if (groupName.includes('LEVEL 3'))
-      return { accent: '#059669', bg: 'rgba(5, 150, 105, 0.1)', text: '#047857' };
+      return {
+        accent: '#059669',
+        bg: 'rgba(5, 150, 105, 0.1)',
+        text: 'var(--aiims-token-mint-text)',
+      };
     if (groupName.includes('LEVEL 4'))
-      return { accent: '#e11d48', bg: 'rgba(225, 29, 72, 0.1)', text: '#be123c' };
+      return {
+        accent: '#e11d48',
+        bg: 'rgba(225, 29, 72, 0.1)',
+        text: 'var(--aiims-token-coral-text)',
+      };
     return null;
   };
 
@@ -236,7 +252,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   style={{
                     fontSize: '10.5px',
                     fontWeight: 800,
-                    color: levelColor ? levelColor.accent : 'var(--aiims-text-muted, #64748b)',
+                    color: levelColor ? levelColor.text : 'var(--aiims-text-muted, #64748b)',
                     letterSpacing: '0.8px',
                     padding: '0 10px',
                     marginBottom: '5px',
@@ -408,9 +424,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           {!collapsed && (
                             <span
                               style={{
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
+                                minWidth: 0,
+                                overflowWrap: 'anywhere',
+                                lineHeight: 1.25,
                                 fontSize: '13px',
                               }}
                             >

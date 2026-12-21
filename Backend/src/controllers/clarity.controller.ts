@@ -1,3 +1,4 @@
+import { writeAuditLog } from '../services/auditLog.service';
 import { Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
@@ -20,7 +21,10 @@ import {
   clarityAdminUpdateQuestionSchema,
   clarityAdminUpdateStatusSchema,
 } from '../schemas/clarity.schema';
-import { rubricEvaluatorService } from '../services/rubricEvaluator.service';
+import {
+  rubricEvaluatorService,
+  type RubricEvaluationResult,
+} from '../services/rubricEvaluator.service';
 import { defaultClarity, defaultFocus, toJsonInput, userRecordToIUser } from '../utils/userMapper';
 import { isSafeKey, isValidId, toArray, toRecord, withLegacyId } from '../utils/id';
 import { FreeQuestionsService } from '../services/freeQuestions.service';
@@ -30,6 +34,10 @@ const claudeService = new ClaudeService();
 
 /** Shortest prompt that can be run or submitted. */
 const MIN_PROMPT_LENGTH = 15;
+/** Longest wait for AI grading before a submission is saved for the evaluator without a pre-check. */
+const SUBMIT_GRADING_TIMEOUT_MS = 20_000;
+/** Longest wait for the formative tips that accompany a prompt run. */
+const RUN_TIPS_TIMEOUT_MS = 6_000;
 
 export const CLARITY_LEARNING_LEVELS = [
   {
@@ -382,6 +390,8 @@ export const runTask = async (req: AuthenticatedRequest, res: Response) => {
     // Execute prompt with AI provider (honoring explicit output type requirements)
     const execResult = await claudeService.executePromptWithAI(userPrompt, contextData, {
       expectedOutputType: effectiveExpectedType,
+      // With a provider configured, a failed run is reported instead of a canned answer
+      strictLiveExecution: claudeService.hasAvailableProvider(),
     });
     const executionTimeMs = Date.now() - startTime;
 
@@ -392,6 +402,7 @@ export const runTask = async (req: AuthenticatedRequest, res: Response) => {
       taskTitle: taskTitle || 'AI Task',
       userPrompt,
       output: execResult.output,
+      timeoutMs: RUN_TIPS_TIMEOUT_MS,
     });
 
     // Update trial runs used on fresh clarityData
@@ -462,7 +473,11 @@ export const runTask = async (req: AuthenticatedRequest, res: Response) => {
       });
     }
 
-    return res.status(500).json({ error: err.message || 'Failed to execute clarity task' });
+    return res.status(502).json({
+      error: 'The AI service did not return an answer. No credits were used. Please try again.',
+      code: 'AI_RUN_FAILED',
+      canRetry: true,
+    });
   }
 };
 
@@ -470,7 +485,8 @@ export const runTask = async (req: AuthenticatedRequest, res: Response) => {
  * POST /clarity/submit & POST /clarity/attempts/submit
  * Server-authoritative task submission, rubric evaluation, attempt logging,
  * Phase 4 credit economy enforcement (first attempt in level free, subsequent 10 AC),
- * automatic refund on AI failure, XP award, and task locking.
+ * XP award, and task locking. A failed AI pre-check never blocks the submission: the work is saved
+ * as PENDING for the evaluator, who decides the score.
  */
 export const submitClarityTask = async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -556,10 +572,12 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
 
     // 5. Server-authoritative Genuine AI Rubric Evaluation (NO credits deducted prior to evaluation)
     const cleanAnswer = answer.trim();
-    let evaluation;
+    let evaluation: RubricEvaluationResult | null = null;
     try {
       evaluation = await rubricEvaluatorService.evaluateAnswer({
-        submissionType: 'prompt',
+        timeoutMs: SUBMIT_GRADING_TIMEOUT_MS,
+        // Course questions ask for a written answer; the others ask for a prompt
+        submissionType: /^clarity-(sec|iot)-/.test(question.questionId) ? 'answer' : 'prompt',
         question: {
           title: question.title,
           promptText: question.promptText,
@@ -598,31 +616,22 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
         };
       } else {
         console.error(
-          `[ClarityController] Rubric evaluation failed for assignment ${assignmentId}:`,
+          `[ClarityController] AI pre-check failed for assignment ${assignmentId} (${evalErr.code || 'RUBRIC_EVALUATION_FAILED'}); saving without it:`,
           evalErr.message
         );
-
-        return res.status(502).json({
-          error: 'AI rubric evaluation failed. No credits were deducted.',
-          code: evalErr.code || 'RUBRIC_EVALUATION_FAILED',
-          details: evalErr.message,
-          canRetry: true,
-          savedAnswer: cleanAnswer,
-          refunded: false,
-          refundAmount: 0,
-        });
       }
     }
 
-    const rubricFeedback = evaluation.criteria.map((c) => ({
+    const rubricFeedback = (evaluation?.criteria ?? []).map((c) => ({
       criterion: c.criterion,
       score: c.score,
       maxScore: c.maxScore,
       comment: c.feedback,
     }));
 
-    const score = evaluation.overallScore;
-    const overallFeedback = evaluation.overallFeedback;
+    // Null when the AI pre-check is missing: the evaluator's score is the only one
+    const score = evaluation ? evaluation.overallScore : null;
+    const overallFeedback = evaluation ? evaluation.overallFeedback : '';
     const attemptId = `att-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
     const submittedAt = new Date();
 
@@ -661,7 +670,8 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
         question.level,
         tx
       );
-      submissionCost = authoritativePricing.costAC;
+      // Credits pay for the AI pre-check, so nothing is charged when it could not run
+      submissionCost = score === null ? 0 : authoritativePricing.costAC;
       isFirstAttemptFree = authoritativePricing.isFree;
 
       const spendResult = await creditsLedgerService.executeTransactionWithClient(tx, {
@@ -672,7 +682,9 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
         allowZeroAmount: submissionCost === 0,
         reason: isFirstAttemptFree
           ? 'First Clarity Question — Free'
-          : 'Clarity Question Submission',
+          : score === null
+            ? 'Clarity Question Submission (no AI pre-check, no charge)'
+            : 'Clarity Question Submission',
         source: 'CLARITY',
         sourceId: assignmentId,
         idempotencyKey,
@@ -719,10 +731,10 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
           startedAt: assignment.assignedAt || submittedAt,
           submittedAt,
           submittedAnswer: cleanAnswer,
-          score,
+          score: score ?? 0,
           rubricFeedback: toJsonInput(rubricFeedback),
           overallFeedback,
-          evaluationStatus: 'EVALUATED',
+          evaluationStatus: score === null ? 'PENDING' : 'EVALUATED',
           timeTakenSeconds: timeTakenSeconds || 0,
           creditTransactionId,
         },
@@ -751,7 +763,7 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
               userPrompt: cleanAnswer,
               // Feedback on the prompt, not something the prompt produced
               overallFeedback,
-              score,
+              ...(score === null ? {} : { score }),
               rubricFeedback,
               submittedAt: submittedAt.toISOString(),
             }),
@@ -832,23 +844,37 @@ export const submitClarityTask = async (req: AuthenticatedRequest, res: Response
       }
     });
 
+    await writeAuditLog({
+      actor: learnerId,
+      actorName: req.user?.name,
+      actorRole: req.user?.role || 'learner',
+      action: 'CLARITY_TASK_SUBMITTED',
+      target: assignment.questionId,
+      targetType: 'Question',
+      details: { attemptId, topic: assignment.topic },
+    });
+
     const rewardXP = 50;
     const currentXP = req.user?.xpPoints || 0;
 
     const currentBalance = await creditsLedgerService.getBalance(learnerId);
 
     // 9. Authoritative progression update
-    const progression = await clarityProgressionService.recordAttemptScore(
-      learnerId,
-      assignment.topic,
-      score,
-      attemptId
-    );
+    const progression =
+      score === null
+        ? await clarityProgressionService.getLearnerProgression(learnerId, assignment.topic)
+        : await clarityProgressionService.recordAttemptScore(
+            learnerId,
+            assignment.topic,
+            score,
+            attemptId
+          );
 
     return res.status(200).json({
       success: true,
       attemptId,
       score,
+      aiPreCheck: score === null ? 'unavailable' : 'completed',
       rubricFeedback,
       overallFeedback,
       submittedAt,
@@ -1539,7 +1565,7 @@ export const getLevelQuestions = async (req: AuthenticatedRequest, res: Response
         status: q.status,
         version: q.version,
         userStatus: att ? 'COMPLETED' : asg ? asg.status : 'NOT_STARTED',
-        lastScore: att ? att.score : null,
+        lastScore: att && att.evaluationStatus !== 'PENDING' ? att.score : null,
         attemptId: att ? att.attemptId : null,
         assignmentId: asg ? asg.assignmentId : null,
         isLocked,
@@ -1715,7 +1741,7 @@ export const startClarityAttempt = async (req: AuthenticatedRequest, res: Respon
         ? {
             attemptId: existingAttempt.attemptId,
             submittedAnswer: existingAttempt.submittedAnswer,
-            score: existingAttempt.score,
+            score: existingAttempt.evaluationStatus === 'PENDING' ? null : existingAttempt.score,
             overallFeedback: existingAttempt.overallFeedback,
             rubricFeedback: toArray(existingAttempt.rubricFeedback),
             submittedAt: existingAttempt.submittedAt,
@@ -1791,7 +1817,7 @@ export const getClarityHistory = async (req: AuthenticatedRequest, res: Response
       topic: att.topic,
       level: att.level,
       title: att.question?.title || att.topic,
-      score: att.score,
+      score: att.evaluationStatus === 'PENDING' ? null : att.score,
       rubricFeedback: toArray(att.rubricFeedback),
       overallFeedback: att.overallFeedback,
       submittedAnswer: att.submittedAnswer,
@@ -1831,7 +1857,7 @@ export const getClarityProgress = async (req: AuthenticatedRequest, res: Respons
 
     const attempts = await prisma.questionAttempt.findMany({
       where: { learnerId, questionId: { startsWith: 'clarity-' } },
-      select: { questionId: true, topic: true, score: true },
+      select: { questionId: true, topic: true, score: true, evaluationStatus: true },
     });
 
     const user = await prisma.user.findUnique({
@@ -1847,9 +1873,13 @@ export const getClarityProgress = async (req: AuthenticatedRequest, res: Respons
     };
 
     let totalScoreSum = 0;
+    let scoredCount = 0;
     for (const att of attempts) {
       completedQuestionIds.add(att.questionId);
+      // Saved without an AI pre-check: there is no score to average yet
+      if (att.evaluationStatus === 'PENDING') continue;
       totalScoreSum += att.score;
+      scoredCount += 1;
       const top = normalizeClarityTopic(att.topic);
       if (levelStats[top]) {
         levelStats[top].scores.push(att.score);
@@ -1863,7 +1893,7 @@ export const getClarityProgress = async (req: AuthenticatedRequest, res: Respons
       levelStats[key].completed = distinctInLevel.size;
     }
 
-    const averageScore = attempts.length > 0 ? Math.round(totalScoreSum / attempts.length) : 0;
+    const averageScore = scoredCount > 0 ? Math.round(totalScoreSum / scoredCount) : 0;
 
     return res.status(200).json({
       success: true,

@@ -376,7 +376,7 @@ async function main() {
       );
     }
 
-    // Scenario 14: AI evaluation failure on Clarity Easy Q3 -> 502 and ZERO AC deducted!
+    // Scenario 14: AI evaluation failure on Clarity Easy Q3 -> saved for review and ZERO AC deducted!
     {
       const s3 = makeRes();
       await startClarityAttempt(
@@ -401,35 +401,17 @@ async function main() {
         failRes.res
       );
       (rubricEvaluatorService as any).evaluateAnswer = savedEval;
-      assert(failRes.state.statusCode === 502, 'Failed AI evaluation returned HTTP 502');
+      assert(
+        failRes.state.statusCode === 200 && failRes.state.body.creditsDeducted === 0,
+        'Answer is saved without the AI pre-check -> 0 AC'
+      );
       assert(
         (await creditsLedgerService.getBalance(learnerId)) === 185,
         'Failed submission deducted 0 AC (balance=185)'
       );
-
-      // Retry Q3 successfully -> now -15 AC (185 -> 170)
-      const ok3 = makeRes();
-      await submitClarityTask(
-        makeReq(
-          { ...learner, _id: learnerId },
-          {
-            assignmentId: s3.state.body.assignmentId,
-            answer: 'Third Clarity Easy submission succeeding cleanly after retry.',
-          }
-        ),
-        ok3.res
-      );
-      assert(
-        ok3.state.statusCode === 200 && ok3.state.body.creditsDeducted === 15,
-        'Clarity Easy 3rd -> -15 AC'
-      );
-      assert(
-        (await creditsLedgerService.getBalance(learnerId)) === 170,
-        'Balance is 170 AC after Clarity Easy Q3'
-      );
     }
 
-    // Clarity Medium Q1 -> FREE (0 AC), Q2 -> -15 AC (170 -> 155)
+    // Clarity Medium Q1 -> FREE (0 AC), Q2 -> -15 AC (185 -> 170)
     const cm1 = await submitClarityQ(
       clarityMedQs[0].questionId,
       'First Clarity Medium question answer (free per level).'
@@ -439,8 +421,8 @@ async function main() {
       'Clarity Medium 1st -> 0 AC'
     );
     assert(
-      (await creditsLedgerService.getBalance(learnerId)) === 170,
-      'Balance stays 170 AC after Clarity Medium Q1'
+      (await creditsLedgerService.getBalance(learnerId)) === 185,
+      'Balance stays 185 AC after Clarity Medium Q1'
     );
 
     const cm2 = await submitClarityQ(
@@ -452,8 +434,8 @@ async function main() {
       'Clarity Medium 2nd -> -15 AC'
     );
     assert(
-      (await creditsLedgerService.getBalance(learnerId)) === 155,
-      'Balance is 155 AC after Clarity Medium Q2'
+      (await creditsLedgerService.getBalance(learnerId)) === 170,
+      'Balance is 170 AC after Clarity Medium Q2'
     );
 
     // Clarity Hard Q1 -> FREE (0 AC)
@@ -466,8 +448,8 @@ async function main() {
       'Clarity Hard 1st -> 0 AC'
     );
     assert(
-      (await creditsLedgerService.getBalance(learnerId)) === 155,
-      'Balance stays 155 AC after Clarity Hard Q1'
+      (await creditsLedgerService.getBalance(learnerId)) === 170,
+      'Balance stays 170 AC after Clarity Hard Q1'
     );
 
     // -------------------------------------------------------------------------
@@ -495,8 +477,8 @@ async function main() {
     );
     assert(fe1.start.costAC === 0 && fe1.res.creditsDeducted === 0, 'Focus Easy 1st -> 0 AC');
     assert(
-      (await creditsLedgerService.getBalance(learnerId)) === 155,
-      'Balance stays 155 AC after Focus Easy Q1'
+      (await creditsLedgerService.getBalance(learnerId)) === 170,
+      'Balance stays 170 AC after Focus Easy Q1'
     );
 
     const fe2 = await submitFocus(
@@ -509,8 +491,8 @@ async function main() {
       'Focus Easy 2nd -> -15 AC (not 20 AC)'
     );
     assert(
-      (await creditsLedgerService.getBalance(learnerId)) === 140,
-      'Balance is 140 AC after Focus Easy Q2'
+      (await creditsLedgerService.getBalance(learnerId)) === 155,
+      'Balance is 155 AC after Focus Easy Q2'
     );
 
     const fm1 = await submitFocus(
@@ -525,7 +507,7 @@ async function main() {
       'Focus Hard Q1 response (free per level).'
     );
     assert(fh1.res.creditsDeducted === 0, 'Focus Hard 1st -> 0 AC');
-    assert((await creditsLedgerService.getBalance(learnerId)) === 140, 'Balance remains 140 AC');
+    assert((await creditsLedgerService.getBalance(learnerId)) === 155, 'Balance remains 155 AC');
 
     // -------------------------------------------------------------------------
     // Scenarios 11-13: Evaluator Finalization Bonus (+10 AC for > 95, 0 for <= 95, no dupes)
@@ -543,7 +525,7 @@ async function main() {
       'Found Clarity and Focus submissions in PostgreSQL'
     );
 
-    // Clarity finalized score 96 -> +10 AC (140 -> 150)
+    // Clarity finalized score 96 -> +10 AC (155 -> 165)
     {
       const r = makeRes();
       await submitReview(
@@ -565,7 +547,7 @@ async function main() {
         'Clarity 96 rewardAmount === 10 (not 15)'
       );
       const bal = await creditsLedgerService.getBalance(learnerId);
-      assert(bal === 150, `Balance increased by +10 AC to 150 AC (got ${bal})`);
+      assert(bal === 165, `Balance increased by +10 AC to 165 AC (got ${bal})`);
     }
 
     // Re-open / re-submit review correction on SAME claritySub1 -> MUST NOT award second +10 AC
@@ -587,8 +569,8 @@ async function main() {
       assert(rDup.state.statusCode === 200, 'Finalized edit saved cleanly');
       const bal = await creditsLedgerService.getBalance(learnerId);
       assert(
-        bal === 150,
-        `Balance strictly unchanged at 150 AC after evaluation edit (got ${bal})`
+        bal === 165,
+        `Balance strictly unchanged at 165 AC after evaluation edit (got ${bal})`
       );
     }
 
@@ -612,10 +594,10 @@ async function main() {
         'Score 95 receives 0 AC'
       );
       const bal = await creditsLedgerService.getBalance(learnerId);
-      assert(bal === 150, `Balance stays 150 AC on score 95 (got ${bal})`);
+      assert(bal === 165, `Balance stays 165 AC on score 95 (got ${bal})`);
     }
 
-    // Focus finalized score 100 -> +10 AC (150 -> 160)
+    // Focus finalized score 100 -> +10 AC (165 -> 175)
     {
       const r100 = makeRes();
       await submitReview(
@@ -636,7 +618,7 @@ async function main() {
         'Focus 100 rewardAmount === 10 AC'
       );
       const bal = await creditsLedgerService.getBalance(learnerId);
-      assert(bal === 160, `Balance increased by +10 AC to 160 AC (got ${bal})`);
+      assert(bal === 175, `Balance increased by +10 AC to 175 AC (got ${bal})`);
     }
 
     // Reconcile ledger vs balance & verify no -5 AC paste rows and no +15 AC bonus rows exist for test learner
@@ -662,8 +644,8 @@ async function main() {
     assert(clarityBonuses.length === 1, 'Clarity Evaluation Bonus (Score: 96) recorded once');
     assert(focusBonuses.length === 1, 'Focus Evaluation Bonus (Score: 100) recorded once');
     assert(
-      reconcile.isReconciled && reconcile.currentBalance === 160,
-      `Ledger reconciles cleanly to 160 AC (${learnerLedger.length} entries)`
+      reconcile.isReconciled && reconcile.currentBalance === 175,
+      `Ledger reconciles cleanly to 175 AC (${learnerLedger.length} entries)`
     );
 
     console.log('\nLedger Audit Summary for Test Learner:');

@@ -341,7 +341,7 @@ export const config = {
   anthropicApiKey: process.env.ANTHROPIC_API_KEY || 'mock-claude-key',
   claudeModel: 'claude-3-5-sonnet-20241022',
   geminiApiKey: process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '',
-  geminiModel: process.env.GEMINI_MODEL || 'gemini-1.5-flash',
+  geminiModel: process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
   databaseUrl: process.env.DATABASE_URL || '',
   allowedOrigins: resolveAllowedOrigins(),
   loginRateLimitEnvironment: initialLoginRateLimit.environment,
@@ -357,6 +357,11 @@ export const config = {
     Number(process.env.GENERAL_API_RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,
   /** 64-char hex string → 32-byte AES-256 key for encrypting TOTP secrets at rest. */
   totpEncryptionKey: process.env.TOTP_ENCRYPTION_KEY || '',
+  /**
+   * When true, admin and evaluator accounts can only open the two-step verification setup until
+   * they have finished it. Off by default so existing staff are not locked out by an upgrade.
+   */
+  staffMfaRequired: process.env.STAFF_MFA_REQUIRED === 'true',
   /** Safe Express trust proxy setting derived from deployment topology (default: 'loopback') */
   trustProxy: resolveTrustProxy(),
   /** Support contact email (placeholder read from SUPPORT_EMAIL) */

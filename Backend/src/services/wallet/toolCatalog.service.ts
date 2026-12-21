@@ -14,6 +14,7 @@ import {
 import { IAITool } from '../../types/models';
 import { toArray, toRecord } from '../../utils/id';
 import { toJsonInput } from '../../utils/userMapper';
+import { getMissingToolDetails } from '../../utils/toolCompleteness';
 
 /**
  * Converts a PostgreSQL Prisma `AiTool` row into the canonical domain `IAITool` shape.
@@ -85,7 +86,20 @@ export function aiToolRowToDomain(row: PrismaAiTool): IAITool {
     lastVerifiedAt: row.lastVerifiedAt,
     lastUpdatedAt: row.lastUpdatedAt,
     status: (row.status as ToolLifecycleStatus) || 'ACTIVE',
-    verificationStatus: (row.verificationStatus as VerificationStatus) || 'VERIFIED',
+    // Never presented as verified while the provider, price or website is unknown
+    verificationStatus:
+      getMissingToolDetails({
+        provider: row.provider,
+        officialWebsite: row.officialWebsite,
+        websiteUrl: row.websiteUrl,
+        pricing: row.pricing,
+        pricingDetails: pricingObj,
+      }).length > 0 &&
+      (!row.verificationStatus || row.verificationStatus.includes('VERIFIED'))
+        ? row.verificationStatus === 'UNVERIFIED'
+          ? 'UNVERIFIED'
+          : 'PENDING_VERIFICATION'
+        : (row.verificationStatus as VerificationStatus) || 'VERIFIED',
     evidenceCoverage: row.evidenceCoverage,
     sourceUrls: row.sourceUrls || [],
     tags: row.tags || [],

@@ -677,9 +677,11 @@ describe('AIIMS Phase 4: Clarity AI Task Lab Test Suite', () => {
         submitRes
       );
 
-      expect(submitRes.statusCode).toBe(502);
-      expect(submitRes.body.refunded).toBe(false);
-      expect(submitRes.body.refundAmount).toBe(0);
+      // The answer is kept for the evaluator instead of being lost (QA report 10, BUG-002/003)
+      expect(submitRes.statusCode).toBe(200);
+      expect(submitRes.body.score).toBeNull();
+      expect(submitRes.body.aiPreCheck).toBe('unavailable');
+      expect(submitRes.body.creditsDeducted).toBe(0);
 
       // Balance must remain untouched at 500 AC
       const finalBalance = await creditsLedgerService.getBalance(learner.id);
@@ -690,15 +692,20 @@ describe('AIIMS Phase 4: Clarity AI Task Lab Test Suite', () => {
         where: {
           userId: learner.id,
           type: 'SPEND',
+          amount: { not: 0 },
         },
       });
       expect(spendLedger).toBeNull();
 
-      // Task remains unlocked so learner can retry
+      const attempt = await prisma.questionAttempt.findFirst({
+        where: { assignmentId: startRes.body.assignmentId },
+      });
+      expect(attempt?.evaluationStatus).toBe('PENDING');
+
       const assignment = await prisma.questionAssignment.findUnique({
         where: { assignmentId: startRes.body.assignmentId },
       });
-      expect(assignment?.status).not.toBe('SUBMITTED');
+      expect(assignment?.status).toBe('SUBMITTED');
     });
   });
 

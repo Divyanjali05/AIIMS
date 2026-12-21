@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { draftKeyFor, readDraft } from '../../utils/draftStorage';
 import {
   ArrowLeft,
   ArrowRight,
@@ -338,7 +339,7 @@ export const ClarityQuestionListView: React.FC<ClarityQuestionListViewProps> = (
             const richMeta = getClarityQuestionMetadata(q.questionId, q.title);
             const hasDraft =
               typeof window !== 'undefined' &&
-              Boolean(localStorage.getItem(`aiims_clarity_draft_${q.questionId}`));
+              Boolean(readDraft(draftKeyFor(`aiims_clarity_draft_${q.questionId}`)));
 
             const isCompleted = q.userStatus === 'COMPLETED';
             const isInProgress = q.userStatus === 'IN_PROGRESS' || hasDraft;

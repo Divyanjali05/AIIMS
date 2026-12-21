@@ -178,7 +178,7 @@ export const LockedInterfaceScreen: React.FC<LockedInterfaceScreenProps> = ({
 
   const currentConfig: InterfaceConfig = INTERFACE_CONFIGS[targetTab] || {
     name: access.name || 'Advanced Interface',
-    tagline: `${access.level} Activity-Gated Feature`,
+    tagline: access.isUnresolved ? 'Coming later' : `${access.level} feature`,
     description:
       access.reason ||
       'This workspace is not open to learners yet. No extra step or score is needed from you.',

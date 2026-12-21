@@ -16,6 +16,7 @@ import {
 import { FocusSetActiveSessionResponse, FocusSetQuestionItem } from '../../types';
 import { apiClient } from '../../api/client';
 import { useLearner } from '../../context/LearnerContext';
+import { ModalOverlay } from '../common/ModalOverlay';
 import { Surface } from '../common/Surface';
 import { Button } from '../common/Button';
 import { Badge } from '../common/Badge';
@@ -66,6 +67,7 @@ export const FocusTimedWorkspace: React.FC<FocusTimedWorkspaceProps> = ({
   // Preview run state for PROMPT questions (0 AC, optional sandbox check)
   const [isRunningPreview, setIsRunningPreview] = useState(false);
   const [previewOutput, setPreviewOutput] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
 
   const answersRef = useRef(answers);
   const reviewRef = useRef(markedForReview);
@@ -155,6 +157,7 @@ export const FocusTimedWorkspace: React.FC<FocusTimedWorkspaceProps> = ({
     setCurrentIdx(idx);
     setShowHint(false);
     setPreviewOutput(null);
+    setPreviewError(null);
   };
 
   const handleRunPromptPreview = async () => {
@@ -163,6 +166,7 @@ export const FocusTimedWorkspace: React.FC<FocusTimedWorkspaceProps> = ({
     if (!text) return;
     setIsRunningPreview(true);
     setPreviewOutput(null);
+    setPreviewError(null);
     try {
       const res = await apiClient.runClarityTask({
         topic: 'Focus Practice',
@@ -177,9 +181,10 @@ export const FocusTimedWorkspace: React.FC<FocusTimedWorkspaceProps> = ({
             .filter(Boolean)
             .join('\n\n') || undefined,
       });
-      setPreviewOutput(res?.output || res?.error || 'Preview completed.');
+      if (res?.output) setPreviewOutput(res.output);
+      else setPreviewError(res?.error || 'The AI model did not return any output.');
     } catch (err: unknown) {
-      setPreviewOutput(err instanceof Error ? err.message : 'Preview execution failed.');
+      setPreviewError(err instanceof Error ? err.message : 'Preview execution failed.');
     } finally {
       setIsRunningPreview(false);
     }
@@ -642,6 +647,39 @@ export const FocusTimedWorkspace: React.FC<FocusTimedWorkspaceProps> = ({
                 }}
               />
 
+              {previewError && !isRunningPreview && (
+                <div
+                  role="alert"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '10px',
+                    padding: '12px 14px',
+                    borderRadius: '10px',
+                    backgroundColor: 'var(--aiims-tint-rose-bg)',
+                    border: '1px solid var(--aiims-tint-rose-border)',
+                    color: 'var(--aiims-tint-rose-text)',
+                    fontSize: '12.5px',
+                    fontWeight: 600,
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                    <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+                    Test Run failed. {previewError}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!currentAnswer.trim()}
+                    onClick={handleRunPromptPreview}
+                  >
+                    Retry
+                  </Button>
+                </div>
+              )}
+
               {previewOutput && (
                 <div
                   style={{
@@ -785,17 +823,10 @@ export const FocusTimedWorkspace: React.FC<FocusTimedWorkspaceProps> = ({
 
       {/* Final Submission Confirmation Modal */}
       {showConfirmModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.6)',
-            zIndex: 95,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-          }}
+        <ModalOverlay
+          label="Confirm Final Submission"
+          busy={isSubmitting}
+          onClose={() => setShowConfirmModal(false)}
         >
           <Surface variant="bordered" radius="lg" padding="lg">
             <div
@@ -825,6 +856,7 @@ export const FocusTimedWorkspace: React.FC<FocusTimedWorkspaceProps> = ({
                 <Button
                   variant="outline"
                   size="sm"
+                  disabled={isSubmitting}
                   onClick={() => setShowConfirmModal(false)}
                   icon={<X size={14} />}
                 >
@@ -901,7 +933,7 @@ export const FocusTimedWorkspace: React.FC<FocusTimedWorkspaceProps> = ({
               </div>
             </div>
           </Surface>
-        </div>
+        </ModalOverlay>
       )}
     </div>
   );

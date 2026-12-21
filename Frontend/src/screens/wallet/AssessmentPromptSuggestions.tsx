@@ -391,6 +391,8 @@ export const AssessmentPromptSuggestions: React.FC<AssessmentPromptSuggestionsPr
               <div
                 style={{
                   display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: '8px',
                   justifyContent: 'space-between',
                   alignItems: 'center',
                   paddingTop: '8px',
@@ -398,7 +400,12 @@ export const AssessmentPromptSuggestions: React.FC<AssessmentPromptSuggestionsPr
                 }}
               >
                 <span
-                  style={{ fontSize: '11px', color: 'var(--aiims-text-muted)', fontWeight: 600 }}
+                  style={{
+                    flex: '1 1 100%',
+                    fontSize: '11px',
+                    color: 'var(--aiims-text-muted)',
+                    fontWeight: 600,
+                  }}
                 >
                   {item.pricing}
                 </span>
@@ -421,7 +428,7 @@ export const AssessmentPromptSuggestions: React.FC<AssessmentPromptSuggestionsPr
                     }
                     onClick={() => handleAddSingle(item)}
                   >
-                    {addingCandidateId === item.toolId ? 'Adding...' : '+ Add to Wallet'}
+                    {addingCandidateId === item.toolId ? 'Adding...' : 'Add to Wallet'}
                   </Button>
                 )}
               </div>

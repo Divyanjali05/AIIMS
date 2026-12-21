@@ -1427,6 +1427,23 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                       {loginFieldErrors.password}
                     </p>
                   )}
+                  {/* No self-service reset yet: say plainly who can help (BUG-019) */}
+                  <p
+                    style={{
+                      margin: '8px 0 0',
+                      fontSize: '12.5px',
+                      color: 'var(--aiims-text-secondary, #475569)',
+                    }}
+                  >
+                    Forgot password? Email{' '}
+                    <a
+                      href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('AIIMS password reset')}`}
+                      style={{ color: 'var(--aiims-primary)', fontWeight: 700 }}
+                    >
+                      {SUPPORT_EMAIL}
+                    </a>{' '}
+                    from your registered address to reset it.
+                  </p>
                 </div>
 
                 {/* Primary Action Button */}

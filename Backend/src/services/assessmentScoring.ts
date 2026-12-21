@@ -350,7 +350,7 @@ export const ASSESSMENT_RUBRICS: Record<number, QuestionScoringRubric> = {
     type: 'single_select',
     isPreference: true,
     purpose:
-      'Captures primary strategic intent for personalization. DOES NOT INFLATE CAPABILITY SCORES.',
+      'Captures primary strategic intent for personalization. Your choice does not affect your score.',
     capabilityWeights: {
       usingAI: 0,
       understandingAI: 0,
@@ -1271,7 +1271,7 @@ export const ASSESSMENT_RUBRICS: Record<number, QuestionScoringRubric> = {
     type: 'single_select',
     isAttitude: true,
     purpose:
-      'Evaluates analytical awareness of structural AI shifts. DOES NOT INFLATE CAPABILITY SCORES.',
+      'Evaluates analytical awareness of structural AI shifts. Your choice does not affect your score.',
     capabilityWeights: {
       usingAI: 0,
       understandingAI: 0,
@@ -1317,7 +1317,8 @@ export const ASSESSMENT_RUBRICS: Record<number, QuestionScoringRubric> = {
     title: 'Which AI skills do you most want to master over the next 6 months?',
     type: 'multi_select',
     isPreference: true,
-    purpose: 'Captures learner preference. DOES NOT INFLATE CAPABILITY SCORES.',
+    purpose:
+      'Helps us suggest tools and tasks you will like. Your choice does not affect your score.',
     capabilityWeights: {
       usingAI: 0,
       understandingAI: 0,

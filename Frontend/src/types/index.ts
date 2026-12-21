@@ -67,6 +67,8 @@ export interface UserProfile {
   xpPoints: number;
   aiimsCredits: number;
   deviceBinding?: DeviceBindingInfo;
+  /** Staff accounts only */
+  twoStepVerification?: { enabled: boolean; required: boolean };
 }
 
 export interface DimensionScore {
@@ -1294,7 +1296,8 @@ export interface ClarityQuestionSummary {
 export interface ClarityAttemptResult {
   success: boolean;
   attemptId: string;
-  score: number;
+  /** Null when the AI pre-check could not run; the evaluator then gives the only score. */
+  score: number | null;
   rubricFeedback: Array<{
     criterion: string;
     score: number;

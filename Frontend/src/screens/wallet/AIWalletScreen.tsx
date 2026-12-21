@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Wallet,
   Sparkles,
@@ -60,7 +60,10 @@ import { PersonalizedDomainMatchingView } from './PersonalizedDomainMatchingView
 import { MarketCatalogView } from '../catalog/MarketCatalogView';
 import { MarketTierBadge } from '../../components/wallet/MarketTierBadge';
 import { ConfirmRemoveModal } from '../../components/wallet/ConfirmRemoveModal';
-import { ToolComparisonView } from '../../components/wallet/ToolComparisonView';
+import {
+  ToolComparisonView,
+  type ComparisonSession,
+} from '../../components/wallet/ToolComparisonView';
 import { PromptToolAnalysisSection } from './PromptToolAnalysisSection';
 import { formatDate } from '../../utils/formatDate';
 
@@ -223,6 +226,8 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
     'tool-chatgpt',
     'tool-claude',
   ]);
+  // Unlisted tools, requirement and result, kept while the Wallet page is open
+  const comparisonSession = useRef<ComparisonSession>({});
   const [reqComparisonData, setReqComparisonData] = useState<RequirementToolComparison | null>(
     null
   );
@@ -295,8 +300,7 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
   const handleConfirmRemoveTool = async (toolId: string) => {
     setIsRemovingTool(true);
     try {
-      removeToolFromWallet(toolId);
-      await apiClient.removeFromWallet(toolId);
+      await removeToolFromWallet(toolId);
       setConfirmRemoveTool(null);
     } catch (err) {
       console.warn('Remove tool warning:', err);
@@ -763,7 +767,7 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
               {userTools.length} Tools in Wallet
             </Badge>
             <Badge variant="cyan" icon={<Sparkles size={12} />}>
-              {catalog.length} Verified Tools
+              {catalog.filter((t) => t.verificationStatus === 'VERIFIED').length} Verified Tools
             </Badge>
           </div>
         }
@@ -2124,11 +2128,13 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
                         variant="ghost"
                         size="sm"
                         icon={<Info size={12} />}
+                        aria-label={`View details of ${tool.name}`}
+                        style={{ whiteSpace: 'nowrap' }}
                         onClick={() =>
                           tool.detail ? handleOpenDetailModal(tool.detail) : undefined
                         }
                       >
-                        View Details & Track
+                        Details
                       </Button>
                       {sanitizeExternalNavigationUrl(tool.websiteUrl) && (
                         <a
@@ -2185,6 +2191,7 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
             }}
             onReplaceTools={(ids) => setSelectedCompareIds(ids.slice(0, 4))}
             onClearAll={() => setSelectedCompareIds([])}
+            session={comparisonSession.current}
           />
         </div>
       )}

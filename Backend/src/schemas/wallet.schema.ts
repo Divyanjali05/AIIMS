@@ -79,7 +79,7 @@ export const matchToolSchema = z.object({
     .string()
     .trim()
     .min(3, 'Task description must be at least 3 characters')
-    .max(500),
+    .max(500, 'Task description must be 500 characters or fewer'),
   desiredOutput: z.string().trim().max(100).optional(),
   inputFormat: z.string().trim().max(100).optional(),
   freeOnly: z.boolean().optional(),

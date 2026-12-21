@@ -28,6 +28,8 @@ import {
   Star,
 } from 'lucide-react';
 import { Surface } from '../../components/common/Surface';
+import { ModalOverlay } from '../../components/common/ModalOverlay';
+import { draftKeyFor, readDraft, removeDraft, writeDraft } from '../../utils/draftStorage';
 import { isSubstantivePrompt } from '../../services/assessmentToolMatcher';
 import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
@@ -42,6 +44,32 @@ import {
 export type AssessmentFlowStage = 'WELCOME' | 'QUESTION' | 'TRANSITION' | 'REVIEW' | 'COMPLETE';
 
 type AnswerValue = string | number | string[];
+
+const SUBMISSION_FEE_AC = 100;
+const WRITTEN_ANSWER_RULE = 'at least 20 characters and 4 different words';
+
+interface AssessmentDraft {
+  answers: Record<number, AnswerValue>;
+  index: number;
+  marked: number[];
+}
+
+const assessmentDraftKey = () => draftKeyFor('aiims_assessment_draft_baseline');
+
+/** Answers saved on this device before a refresh or a closed tab. */
+const readAssessmentDraft = (): AssessmentDraft | null => {
+  try {
+    const draft = JSON.parse(readDraft(assessmentDraftKey()) || 'null');
+    if (!draft?.answers || Object.keys(draft.answers).length === 0) return null;
+    return {
+      answers: draft.answers,
+      index: Math.min(Math.max(Number(draft.index) || 0, 0), ASSESSMENT_QUESTIONS.length - 1),
+      marked: Array.isArray(draft.marked) ? draft.marked : [],
+    };
+  } catch {
+    return null;
+  }
+};
 
 interface AssessmentScreenProps {
   onComplete: () => void;
@@ -69,17 +97,27 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
   const isAlreadyCompleted = learnerState.assessment.status === 'completed';
   const savedQuestionIdx = learnerState.assessment.currentQuestionIndex || 0;
 
+  // Answers survive a refresh: the draft on this device fills in when the session has none
+  const [restoredDraft] = useState<AssessmentDraft | null>(() =>
+    isAlreadyCompleted || Object.keys(savedAnswers).length > 0 ? null : readAssessmentDraft()
+  );
+
   // Determine initial stage
   const [stage, setStage] = useState<AssessmentFlowStage>(() => {
     if (isAlreadyCompleted) return 'COMPLETE';
     const answeredCount = Object.keys(savedAnswers).length;
-    if (answeredCount > 0) return 'QUESTION';
+    if (answeredCount > 0 || restoredDraft) return 'QUESTION';
     return 'WELCOME';
   });
 
-  const [currentQuestionIndex, setCurrentIdx] = useState<number>(savedQuestionIdx); // 0 to 24
-  const [answers, setAnswers] = useState<Record<number, AnswerValue>>(savedAnswers);
-  const [markedForReview, setMarkedForReview] = useState<number[]>([]);
+  const [currentQuestionIndex, setCurrentIdx] = useState<number>(
+    restoredDraft?.index ?? savedQuestionIdx
+  ); // 0 to 24
+  const [answers, setAnswers] = useState<Record<number, AnswerValue>>(
+    restoredDraft?.answers ?? savedAnswers
+  );
+  const [isDraftNoticeVisible, setIsDraftNoticeVisible] = useState(Boolean(restoredDraft));
+  const [markedForReview, setMarkedForReview] = useState<number[]>(restoredDraft?.marked ?? []);
   const [isImmersiveMode, setIsImmersiveMode] = useState<boolean>(false);
   const [pulseTrigger, setPulseTrigger] = useState<number>(0);
   const [transitionStationId, setTransitionStationId] = useState<number>(1);
@@ -105,8 +143,47 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
 
   // Sync answers with learnerState
   useEffect(() => {
-    setAnswers((learnerState.assessment.answers || {}) as Record<number, AnswerValue>);
-  }, [learnerState.assessment.answers]);
+    const sessionAnswers = (learnerState.assessment.answers || {}) as Record<number, AnswerValue>;
+    if (Object.keys(sessionAnswers).length === 0 && !isAlreadyCompleted) {
+      // Submitting reads the answers from the session, so a restored draft goes back into it
+      const draft = readAssessmentDraft();
+      if (draft) {
+        Object.entries(draft.answers).forEach(([id, value]) =>
+          saveAssessmentAnswer(Number(id), value)
+        );
+        return;
+      }
+    }
+    setAnswers(sessionAnswers);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- saveAssessmentAnswer changes every render
+  }, [learnerState.assessment.answers, isAlreadyCompleted]);
+
+  // Autosave on this device
+  const [isDraftUnsaved, setIsDraftUnsaved] = useState(false);
+  useEffect(() => {
+    if (isAlreadyCompleted) {
+      removeDraft(assessmentDraftKey());
+      setIsDraftUnsaved(false);
+      return;
+    }
+    if (Object.keys(answers).length === 0) return;
+    const saved = writeDraft(
+      assessmentDraftKey(),
+      JSON.stringify({ answers, index: currentQuestionIndex, marked: markedForReview })
+    );
+    setIsDraftUnsaved(!saved);
+  }, [answers, currentQuestionIndex, markedForReview, isAlreadyCompleted]);
+
+  // Leaving loses work only when the browser would not store it, or while a submission runs
+  useEffect(() => {
+    if (!isDraftUnsaved && !isSubmitting) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isDraftUnsaved, isSubmitting]);
 
   // Handle escape key to exit immersive mode
   useEffect(() => {
@@ -161,6 +238,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
 
   const answeredQuestionsCount = ASSESSMENT_QUESTIONS.filter(isQuestionAnswered).length;
   const totalQuestions = ASSESSMENT_QUESTIONS.length;
+  const unansweredCount = totalQuestions - answeredQuestionsCount;
   const progressPercent = Math.round((answeredQuestionsCount / totalQuestions) * 100);
 
   // Completed Station IDs
@@ -260,9 +338,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
       }
       // Placeholder text such as "asg" cannot be scored or matched to tools (BUG-015)
       if (!isSubstantivePrompt(val)) {
-        setValidationError(
-          'Please write a real answer: at least 20 characters and 4 different words.'
-        );
+        setValidationError(`Please write a real answer: ${WRITTEN_ANSWER_RULE}.`);
         return false;
       }
     }
@@ -334,7 +410,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
   // Execute Final Assessment Submission
   const executeFinalSubmission = async () => {
     if (isSubmitting) return;
-    if (learnerState.credits.balance < 100) {
+    if (learnerState.credits.balance < SUBMISSION_FEE_AC) {
       setValidationError(
         `Insufficient AIIMS Credits: Baseline assessment submission requires 100 AC. Your current balance is ${learnerState.credits.balance} AC.`
       );
@@ -350,16 +426,14 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
       return;
     }
     try {
+      // The confirmation stays open and shows progress until the server answers
       setIsSubmitting(true);
-      setShowSubmitModal(false);
       await completeAssessment();
-      if (setActiveTab) {
-        setActiveTab('credits');
-      } else {
-        setStage('COMPLETE');
-      }
+      setStage('COMPLETE');
+      setShowSubmitModal(false);
     } catch (err: any) {
       console.error('Assessment submission error:', err);
+      setShowSubmitModal(false);
       setValidationError(err?.message || 'An error occurred during submission. Please try again.');
     } finally {
       setIsSubmitting(false);
@@ -385,21 +459,11 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
 
   // Shared Submission Confirmation Modal rendered across both QUESTION and REVIEW stages
   const submitConfirmationModal = showSubmitModal ? (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="submit-modal-title"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 99999,
-        backgroundColor: 'rgba(15, 23, 42, 0.7)',
-        backdropFilter: 'blur(4px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '20px',
-      }}
+    <ModalOverlay
+      label={unansweredCount > 0 ? 'Assessment not complete' : 'Submit assessment'}
+      busy={isSubmitting}
+      onClose={() => setShowSubmitModal(false)}
+      zIndex={99999}
     >
       <div
         style={{
@@ -422,12 +486,12 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
               height: '44px',
               borderRadius: '12px',
               backgroundColor:
-                totalQuestions - answeredQuestionsCount > 0
+                unansweredCount > 0
                   ? 'var(--aiims-card-amber-bg, #fffbeb)'
                   : 'var(--aiims-card-mint-bg, #ecfdf5)',
-              color: totalQuestions - answeredQuestionsCount > 0 ? '#d97706' : '#059669',
+              color: unansweredCount > 0 ? '#d97706' : '#059669',
               border: `1px solid ${
-                totalQuestions - answeredQuestionsCount > 0
+                unansweredCount > 0
                   ? 'var(--aiims-card-amber-border, #fde68a)'
                   : 'var(--aiims-card-mint-border, #a7f3d0)'
               }`,
@@ -437,11 +501,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
               flexShrink: 0,
             }}
           >
-            {totalQuestions - answeredQuestionsCount > 0 ? (
-              <AlertCircle size={24} />
-            ) : (
-              <CheckCircle2 size={24} />
-            )}
+            {unansweredCount > 0 ? <AlertCircle size={24} /> : <CheckCircle2 size={24} />}
           </div>
 
           <div>
@@ -454,9 +514,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                 color: 'var(--aiims-text-heading, #0f172a)',
               }}
             >
-              {totalQuestions - answeredQuestionsCount > 0
-                ? 'Incomplete Assignment Notice'
-                : 'Ready to Submit Assignment'}
+              {unansweredCount > 0 ? 'Assessment Not Complete' : 'Ready to Submit Assessment'}
             </h3>
             <p
               style={{
@@ -521,16 +579,16 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
               style={{
                 fontSize: '18px',
                 fontWeight: 800,
-                color: totalQuestions - answeredQuestionsCount > 0 ? '#d97706' : '#059669',
+                color: unansweredCount > 0 ? '#d97706' : '#059669',
               }}
             >
-              {totalQuestions - answeredQuestionsCount}
+              {unansweredCount}
             </div>
           </div>
         </div>
 
         {/* Warning Message if Unanswered */}
-        {totalQuestions - answeredQuestionsCount > 0 ? (
+        {unansweredCount > 0 ? (
           <div
             style={{
               padding: '12px 14px',
@@ -542,12 +600,12 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
               lineHeight: 1.5,
             }}
           >
-            <strong>Warning:</strong> You have{' '}
+            Answer all {totalQuestions} questions to submit. You have{' '}
             <strong>
-              {totalQuestions - answeredQuestionsCount} unanswered question
-              {totalQuestions - answeredQuestionsCount > 1 ? 's' : ''}
+              {unansweredCount} unanswered question
+              {unansweredCount > 1 ? 's' : ''}
             </strong>
-            . Unanswered questions will receive <strong>0 points</strong>.
+            .
           </div>
         ) : (
           <div
@@ -561,13 +619,24 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
               lineHeight: 1.5,
             }}
           >
-            All 25 challenges answered! Ready to submit and calibrate your AI capability radar.
+            {isSubmitting ? (
+              <span role="status">
+                Calculating your profile. This can take a few seconds, please keep this page open.
+              </span>
+            ) : (
+              <>
+                All {totalQuestions} questions are answered. Submitting costs{' '}
+                <strong>{SUBMISSION_FEE_AC} AC</strong> and can be done once. Your balance changes
+                from {learnerState.credits.balance} AC to{' '}
+                {Math.max(0, learnerState.credits.balance - SUBMISSION_FEE_AC)} AC.
+              </>
+            )}
           </div>
         )}
 
         {/* Action Buttons */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '6px' }}>
-          {totalQuestions - answeredQuestionsCount > 0 ? (
+          {unansweredCount > 0 ? (
             <>
               <button
                 type="button"
@@ -631,6 +700,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
             <div style={{ display: 'flex', gap: '10px' }}>
               <button
                 type="button"
+                disabled={isSubmitting}
                 onClick={() => {
                   setShowSubmitModal(false);
                   setStage('REVIEW');
@@ -665,13 +735,13 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                   cursor: isSubmitting ? 'not-allowed' : 'pointer',
                 }}
               >
-                {isSubmitting ? 'Calibrating...' : 'Confirm & Submit'}
+                {isSubmitting ? 'Calculating...' : `Submit for ${SUBMISSION_FEE_AC} AC`}
               </button>
             </div>
           )}
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   ) : null;
 
   // =========================================================================
@@ -1044,7 +1114,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
               }}
             >
               Complete all 25 diagnostic challenges (-100 AC one-time submission fee) to earn +100
-              XP and unlock Clarity Labs, Focus Challenges, and AI Radar.
+              XP and open My AI Profile, Clarity and Focus. AI Radar is coming later.
             </p>
             <div
               style={{
@@ -1454,7 +1524,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                                   color: 'var(--aiims-text-heading, #0f172a)',
                                 }}
                               >
-                                Challenge {question.challengeNumber}: {question.title}
+                                Challenge {question.id}: {question.title}
                               </span>
                               {isMarked && (
                                 <span
@@ -2026,7 +2096,17 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                     }}
                   >
                     {opt.icon && (
-                      <span style={{ fontSize: '20px', flexShrink: 0 }}>{opt.icon}</span>
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          fontSize: '20px',
+                          flexShrink: 0,
+                          width: '26px',
+                          textAlign: 'center',
+                        }}
+                      >
+                        {opt.icon}
+                      </span>
                     )}
                     <div>
                       <div
@@ -2424,9 +2504,21 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                 marginTop: '8px',
               }}
             >
-              <span>Draft what you would actually submit into an AI interface.</span>
+              <span
+                role="status"
+                style={
+                  textVal.trim() && !isSubstantivePrompt(textVal)
+                    ? { fontWeight: 700, color: 'var(--aiims-card-amber-text, #92400e)' }
+                    : undefined
+                }
+              >
+                {textVal.trim() && !isSubstantivePrompt(textVal)
+                  ? `Not counted yet. Write ${WRITTEN_ANSWER_RULE}.`
+                  : `Write ${WRITTEN_ANSWER_RULE}.`}
+              </span>
               <span style={{ fontWeight: 600 }}>
-                {wordCount} words · {textVal.length} characters
+                {wordCount} {wordCount === 1 ? 'word' : 'words'} · {textVal.length}{' '}
+                {textVal.length === 1 ? 'character' : 'characters'}
               </span>
             </div>
           </div>
@@ -2717,6 +2809,42 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
             </div>
           )}
 
+          {isDraftNoticeVisible && (
+            <div
+              role="status"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px',
+                padding: '10px 14px',
+                borderRadius: '10px',
+                backgroundColor: 'var(--aiims-card-mint-bg, #ecfdf5)',
+                border: '1px solid var(--aiims-card-mint-border, #a7f3d0)',
+                color: 'var(--aiims-card-mint-text, #065f46)',
+                fontSize: '13px',
+                fontWeight: 600,
+                marginBottom: '14px',
+              }}
+            >
+              <span>Your saved answers were restored. Continue where you stopped.</span>
+              <button
+                type="button"
+                onClick={() => setIsDraftNoticeVisible(false)}
+                style={{
+                  border: 'none',
+                  background: 'none',
+                  color: 'inherit',
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {/* Station Narrative Header Banner */}
           <div
             style={{
@@ -2770,7 +2898,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
             </div>
 
             <Badge variant="purple" size="sm">
-              Challenge {activeQuestion.challengeNumber} of 5
+              Challenge {activeQuestion.id} of {totalQuestions}
             </Badge>
           </div>
 
@@ -3304,7 +3432,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
             }}
           >
             <ShieldCheck size={16} />
-            <span>Submit Assignment</span>
+            <span>Submit Assessment</span>
           </button>
         </div>
       </div>

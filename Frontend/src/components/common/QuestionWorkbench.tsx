@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { draftKeyFor } from '../../utils/draftStorage';
 import {
   Sparkles,
   Play,
@@ -106,7 +107,7 @@ export const QuestionWorkbench: React.FC<QuestionWorkbenchProps> = ({
   const [copiedOutput, setCopiedOutput] = useState<boolean>(false);
 
   const promptTextareaRef = useRef<HTMLTextAreaElement>(null);
-  const storageDraftKey = `aiims_prompt_draft_${questionId}`;
+  const storageDraftKey = draftKeyFor(`aiims_prompt_draft_${questionId}`);
 
   // 1. Reset prompt and history states whenever questionId changes
   useEffect(() => {

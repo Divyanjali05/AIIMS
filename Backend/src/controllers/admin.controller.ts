@@ -5,6 +5,7 @@ import { config } from '../config/env';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
 import { prisma, isDatabaseConnected, isPrismaErrorCode } from '../config/prisma';
 import { logger } from '../utils/logger';
+import { getMissingToolDetails } from '../utils/toolCompleteness';
 import { writeAuditLog } from '../services/auditLog.service';
 import { sendEvaluatorInvitationEmail, isEmailConfigured } from '../services/email.service';
 import { FocusTaskService } from '../services/focusTask.service';
@@ -44,7 +45,8 @@ import {
 } from '../utils/toolTaxonomy';
 import { CREDIT_ECONOMY_CONFIG, FREE_QUESTIONS_DEFINITIONS } from '../config/creditEconomy.config';
 import { escapeLikePattern, parsePagination, validateDateRange } from '../utils/queryParams';
-import { getAwaitingReviewAttemptIds } from '../utils/submissionStage';
+import { getAwaitingReviewAttemptIds, getSubmissionStage } from '../utils/submissionStage';
+import { findLearnerIdsMatching, withLearnerIdentity } from '../utils/learnerIdentity';
 
 const ADMIN_SUBMISSION_SAFE_SELECT = {
   id: true,
@@ -66,6 +68,23 @@ const ADMIN_SUBMISSION_SAFE_SELECT = {
   createdAt: true,
   updatedAt: true,
 } as const;
+
+/** Learner ids that still have assignments although the account no longer exists. */
+async function findDeletedAssignmentLearnerIds(): Promise<string[]> {
+  const assignedLearnerIds = (
+    await prisma.questionAssignment.findMany({
+      distinct: ['learnerId'],
+      select: { learnerId: true },
+    })
+  ).map((row) => row.learnerId);
+  if (assignedLearnerIds.length === 0) return [];
+  const existing = await prisma.user.findMany({
+    where: { id: { in: assignedLearnerIds } },
+    select: { id: true },
+  });
+  const existingIds = new Set(existing.map((u) => u.id));
+  return assignedLearnerIds.filter((id) => !existingIds.has(id));
+}
 
 const ADMIN_TOOL_VERIFICATION_STATUSES = [
   'VERIFIED',
@@ -1582,6 +1601,7 @@ export const adminListSubmissions = async (req: AuthenticatedRequest, res: Respo
       where.OR = [
         { learnerName: { contains: escapeLikePattern(q), mode: 'insensitive' } },
         { learnerEmail: { contains: escapeLikePattern(q), mode: 'insensitive' } },
+        { learnerId: { in: await findLearnerIdsMatching(q) } },
         { taskTitle: { contains: escapeLikePattern(q), mode: 'insensitive' } },
         { taskId: { contains: escapeLikePattern(q), mode: 'insensitive' } },
         { answerContent: { contains: escapeLikePattern(q), mode: 'insensitive' } },
@@ -1602,7 +1622,7 @@ export const adminListSubmissions = async (req: AuthenticatedRequest, res: Respo
       useInMemoryPostFilter ? Promise.resolve(0) : prisma.submission.count({ where }),
     ]);
 
-    let mapped = rows.map((row) => {
+    let mapped = (await withLearnerIdentity(rows)).map((row) => {
       const meta = toRecord(row.rubricScores);
       const numericScore = resolveAdminSubScore(row);
       const effModule = resolveAdminSubModule(row);
@@ -1679,14 +1699,15 @@ export const adminGetSubmissionById = async (req: AuthenticatedRequest, res: Res
   }
 
   try {
-    const row = await prisma.submission.findUnique({
+    const storedRow = await prisma.submission.findUnique({
       where: { id },
       select: ADMIN_SUBMISSION_SAFE_SELECT,
     });
-    if (!row) {
+    if (!storedRow) {
       return res.status(404).json({ error: 'Submission not found.', code: 'NOT_FOUND' });
     }
 
+    const [row] = await withLearnerIdentity([storedRow]);
     const meta = toRecord(row.rubricScores);
     const dto = withLegacyId({
       ...row,
@@ -1921,6 +1942,12 @@ export const adminGetDashboardAnalytics = async (_req: AuthenticatedRequest, res
     const studentSubmissionWhere: Prisma.SubmissionWhereInput = {
       learner: { NOT: { track: 'Entrepreneur' } },
     };
+    // Same rule as Assignments Management: assignments of deleted learners are not counted
+    const deletedLearnerIds = await findDeletedAssignmentLearnerIds();
+    const assignmentWhere: Prisma.QuestionAssignmentWhereInput = {
+      NOT: { track: 'Entrepreneur' },
+      ...(deletedLearnerIds.length > 0 ? { learnerId: { notIn: deletedLearnerIds } } : {}),
+    };
 
     const [
       totalStudents,
@@ -1942,15 +1969,15 @@ export const adminGetDashboardAnalytics = async (_req: AuthenticatedRequest, res
       prisma.user.count({ where: { role: 'evaluator' } }),
       prisma.user.count({ where: { role: 'evaluator', isActive: true } }),
       prisma.user.count({ where: { role: { in: ['admin', 'super_admin'] } } }),
-      prisma.questionAssignment.count({ where: { NOT: { track: 'Entrepreneur' } } }),
+      prisma.questionAssignment.count({ where: assignmentWhere }),
       prisma.questionAssignment.count({
-        where: { NOT: { track: 'Entrepreneur' }, status: { in: ['ASSIGNED', 'IN_PROGRESS'] } },
+        where: { ...assignmentWhere, status: { in: ['ASSIGNED', 'IN_PROGRESS'] } },
       }),
       prisma.questionAssignment.count({
-        where: { NOT: { track: 'Entrepreneur' }, status: 'SUBMITTED' },
+        where: { ...assignmentWhere, status: 'SUBMITTED' },
       }),
       prisma.questionAssignment.count({
-        where: { NOT: { track: 'Entrepreneur' }, status: 'EXPIRED' },
+        where: { ...assignmentWhere, status: 'EXPIRED' },
       }),
       prisma.submission.findMany({
         where: studentSubmissionWhere,
@@ -1960,7 +1987,7 @@ export const adminGetDashboardAnalytics = async (_req: AuthenticatedRequest, res
       prisma.aiTool.count(),
       prisma.aiTool.count({ where: { activeStatus: true } }),
       prisma.questionAssignment.findMany({
-        where: { NOT: { track: 'Entrepreneur' } },
+        where: assignmentWhere,
         orderBy: { assignedAt: 'desc' },
         take: 5,
         include: {
@@ -1991,19 +2018,22 @@ export const adminGetDashboardAnalytics = async (_req: AuthenticatedRequest, res
       else claritySubmissions++;
     }
 
-    const recentSubmissionRows = allStudentSubmissions.slice(0, 5).map((row) => ({
-      id: row.id,
-      taskId: row.taskId,
-      taskTitle: row.taskTitle,
-      module: resolveAdminSubModule(row).toUpperCase(),
-      learnerName: row.learnerName,
-      learnerEmail: row.learnerEmail,
-      status: row.status,
-      score: resolveAdminSubScore(row),
-      evaluatorName: row.evaluatorName,
-      submittedAt: row.submittedAt,
-      reviewedAt: row.reviewedAt,
-    }));
+    const recentSubmissionRows = (await withLearnerIdentity(allStudentSubmissions.slice(0, 5))).map(
+      (row) => ({
+        id: row.id,
+        taskId: row.taskId,
+        taskTitle: row.taskTitle,
+        module: resolveAdminSubModule(row).toUpperCase(),
+        learnerName: row.learnerName,
+        learnerEmail: row.learnerEmail,
+        status: row.status,
+        // Until an evaluator finishes, the stored score is only the AI pre-check
+        score: getSubmissionStage(row.status) === 'evaluated' ? resolveAdminSubScore(row) : null,
+        evaluatorName: row.evaluatorName,
+        submittedAt: row.submittedAt,
+        reviewedAt: row.reviewedAt,
+      })
+    );
 
     const totalSubmissions = allStudentSubmissions.length;
     const totalLearners = totalStudents;
@@ -2620,6 +2650,13 @@ export const adminListTools = async (req: AuthenticatedRequest, res: Response) =
         category: canonicalCategoryLabel(tool.category),
         provider: providerLabel(tool.provider),
         domains: Array.from(new Set(tool.domains.map(canonicalCategoryLabel))),
+        // Same rule as the learner catalog: not verified while core details are unknown
+        verificationStatus:
+          tool.verificationStatus?.startsWith('VERIFIED') &&
+          getMissingToolDetails({ ...tool, pricingDetails: toRecord(tool.pricingDetails) }).length >
+            0
+            ? 'PENDING_VERIFICATION'
+            : tool.verificationStatus,
       })),
       counts: {
         total: totalCatalog,
@@ -3011,6 +3048,22 @@ export const adminUpdateTool = async (req: AuthenticatedRequest, res: Response) 
       payload.verificationStatus = updateData.verificationStatus;
       if (updateData.verificationStatus === 'VERIFIED') {
         payload.lastVerifiedAt = payload.lastUpdatedAt;
+      }
+    }
+
+    // Learners must be able to see who makes a verified tool, what it costs and where it is
+    if (payload.verificationStatus === 'VERIFIED') {
+      const missing = getMissingToolDetails({
+        ...existing,
+        pricingDetails: toRecord(existing.pricingDetails),
+        ...payload,
+      });
+      if (missing.length > 0) {
+        return res.status(400).json({
+          error: `Add the ${missing.join(', ')} before marking this tool as verified.`,
+          code: 'TOOL_DETAILS_INCOMPLETE',
+          missing,
+        });
       }
     }
 
@@ -3888,21 +3941,9 @@ export const adminListAssignments = async (req: AuthenticatedRequest, res: Respo
     if (questionId) where.questionId = questionId;
 
     // Assignments of deleted learners are left out of the list and its totals (BUG-025)
-    const assignedLearnerIds = (
-      await prisma.questionAssignment.findMany({
-        where: learnerId ? { learnerId } : {},
-        distinct: ['learnerId'],
-        select: { learnerId: true },
-      })
-    ).map((row) => row.learnerId);
-    if (assignedLearnerIds.length > 0) {
-      const existing = await prisma.user.findMany({
-        where: { id: { in: assignedLearnerIds } },
-        select: { id: true },
-      });
-      const existingIds = new Set(existing.map((u) => u.id));
-      const orphanIds = assignedLearnerIds.filter((id) => !existingIds.has(id));
-      if (orphanIds.length > 0 && !learnerId) where.learnerId = { notIn: orphanIds };
+    if (!learnerId) {
+      const orphanIds = await findDeletedAssignmentLearnerIds();
+      if (orphanIds.length > 0) where.learnerId = { notIn: orphanIds };
     }
 
     if (search && search.trim()) {
@@ -4330,7 +4371,7 @@ export const adminGetEvaluatorMonitoring = async (_req: AuthenticatedRequest, re
       },
       {
         provider: 'Google Gemini',
-        model: process.env.GEMINI_MODEL || 'gemini-1.5-pro',
+        model: config.geminiModel,
         isConfigured: Boolean(geminiKey.trim()),
         keyMasked: geminiKey.trim() ? `AIza***${geminiKey.trim().slice(-4)}` : 'Not configured',
         status: geminiKey.trim() ? 'ONLINE' : 'UNCONFIGURED',

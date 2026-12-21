@@ -24,6 +24,16 @@ export interface ToolComparisonViewProps {
   onAddTool: (toolId: string) => void;
   onReplaceTools?: (toolIds: string[]) => void;
   onClearAll: () => void;
+  /** Owned by the page, so the comparison is still there after switching Wallet tabs */
+  session?: ComparisonSession;
+}
+
+export interface ComparisonSession {
+  requirementText?: string;
+  customTools?: CustomToolEntry[];
+  result?: RequirementToolComparison | null;
+  /** The selection that `result` was made for */
+  resultKey?: string;
 }
 
 /** The server's limits (2 to 60 characters, no markup), plus at least one letter. */
@@ -141,12 +151,15 @@ export const ToolComparisonView: React.FC<ToolComparisonViewProps> = ({
   onAddTool,
   onReplaceTools,
   onClearAll,
+  session,
 }) => {
-  const [requirementText, setRequirementText] = useState<string>('');
+  const [requirementText, setRequirementText] = useState<string>(session?.requirementText ?? '');
   const [toolFilterQuery, setToolFilterQuery] = useState<string>('');
   const [customToolInput, setCustomToolInput] = useState<string>('');
-  const [customTools, setCustomTools] = useState<CustomToolEntry[]>([]);
-  const [comparisonResult, setComparisonResult] = useState<RequirementToolComparison | null>(null);
+  const [customTools, setCustomTools] = useState<CustomToolEntry[]>(session?.customTools ?? []);
+  const [comparisonResult, setComparisonResult] = useState<RequirementToolComparison | null>(
+    session?.result ?? null
+  );
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [customToolError, setCustomToolError] = useState<string | null>(null);
@@ -303,8 +316,19 @@ export const ToolComparisonView: React.FC<ToolComparisonViewProps> = ({
     setCustomToolInput('');
   };
 
+  const selectionKey = `${selectedIdsKey}::${customToolsKey}`;
+  useEffect(() => {
+    if (!session) return;
+    session.requirementText = requirementText;
+    session.customTools = customTools;
+    session.result = comparisonResult;
+  }, [session, requirementText, customTools, comparisonResult]);
+
   // Run automatically when selected catalog or custom tools change (2-4 total)
   useEffect(() => {
+    // Back on this tab with the same tools: the result is already here
+    if (session?.result && session.resultKey === selectionKey) return;
+    if (session) session.resultKey = selectionKey;
     if (canCompare) {
       const reqToUse = hasParsedToolPair ? parsedInput.extractedRequirement : requirementText;
       runComparisonRequest(selectedToolIds, customTools, reqToUse);
@@ -486,7 +510,14 @@ export const ToolComparisonView: React.FC<ToolComparisonViewProps> = ({
 
           {totalSelectedCount < 4 && (
             <div
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                flexWrap: 'wrap',
+                minWidth: 0,
+                maxWidth: '100%',
+              }}
             >
               <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
                 <Search
@@ -527,6 +558,9 @@ export const ToolComparisonView: React.FC<ToolComparisonViewProps> = ({
                   }
                 }}
                 style={{
+                  minWidth: 0,
+                  maxWidth: '100%',
+                  textOverflow: 'ellipsis',
                   padding: '6px 10px',
                   borderRadius: '8px',
                   border: '1px dashed var(--aiims-border-card, #cbd5e1)',

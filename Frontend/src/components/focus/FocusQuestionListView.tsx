@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { draftKeyFor, readDraft } from '../../utils/draftStorage';
 import {
   ArrowLeft,
   ArrowRight,
@@ -370,7 +371,7 @@ export const FocusQuestionListView: React.FC<FocusQuestionListViewProps> = ({
             const meta = getFocusTaskMetadata(q.questionId, q.title, tier);
             const hasDraft =
               typeof window !== 'undefined' &&
-              Boolean(localStorage.getItem(`aiims_focus_draft_${q.questionId}`));
+              Boolean(readDraft(draftKeyFor(`aiims_focus_draft_${q.questionId}`)));
             const isCompleted = q.userStatus === 'COMPLETED' || q.isLocked;
 
             return (

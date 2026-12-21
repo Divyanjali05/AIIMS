@@ -30,7 +30,7 @@ import { Badge } from '../../components/common/Badge';
 import { FocusTimedWorkspace } from '../../components/focus/FocusTimedWorkspace';
 import { FocusSetResultsView } from '../../components/focus/FocusSetResultsView';
 import { LearnerSubmissionsSection } from '../../components/clarity/LearnerSubmissionsSection';
-import { pushViewParams, readViewParams } from '../../utils/viewParams';
+import { pushViewParams, readViewParams, type ViewParams } from '../../utils/viewParams';
 import { FocusViewMode, resolveFocusRouteState } from '../../utils/focusNavigation';
 
 interface FocusScreenProps {
@@ -183,9 +183,11 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
   const loadDifficultySets = useCallback(async (diff: FocusChallengeTier, category?: string) => {
     setLoadingSets(true);
     setSetsError(null);
+    let sets: FocusPracticeSetCard[] = [];
     try {
       const res = await apiClient.listFocusSets(diff, category);
       if (res?.success && Array.isArray(res.sets)) {
+        sets = res.sets;
         setSetsList(res.sets);
         setSetsMeta({
           publishedSetCount: res.publishedSetCount ?? res.sets.length,
@@ -202,6 +204,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
     } finally {
       setLoadingSets(false);
     }
+    return sets;
   }, []);
 
   const activeSessionRef = useRef<FocusSetActiveSessionResponse | null>(null);
@@ -228,6 +231,22 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
     }
   }, []);
 
+  /** Opens a set the server says is running, so a refresh returns to the current question. */
+  const reopenActiveAttempt = useCallback(async (setId: string, params: ViewParams) => {
+    const seq = navSeqRef.current;
+    try {
+      const res = (await apiClient.startOrResumeFocusSet(setId, false)) as
+        (FocusSetActiveSessionResponse & { error?: string }) | null;
+      if (seq !== navSeqRef.current || !res?.success || !res.attempt || !res.questions) return;
+      activeSessionRef.current = res;
+      setActiveSession(res);
+      pushViewParams(params, { replace: true });
+      setViewMode('practice');
+    } catch {
+      // The set list stays open with its Continue Attempt button
+    }
+  }, []);
+
   // The URL query is the source of truth for which Focus view is open, so refresh,
   // Back/Forward and shared links restore the same domain, level, or results.
   const applyUrl = useCallback(() => {
@@ -242,8 +261,8 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
       return;
     }
 
-    // A set is only opened by the learner's own Start/Resume click, never by a URL,
-    // because starting a set begins its timer.
+    // A URL never starts a set, because starting begins its timer. It only returns to an
+    // attempt that the server lists as still running (see below).
     activeSessionRef.current = null;
     setActiveSession(null);
 
@@ -265,7 +284,15 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
       setSelectedDomain(resolved.selectedDomain);
       setSelectedDifficulty(resolved.selectedDifficulty);
       setViewMode('sets');
-      loadDifficultySets(resolved.selectedDifficulty, resolved.selectedDomain || undefined);
+      const seq = navSeqRef.current;
+      void loadDifficultySets(
+        resolved.selectedDifficulty,
+        resolved.selectedDomain || undefined
+      ).then((sets) => {
+        if (params.view !== 'practice' || !params.attempt || seq !== navSeqRef.current) return;
+        const running = sets.find((s) => s.activeAttemptId === params.attempt);
+        if (running) void reopenActiveAttempt(running.id, params);
+      });
       return;
     }
     if (resolved.viewMode === 'difficulty' && resolved.selectedDomain) {
@@ -284,6 +311,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
     loadOverview,
     loadResults,
     loadDifficultySets,
+    reopenActiveAttempt,
   ]);
 
   useEffect(() => {
@@ -325,6 +353,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
           domain: resolvedDomain,
           level: res.set.difficulty.toLowerCase(),
           view: 'practice',
+          attempt: res.attempt.id,
         });
       } else {
         setSetsError(res?.error || 'Unable to start practice set.');
