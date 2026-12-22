@@ -33,6 +33,9 @@ import { LearnerSubmissionsSection } from '../../components/clarity/LearnerSubmi
 import { pushViewParams, readViewParams, type ViewParams } from '../../utils/viewParams';
 import { FocusViewMode, resolveFocusRouteState } from '../../utils/focusNavigation';
 
+/** Focus sets and the Focus stage are submitted, not necessarily finished well (QA BUG-038). */
+export const FOCUS_DONE_LABEL = 'Attempted';
+
 interface FocusScreenProps {
   setActiveTab?: (tab: string) => void;
 }
@@ -749,7 +752,8 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                 setCard.completionStatus === 'in_progress'
                   ? { label: 'In Progress', variant: 'warning' as const }
                   : setCard.completionStatus === 'completed'
-                    ? { label: 'Completed', variant: 'success' as const }
+                    ? // A submitted set counts however many questions were answered, so it says so
+                      { label: FOCUS_DONE_LABEL, variant: 'success' as const }
                     : setCard.completionStatus === 'attempted'
                       ? { label: 'Not finished', variant: 'warning' as const }
                       : { label: 'Not Started', variant: 'neutral' as const };

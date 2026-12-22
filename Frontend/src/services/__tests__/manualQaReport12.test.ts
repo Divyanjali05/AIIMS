@@ -156,6 +156,14 @@ describe('QA report 12 layout and wording', () => {
     expect(locked).toContain("'Fredoka'");
   });
 
+  it('BUG-038: a submitted Focus set and the Focus stage say Attempted', () => {
+    expect(source('screens/focus/FocusScreen.tsx')).toContain("FOCUS_DONE_LABEL = 'Attempted'");
+    expect(source('screens/home/HomeScreen.tsx')).toContain(
+      "stageId === 'focus' ? 'Task Attempted'"
+    );
+    expect(source('screens/journey/JourneyScreen.tsx')).toContain("'✓ Attempted'");
+  });
+
   it('BUG-052: tablets show only the page name in the header', () => {
     const css = source('index.css');
     const at = css.indexOf('Tablets show only the page name');

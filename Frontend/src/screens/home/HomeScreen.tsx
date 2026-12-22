@@ -57,7 +57,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
     status: 'completed' | 'current' | 'upcoming' | 'locked'
   ) => {
     if (status === 'locked') return 'Locked';
-    if (status === 'completed') return 'Task Completed';
+    if (status === 'completed') return stageId === 'focus' ? 'Task Attempted' : 'Task Completed';
     if (stageId === 'clarity') {
       return hasClarityActivity(state) ? 'Resume Task' : 'Start Task';
     }
@@ -525,7 +525,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
                         }}
                       >
                         <CheckCircle2 size={13} color="#059669" />
-                        {stage.completedEarly ? 'Completed early' : 'Completed'}
+                        {stage.id === 'focus'
+                          ? 'Attempted'
+                          : stage.completedEarly
+                            ? 'Completed early'
+                            : 'Completed'}
                       </span>
                     ) : isCurrent ? (
                       <span

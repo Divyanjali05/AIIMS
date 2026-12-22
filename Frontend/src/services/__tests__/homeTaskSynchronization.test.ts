@@ -31,7 +31,7 @@ export function computeStageActionLabel(
   mockDrafts: Record<string, string> = {}
 ): string {
   if (status === 'locked') return 'Locked';
-  if (status === 'completed') return 'Task Completed';
+  if (status === 'completed') return stageId === 'focus' ? 'Task Attempted' : 'Task Completed';
   if (stageId === 'clarity') {
     const hasDraft = Object.keys(mockDrafts).some((k) =>
       k.startsWith('aiims_prompt_draft_clarity')
@@ -378,10 +378,10 @@ export function runHomeTaskSyncTestSuite(): {
         'Task Completed'
   );
   assert(
-    '8.2: Focus stage displays "Task Completed" when Focus is completed',
+    '8.2: Focus stage displays "Task Attempted" when Focus is completed (QA BUG-038)',
     focusStageBoth.status === 'completed' &&
       computeStageActionLabel('focus', focusStageBoth.status, bothCompletedState) ===
-        'Task Completed'
+        'Task Attempted'
   );
   assert(
     '8.3: Journey reports all available stages complete instead of an unreleased stage',

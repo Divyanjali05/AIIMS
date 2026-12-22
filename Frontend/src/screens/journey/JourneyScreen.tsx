@@ -1086,8 +1086,8 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                       {(focusData?.todayCompletedSessions ??
                         overviewData?.focusSummary?.todayCompletedSessions ??
                         0) === 1
-                        ? 'Set Completed'
-                        : 'Sets Completed'}
+                        ? 'Set Attempted'
+                        : 'Sets Attempted'}
                     </div>
                   </div>
                   <Flame size={32} style={{ opacity: 0.7 }} />
@@ -1390,7 +1390,11 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                               </h4>
                               {isCompleted && (
                                 <Badge variant="success" style={{ fontSize: '9px' }}>
-                                  {stage.completedEarly ? '✓ Completed early' : '✓ Completed'}
+                                  {stage.id === 'focus'
+                                    ? '✓ Attempted'
+                                    : stage.completedEarly
+                                      ? '✓ Completed early'
+                                      : '✓ Completed'}
                                 </Badge>
                               )}
                               {isCurrent && (
@@ -2449,7 +2453,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                   opacity: 0.8,
                 }}
               >
-                Sets Completed Today
+                Sets Attempted Today
               </span>
               <div
                 style={{
