@@ -908,6 +908,24 @@ export const recordClarityProgress = async (req: AuthenticatedRequest, res: Resp
  * POST /clarity/quizzes/:quizId/attempt
  * Grades optional Clarity concept quiz on the server without modifying wallet credits.
  */
+/** Same answers again within this time count as one submission, not a new attempt. */
+export const QUIZ_REPEAT_WINDOW_MS = 10_000;
+
+export function isRepeatedQuizSubmit(
+  latest: { answers: unknown; attemptedAt: Date | string } | null | undefined,
+  answers: Record<string, string>,
+  now: number = Date.now()
+): boolean {
+  if (!latest) return false;
+  if (now - new Date(latest.attemptedAt).getTime() > QUIZ_REPEAT_WINDOW_MS) return false;
+  const previous = toRecord(latest.answers);
+  const keys = Object.keys(answers);
+  return (
+    keys.length === Object.keys(previous).length &&
+    keys.every((key) => previous[key] === answers[key])
+  );
+}
+
 export const submitClarityQuizAttempt = async (req: AuthenticatedRequest, res: Response) => {
   try {
     if (!req.user) {
@@ -967,22 +985,35 @@ export const submitClarityQuizAttempt = async (req: AuthenticatedRequest, res: R
 
     const percentage = maxScore > 0 ? Math.round((score / maxScore) * 100) : 0;
     const passed = percentage >= quiz.passingScore;
-    const priorCount = await prisma.clarityQuizAttempt.count({
-      where: { quizId: quiz.id, learnerId },
-    });
 
-    const attempt = await prisma.clarityQuizAttempt.create({
-      data: {
-        quizId: quiz.id,
-        learnerId,
-        attemptNumber: priorCount + 1,
-        answers: parsed.data.answers,
-        score,
-        maxScore,
-        percentage,
-        passed,
-        results,
-      },
+    // Requests for the same learner run one at a time, and the same answers sent again within a
+    // few seconds (a repeated click or request) return the attempt already saved
+    const attempt = await prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$executeRaw === 'function' && isValidId(learnerId)) {
+        await tx.$executeRaw`SELECT id FROM "users" WHERE id = ${learnerId} FOR UPDATE`;
+      }
+      const latest = await tx.clarityQuizAttempt.findFirst({
+        where: { quizId: quiz.id, learnerId },
+        orderBy: { attemptedAt: 'desc' },
+      });
+      if (isRepeatedQuizSubmit(latest, parsed.data.answers)) return latest!;
+
+      const priorCount = await tx.clarityQuizAttempt.count({
+        where: { quizId: quiz.id, learnerId },
+      });
+      return tx.clarityQuizAttempt.create({
+        data: {
+          quizId: quiz.id,
+          learnerId,
+          attemptNumber: priorCount + 1,
+          answers: parsed.data.answers,
+          score,
+          maxScore,
+          percentage,
+          passed,
+          results,
+        },
+      });
     });
 
     return res.status(200).json({

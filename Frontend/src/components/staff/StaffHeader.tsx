@@ -634,7 +634,7 @@ export const StaffHeader: React.FC<StaffHeaderProps> = ({ currentPath, onNavigat
                                 style={{
                                   padding: '3px 9px',
                                   borderRadius: '6px',
-                                  backgroundColor: 'var(--aiims-primary, #6366f1)',
+                                  backgroundColor: 'var(--aiims-primary-solid)',
                                   color: '#ffffff',
                                   fontSize: '11px',
                                   fontWeight: 700,

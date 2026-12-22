@@ -203,6 +203,41 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
 
         <Surface
           style={{ padding: '16px', cursor: 'pointer' }}
+          onClick={() => setStatusFilter('REVISION')}
+        >
+          <div
+            style={{
+              fontSize: '11px',
+              fontWeight: 700,
+              color: 'var(--aiims-tint-rose-text)',
+              textTransform: 'uppercase',
+            }}
+          >
+            {REVIEW_STAGE_LABEL.revision_requested}
+          </div>
+          <div
+            style={{
+              fontSize: '26px',
+              fontWeight: 800,
+              color: 'var(--aiims-tint-rose-text)',
+              marginTop: '4px',
+            }}
+          >
+            {revisionCount}
+          </div>
+          <div
+            style={{
+              fontSize: '12px',
+              color: 'var(--aiims-text-secondary, #64748b)',
+              marginTop: '4px',
+            }}
+          >
+            Revise and resubmit
+          </div>
+        </Surface>
+
+        <Surface
+          style={{ padding: '16px', cursor: 'pointer' }}
           onClick={() => setStatusFilter('EVALUATED')}
         >
           <div

@@ -51,7 +51,10 @@ import { apiClient } from '../../api/client';
 import { generateWalletRecommendations } from '../../services/recommendationEngine';
 import { trackLearningLoopEvent } from '../../services/learningLoop';
 import { ModalOverlay } from '../../components/common/ModalOverlay';
-import { getAssessmentToolInsights } from '../../services/assessmentToolMatcher';
+import {
+  describeAssessmentToolNote,
+  getAssessmentToolInsights,
+} from '../../services/assessmentToolMatcher';
 import { AssessmentPromptSuggestions } from './AssessmentPromptSuggestions';
 import { IntelligentToolMatchingSection } from './IntelligentToolMatchingSection';
 import { DomainCardsSection } from './DomainCardsSection';
@@ -66,12 +69,25 @@ import {
 } from '../../components/wallet/ToolComparisonView';
 import { PromptToolAnalysisSection } from './PromptToolAnalysisSection';
 import { formatDate } from '../../utils/formatDate';
+import { pushViewParams, readViewParams } from '../../utils/viewParams';
 
 /**
  * Startup Toolkit Gaps — capability categories identified as essential
  * for entrepreneur/venture building, clearly labeled as unintegrated capability gaps.
  * Note: Never fabricate product entries for missing catalogue items.
  */
+/** Learner tabs a URL may open; the admin tab is only reached by clicking it. */
+const URL_WALLET_SECTIONS = ['matching', 'wallet', 'discover', 'compare', 'analyze'] as const;
+
+export function readWalletSectionFromUrl(
+  search: string = window.location.search
+): (typeof URL_WALLET_SECTIONS)[number] {
+  const tab = new URLSearchParams(search).get('tab');
+  return (URL_WALLET_SECTIONS as readonly string[]).includes(tab || '')
+    ? (tab as (typeof URL_WALLET_SECTIONS)[number])
+    : 'matching';
+}
+
 const STARTUP_CAPABILITY_GAPS = [
   {
     title: 'Product Prototyping Tools',
@@ -145,7 +161,16 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
 
   const [activeSection, setActiveSection] = useState<
     'matching' | 'wallet' | 'discover' | 'compare' | 'analyze' | 'admin'
-  >('matching');
+  >(() => readWalletSectionFromUrl());
+
+  // The open tab is kept in the URL (?tab=wallet), so a refresh stays on it, as in My AI Journey
+  useEffect(() => {
+    if (!window.location.pathname.toLowerCase().startsWith('/wallet')) return;
+    pushViewParams(
+      { ...readViewParams(), tab: activeSection === 'matching' ? null : activeSection },
+      { replace: true }
+    );
+  }, [activeSection]);
 
   // Authoritative Wallet Ledger Dashboard State (from /api/credits/ledger)
   const [walletLedgerLoading, setWalletLedgerLoading] = useState<boolean>(true);
@@ -892,7 +917,7 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
                 padding: '10px 14px',
                 borderRadius: '12px',
                 border: 'none',
-                backgroundColor: isActive ? 'var(--aiims-primary)' : 'transparent',
+                backgroundColor: isActive ? 'var(--aiims-primary-solid)' : 'transparent',
                 color: isActive ? '#ffffff' : 'var(--aiims-text-muted)',
                 fontWeight: isActive ? 800 : 600,
                 fontSize: '13px',
@@ -1922,8 +1947,11 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
                             marketTierLabel={tool.detail?.marketTierLabel}
                             size="sm"
                           />
-                          {(tool.userNotes?.toLowerCase().includes('assessment') ||
-                            tool.customTags?.some((t) => t.includes('assessment'))) && (
+                          {describeAssessmentToolNote(
+                            tool.userNotes,
+                            assessmentInsights,
+                            tool.customTags
+                          ).isPromptMatch && (
                             <span
                               style={{
                                 fontSize: '10px',
@@ -2020,7 +2048,13 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
                         }}
                       >
                         <span style={{ fontStyle: 'italic', flex: 1 }}>
-                          {tool.userNotes ? `"${tool.userNotes}"` : 'No personal notes added yet.'}
+                          {(() => {
+                            const shownNote = describeAssessmentToolNote(
+                              tool.userNotes,
+                              assessmentInsights
+                            ).note;
+                            return shownNote ? `"${shownNote}"` : 'No personal notes added yet.';
+                          })()}
                         </span>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                           {savedNotesId === tool.toolId && (

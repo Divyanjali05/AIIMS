@@ -278,7 +278,10 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
       return;
     }
     if (resolved.viewMode === 'sets' && resolved.selectedDifficulty) {
-      if (resolved.canonicalParamsToReplace) {
+      // A running attempt keeps its id in the URL until the set list confirms it, because this
+      // runs again when the profile loads and must still find the attempt then.
+      const restoringAttempt = params.view === 'practice' && Boolean(params.attempt);
+      if (resolved.canonicalParamsToReplace && !restoringAttempt) {
         pushViewParams(resolved.canonicalParamsToReplace, { replace: true });
       }
       setSelectedDomain(resolved.selectedDomain);
@@ -289,9 +292,12 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
         resolved.selectedDifficulty,
         resolved.selectedDomain || undefined
       ).then((sets) => {
-        if (params.view !== 'practice' || !params.attempt || seq !== navSeqRef.current) return;
+        if (!restoringAttempt || seq !== navSeqRef.current) return;
         const running = sets.find((s) => s.activeAttemptId === params.attempt);
         if (running) void reopenActiveAttempt(running.id, params);
+        else if (resolved.canonicalParamsToReplace) {
+          pushViewParams(resolved.canonicalParamsToReplace, { replace: true });
+        }
       });
       return;
     }
@@ -775,7 +781,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                         }}
                       >
                         <Badge variant={activeTierCard.badgeVariant} size="sm">
-                          Set #{setCard.setNumber} · {setCard.difficulty}
+                          {setCard.difficulty}
                         </Badge>
                         <Badge variant={statusBadge.variant} size="sm">
                           {statusBadge.label}
@@ -1803,12 +1809,15 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
               }}
             >
               <div style={{ fontSize: '11px', color: 'var(--aiims-text-muted)', fontWeight: 700 }}>
-                TIME SPENT
+                TIME SPENT (ALL ATTEMPTS)
               </div>
               <div
                 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--aiims-text-heading)' }}
               >
                 {overview ? formatTimeHuman(overview.totalTimeSpentSeconds) : '0s'}
+              </div>
+              <div style={{ fontSize: '11px', color: 'var(--aiims-text-muted)' }}>
+                Includes unfinished and expired attempts
               </div>
             </div>
             <div

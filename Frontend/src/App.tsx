@@ -290,6 +290,13 @@ const AppContent: React.FC = () => {
     }
   }, [isDarkMode]);
   const [intendedRoute, setIntendedRoute] = useState<string | null>(null);
+  // Short message after a learner is sent away from a page they cannot open
+  const [accessNotice, setAccessNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!accessNotice) return;
+    const timer = window.setTimeout(() => setAccessNotice(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [accessNotice]);
   // Bumped on browser/history navigation so path-driven views (legal, 404, login) re-render
   const [, setLocationVersion] = useState(0);
   const navigatePublic = (path: string) => {
@@ -496,8 +503,21 @@ const AppContent: React.FC = () => {
         currentPath === '/market-tools' ||
         currentPath === '/tools'
       ) {
+        if (currentPath.startsWith('/staff')) {
+          setAccessNotice(
+            'You do not have access to the staff portal, so you were taken to your Home page.'
+          );
+        }
         window.history.replaceState(null, '', '/home');
         setActiveTabState('home');
+        setIntendedRoute(null);
+        return;
+      }
+
+      // The retired Growth Insights page now lives in My AI Profile
+      if (currentPath === '/growth-insights' || currentPath === '/insights') {
+        window.history.replaceState(null, '', '/analysis');
+        setActiveTabState('analysis');
         setIntendedRoute(null);
         return;
       }
@@ -996,6 +1016,43 @@ const AppContent: React.FC = () => {
             transition: 'padding 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
           }}
         >
+          {accessNotice && (
+            <div
+              role="status"
+              className="aiims-page-container"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+                marginBottom: '16px',
+                padding: '10px 14px',
+                borderRadius: '10px',
+                backgroundColor: 'var(--aiims-tint-amber-bg)',
+                border: '1px solid var(--aiims-tint-amber-border)',
+                color: 'var(--aiims-tint-amber-text)',
+                fontSize: '13px',
+                fontWeight: 600,
+              }}
+            >
+              <span>{accessNotice}</span>
+              <button
+                type="button"
+                onClick={() => setAccessNotice(null)}
+                aria-label="Dismiss message"
+                style={{
+                  border: 'none',
+                  background: 'none',
+                  color: 'inherit',
+                  cursor: 'pointer',
+                  fontSize: '16px',
+                  lineHeight: 1,
+                }}
+              >
+                ×
+              </button>
+            </div>
+          )}
           <ErrorBoundary onReset={() => setActiveTab('home')}>
             <Suspense fallback={<StaffPortalFallback />}>
               {(() => {
@@ -1902,7 +1959,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
                 cursor: 'pointer',
                 fontSize: '13px',
                 fontWeight: isDarkMode ? 700 : 500,
-                backgroundColor: isDarkMode ? 'var(--aiims-primary)' : 'transparent',
+                backgroundColor: isDarkMode ? 'var(--aiims-primary-solid)' : 'transparent',
                 color: isDarkMode ? '#ffffff' : 'var(--aiims-text-secondary)',
                 boxShadow: isDarkMode ? 'var(--aiims-shadow-card)' : 'none',
                 transition: 'all 0.2s ease',
@@ -2119,7 +2176,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
             style={{
               padding: '8px 14px',
               borderRadius: '8px',
-              backgroundColor: 'var(--aiims-primary)',
+              backgroundColor: 'var(--aiims-primary-solid)',
               color: '#ffffff',
               fontSize: '12px',
               fontWeight: 700,
@@ -2182,7 +2239,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
                   padding: '10px 18px',
                   borderRadius: '8px',
                   border: 'none',
-                  backgroundColor: 'var(--aiims-primary)',
+                  backgroundColor: 'var(--aiims-primary-solid)',
                   color: '#ffffff',
                   fontWeight: 700,
                   fontSize: '13px',

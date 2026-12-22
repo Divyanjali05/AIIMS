@@ -2054,35 +2054,48 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                         </button>
                       </div>
 
-                      {/* Dropdown Results */}
-                      {instituteDropdownOpen && instituteOptions.length > 0 && (
-                        <div className="institute-dropdown">
-                          {instituteOptions.map((opt) => (
-                            <div
-                              key={opt._id}
-                              className={`institute-item ${
-                                selectedInstitute?._id === opt._id ? 'selected' : ''
-                              }`}
-                              onClick={() => {
-                                setSelectedInstitute(opt);
-                                setInstituteDropdownOpen(false);
-                              }}
-                            >
-                              <div style={{ fontWeight: 600 }}>{opt.name}</div>
-                              {opt.city && (
-                                <div
-                                  style={{
-                                    fontSize: '11px',
-                                    color: 'var(--aiims-text-muted, #64748B)',
-                                  }}
-                                >
-                                  {opt.city}
-                                </div>
-                              )}
+                      {/* One letter is too short to search, so say so instead of listing every college */}
+                      {instituteDropdownOpen &&
+                        !selectedInstitute &&
+                        instituteQuery.trim().length === 1 && (
+                          <div className="institute-dropdown" role="status">
+                            <div style={{ padding: '10px 12px', fontSize: '13px' }}>
+                              Type at least 2 letters to search colleges.
                             </div>
-                          ))}
-                        </div>
-                      )}
+                          </div>
+                        )}
+
+                      {/* Dropdown Results */}
+                      {instituteDropdownOpen &&
+                        instituteOptions.length > 0 &&
+                        instituteQuery.trim().length !== 1 && (
+                          <div className="institute-dropdown">
+                            {instituteOptions.map((opt) => (
+                              <div
+                                key={opt._id}
+                                className={`institute-item ${
+                                  selectedInstitute?._id === opt._id ? 'selected' : ''
+                                }`}
+                                onClick={() => {
+                                  setSelectedInstitute(opt);
+                                  setInstituteDropdownOpen(false);
+                                }}
+                              >
+                                <div style={{ fontWeight: 600 }}>{opt.name}</div>
+                                {opt.city && (
+                                  <div
+                                    style={{
+                                      fontSize: '11px',
+                                      color: 'var(--aiims-text-muted, #64748B)',
+                                    }}
+                                  >
+                                    {opt.city}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       {/* No matches: point to the Other option instead of showing nothing */}
                       {instituteDropdownOpen &&
                         instituteOptions.length === 0 &&

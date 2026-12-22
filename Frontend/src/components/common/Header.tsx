@@ -40,6 +40,16 @@ import { rankPaletteItems } from '../../utils/paletteSearch';
 import { Button } from './Button';
 import { TabLink } from './TabLink';
 
+/** Address of the submission a review notification is about, or null for other notifications. */
+export function getNotificationSubmissionLink(notif: {
+  targetTab?: string;
+  submissionId?: string;
+}): string | null {
+  if (!notif.submissionId) return null;
+  if (notif.targetTab !== 'clarity' && notif.targetTab !== 'focus') return null;
+  return `/${notif.targetTab}?view=submissions&submission=${encodeURIComponent(notif.submissionId)}`;
+}
+
 /** Other screens dispatch this window event to open the notifications panel. */
 export const OPEN_NOTIFICATIONS_EVENT = 'aiims:open-notifications';
 
@@ -301,6 +311,12 @@ export const Header: React.FC<HeaderProps> = ({
     markNotificationRead(notif.id);
     if (notif.targetTab) {
       setActiveTab(notif.targetTab);
+      const link = getNotificationSubmissionLink(notif);
+      if (link) {
+        // The page reads its view from the URL, so this opens the submission itself
+        window.history.replaceState(null, '', link);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }
     }
     setShowNotifications(false);
   };
@@ -461,7 +477,9 @@ export const Header: React.FC<HeaderProps> = ({
                 fontWeight: 700,
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
+                minWidth: 0,
               }}
+              title={currentBreadcrumb.title}
             >
               {currentBreadcrumb.title}
             </span>
@@ -751,7 +769,7 @@ export const Header: React.FC<HeaderProps> = ({
                           fontWeight: 700,
                           padding: '1px 6px',
                           borderRadius: '10px',
-                          backgroundColor: 'var(--aiims-primary, #6366f1)',
+                          backgroundColor: 'var(--aiims-primary-solid)',
                           color: '#fff',
                         }}
                       >
@@ -814,14 +832,17 @@ export const Header: React.FC<HeaderProps> = ({
                             color: 'var(--aiims-text-heading, #0f172a)',
                             display: 'flex',
                             justifyContent: 'space-between',
+                            gap: '8px',
                           }}
                         >
-                          <span>{notif.title}</span>
+                          <span style={{ minWidth: 0 }}>{notif.title}</span>
                           <span
                             style={{
                               fontSize: '10px',
                               color: 'var(--aiims-text-muted, #94a3b8)',
                               fontWeight: 500,
+                              whiteSpace: 'nowrap',
+                              flexShrink: 0,
                             }}
                           >
                             {formatNotificationTime(notif.timestamp, notif.id)}
@@ -1362,7 +1383,7 @@ export const Header: React.FC<HeaderProps> = ({
                         padding: '8px 16px',
                         borderRadius: '8px',
                         border: 'none',
-                        backgroundColor: 'var(--aiims-primary, #6366f1)',
+                        backgroundColor: 'var(--aiims-primary-solid)',
                         color: '#ffffff',
                         fontSize: '13px',
                         fontWeight: 700,

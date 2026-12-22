@@ -119,7 +119,7 @@ export const AssessmentPromptSuggestions: React.FC<AssessmentPromptSuggestionsPr
               width: '40px',
               height: '40px',
               borderRadius: '12px',
-              backgroundColor: 'var(--aiims-primary)',
+              backgroundColor: 'var(--aiims-primary-solid)',
               color: '#ffffff',
               display: 'flex',
               alignItems: 'center',

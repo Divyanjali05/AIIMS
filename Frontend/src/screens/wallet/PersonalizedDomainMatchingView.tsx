@@ -233,16 +233,11 @@ export const PersonalizedDomainMatchingView: React.FC<PersonalizedDomainMatching
               size="sm"
               onClick={() => onAddTool({ id: item.toolId, name: item.name, category: item.domain })}
               disabled={isAdded}
+              // The button lays out its icon and label in one centred row
+              icon={isAdded ? <Check size={13} /> : <Plus size={13} />}
+              iconPosition="left"
             >
-              {isAdded ? (
-                <>
-                  <Check size={13} style={{ marginRight: '4px' }} /> In Toolkit
-                </>
-              ) : (
-                <>
-                  <Plus size={13} style={{ marginRight: '4px' }} /> Add to Toolkit
-                </>
-              )}
+              {isAdded ? 'In Toolkit' : 'Add to Toolkit'}
             </Button>
           </div>
         </div>

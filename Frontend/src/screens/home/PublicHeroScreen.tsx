@@ -198,7 +198,7 @@ export const PublicHeroScreen: React.FC<PublicHeroScreenProps> = ({ onStartJourn
           boxSizing: 'border-box',
           transition: 'background-color 0.25s ease, border-color 0.25s ease',
         }}
-        className="aiims-header-container"
+        className="aiims-header-container aiims-public-header"
       >
         <div
           style={{

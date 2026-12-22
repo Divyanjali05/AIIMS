@@ -44,6 +44,8 @@ export interface AppNotification {
   message: string;
   timestamp: string;
   targetTab: string;
+  /** Set on review notifications, so a click opens that submission. */
+  submissionId?: string;
   read: boolean;
 }
 

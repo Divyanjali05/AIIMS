@@ -520,7 +520,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 fontWeight: 700,
                                 padding: '1px 5px',
                                 borderRadius: '4px',
-                                backgroundColor: 'var(--aiims-primary, #6366f1)',
+                                backgroundColor: 'var(--aiims-primary-solid)',
                                 color: '#ffffff',
                               }}
                             >

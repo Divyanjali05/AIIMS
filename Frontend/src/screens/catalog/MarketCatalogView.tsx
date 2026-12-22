@@ -438,7 +438,9 @@ export const MarketCatalogView: React.FC<MarketCatalogViewProps> = ({ onNavigate
                       borderRadius: '8px',
                       border: '1px solid',
                       borderColor: isSelected ? 'var(--aiims-primary)' : 'var(--aiims-border-card)',
-                      backgroundColor: isSelected ? 'var(--aiims-primary)' : 'var(--aiims-bg-card)',
+                      backgroundColor: isSelected
+                        ? 'var(--aiims-primary-solid)'
+                        : 'var(--aiims-bg-card)',
                       color: isSelected ? '#ffffff' : 'var(--aiims-text-secondary)',
                       fontSize: '12px',
                       fontWeight: isSelected ? 800 : 600,

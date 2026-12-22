@@ -370,7 +370,9 @@ export const IntelligentToolMatchingSection: React.FC<IntelligentToolMatchingSec
                       border: isSelected
                         ? '1px solid var(--aiims-primary)'
                         : '1px solid var(--aiims-border-card)',
-                      backgroundColor: isSelected ? 'var(--aiims-primary)' : 'var(--aiims-bg-card)',
+                      backgroundColor: isSelected
+                        ? 'var(--aiims-primary-solid)'
+                        : 'var(--aiims-bg-card)',
                       color: isSelected ? '#ffffff' : 'var(--aiims-text-secondary)',
                       fontSize: '12px',
                       fontWeight: isSelected ? 800 : 600,

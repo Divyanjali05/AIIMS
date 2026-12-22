@@ -38,6 +38,13 @@ export const getScoreLabel = (stage: ReviewStage): string =>
   stage === 'evaluated' ? 'Final Score' : 'AI Score';
 
 /**
+ * Names the score by where it came from: a revision request is scored by the evaluator, so its
+ * score is the evaluator's, not the AI's.
+ */
+export const getScoreSourceLabel = (stage: ReviewStage, reviewedByEvaluator: boolean): string =>
+  stage === 'evaluated' ? 'Final Score' : reviewedByEvaluator ? 'Evaluator Score' : 'AI Score';
+
+/**
  * Counts used by the status filters and summary cards. They always add up to the total:
  * a revision request is neither awaiting review nor evaluated (BUG-036).
  */

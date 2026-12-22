@@ -270,7 +270,9 @@ const ResourceList: React.FC<{
                   </span>
                 )}
                 <span style={{ minWidth: 0, flex: 1 }}>
-                  <span className="aiims-reader-list-title">{m.title}</span>
+                  <span className="aiims-reader-list-title" title={m.title}>
+                    {m.title}
+                  </span>
                   <span className="aiims-reader-list-meta">
                     {isVideo
                       ? m.durationLabel || (youTubeId ? 'YouTube' : format)

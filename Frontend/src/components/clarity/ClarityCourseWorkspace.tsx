@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { draftKeyFor } from '../../utils/draftStorage';
 import {
   ArrowLeft,
@@ -36,6 +36,7 @@ import { ModalOverlay } from '../common/ModalOverlay';
 import { ClarityResourceViewer } from './ClarityResourceViewer';
 import { countWords, parseWordRange } from '../../utils/wordRange';
 import { sanitizeExternalNavigationUrl } from '../../utils/urlSecurity';
+import { pushViewParams, readViewParams } from '../../utils/viewParams';
 
 const ASSIGNMENT_STATUS_LABEL: Record<string, string> = {
   submitted: 'Waiting for review',
@@ -222,8 +223,14 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
   // Materials opened in this visit, shown as "Opened" before the course data is reloaded
   const [openedMaterialIds, setOpenedMaterialIds] = useState<Set<string>>(() => new Set());
 
+  // The open material is kept in the URL (?material=<id>): refresh reopens it, and browser Back
+  // returns to the course page instead of leaving the course
+  const materialPushedRef = useRef(false);
   const handleOpenMaterial = async (mat: ClarityCourseMaterialItem) => {
     setMaterialFileError(null);
+    const alreadyViewing = Boolean(readViewParams().material);
+    pushViewParams({ ...readViewParams(), material: mat.id }, { replace: alreadyViewing });
+    if (!alreadyViewing) materialPushedRef.current = true;
     setViewingMaterial(mat);
     setOpenedMaterialIds((prev) => (prev.has(mat.id) ? prev : new Set(prev).add(mat.id)));
     if (course) {
@@ -239,6 +246,35 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
       }
     }
   };
+
+  const closeMaterial = () => {
+    setViewingMaterial(null);
+    if (!readViewParams().material) return;
+    if (materialPushedRef.current) {
+      materialPushedRef.current = false;
+      window.history.back();
+    } else {
+      pushViewParams({ ...readViewParams(), material: null }, { replace: true });
+    }
+  };
+
+  // Back/Forward and refresh: show the material the URL names, or the course page
+  const courseMaterials = course?.materials;
+  useEffect(() => {
+    const syncFromUrl = () => {
+      const id = readViewParams().material;
+      if (!id) {
+        materialPushedRef.current = false;
+        setViewingMaterial(null);
+        return;
+      }
+      const found = courseMaterials?.find((m) => m.id === id);
+      if (found) setViewingMaterial((open) => (open?.id === found.id ? open : found));
+    };
+    syncFromUrl();
+    window.addEventListener('popstate', syncFromUrl);
+    return () => window.removeEventListener('popstate', syncFromUrl);
+  }, [courseMaterials]);
 
   const handleMarkMaterialComplete = async (mat: ClarityCourseMaterialItem) => {
     if (!course) return;
@@ -269,8 +305,19 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
     ? activeQuiz.questions.filter((qq) => !quizAnswers[qq.id]).length
     : 0;
 
+  // Set at once, unlike state, so two clicks in the same instant send one request
+  const quizSubmitLockRef = useRef(false);
+  const quizScoreRef = useRef<HTMLDivElement>(null);
+  // The score appears at the top of the window, so bring it into view and to keyboard focus
+  useEffect(() => {
+    if (!quizResult) return;
+    quizScoreRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    quizScoreRef.current?.focus({ preventScroll: true });
+  }, [quizResult]);
+
   const handleSubmitQuiz = async () => {
-    if (!activeQuiz || unansweredQuizCount > 0) return;
+    if (!activeQuiz || unansweredQuizCount > 0 || quizSubmitLockRef.current) return;
+    quizSubmitLockRef.current = true;
     setQuizSubmitting(true);
     setQuizError(null);
     try {
@@ -284,6 +331,7 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
     } catch (err: unknown) {
       setQuizError(err instanceof Error ? err.message : 'Quiz submission failed.');
     } finally {
+      quizSubmitLockRef.current = false;
       setQuizSubmitting(false);
     }
   };
@@ -408,7 +456,7 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
         courseTitle={course.title}
         formatLabel={describeFormat(viewingMaterial)}
         onSelect={handleOpenMaterial}
-        onBack={() => setViewingMaterial(null)}
+        onBack={closeMaterial}
         onMarkComplete={handleMarkMaterialComplete}
         isMarking={markingMaterialId === viewingMaterial.id}
         isDownloading={downloadingMaterialId === viewingMaterial.id}
@@ -1043,7 +1091,8 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
             </h2>
           </div>
           <span style={{ fontSize: '12.5px', color: 'var(--aiims-text-secondary)' }}>
-            Select a level to launch its prompt engineering challenges (1st question per level free)
+            Select a level to launch its prompt engineering challenges (first question free at each
+            difficulty level, counted across all courses)
           </span>
         </div>
 
@@ -1278,11 +1327,19 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
               )}
               {quizResult && (
                 <div
+                  ref={quizScoreRef}
+                  tabIndex={-1}
+                  role="status"
+                  data-testid="quiz-score"
                   style={{
                     padding: '12px 14px',
                     borderRadius: '10px',
-                    backgroundColor: quizResult.passed ? '#dcfce7' : '#fef3c7',
-                    color: quizResult.passed ? '#166534' : '#92400e',
+                    backgroundColor: quizResult.passed
+                      ? 'var(--aiims-tint-emerald-bg)'
+                      : 'var(--aiims-tint-amber-bg)',
+                    color: quizResult.passed
+                      ? 'var(--aiims-tint-emerald-text)'
+                      : 'var(--aiims-tint-amber-text)',
                     fontSize: '13.5px',
                     fontWeight: 700,
                   }}

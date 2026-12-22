@@ -20,6 +20,7 @@ import { ModalOverlay } from '../common/ModalOverlay';
 import { Surface } from '../common/Surface';
 import { Button } from '../common/Button';
 import { Badge } from '../common/Badge';
+import { FormattedText } from '../common/FormattedText';
 
 interface FocusTimedWorkspaceProps {
   session: FocusSetActiveSessionResponse;
@@ -299,7 +300,7 @@ export const FocusTimedWorkspace: React.FC<FocusTimedWorkspaceProps> = ({
               {session.set.difficulty.toUpperCase()}
             </Badge>
             <span style={{ fontSize: '14px', fontWeight: 800, color: 'var(--aiims-text-heading)' }}>
-              Set #{session.set.setNumber} · {session.set.title}
+              {session.set.title}
             </span>
             <Badge variant="purple" size="sm">
               Question {currentIdx + 1} / {questions.length}
@@ -694,7 +695,9 @@ export const FocusTimedWorkspace: React.FC<FocusTimedWorkspaceProps> = ({
                   }}
                 >
                   <strong style={{ color: '#7c3aed' }}>AI Sandbox Preview Output:</strong>
-                  <div style={{ marginTop: '6px' }}>{previewOutput}</div>
+                  <div style={{ marginTop: '6px' }}>
+                    <FormattedText text={previewOutput} />
+                  </div>
                 </div>
               )}
             </div>

@@ -184,6 +184,40 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ content, height 
         flushTable(`table-${idx}`);
       }
 
+      // Horizontal rules: ---, *** or ___
+      if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+        elements.push(
+          <hr
+            key={`hr-${idx}`}
+            style={{
+              border: 'none',
+              borderTop: '1px solid var(--aiims-border-card, #e2e8f0)',
+              margin: '16px 0',
+            }}
+          />
+        );
+        continue;
+      }
+
+      // Fourth to sixth level headings
+      const minorHeading = trimmed.match(/^#{4,6}\s+(.*)$/);
+      if (minorHeading) {
+        elements.push(
+          <h4
+            key={`h4-${idx}`}
+            style={{
+              fontSize: '14px',
+              fontWeight: 700,
+              color: '#334155',
+              margin: '12px 0 6px',
+            }}
+          >
+            {formatInline(minorHeading[1])}
+          </h4>
+        );
+        continue;
+      }
+
       // Headings
       if (trimmed.startsWith('# ')) {
         elements.push(

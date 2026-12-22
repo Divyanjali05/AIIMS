@@ -325,7 +325,7 @@ export const LegalScreen: React.FC<LegalScreenProps> = ({
                 gap: '8px',
                 padding: '10px 18px',
                 borderRadius: '10px',
-                backgroundColor: 'var(--aiims-primary, #5B4BFF)',
+                backgroundColor: 'var(--aiims-primary-solid)',
                 color: '#ffffff',
                 fontSize: '13px',
                 fontWeight: 700,
@@ -494,7 +494,10 @@ const TermsOfServiceContent: React.FC = () => {
         </h2>
         <ul style={{ fontSize: '14px', color: 'var(--aiims-text-body)', paddingLeft: '20px' }}>
           <li>You are responsible for maintaining the confidentiality of your credentials.</li>
-          <li>Staff accounts are required to configure multi-factor authentication (TOTP).</li>
+          <li>
+            Staff accounts are expected to set up multi-factor authentication (TOTP). Once it is set
+            up, every staff sign-in asks for the authenticator code.
+          </li>
           <li>
             You must not perform automated scraping, prompt injection attacks, denial-of-service
             attempts, or reverse engineering of the platform.

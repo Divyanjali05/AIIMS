@@ -19,7 +19,15 @@ export const assessmentHistoryQuerySchema = z.object({
     }),
   type: z.enum(['all', 'diagnostic', 'clarity', 'focus', 'submission']).optional().default('all'),
   status: z
-    .enum(['all', 'completed', 'in_progress', 'pending_review', 'abandoned'])
+    .enum([
+      'all',
+      'completed',
+      'in_progress',
+      'pending_review',
+      'abandoned',
+      'evaluated',
+      'revision_requested',
+    ])
     .optional()
     .default('all'),
   startDate: z.string().optional(),

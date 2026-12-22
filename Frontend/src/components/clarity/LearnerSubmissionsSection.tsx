@@ -19,12 +19,13 @@ import { apiClient } from '../../api/client';
 import { SubmissionItem, RubricScores, RUBRIC_CRITERIA_LIST } from '../../types';
 import { Button } from '../common/Button';
 import { formatDate } from '../../utils/formatDate';
+import { readViewParams } from '../../utils/viewParams';
 import { FormattedText, toPlainText } from '../common/FormattedText';
 import {
   REVIEW_STAGE_LABEL,
   countByReviewStage,
   getReviewStage,
-  getScoreLabel,
+  getScoreSourceLabel,
   isEvaluated,
 } from '../../utils/submissionStatus';
 
@@ -484,7 +485,9 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<'all' | 'evaluated' | 'pending'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'evaluated' | 'pending' | 'revision'>(
+    'all'
+  );
 
   const fetchSubmissions = async () => {
     setLoading(true);
@@ -567,13 +570,39 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
     }, 2000);
   };
 
+  // A notification link (?submission=<id>) opens that submission and scrolls to it
+  const linkedSubmissionId = readViewParams().submission || null;
+  useEffect(() => {
+    if (!linkedSubmissionId) return;
+    if (!submissions.some((s) => String(s._id || s.id) === linkedSubmissionId)) return;
+    setStatusFilter('all');
+    setExpandedId(linkedSubmissionId);
+    const timer = window.setTimeout(() => {
+      const card = document.getElementById(`submission-${linkedSubmissionId}`);
+      card?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      card?.focus({ preventScroll: true });
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [linkedSubmissionId, submissions]);
+
   // Filter submissions by status tab
   const filteredSubmissions = useMemo(() => {
     if (statusFilter === 'all') return submissions;
-    return submissions.filter((s) => isEvaluated(s.status) === (statusFilter === 'evaluated'));
+    // Same stages as the counts, so every submission is in exactly one tab
+    const wanted =
+      statusFilter === 'evaluated'
+        ? 'evaluated'
+        : statusFilter === 'revision'
+          ? 'revision_requested'
+          : 'awaiting_review';
+    return submissions.filter((s) => getReviewStage(s.status) === wanted);
   }, [submissions, statusFilter]);
 
-  const { evaluated: evaluatedCount, pending: pendingCount } = countByReviewStage(submissions);
+  const {
+    evaluated: evaluatedCount,
+    pending: pendingCount,
+    revisionRequested: revisionCount,
+  } = countByReviewStage(submissions);
   const moduleLabel =
     moduleFilter === 'FOCUS' ? 'Focus' : moduleFilter === 'CLARITY' ? 'Clarity' : '';
 
@@ -703,6 +732,28 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                 }}
               >
                 Pending ({pendingCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusFilter('revision')}
+                style={{
+                  border: 'none',
+                  borderRadius: '6px',
+                  padding: '4px 10px',
+                  fontSize: '11.5px',
+                  fontWeight: statusFilter === 'revision' ? 700 : 500,
+                  backgroundColor:
+                    statusFilter === 'revision' ? 'var(--aiims-bg-card)' : 'transparent',
+                  color:
+                    statusFilter === 'revision'
+                      ? 'var(--aiims-tint-rose-text)'
+                      : 'var(--aiims-text-secondary)',
+                  boxShadow: statusFilter === 'revision' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                {REVIEW_STAGE_LABEL.revision_requested} ({revisionCount})
               </button>
             </div>
           )}
@@ -917,7 +968,9 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
               <span>
                 {statusFilter === 'evaluated'
                   ? `No evaluated submissions yet. ${pendingCount} ${pendingCount === 1 ? 'submission is' : 'submissions are'} still pending.`
-                  : 'Nothing is pending. All your submissions have been evaluated.'}
+                  : statusFilter === 'revision'
+                    ? 'No submission needs revision.'
+                    : 'Nothing is awaiting review.'}
               </span>
               <Button variant="outline" size="sm" onClick={() => setStatusFilter('all')}>
                 Show All Submissions
@@ -942,6 +995,8 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
             return (
               <div
                 key={subId}
+                id={`submission-${subId}`}
+                tabIndex={-1}
                 style={{
                   backgroundColor: 'var(--aiims-bg-card)',
                   border: isCurrentTask
@@ -1099,7 +1154,11 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                       >
                         <Star size={12} fill="currentColor" />
                         <span>
-                          {getScoreLabel(stage)}: {feedbackInfo.scoreSummary.percentage}%
+                          {getScoreSourceLabel(
+                            stage,
+                            stage === 'revision_requested' && Boolean(feedbackInfo.evaluatorName)
+                          )}
+                          : {feedbackInfo.scoreSummary.percentage}%
                         </span>
                       </div>
                     )}

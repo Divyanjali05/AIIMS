@@ -1,5 +1,10 @@
 import { AITool, RequirementProfile, ToolMatchResult } from '../../types';
 
+/** Internal values such as "presentation_slides" read as "presentation slides". */
+export function toDisplayLabel(value: string): string {
+  return value.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
 /**
  * Explanation Service — Generates evidence-backed natural language explanations for tool recommendations.
  * Avoids keyword-matching jargon and explains exact capability, task, output, and verification alignment.
@@ -32,7 +37,7 @@ export class ExplanationService {
 
     // 3. Desired Output Alignment
     if (profile.desiredOutput) {
-      whyMatches.push(`Matches output requirements for ${profile.desiredOutput.toLowerCase()}`);
+      whyMatches.push(`Matches your output: ${toDisplayLabel(profile.desiredOutput)}`);
     }
 
     // 4. Constraint & Pricing Highlights

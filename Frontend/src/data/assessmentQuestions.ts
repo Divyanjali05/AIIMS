@@ -18,6 +18,8 @@ export interface QuestionData {
   minScale?: number;
   maxScale?: number;
   minLabel?: string;
+  /** One short label per point of a 1–5 scale, when Disagree…Agree does not fit the question. */
+  scaleLabels?: [string, string, string, string, string];
   maxLabel?: string;
   requiredSelections?: number;
   minSelections?: number;
@@ -251,6 +253,13 @@ export const ASSESSMENT_QUESTIONS: QuestionData[] = [
     maxScale: 5,
     minLabel: 'Struggle significantly — My workflow heavily depends on AI',
     maxLabel: 'Continue confidently — My workflow remains unaffected',
+    scaleLabels: [
+      'Struggle significantly',
+      'Struggle a little',
+      'Somewhat affected',
+      'Mostly unaffected',
+      'Continue confidently',
+    ],
   },
   {
     id: 5,
@@ -643,6 +652,7 @@ export const ASSESSMENT_QUESTIONS: QuestionData[] = [
     maxScale: 5,
     minLabel: 'Hesitant — I prefer sticking to established traditional methods',
     maxLabel: 'Eager — I rapidly experiment and integrate new capabilities',
+    scaleLabels: ['Hesitant', 'Cautious', 'Open', 'Comfortable', 'Eager'],
   },
   {
     id: 22,

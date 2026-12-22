@@ -1280,8 +1280,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                       lineHeight: 1.5,
                     }}
                   >
-                    If two-factor authentication is enabled on your account, you will be asked for
-                    your 6-digit authenticator code after your password.
+                    Staff accounts are expected to set up two-factor authentication. Once it is set
+                    up, you will be asked for your 6-digit authenticator code after your password.
                   </p>
                 )}
               </div>

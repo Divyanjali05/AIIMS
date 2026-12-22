@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { CheckCircle2, X, ShieldCheck, AlertCircle, Sparkles } from 'lucide-react';
 import { Surface } from '../../components/common/Surface';
 import { Button } from '../../components/common/Button';
+import { ModalOverlay } from '../../components/common/ModalOverlay';
 import { apiClient } from '../../api/client';
 import { AITool } from '../../types';
 
@@ -52,22 +53,14 @@ export const UsageConfirmationModal: React.FC<UsageConfirmationModalProps> = ({
     }
   };
 
+  // The shared overlay closes on Escape and stops the page behind from scrolling
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="confirm-modal-title"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        backgroundColor: 'rgba(15, 23, 42, 0.65)',
-        backdropFilter: 'blur(4px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 1050,
-        padding: '16px',
-      }}
+    <ModalOverlay
+      label="Confirm Tool Usage"
+      onClose={onClose}
+      busy={isSubmitting}
+      closeOnBackdrop={false}
+      zIndex={1050}
     >
       <Surface
         variant="bordered"
@@ -298,6 +291,6 @@ export const UsageConfirmationModal: React.FC<UsageConfirmationModalProps> = ({
           </div>
         </form>
       </Surface>
-    </div>
+    </ModalOverlay>
   );
 };

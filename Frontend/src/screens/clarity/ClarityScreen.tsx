@@ -88,6 +88,9 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
   // Selected Level & Questions state
   const [activeLevel, setActiveLevel] = useState<ClarityCourseLevelSummary | null>(null);
   const [levelQuestions, setLevelQuestions] = useState<ClarityQuestionSummary[]>([]);
+  const [levelPricing, setLevelPricing] = useState<{ isFree: boolean; costAC: number } | null>(
+    null
+  );
   const [loadingLevelQuestions, setLoadingLevelQuestions] = useState(false);
   const [levelQuestionsError, setLevelQuestionsError] = useState<string | null>(null);
 
@@ -187,6 +190,11 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
         const questions: ClarityQuestionSummary[] = res.questions;
         levelQuestionsRef.current = { levelId: lvl.id, questions };
         setLevelQuestions(questions);
+        setLevelPricing(
+          typeof res.costPerSubmission === 'number'
+            ? { isFree: Boolean(res.isFirstAttemptFree), costAC: res.costPerSubmission }
+            : null
+        );
         return questions;
       }
       setLevelQuestions([]);
@@ -485,9 +493,6 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
               {activeLevel.legacyTopic ? ` (${activeLevel.legacyTopic})` : ''}
             </span>
           </div>
-          <Button variant="outline" size="sm" onClick={() => goToLevel(activeLevel.id)}>
-            Back to {activeLevel.title} Questions
-          </Button>
         </div>
 
         <ClarityQuestionDetailView
@@ -497,6 +502,8 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
           questionNumber={qIndex >= 0 ? qIndex + 1 : 1}
           totalInLevel={levelQuestions.length || activeLevel.questionCount || 10}
           onBackToQuestions={() => goToLevel(activeLevel.id)}
+          backLabel={`Back to ${activeLevel.title} Questions`}
+          submissionPricing={levelPricing}
           onStarted={() => {
             // Progress starts with a challenge, not with opening a stream or level to look at it
             if (!streamDetail || !selectedCourseId) return;
@@ -573,7 +580,6 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
           levelDetails={activeLevel}
           questions={levelQuestions}
           onSelectQuestion={(q) => goToLevel(activeLevel.id, q.questionId)}
-          onBackToDashboard={() => goToStream(activeStreamSlug, selectedCourseId)}
           userId={state.profile?.id || 'learner'}
           isLoading={loadingLevelQuestions}
           error={levelQuestionsError}

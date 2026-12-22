@@ -131,7 +131,7 @@ export const Button: React.FC<ButtonProps> = ({
       case 'primary':
       default:
         return {
-          backgroundColor: '#6366f1',
+          backgroundColor: 'var(--aiims-primary-solid, #4f46e5)',
           color: '#ffffff',
           border: 'none',
           boxShadow: '0 4px 0 #4338ca, 0 6px 18px rgba(99, 102, 241, 0.3)',

@@ -439,6 +439,7 @@ export const CreditsScreen: React.FC = () => {
             style={{
               display: 'flex',
               alignItems: 'center',
+              flexWrap: 'wrap',
               gap: '8px',
               paddingTop: '12px',
               borderTop: '1px solid var(--aiims-border-subtle, #ede9fe)',
@@ -451,7 +452,7 @@ export const CreditsScreen: React.FC = () => {
                 fontWeight: 600,
               }}
             >
-              Rank Metric:
+              XP Rank:
             </span>
             <span
               style={{
@@ -461,6 +462,9 @@ export const CreditsScreen: React.FC = () => {
               }}
             >
               {getRankMetric(xpBalance, state.profile?.stage)}
+            </span>
+            <span style={{ fontSize: '11px', color: 'var(--aiims-text-muted, #64748b)' }}>
+              (from your XP; the Stage above is your step in the learning journey)
             </span>
           </div>
         </Card>

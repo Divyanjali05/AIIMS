@@ -54,9 +54,11 @@
   --aiims-text-body: #334155;
   --aiims-text-primary: #0f172a;
   --aiims-text-secondary: #475569;
-  --aiims-text-muted: #64748b;
+  --aiims-text-muted: #5b6577;
   --aiims-text-subtle: #94a3b8;
   --aiims-primary: #6366f1;
+  /* Filled surfaces with white text (buttons, selected tabs, avatars): at least 4.5:1 */
+  --aiims-primary-solid: #4f46e5;
   --aiims-primary-hover: #4f46e5;
   --aiims-primary-light: #eef2ff;
   --aiims-primary-text: #4338ca;
@@ -195,9 +197,12 @@
   --aiims-text-body: #cbd5e1;
   --aiims-text-primary: #f8fafc;
   --aiims-text-secondary: #94a3b8;
-  --aiims-text-muted: #94a3b8;
+  --aiims-text-muted: #a3afc2;
   --aiims-text-subtle: #64748b;
-  --aiims-primary: #818cf8;
+  --aiims-primary: #8b95fa;
+  --aiims-primary-solid: #4f46e5;
+  /* Undefined before, so boxes using it kept their light fallback colour in dark mode */
+  --aiims-bg-subtle: var(--aiims-bg-card-subtle);
   --aiims-primary-hover: #6366f1;
   --aiims-primary-light: rgba(99, 102, 241, 0.2);
   --aiims-primary-text: #c7d2fe;
@@ -337,6 +342,11 @@ body {
   font-family: 'Plus Jakarta Sans', 'Inter', 'Nunito', sans-serif;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
+}
+
+/* One font for every page's main heading, the one the shared page header uses */
+h1 {
+  font-family: 'Fredoka', 'Outfit', sans-serif;
 }
 
 /* Browsers give form controls their own font (Arial, or monospace for multi-line inputs) */
@@ -688,6 +698,10 @@ html {
   .aiims-header-container {
     padding: 0 12px !important;
   }
+  /* The landing page header has no fixed height, so it keeps its vertical padding */
+  .aiims-header-container.aiims-public-header {
+    padding: 12px !important;
+  }
 
   /* Off-canvas mobile sidebar */
   .aiims-sidebar-desktop {
@@ -924,6 +938,14 @@ html {
   .aiims-quick-nav {
     display: none !important;
   }
+  /* Without the middle navigation the page name gets all the room left of the search box,
+     and a long name ends with "…" instead of running under it */
+  .aiims-header-container {
+    grid-template-columns: minmax(0, 1fr) auto !important;
+  }
+  .aiims-breadcrumb > :not(:last-child) {
+    flex-shrink: 0;
+  }
 }
 
 @media (max-width: 640px) {
@@ -1006,12 +1028,13 @@ html {
   display: none;
 }
 
-/* Phones: fade the right edge so a tab strip reads as scrollable rather than cut off (BUG-039) */
-@media (max-width: 640px) {
+/* Phones and tablets: fade the right edge so a tab strip reads as scrollable rather than cut
+   off. The fade covers only the end padding, so a strip whose tabs all fit is not dimmed. */
+@media (max-width: 1023px) {
   .aiims-tab-strip {
-    -webkit-mask-image: linear-gradient(to right, #000 85%, transparent);
-    mask-image: linear-gradient(to right, #000 85%, transparent);
-    padding-right: 32px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+    padding-right: 40px;
   }
 }
 
@@ -1695,7 +1718,12 @@ body {
   font-weight: 700;
   line-height: 1.35;
   color: var(--aiims-text-heading);
-  overflow-wrap: anywhere;
+  /* Wrap between words and stop at two lines; the full title is in its tooltip */
+  overflow-wrap: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .aiims-reader-list-meta {
   display: block;

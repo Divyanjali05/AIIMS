@@ -226,6 +226,12 @@ export function getFeatureAccess(rawFeatureId: string, state: LearnerState): Fea
       const unlocked = isWalletUnlocked(state);
       const completedCount = getCompletedQuestionsCount(state);
       if (!unlocked) {
+        // The button leads to the first step that is open, not to another locked page
+        const nextStep = !isAssessmentCompleted
+          ? { unlockAction: 'Start Baseline Assessment', targetTab: 'assessment' }
+          : !isAnalysisViewed
+            ? { unlockAction: 'View My AI Profile', targetTab: 'analysis' }
+            : { unlockAction: 'Practice in Clarity', targetTab: 'clarity' };
         return {
           featureId: 'wallet',
           name: 'AI Wallet',
@@ -233,8 +239,7 @@ export function getFeatureAccess(rawFeatureId: string, state: LearnerState): Fea
           visible: true,
           unlocked: false,
           reason: `AI Wallet unlocks after completing at least ${MIN_COMPLETED_QUESTIONS_FOR_WALLET} questions across Clarity and Focus (${completedCount} of ${MIN_COMPLETED_QUESTIONS_FOR_WALLET} completed).`,
-          unlockAction: 'Practice in Clarity',
-          targetTab: 'clarity',
+          ...nextStep,
           requiredConditions: [
             `At least ${MIN_COMPLETED_QUESTIONS_FOR_WALLET} question attempts in Clarity and Focus (${completedCount}/${MIN_COMPLETED_QUESTIONS_FOR_WALLET})`,
           ],

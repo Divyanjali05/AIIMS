@@ -146,6 +146,11 @@ interface AssessmentRecord {
   [key: string]: any;
 }
 
+/** A Clarity or Focus record whose rubric marks come from the AI pre-check, not an evaluator. */
+export function isProvisionalRecord(record: Pick<AssessmentRecord, 'reviewStage'>): boolean {
+  return record.reviewStage === 'awaiting_review' || record.reviewStage === 'revision_requested';
+}
+
 /**
  * What can still be done with a history record. Work that is already submitted is locked, so it
  * can be opened but not resumed.
@@ -1078,7 +1083,11 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                       {focusData?.todayCompletedSessions ??
                         overviewData?.focusSummary?.todayCompletedSessions ??
                         0}{' '}
-                      Sets Completed
+                      {(focusData?.todayCompletedSessions ??
+                        overviewData?.focusSummary?.todayCompletedSessions ??
+                        0) === 1
+                        ? 'Set Completed'
+                        : 'Sets Completed'}
                     </div>
                   </div>
                   <Flame size={32} style={{ opacity: 0.7 }} />
@@ -1121,7 +1130,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                       width: '42px',
                       height: '42px',
                       borderRadius: '50%',
-                      backgroundColor: 'var(--aiims-primary)',
+                      backgroundColor: 'var(--aiims-primary-solid)',
                       color: '#ffffff',
                       display: 'flex',
                       alignItems: 'center',
@@ -1637,7 +1646,9 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                   >
                     <option value="all">All Statuses</option>
                     <option value="completed">Completed</option>
+                    <option value="evaluated">Evaluated</option>
                     <option value="pending_review">Awaiting Review</option>
+                    <option value="revision_requested">Revision Needed</option>
                     <option value="in_progress">In Progress</option>
                     <option value="abandoned">Abandoned</option>
                   </select>
@@ -2099,8 +2110,10 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                       Evaluation Summary
                     </h4>
                     <p style={{ margin: 0, color: 'var(--aiims-text-body)', lineHeight: 1.5 }}>
-                      {selectedRecordDetail.rubricSummary ||
-                        'Standard automated rubric assessment.'}
+                      {isProvisionalRecord(selectedRecordDetail)
+                        ? 'Provisional AI feedback, not final. An evaluator has not finished reviewing this submission.'
+                        : selectedRecordDetail.rubricSummary ||
+                          'Standard automated rubric assessment.'}
                     </p>
                   </div>
 
@@ -2113,7 +2126,9 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                           color: 'var(--aiims-text-heading)',
                         }}
                       >
-                        Rubric Performance Breakdown
+                        {isProvisionalRecord(selectedRecordDetail)
+                          ? 'Provisional AI Rubric (not final)'
+                          : 'Rubric Performance Breakdown'}
                       </h4>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                         {selectedRecordDetail.rubrics.map((r: any, idx: number) => (

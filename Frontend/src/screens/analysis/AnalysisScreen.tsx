@@ -388,8 +388,8 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <Sparkles size={24} color="var(--aiims-primary)" />
-                <div>
+                <Sparkles size={24} color="var(--aiims-primary)" style={{ flexShrink: 0 }} />
+                <div style={{ minWidth: 0 }}>
                   <h3
                     style={{
                       margin: '0 0 2px',

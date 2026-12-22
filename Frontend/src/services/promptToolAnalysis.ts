@@ -58,9 +58,14 @@ const ROLE_AUDIENCE_REGEX =
 const OUTPUT_FORMAT_REGEX =
   /\b(format|output|markdown|json|table|bullet points?|numbered list|csv|code snippet|yaml|html|step-by-step|as a list|in a table|in paragraphs?|headers?|schema:|columns?)\b/i;
 
+// The format the answer should come back in ("output the results as a Markdown table"), which
+// is preferred over format words that describe the input ("our dataset (CSV format)")
+const OUTPUT_FORMAT_PHRASE_REGEX =
+  /\b(?:output|format|return|present|respond|reply|deliver|give|show|structure)\w*\b(?:\s+(?:the|your|all|me|it|this|results?|response|answer|findings|output|them)){0,3}\s+(?:as|in|into|using)\s+(?:an?\s+|the\s+)?((?:markdown\s+)?tables?|markdown|json(?:\s+object)?|csv|yaml|html|numbered\s+list|bullet(?:ed)?\s+(?:list|points)|bullet\s+points?|code\s+snippets?|paragraphs?)\b/i;
+
 // Patterns for Constraints & Negative Boundaries
 const CONSTRAINTS_REGEX =
-  /\b(do not|must not|don't|limit to|maximum of|at most|under \d+|concise|strictly|without using|tone:|avoid|keep it under|no more than|only include|restrictions?|constraints?|requirements?)\b/i;
+  /\b(do not|must not|don't|limit(?:\s+(?:the|your|it|this|response|answer|output|reply|length|summary)){0,3}\s+to\s+\d+(?:\s+\w+)?|limit to|maximum of|max(?:imum)?\s+\d+|at most|under \d+|\d+\s+words?\s+(?:or\s+(?:less|fewer)|max(?:imum)?)|concise|strictly|without using|tone:|avoid|keep it under|no more than|only include|restrictions?|constraints?|requirements?)\b/i;
 
 // Patterns for Few-Shot Examples
 const EXAMPLES_REGEX =
@@ -278,7 +283,8 @@ export function scorePrompt(text: string): PromptAnalysisResult {
   }
 
   // Criterion 4: Output Format (15 pts)
-  const formatMatch = trimmed.match(OUTPUT_FORMAT_REGEX);
+  const outputPhrase = trimmed.match(OUTPUT_FORMAT_PHRASE_REGEX);
+  const formatMatch = outputPhrase ? [outputPhrase[1]] : trimmed.match(OUTPUT_FORMAT_REGEX);
   let formatScore = 0;
   let formatFeedback = '';
   if (formatMatch) {

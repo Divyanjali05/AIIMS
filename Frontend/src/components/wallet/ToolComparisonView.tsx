@@ -534,7 +534,7 @@ export const ToolComparisonView: React.FC<ToolComparisonViewProps> = ({
                   aria-label="Filter tools to add"
                   value={toolFilterQuery}
                   onChange={(e) => setToolFilterQuery(e.target.value)}
-                  placeholder="Filter tools (e.g. copilot, gemini)..."
+                  placeholder="Filter tools…"
                   style={{
                     padding: '6px 10px 6px 28px',
                     borderRadius: '8px',
@@ -600,7 +600,7 @@ export const ToolComparisonView: React.FC<ToolComparisonViewProps> = ({
                       handleAddCustomTool();
                     }
                   }}
-                  placeholder="+ Add new tool (e.g. Antigravity)..."
+                  placeholder="+ Add a tool…"
                   style={{
                     padding: '6px 10px',
                     borderRadius: '8px',

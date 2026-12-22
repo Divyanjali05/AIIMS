@@ -93,7 +93,7 @@ export const NotFoundScreen: React.FC<NotFoundScreenProps> = ({
             onClick={onGoHome}
             style={{
               ...buttonBase,
-              background: 'var(--aiims-primary, #5B4BFF)',
+              background: 'var(--aiims-primary-solid)',
               color: '#ffffff',
               border: 'none',
             }}

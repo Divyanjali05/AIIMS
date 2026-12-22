@@ -2157,6 +2157,8 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
               }.${effectiveRewardAmount > 0 ? ` +${effectiveRewardAmount} AC credited to your AI Wallet.` : ''}`,
               timestamp: now.toISOString(),
               targetTab: moduleLabel === 'Focus' ? 'focus' : 'clarity',
+              // Opens this submission from the notification, not only the module's home page
+              submissionId: submission.id,
               read: false,
             };
             await tx.user.update({
@@ -2475,6 +2477,7 @@ export const adminCorrectSubmission = async (req: AuthenticatedRequest, res: Res
             message: `Your ${modLabel} evaluation was updated by Admin (${finalScore}%). Reason: ${correctionReason}`,
             timestamp: now.toISOString(),
             targetTab: modLabel === 'Focus' ? 'focus' : 'clarity',
+            submissionId: submission.id,
             read: false,
           };
           await tx.user.update({

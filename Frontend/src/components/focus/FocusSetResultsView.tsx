@@ -38,6 +38,10 @@ export const FocusSetResultsView: React.FC<FocusSetResultsViewProps> = ({
 }) => {
   const { attempt, set, previousAttempts } = results;
   const passed = attempt.score >= set.passingScore;
+  // Written answers go to the evaluator queue, so their AI marks are not final yet
+  const scoreIsProvisional = attempt.questionResults.some(
+    (qr) => qr.isAnswered && qr.questionType !== 'MCQ'
+  );
 
   return (
     <div
@@ -111,7 +115,7 @@ export const FocusSetResultsView: React.FC<FocusSetResultsViewProps> = ({
                   fontWeight: 700,
                 }}
               >
-                {set.difficulty} · Set #{set.setNumber} · Attempt #{attempt.attemptNumber}
+                {set.difficulty} · Attempt #{attempt.attemptNumber}
               </span>
             </div>
             <h1
@@ -149,12 +153,19 @@ export const FocusSetResultsView: React.FC<FocusSetResultsViewProps> = ({
                 opacity: 0.85,
               }}
             >
-              Final Score
+              {scoreIsProvisional ? 'AI Score (provisional)' : 'Final Score'}
             </div>
             <div style={{ fontSize: '34px', fontWeight: 800, lineHeight: 1.15 }}>
               {attempt.score}%
             </div>
             <div style={{ fontSize: '12px', opacity: 0.9 }}>Accuracy: {attempt.accuracyPct}%</div>
+            {scoreIsProvisional && (
+              <div
+                style={{ fontSize: '11.5px', opacity: 0.9, marginTop: '4px', maxWidth: '190px' }}
+              >
+                Written answers are awaiting evaluator review.
+              </div>
+            )}
           </div>
         </div>
       </div>

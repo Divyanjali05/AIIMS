@@ -192,7 +192,14 @@ export interface AssessmentHistoryOptions {
   page?: number;
   limit?: number;
   type?: 'all' | 'diagnostic' | 'clarity' | 'focus' | 'submission';
-  status?: 'all' | 'completed' | 'in_progress' | 'pending_review' | 'abandoned';
+  status?:
+    | 'all'
+    | 'completed'
+    | 'in_progress'
+    | 'pending_review'
+    | 'abandoned'
+    | 'evaluated'
+    | 'revision_requested';
   startDate?: string;
   endDate?: string;
 }
@@ -202,6 +209,17 @@ const HISTORY_STATUS_BY_STAGE: Record<SubmissionStage, HistoricalAssessmentRecor
   revision_requested: 'in_progress',
   evaluated: 'completed',
 };
+
+/** The status a history row shows, which is also what the status filter matches. */
+export function getDisplayedHistoryStatus(record: {
+  status: HistoricalAssessmentRecord['status'];
+  reviewStage?: SubmissionStage;
+}): string {
+  if (record.reviewStage === 'evaluated') return 'evaluated';
+  if (record.reviewStage === 'revision_requested') return 'revision_requested';
+  if (record.reviewStage === 'awaiting_review') return 'pending_review';
+  return record.status;
+}
 
 export class JourneyService {
   /**
@@ -726,7 +744,9 @@ export class JourneyService {
     }
 
     if (query.status && query.status !== 'all') {
-      filtered = filtered.filter((r) => r.status === query.status);
+      // Filter by the status the table shows: reviewed work is "Evaluated" or "Revision Needed",
+      // not "Completed" or "In Progress"
+      filtered = filtered.filter((r) => getDisplayedHistoryStatus(r) === query.status);
     }
 
     if (query.startDate) {

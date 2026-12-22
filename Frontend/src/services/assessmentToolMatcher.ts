@@ -28,12 +28,42 @@ export interface AssessmentToolInsights {
   suggestedTools: AssessmentPromptMatch[];
 }
 
-/** True for a prompt that says something: short or repeated filler text cannot be matched. */
-export const isSubstantivePrompt = (text: string): boolean => {
+/** Different real words in a text; one letter repeated ("aaaa") is not a word. */
+export const countDistinctWords = (text: string): number => {
   const words = (text.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || []).filter(
     (word) => !/^(.)\1+$/u.test(word)
   );
-  return text.trim().length >= 20 && new Set(words).size >= 4;
+  return new Set(words).size;
+};
+
+/** True for a prompt that says something: short or repeated filler text cannot be matched. */
+export const isSubstantivePrompt = (text: string): boolean =>
+  text.trim().length >= 20 && countDistinctWords(text) >= 4;
+
+/**
+ * Older accounts have tools auto-added with the note "Matched Challenge 11/12 … Prompt" even when
+ * that answer was too short to match. Returns whether the claimed match is real and the note to
+ * show, with the real reason when it is not.
+ */
+export const describeAssessmentToolNote = (
+  note: string | undefined,
+  prompts: { architecturePrompt: string; prototypePrompt: string },
+  customTags: string[] = []
+): { note: string | undefined; isPromptMatch: boolean } => {
+  const claim = (note || '').match(/Matched Challenge (11|12)\b/i);
+  if (!claim) {
+    return {
+      note,
+      isPromptMatch:
+        /assessment/i.test(note || '') || customTags.some((t) => t.includes('assessment')),
+    };
+  }
+  const answer = claim[1] === '11' ? prompts.architecturePrompt : prompts.prototypePrompt;
+  if (isSubstantivePrompt(answer || '')) return { note, isPromptMatch: true };
+  return {
+    note: `Added from your assessment as a general suggestion. Your Challenge ${claim[1]} answer was too short to match against.`,
+    isPromptMatch: false,
+  };
 };
 
 const GENERAL_SUGGESTION = {

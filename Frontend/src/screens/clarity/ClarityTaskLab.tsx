@@ -30,6 +30,9 @@ export const ClarityTaskLab: React.FC<ClarityTaskLabProps> = () => {
   // Data states
   const [levels, setLevels] = useState<ClarityLearningLevel[]>([]);
   const [questions, setQuestions] = useState<ClarityQuestionSummary[]>([]);
+  const [levelPricing, setLevelPricing] = useState<{ isFree: boolean; costAC: number } | null>(
+    null
+  );
   const [progressSummary, setProgressSummary] = useState<ClarityProgressSummary | null>(null);
   const [loadingLevels, setLoadingLevels] = useState<boolean>(true);
   const [levelsError, setLevelsError] = useState<string | null>(null);
@@ -107,6 +110,11 @@ export const ClarityTaskLab: React.FC<ClarityTaskLabProps> = () => {
       const res = await apiClient.getClarityLevelQuestions(levelTopic);
       if (res?.success && Array.isArray(res.questions)) {
         setQuestions(res.questions);
+        setLevelPricing(
+          typeof res.costPerSubmission === 'number'
+            ? { isFree: Boolean(res.isFirstAttemptFree), costAC: res.costPerSubmission }
+            : null
+        );
       } else {
         setQuestionsError(
           res?.error || `Failed to load questions for ${levelTopic}. Please try again.`
@@ -315,6 +323,7 @@ export const ClarityTaskLab: React.FC<ClarityTaskLabProps> = () => {
         questionNumber={questionIndex >= 0 ? questionIndex + 1 : 1}
         totalInLevel={questions.length || 10}
         onBackToQuestions={handleBackToQuestions}
+        submissionPricing={levelPricing}
         onSubmitSuccess={async () => {
           await loadLevelsAndProgress();
           if (selectedLevel) await loadLevelQuestions(selectedLevel);

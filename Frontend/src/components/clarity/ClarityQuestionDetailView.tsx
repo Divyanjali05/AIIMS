@@ -25,6 +25,7 @@ import { useLearner } from '../../context/LearnerContext';
 import { formatTime } from '../../utils/formatDate';
 import { draftKeyFor } from '../../utils/draftStorage';
 import { FormattedText } from '../common/FormattedText';
+import { countDistinctWords } from '../../services/assessmentToolMatcher';
 import {
   REVIEW_STAGE_LABEL,
   getReviewStage,
@@ -34,6 +35,21 @@ import {
 
 /** Shortest prompt that can be run or submitted; the server applies the same limit. */
 const MIN_PROMPT_LENGTH = 15;
+const MIN_DISTINCT_WORDS = 4;
+
+/** "This submission costs 15 AC. Balance after: 85 AC." or the free wording; null when unknown. */
+export function describeSubmissionCost(
+  pricing: { isFree: boolean; costAC: number } | null | undefined,
+  balance: number | null | undefined
+): string | null {
+  if (!pricing) return null;
+  if (pricing.isFree || pricing.costAC <= 0) return 'This submission is free (0 AC).';
+  const after =
+    typeof balance === 'number'
+      ? ` Balance after: ${Math.max(0, balance - pricing.costAC)} AC.`
+      : '';
+  return `This submission costs ${pricing.costAC} AC.${after} No AC is charged if the AI pre-check cannot run.`;
+}
 /** Same limit the server applies to Clarity run and submit requests. */
 const MAX_PROMPT_LENGTH = 5000;
 
@@ -48,6 +64,10 @@ interface ClarityQuestionDetailViewProps {
   onStarted?: () => void;
   onPrevQuestion?: () => void;
   onNextQuestion?: () => void;
+  /** Server price of the next submission in this level, when the level list provided it. */
+  submissionPricing?: { isFree: boolean; costAC: number } | null;
+  /** Label of the single back button, e.g. "Back to Beginner Questions". */
+  backLabel?: string;
 }
 
 export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps> = ({
@@ -60,8 +80,11 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
   onStarted,
   onPrevQuestion,
   onNextQuestion,
+  submissionPricing,
+  backLabel = 'Back to Level Questions',
 }) => {
   const {
+    state: learnerState,
     completeClarityTopic,
     saveClarityTaskResult,
     refreshLearnerState,
@@ -126,6 +149,10 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
     feedback?: string;
   } | null>(null);
   const [startRetry, setStartRetry] = useState(0);
+  // Price of submitting, from the server: the level list first, then the opened challenge
+  const [pricing, setPricing] = useState<{ isFree: boolean; costAC: number } | null>(
+    submissionPricing ?? null
+  );
   // Shown in the AI Output Preview, next to the Run Prompt button that caused it
   const [runError, setRunError] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -136,9 +163,13 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
   onStartedRef.current = onStarted;
 
   const promptLength = userAnswer.trim().length;
+  const costNote = describeSubmissionCost(pricing, learnerState.credits.balance);
   const isPromptTooLong = promptLength > MAX_PROMPT_LENGTH;
   // A valid prompt is between the minimum and the server's maximum length
-  const isPromptLongEnough = promptLength >= MIN_PROMPT_LENGTH && !isPromptTooLong;
+  // The assessment's rule: a real answer has at least four different words
+  const hasEnoughWords = countDistinctWords(userAnswer) >= MIN_DISTINCT_WORDS;
+  const isPromptLongEnough =
+    promptLength >= MIN_PROMPT_LENGTH && hasEnoughWords && !isPromptTooLong;
 
   // Difficulty badge styling
   const difficultyBadge = {
@@ -179,6 +210,9 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
         if (res.success) {
           setAssignmentId(res.assignmentId);
           setStartState('started');
+          if (typeof res.submissionCost === 'number') {
+            setPricing({ isFree: Boolean(res.isFirstAttemptFree), costAC: res.submissionCost });
+          }
 
           const isTaskLocked = Boolean(
             res.isLocked ||
@@ -288,6 +322,11 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
         const timeStr = formatTime(new Date());
         setDraftSavedAt(timeStr);
         setHasStoredDraft(true);
+      } else {
+        // Clearing the editor deletes the draft, so the old text does not come back
+        localStorage.removeItem(draftStorageKey);
+        setDraftSavedAt(null);
+        setHasStoredDraft(false);
       }
     }, 1200);
 
@@ -302,6 +341,9 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
       if (!res.success) throw new Error('The challenge could not be opened.');
       setAssignmentId(res.assignmentId);
       setStartState('started');
+      if (typeof res.submissionCost === 'number') {
+        setPricing({ isFree: Boolean(res.isFirstAttemptFree), costAC: res.submissionCost });
+      }
       onStartedRef.current?.();
       return res.assignmentId;
     } catch (err: any) {
@@ -426,7 +468,7 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
       setErrorMessage(
         isPromptTooLong
           ? `Your ${responseNoun} is too long. Shorten it to ${MAX_PROMPT_LENGTH.toLocaleString()} characters or fewer before submitting.`
-          : 'Please write a substantive response (at least 15 characters) before submitting.'
+          : `Please write a real ${responseNoun} (at least ${MIN_PROMPT_LENGTH} characters and ${MIN_DISTINCT_WORDS} different words) before submitting.`
       );
       setShowConfirmModal(false);
       return;
@@ -574,7 +616,7 @@ export const ClarityQuestionDetailView: React.FC<ClarityQuestionDetailViewProps>
               }}
             >
               <ArrowLeft size={16} />
-              <span>Back to Level Questions</span>
+              <span>{backLabel}</span>
             </button>
 
             {/* Prev / Next Challenge Quick Navigation */}
@@ -1327,7 +1369,9 @@ Include:
               ? `(${(promptLength - MAX_PROMPT_LENGTH).toLocaleString()} over the limit)`
               : isPromptLongEnough
                 ? '✓ Valid length'
-                : `(Min ${MIN_PROMPT_LENGTH} required)`}
+                : promptLength >= MIN_PROMPT_LENGTH
+                  ? `(Write a real ${responseNoun}: at least ${MIN_DISTINCT_WORDS} different words)`
+                  : `(Min ${MIN_PROMPT_LENGTH} required)`}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
@@ -1690,6 +1734,19 @@ Include:
               Submit your solution for certified evaluator review. Once submitted, your response
               will be locked.
             </p>
+            {costNote && (
+              <p
+                data-testid="clarity-submission-cost"
+                style={{
+                  margin: '6px 0 0',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  color: 'var(--aiims-text-heading)',
+                }}
+              >
+                {costNote}
+              </p>
+            )}
           </div>
 
           {/* Next to the button that caused it, where the learner is looking */}
@@ -1773,6 +1830,23 @@ Include:
               Are you ready to submit your {responseNoun} for certified evaluator review? Once
               submitted, your solution will be locked.
             </p>
+            {costNote && (
+              <p
+                data-testid="clarity-submission-cost-dialog"
+                style={{
+                  margin: '0 0 16px',
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  border: '1px solid var(--aiims-border-card)',
+                  fontSize: '13.5px',
+                  fontWeight: 700,
+                  color: 'var(--aiims-text-heading)',
+                  lineHeight: 1.5,
+                }}
+              >
+                {costNote}
+              </p>
+            )}
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
               <button

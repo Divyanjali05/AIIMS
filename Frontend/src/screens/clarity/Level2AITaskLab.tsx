@@ -596,7 +596,7 @@ export const Level2AITaskLab: React.FC<Level2AITaskLabProps> = ({ topicName, onT
                 width: '32px',
                 height: '32px',
                 borderRadius: '8px',
-                backgroundColor: 'var(--aiims-primary)',
+                backgroundColor: 'var(--aiims-primary-solid)',
                 color: '#ffffff',
                 display: 'flex',
                 alignItems: 'center',

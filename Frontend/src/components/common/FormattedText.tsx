@@ -14,6 +14,7 @@ export const renderInline = (line: string): React.ReactNode =>
 /** One-line preview of Markdown text, without its markers. */
 export const toPlainText = (text?: string | null): string =>
   (text || '')
+    .replace(/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/gm, '')
     .replace(/^\s*(#{1,6}|[-*])\s+/gm, '')
     .replace(/\*\*|__|`/g, '')
     .replace(/(?<![\w*])\*([^\s*][^*\n]*)\*(?![\w*])/g, '$1')
@@ -38,6 +39,14 @@ export const FormattedText: React.FC<{ text?: string | null }> = ({ text }) => {
             <div key={i} style={{ fontFamily: 'ui-monospace, Menlo, Consolas, monospace' }}>
               {line || '\u00A0'}
             </div>
+          );
+        }
+        if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+          return (
+            <hr
+              key={i}
+              style={{ border: 'none', borderTop: '1px solid currentColor', opacity: 0.25 }}
+            />
           );
         }
         const heading = line.match(/^\s*#{1,6}\s+(.*)$/);

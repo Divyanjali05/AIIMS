@@ -645,7 +645,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                   padding: '11px 16px',
                   borderRadius: '10px',
                   border: 'none',
-                  backgroundColor: 'var(--aiims-primary, #6366f1)',
+                  backgroundColor: 'var(--aiims-primary-solid)',
                   color: '#ffffff',
                   fontSize: '13.5px',
                   fontWeight: 700,
@@ -824,7 +824,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                   fontWeight: 800,
                   color: 'var(--aiims-text-heading, #0f172a)',
                   margin: '0 0 12px',
-                  fontFamily: "'Plus Jakarta Sans', sans-serif",
+                  fontFamily: "'Fredoka', 'Outfit', sans-serif",
                   lineHeight: 1.25,
                   letterSpacing: '-0.6px',
                 }}
@@ -903,8 +903,8 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                   onClick={() => setStage('QUESTION')}
                 >
                   {hasSavedProgress
-                    ? `Resume Assessment (${answeredQuestionsCount}/25 Done) →`
-                    : 'Begin Assessment Expedition →'}
+                    ? `Resume Assessment (${answeredQuestionsCount}/25 Done)`
+                    : 'Begin Assessment Expedition'}
                 </Button>
 
                 {hasSavedProgress && (
@@ -1699,7 +1699,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
               fontWeight: 800,
               color: 'var(--aiims-text-heading, #0f172a)',
               margin: '0 0 10px',
-              fontFamily: "'Plus Jakarta Sans', sans-serif",
+              fontFamily: "'Fredoka', 'Outfit', sans-serif",
               letterSpacing: '-0.5px',
             }}
           >
@@ -2334,13 +2334,16 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
 
       case 'scale': {
         const val = typeof currentAnswer === 'number' ? currentAnswer : 0;
-        const scaleDescriptions: Record<number, string> = {
-          1: activeQuestion.minLabel || 'Strongly Disagree',
-          2: 'Disagree',
-          3: 'Neutral',
-          4: 'Agree',
-          5: activeQuestion.maxLabel || 'Strongly Agree',
-        };
+        const custom = activeQuestion.scaleLabels;
+        const scaleDescriptions: Record<number, string> = custom
+          ? { 1: custom[0], 2: custom[1], 3: custom[2], 4: custom[3], 5: custom[4] }
+          : {
+              1: activeQuestion.minLabel || 'Strongly Disagree',
+              2: 'Disagree',
+              3: 'Neutral',
+              4: 'Agree',
+              5: activeQuestion.maxLabel || 'Strongly Agree',
+            };
 
         return (
           <div role="radiogroup" aria-label={activeQuestion.title} style={{ padding: '8px 0' }}>
@@ -2388,12 +2391,12 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                     <span style={{ fontSize: '20px', fontWeight: 800, lineHeight: 1 }}>{num}</span>
                     <span
                       style={{
-                        fontSize: '10px',
+                        fontSize: '11.5px',
                         fontWeight: 700,
                         marginTop: '4px',
                         color: isSelected
                           ? activeStation.themeColor
-                          : 'var(--aiims-text-muted, #94a3b8)',
+                          : 'var(--aiims-text-secondary, #64748b)',
                         textAlign: 'center',
                         lineHeight: 1.1,
                       }}

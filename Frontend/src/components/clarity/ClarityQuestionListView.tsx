@@ -30,7 +30,8 @@ interface ClarityQuestionListViewProps {
   levelDetails?: { title: string; subtitle?: string; description?: string; difficulty: string };
   questions: ClarityQuestionSummary[];
   onSelectQuestion: (question: ClarityQuestionSummary) => void;
-  onBackToDashboard: () => void;
+  /** Leave out when the page already has its own back button. */
+  onBackToDashboard?: () => void;
   userId?: string;
   isLoading?: boolean;
   error?: string | null;
@@ -160,25 +161,29 @@ export const ClarityQuestionListView: React.FC<ClarityQuestionListViewProps> = (
             gap: '12px',
           }}
         >
-          <button
-            type="button"
-            onClick={onBackToDashboard}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              border: 'none',
-              background: 'none',
-              color: '#4f46e5',
-              fontSize: '13px',
-              fontWeight: 700,
-              cursor: 'pointer',
-              padding: '2px 0',
-            }}
-          >
-            <ArrowLeft size={16} />
-            <span>Back to Clarity Dashboard</span>
-          </button>
+          {onBackToDashboard ? (
+            <button
+              type="button"
+              onClick={onBackToDashboard}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                border: 'none',
+                background: 'none',
+                color: '#4f46e5',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                padding: '2px 0',
+              }}
+            >
+              <ArrowLeft size={16} />
+              <span>Back to Clarity Dashboard</span>
+            </button>
+          ) : (
+            <span />
+          )}
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <span
