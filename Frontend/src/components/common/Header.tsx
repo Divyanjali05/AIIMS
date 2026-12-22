@@ -40,14 +40,32 @@ import { rankPaletteItems } from '../../utils/paletteSearch';
 import { Button } from './Button';
 import { TabLink } from './TabLink';
 
+/** Notifications sent before they carried a submissionId still name it in their own id. */
+const SUBMISSION_IN_NOTIFICATION_ID = [/^eval-notif-(.+)$/, /^admin-correct-notif-(.+)-v\d+$/];
+
+const reviewStatusFromTitle = (title?: string): 'revision' | 'evaluated' | null => {
+  if (/^Revision Requested\b/i.test(title || '')) return 'revision';
+  if (/^Evaluation (Finalized|Updated)\b/i.test(title || '')) return 'evaluated';
+  return null;
+};
+
 /** Address of the submission a review notification is about, or null for other notifications. */
 export function getNotificationSubmissionLink(notif: {
+  id?: string;
+  title?: string;
   targetTab?: string;
   submissionId?: string;
 }): string | null {
-  if (!notif.submissionId) return null;
   if (notif.targetTab !== 'clarity' && notif.targetTab !== 'focus') return null;
-  return `/${notif.targetTab}?view=submissions&submission=${encodeURIComponent(notif.submissionId)}`;
+  const submissionId =
+    notif.submissionId ||
+    SUBMISSION_IN_NOTIFICATION_ID.map((pattern) => pattern.exec(notif.id || '')?.[1]).find(Boolean);
+  if (submissionId) {
+    return `/${notif.targetTab}?view=submissions&submission=${encodeURIComponent(submissionId)}`;
+  }
+  // Without any id, My Submissions opens on the status the notification is about
+  const status = reviewStatusFromTitle(notif.title);
+  return status ? `/${notif.targetTab}?view=submissions&status=${status}` : null;
 }
 
 /** Other screens dispatch this window event to open the notifications panel. */
@@ -908,8 +926,8 @@ export const Header: React.FC<HeaderProps> = ({
                   width: '30px',
                   height: '30px',
                   borderRadius: '50%',
-                  backgroundColor: 'var(--aiims-accent-glow, #e0e7ff)',
-                  color: 'var(--aiims-primary, #4f46e5)',
+                  backgroundColor: 'var(--aiims-primary-light, #e0e7ff)',
+                  color: 'var(--aiims-primary-text, #4338ca)',
                   fontWeight: 800,
                   fontSize: '12.5px',
                   display: 'flex',

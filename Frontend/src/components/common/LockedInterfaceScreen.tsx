@@ -353,7 +353,7 @@ export const LockedInterfaceScreen: React.FC<LockedInterfaceScreenProps> = ({
                   fontWeight: 900,
                   color: 'var(--aiims-text-heading, #0f172a)',
                   margin: '0 0 6px',
-                  fontFamily: "'Plus Jakarta Sans', sans-serif",
+                  fontFamily: "'Fredoka', 'Outfit', sans-serif",
                 }}
               >
                 {currentConfig.name} is Locked
@@ -429,7 +429,7 @@ export const LockedInterfaceScreen: React.FC<LockedInterfaceScreenProps> = ({
               fontWeight: 800,
               color: 'var(--aiims-text-heading, #0f172a)',
               margin: 0,
-              fontFamily: "'Plus Jakarta Sans', sans-serif",
+              fontFamily: "'Fredoka', 'Outfit', sans-serif",
             }}
           >
             How Unlocking Works

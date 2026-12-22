@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { WebGLBoundary, isWebGLAvailable } from './WebGLBoundary';
 import { Hero2DFallback } from './Hero2DFallback';
+import { readableText } from '../../utils/readableText';
 
 const LazyAssessment3DScene = React.lazy(() => import('./Assessment3DScene'));
 
@@ -158,7 +159,7 @@ export const Assessment3DVisual: React.FC<Assessment3DVisualProps> = ({
           border: `1px solid ${isDarkMode ? 'rgba(255, 255, 255, 0.12)' : 'rgba(99, 102, 241, 0.2)'}`,
           fontSize: '11px',
           fontWeight: 700,
-          color: stationThemeColor,
+          color: readableText(stationThemeColor, isDarkMode),
           pointerEvents: 'none',
         }}
       >
@@ -213,7 +214,7 @@ export const Assessment3DVisual: React.FC<Assessment3DVisualProps> = ({
             border: `1px solid ${isDarkMode ? 'rgba(255, 255, 255, 0.12)' : 'rgba(99, 102, 241, 0.18)'}`,
             fontSize: '10.5px',
             fontWeight: 800,
-            color: isDarkMode ? '#6ee7b7' : '#059669',
+            color: isDarkMode ? '#6ee7b7' : '#047857',
           }}
         >
           {answeredCount}/25 Calibrated

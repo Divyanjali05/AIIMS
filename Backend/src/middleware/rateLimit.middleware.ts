@@ -124,10 +124,28 @@ export const registrationRateLimiter = createRateLimiter({
 
 // Registration step 1 email check. It reveals no more than POST /auth/register already does,
 // but is bounded per IP so it cannot be used to sweep addresses quickly.
+export const EMAIL_CHECKS_PER_NETWORK = 20;
+export const EMAIL_CHECKS_PER_ADDRESS = 5;
 export const emailAvailabilityRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 30,
+  max: EMAIL_CHECKS_PER_NETWORK,
   message: 'Too many email checks. Please try again later.',
+});
+
+/** Counts checks of one address from any network, keyed by the normalised email. */
+export const emailCheckAddressKey = (req: Request): string => {
+  const email = (req.body as { email?: unknown } | undefined)?.email;
+  return typeof email === 'string' && email.trim()
+    ? `email:${email.trim().toLowerCase()}`
+    : getTrustedClientIp(req);
+};
+
+// The same address checked again and again is probing, not a learner retyping a typo
+export const emailAddressCheckRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: EMAIL_CHECKS_PER_ADDRESS,
+  message: 'Too many checks for this email. Please try again in a few minutes.',
+  keyGenerator: emailCheckAddressKey,
 });
 
 // 1c. Email OTP Verify & Resend Rate Limiters (dedicated strict per-IP bounds)

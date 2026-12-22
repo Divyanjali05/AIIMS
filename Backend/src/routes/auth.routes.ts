@@ -5,6 +5,7 @@ import {
   loginRateLimiter,
   registrationRateLimiter,
   emailAvailabilityRateLimiter,
+  emailAddressCheckRateLimiter,
   otpVerifyRateLimiter,
   otpResendRateLimiter,
   accountDeletionRateLimiter,
@@ -47,6 +48,7 @@ router.post('/auth/register', registrationRateLimiter, validateBody(registerSche
 router.post(
   '/auth/email-available',
   emailAvailabilityRateLimiter,
+  emailAddressCheckRateLimiter,
   validateBody(emailAvailabilitySchema),
   checkEmailAvailability
 );

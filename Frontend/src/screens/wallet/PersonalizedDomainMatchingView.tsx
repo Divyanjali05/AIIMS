@@ -271,7 +271,7 @@ export const PersonalizedDomainMatchingView: React.FC<PersonalizedDomainMatching
                 borderRadius: '10px',
                 border: 'none',
                 backgroundColor: isActive
-                  ? 'var(--aiims-primary, #6366f1)'
+                  ? 'var(--aiims-primary-solid, #4f46e5)'
                   : 'var(--aiims-bg-card, #ffffff)',
                 color: isActive ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
                 fontWeight: isActive ? 800 : 600,

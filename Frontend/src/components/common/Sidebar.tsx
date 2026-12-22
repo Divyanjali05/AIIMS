@@ -324,8 +324,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : 'transparent',
                           color: isActive
                             ? levelColor
-                              ? levelColor.accent
-                              : 'var(--aiims-primary, #6366f1)'
+                              ? levelColor.text
+                              : 'var(--aiims-primary-text, #4338ca)'
                             : item.locked
                               ? 'var(--aiims-text-muted, #94a3b8)'
                               : 'var(--aiims-text-secondary, #334155)',
@@ -456,7 +456,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   padding: '2px 6px',
                                   borderRadius: '6px',
                                   backgroundColor: isActive
-                                    ? 'var(--aiims-primary, #6366f1)'
+                                    ? 'var(--aiims-primary-solid, #4f46e5)'
                                     : 'var(--aiims-border-subtle, #ede9fe)',
                                   color: isActive ? '#ffffff' : 'var(--aiims-primary, #4338ca)',
                                   lineHeight: 1,
@@ -559,8 +559,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               width: '34px',
               height: '34px',
               borderRadius: '50%',
-              backgroundColor: 'var(--aiims-accent-glow, #e0e7ff)',
-              color: 'var(--aiims-primary, #4f46e5)',
+              backgroundColor: 'var(--aiims-primary-light, #e0e7ff)',
+              color: 'var(--aiims-primary-text, #4338ca)',
               border: '1px solid var(--aiims-border-card, #c7d2fe)',
               fontWeight: 800,
               fontSize: '13px',
@@ -595,8 +595,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 width: '32px',
                 height: '32px',
                 borderRadius: '50%',
-                backgroundColor: 'var(--aiims-accent-glow, #e0e7ff)',
-                color: 'var(--aiims-primary, #4f46e5)',
+                backgroundColor: 'var(--aiims-primary-light, #e0e7ff)',
+                color: 'var(--aiims-primary-text, #4338ca)',
                 border: '1px solid var(--aiims-border-card, #c7d2fe)',
                 fontWeight: 800,
                 fontSize: '13px',

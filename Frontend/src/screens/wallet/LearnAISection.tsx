@@ -424,7 +424,7 @@ export const LearnAISection: React.FC<LearnAISectionProps> = ({
                       ? '1px solid var(--aiims-primary, #0f172a)'
                       : '1px solid var(--aiims-border-card, #e2e8f0)',
                     backgroundColor: isActive
-                      ? 'var(--aiims-primary, #0f172a)'
+                      ? 'var(--aiims-primary-solid, #4f46e5)'
                       : 'var(--aiims-bg-card-subtle, #f8fafc)',
                     color: isActive ? '#ffffff' : 'var(--aiims-text-body, #334155)',
                     fontSize: '13px',

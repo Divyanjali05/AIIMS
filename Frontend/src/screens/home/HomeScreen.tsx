@@ -206,16 +206,29 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
             style={{
               fontSize: '11px',
               fontWeight: 700,
-              color: '#64748b',
+              color: 'var(--aiims-text-muted, #5b6577)',
               textTransform: 'uppercase',
             }}
           >
             AI Credits &amp; XP
           </div>
-          <div style={{ fontSize: '20px', fontWeight: 800, color: '#4f46e5', marginTop: '4px' }}>
+          <div
+            style={{
+              fontSize: '20px',
+              fontWeight: 800,
+              color: 'var(--aiims-primary-text, #4338ca)',
+              marginTop: '4px',
+            }}
+          >
             {state.credits?.balance ?? state.profile?.aiimsCredits ?? 0} AC
           </div>
-          <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+          <div
+            style={{
+              fontSize: '11.5px',
+              color: 'var(--aiims-text-muted, #5b6577)',
+              marginTop: '2px',
+            }}
+          >
             {state.profile?.xpPoints ?? 0} XP earned →
           </div>
         </button>
@@ -242,7 +255,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
             style={{
               fontSize: '11px',
               fontWeight: 700,
-              color: '#64748b',
+              color: 'var(--aiims-text-muted, #5b6577)',
               textTransform: 'uppercase',
             }}
           >
@@ -267,7 +280,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
                 ? 'In Progress'
                 : 'Not Started'}
           </div>
-          <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+          <div
+            style={{
+              fontSize: '11.5px',
+              color: 'var(--aiims-text-muted, #5b6577)',
+              marginTop: '2px',
+            }}
+          >
             {state.assessment?.status === 'completed'
               ? 'Completed. View AI Profile →'
               : 'Start diagnostic →'}
@@ -294,16 +313,29 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
             style={{
               fontSize: '11px',
               fontWeight: 700,
-              color: '#64748b',
+              color: 'var(--aiims-text-muted, #5b6577)',
               textTransform: 'uppercase',
             }}
           >
             Clarity &amp; Focus
           </div>
-          <div style={{ fontSize: '18px', fontWeight: 800, color: '#0284c7', marginTop: '4px' }}>
+          <div
+            style={{
+              fontSize: '18px',
+              fontWeight: 800,
+              color: 'var(--aiims-tint-sky-text, #0369a1)',
+              marginTop: '4px',
+            }}
+          >
             {practiceCounts.clarity} Clarity • {practiceCounts.focus} Focus
           </div>
-          <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+          <div
+            style={{
+              fontSize: '11.5px',
+              color: 'var(--aiims-text-muted, #5b6577)',
+              marginTop: '2px',
+            }}
+          >
             {hasPracticed ? 'Continue' : 'Start'} prompt practice →
           </div>
         </button>
@@ -328,7 +360,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
             style={{
               fontSize: '11px',
               fontWeight: 700,
-              color: '#64748b',
+              color: 'var(--aiims-text-muted, #5b6577)',
               textTransform: 'uppercase',
             }}
           >

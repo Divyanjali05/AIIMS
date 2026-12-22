@@ -923,7 +923,7 @@ export const CreditsScreen: React.FC = () => {
                       ? 'var(--aiims-primary, #6366f1)'
                       : 'var(--aiims-border-card, #e2e8f0)',
                     backgroundColor: isActive
-                      ? 'var(--aiims-primary, #6366f1)'
+                      ? 'var(--aiims-primary-solid, #4f46e5)'
                       : 'var(--aiims-bg-card, #ffffff)',
                     color: isActive ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
                     cursor: 'pointer',
@@ -1156,7 +1156,12 @@ export const CreditsScreen: React.FC = () => {
                             : tx.source}
                         </span>
                         <span>•</span>
-                        <span style={{ fontWeight: 700, color: '#059669' }}>
+                        <span
+                          style={{
+                            fontWeight: 700,
+                            color: 'var(--aiims-tint-emerald-text, #065f46)',
+                          }}
+                        >
                           {tx.status || 'COMPLETED'}
                         </span>
                         {(tx.relatedTaskId || tx.sourceId) && (
@@ -1480,7 +1485,9 @@ export const CreditsScreen: React.FC = () => {
               >
                 <div style={{ fontSize: '11px', color: 'var(--aiims-text-muted, #94a3b8)' }}>
                   Status:{' '}
-                  <strong style={{ color: '#059669' }}>{selectedTx.status || 'COMPLETED'}</strong>
+                  <strong style={{ color: 'var(--aiims-tint-emerald-text, #065f46)' }}>
+                    {selectedTx.status || 'COMPLETED'}
+                  </strong>
                 </div>
                 <div style={{ fontSize: '11px', color: 'var(--aiims-text-muted, #94a3b8)' }}>
                   Source: <strong>{selectedTx.source}</strong>

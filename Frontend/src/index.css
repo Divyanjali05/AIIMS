@@ -56,10 +56,11 @@
   --aiims-text-secondary: #475569;
   --aiims-text-muted: #5b6577;
   --aiims-text-subtle: #94a3b8;
-  --aiims-primary: #6366f1;
+  /* Small indigo labels on pale tints need the darker shade to reach 4.5:1 */
+  --aiims-primary: #4f46e5;
   /* Filled surfaces with white text (buttons, selected tabs, avatars): at least 4.5:1 */
   --aiims-primary-solid: #4f46e5;
-  --aiims-primary-hover: #4f46e5;
+  --aiims-primary-hover: #4338ca;
   --aiims-primary-light: #eef2ff;
   --aiims-primary-text: #4338ca;
   --aiims-primary-glow: rgba(99, 102, 241, 0.18);
@@ -943,8 +944,11 @@ html {
   .aiims-header-container {
     grid-template-columns: minmax(0, 1fr) auto !important;
   }
-  .aiims-breadcrumb > :not(:last-child) {
-    flex-shrink: 0;
+  /* Tablets show only the page name, so "My AI Journey" and "My AI Profile" are never both
+     cut to "My …"; the search box keeps its icon and label but drops the shortcut hint */
+  .aiims-breadcrumb > :not(:last-child),
+  .aiims-header-search kbd {
+    display: none !important;
   }
 }
 

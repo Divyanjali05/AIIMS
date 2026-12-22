@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { readableText } from '../../utils/readableText';
 import {
   ASSESSMENT_QUESTIONS,
   STORY_STATIONS,
@@ -1991,7 +1992,13 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                       >
                         {dimMeta.label}
                       </span>
-                      <span style={{ fontSize: '13px', fontWeight: 800, color: dimMeta.color }}>
+                      <span
+                        style={{
+                          fontSize: '13px',
+                          fontWeight: 800,
+                          color: readableText(dimMeta.color, isDarkMode),
+                        }}
+                      >
                         {score} / 100
                       </span>
                     </div>
@@ -2195,7 +2202,11 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
               }}
             >
               <span
-                style={{ fontSize: '12.5px', color: activeStation.themeColor, fontWeight: 800 }}
+                style={{
+                  fontSize: '12.5px',
+                  color: readableText(activeStation.themeColor, isDarkMode),
+                  fontWeight: 800,
+                }}
               >
                 {required
                   ? `Select exactly ${required} options`
@@ -2381,7 +2392,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                           : 'var(--aiims-primary-light, #eef2ff)'
                         : 'var(--aiims-bg-card, #ffffff)',
                       color: isSelected
-                        ? activeStation.themeColor
+                        ? readableText(activeStation.themeColor, isDarkMode)
                         : 'var(--aiims-text-heading, #475569)',
                       cursor: 'pointer',
                       transition: 'all 0.15s ease',
@@ -2395,7 +2406,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                         fontWeight: 700,
                         marginTop: '4px',
                         color: isSelected
-                          ? activeStation.themeColor
+                          ? readableText(activeStation.themeColor, isDarkMode)
                           : 'var(--aiims-text-secondary, #64748b)',
                         textAlign: 'center',
                         lineHeight: 1.1,
@@ -2614,7 +2625,12 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                 Station 0{activeStation.id}: <strong>{activeStation.stationName}</strong>
               </span>
               <span>•</span>
-              <span style={{ color: activeStation.themeColor, fontWeight: 700 }}>
+              <span
+                style={{
+                  color: readableText(activeStation.themeColor, isDarkMode),
+                  fontWeight: 700,
+                }}
+              >
                 {activeStation.domainTitle}
               </span>
             </div>
@@ -2871,7 +2887,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                   style={{
                     fontSize: '11px',
                     fontWeight: 800,
-                    color: activeStation.themeColor,
+                    color: readableText(activeStation.themeColor, isDarkMode),
                     letterSpacing: '0.6px',
                     textTransform: 'uppercase',
                   }}
@@ -2911,7 +2927,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
               style={{
                 fontSize: '11.5px',
                 fontWeight: 800,
-                color: activeStation.themeColor,
+                color: readableText(activeStation.themeColor, isDarkMode),
                 textTransform: 'uppercase',
                 letterSpacing: '0.6px',
               }}
@@ -3045,10 +3061,10 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                       currentQuestionIndex === 9 ||
                       currentQuestionIndex === 14 ||
                       currentQuestionIndex === 19
-                    ? 'Complete Station →'
+                    ? 'Complete Station'
                     : currentQuestionIndex === 24
-                      ? 'Review All Responses →'
-                      : 'Next Challenge →'}
+                      ? 'Review All Responses'
+                      : 'Next Challenge'}
               </Button>
             </div>
           </div>
@@ -3138,7 +3154,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                           fontSize: '11px',
                           fontWeight: 800,
                           color: isCurrentStation
-                            ? station.themeColor
+                            ? readableText(station.themeColor, isDarkMode)
                             : 'var(--aiims-text-secondary, #64748b)',
                         }}
                       >

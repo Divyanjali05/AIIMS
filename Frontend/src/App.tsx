@@ -1857,7 +1857,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
                   style={{
                     fontSize: '11px',
                     fontWeight: 700,
-                    color: '#d97706',
+                    color: 'var(--aiims-tint-amber-text, #92400e)',
                     backgroundColor: 'rgba(245, 158, 11, 0.12)',
                     padding: '2px 8px',
                     borderRadius: '6px',
@@ -2464,7 +2464,13 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
           <AlertTriangle size={20} color="#DC2626" />
-          <div style={{ fontSize: '16px', fontWeight: 800, color: '#DC2626' }}>
+          <div
+            style={{
+              fontSize: '16px',
+              fontWeight: 800,
+              color: 'var(--aiims-token-coral-text, #be123c)',
+            }}
+          >
             Danger Zone: Delete My Account
           </div>
         </div>

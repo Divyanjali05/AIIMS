@@ -484,7 +484,7 @@ export const RadarScreen: React.FC<RadarScreenProps> = ({ onInvestigate }) => {
                       height: '28px',
                       borderRadius: '8px',
                       backgroundColor: isSelected
-                        ? 'var(--aiims-primary, #0284c7)'
+                        ? 'var(--aiims-primary-solid, #4f46e5)'
                         : 'var(--aiims-card-sky-bg, #e0f2fe)',
                       color: isSelected ? '#ffffff' : 'var(--aiims-card-sky-text, #0284c7)',
                       display: 'flex',

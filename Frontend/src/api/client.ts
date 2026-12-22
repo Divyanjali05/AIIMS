@@ -2778,6 +2778,14 @@ export const apiClient = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email }),
       });
+      if (res.status === 429) {
+        // Too many checks: say so instead of moving on as if the email were free
+        const limited = await parseApiJsonResponse(res).catch(() => null);
+        return {
+          available: false,
+          error: limited?.error || 'Too many email checks. Please try again later.',
+        };
+      }
       if (!res.ok) return null;
       const data = await parseApiJsonResponse(res);
       return typeof data?.available === 'boolean'

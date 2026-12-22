@@ -155,6 +155,14 @@ const CRITERIA_LABEL_MAP: Record<string, string> = {
 /**
  * Filters out internal technical metadata and returns genuine rubric criteria.
  */
+/** The status filter a notification link asks for, if any. */
+export function readSubmissionStatusParam(
+  search: string = window.location.search
+): 'evaluated' | 'pending' | 'revision' | null {
+  const status = readViewParams(search).status;
+  return status === 'evaluated' || status === 'pending' || status === 'revision' ? status : null;
+}
+
 export function filterAndFormatRubricScores(rawScores?: RubricScores): RubricCriterionDisplay[] {
   if (!rawScores || typeof rawScores !== 'object') {
     return [];
@@ -485,9 +493,14 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  // An older notification without a submission id opens this list on its status (?status=)
   const [statusFilter, setStatusFilter] = useState<'all' | 'evaluated' | 'pending' | 'revision'>(
-    'all'
+    () => readSubmissionStatusParam() || 'all'
   );
+  const statusParam = readSubmissionStatusParam();
+  useEffect(() => {
+    if (statusParam) setStatusFilter(statusParam);
+  }, [statusParam]);
 
   const fetchSubmissions = async () => {
     setLoading(true);

@@ -181,13 +181,20 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
             style={{
               fontSize: '11px',
               fontWeight: 700,
-              color: '#d97706',
+              color: 'var(--aiims-tint-amber-text, #92400e)',
               textTransform: 'uppercase',
             }}
           >
             Awaiting Review
           </div>
-          <div style={{ fontSize: '26px', fontWeight: 800, color: '#d97706', marginTop: '4px' }}>
+          <div
+            style={{
+              fontSize: '26px',
+              fontWeight: 800,
+              color: 'var(--aiims-tint-amber-text, #92400e)',
+              marginTop: '4px',
+            }}
+          >
             {pendingCount}
           </div>
           <div
@@ -244,13 +251,20 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
             style={{
               fontSize: '11px',
               fontWeight: 700,
-              color: '#059669',
+              color: 'var(--aiims-tint-emerald-text, #065f46)',
               textTransform: 'uppercase',
             }}
           >
             Evaluated
           </div>
-          <div style={{ fontSize: '26px', fontWeight: 800, color: '#059669', marginTop: '4px' }}>
+          <div
+            style={{
+              fontSize: '26px',
+              fontWeight: 800,
+              color: 'var(--aiims-tint-emerald-text, #065f46)',
+              marginTop: '4px',
+            }}
+          >
             {evaluatedCount}
           </div>
           <div
@@ -453,7 +467,13 @@ export const MySubmissionsScreen: React.FC<MySubmissionsScreenProps> = ({ setAct
                     style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}
                   >
                     {evalDone && feedbackInfo.scoreSummary && (
-                      <span style={{ fontSize: '13px', fontWeight: 800, color: '#059669' }}>
+                      <span
+                        style={{
+                          fontSize: '13px',
+                          fontWeight: 800,
+                          color: 'var(--aiims-tint-emerald-text, #065f46)',
+                        }}
+                      >
                         {getScoreLabel(getReviewStage(sub.status))}:{' '}
                         {feedbackInfo.scoreSummary.percentage}/100
                       </span>

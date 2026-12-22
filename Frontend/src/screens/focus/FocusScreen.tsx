@@ -1021,7 +1021,13 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                 >
                   QUESTIONS COMPLETED
                 </div>
-                <div style={{ fontSize: '20px', fontWeight: 800, color: '#7c3aed' }}>
+                <div
+                  style={{
+                    fontSize: '20px',
+                    fontWeight: 800,
+                    color: 'var(--aiims-token-lavender-text, #5b21b6)',
+                  }}
+                >
                   {overview
                     ? `${overview.totalQuestionsCompleted}/${overview.totalPublishedQuestions}`
                     : '—'}
@@ -1040,7 +1046,13 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                 >
                   COMPLETED SETS
                 </div>
-                <div style={{ fontSize: '20px', fontWeight: 800, color: '#059669' }}>
+                <div
+                  style={{
+                    fontSize: '20px',
+                    fontWeight: 800,
+                    color: 'var(--aiims-tint-emerald-text, #065f46)',
+                  }}
+                >
                   {overview ? `${overview.totalSetsCompleted}/${overview.totalPublishedSets}` : '—'}
                 </div>
               </div>
@@ -1412,7 +1424,12 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                 Questions Completed
               </div>
               <div
-                style={{ fontSize: '22px', fontWeight: 800, color: '#7c3aed', marginTop: '2px' }}
+                style={{
+                  fontSize: '22px',
+                  fontWeight: 800,
+                  color: 'var(--aiims-token-lavender-text, #5b21b6)',
+                  marginTop: '2px',
+                }}
               >
                 {overview
                   ? `${overview.totalQuestionsCompleted}/${overview.totalPublishedQuestions}`
@@ -1439,7 +1456,12 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                 Average Accuracy
               </div>
               <div
-                style={{ fontSize: '22px', fontWeight: 800, color: '#059669', marginTop: '2px' }}
+                style={{
+                  fontSize: '22px',
+                  fontWeight: 800,
+                  color: 'var(--aiims-tint-emerald-text, #065f46)',
+                  marginTop: '2px',
+                }}
               >
                 {accuracyLabel}
               </div>
@@ -1464,7 +1486,12 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                 Avg Time / Question
               </div>
               <div
-                style={{ fontSize: '22px', fontWeight: 800, color: '#4f46e5', marginTop: '2px' }}
+                style={{
+                  fontSize: '22px',
+                  fontWeight: 800,
+                  color: 'var(--aiims-primary-text, #4338ca)',
+                  marginTop: '2px',
+                }}
               >
                 {overview && overview.totalQuestionsCompleted > 0
                   ? formatTimeHuman(overview.averageTimePerQuestionSeconds)
@@ -1491,7 +1518,12 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                 Current Progress
               </div>
               <div
-                style={{ fontSize: '22px', fontWeight: 800, color: '#0284c7', marginTop: '2px' }}
+                style={{
+                  fontSize: '22px',
+                  fontWeight: 800,
+                  color: 'var(--aiims-tint-sky-text, #0369a1)',
+                  marginTop: '2px',
+                }}
               >
                 {overview ? `${overview.currentProgressPct}%` : '—'}
               </div>
@@ -1613,7 +1645,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                             style={{
                               fontSize: '11px',
                               fontWeight: 700,
-                              color: '#7c3aed',
+                              color: 'var(--aiims-token-lavender-text, #5b21b6)',
                               textTransform: 'uppercase',
                             }}
                           >
@@ -1831,7 +1863,13 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
               <div style={{ fontSize: '11px', color: 'var(--aiims-text-muted)', fontWeight: 700 }}>
                 AVERAGE ACCURACY
               </div>
-              <div style={{ fontSize: '18px', fontWeight: 800, color: '#059669' }}>
+              <div
+                style={{
+                  fontSize: '18px',
+                  fontWeight: 800,
+                  color: 'var(--aiims-tint-emerald-text, #065f46)',
+                }}
+              >
                 {accuracyLabel}
               </div>
             </div>

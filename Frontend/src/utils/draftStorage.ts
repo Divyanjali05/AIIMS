@@ -64,5 +64,17 @@ export const removeDraft = (key: string): void => {
   }
 };
 
-/** Removes every draft on this browser. Used at sign-out. */
-export const clearAllDrafts = (): void => draftKeys().forEach(removeDraft);
+/**
+ * Unfinished assessment answers stay after sign-out so the learner can resume them. Their key
+ * carries the learner's id, so the next person on this browser never sees them.
+ */
+const isKeptAtSignOut = (key: string): boolean =>
+  key.startsWith('aiims_assessment_draft_') &&
+  key.includes(OWNER_MARK) &&
+  !key.endsWith(`${OWNER_MARK}none`);
+
+/** Removes the drafts on this browser that should not outlive the session. Used at sign-out. */
+export const clearAllDrafts = (): void =>
+  draftKeys()
+    .filter((key) => !isKeptAtSignOut(key))
+    .forEach(removeDraft);
