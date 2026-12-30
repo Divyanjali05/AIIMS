@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { config } from '../config/env';
 import { isAllowedOrigin } from '../config/cors';
-import { prisma, isDatabaseConnected } from '../config/prisma';
+import { prisma, isDatabaseConnected, setDatabaseConnected } from '../config/prisma';
 import { IUser, UserRole } from '../types/models';
 import { isSafeKey, isValidId } from '../utils/id';
 import { userRecordToIUser } from '../utils/userMapper';
@@ -123,6 +123,8 @@ export const authenticateStudent = async (
         } catch {
           dbUser = null;
           databaseUnavailable = true;
+          // Let the next request probe the database again, which also resets a stuck pool
+          setDatabaseConnected(false);
         }
       }
 

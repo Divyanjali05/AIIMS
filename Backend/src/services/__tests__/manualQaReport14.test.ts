@@ -20,16 +20,20 @@ import { csrfMiddleware } from '../../middleware/csrf.middleware';
 const client = prisma as any;
 let originalQueryRaw: unknown;
 let originalFindUnique: unknown;
+let originalDisconnect: unknown;
 
 beforeEach(() => {
   originalQueryRaw = client.$queryRaw;
   originalFindUnique = client.user.findUnique;
+  originalDisconnect = client.$disconnect;
+  client.$disconnect = vi.fn().mockResolvedValue(undefined);
   resetDatabaseReprobe();
 });
 
 afterEach(() => {
   client.$queryRaw = originalQueryRaw;
   client.user.findUnique = originalFindUnique;
+  client.$disconnect = originalDisconnect;
   resetDatabaseReprobe();
   setDatabaseConnected(true);
 });
@@ -58,6 +62,21 @@ describe('QA report 14: the API reconnects after a database outage', () => {
     await expect(checkDatabaseHealth()).resolves.toMatchObject({ connected: true });
     expect(query).toHaveBeenCalledTimes(2);
     expect(isDatabaseConnected()).toBe(true);
+  });
+
+  it('a failed probe drops the connection pool before retrying (stuck pool on a warm instance)', async () => {
+    const order: string[] = [];
+    client.$queryRaw = vi.fn().mockImplementation(async () => {
+      order.push('query');
+      if (order.length === 1) throw new Error('Timed out fetching a new connection from the pool');
+      return [{ db: 'aiims' }];
+    });
+    client.$disconnect = vi.fn().mockImplementation(async () => {
+      order.push('disconnect');
+    });
+
+    await expect(checkDatabaseHealth()).resolves.toMatchObject({ connected: true });
+    expect(order).toEqual(['query', 'disconnect', 'query']);
   });
 
   it('a warm instance marked offline checks again and recovers once the database is back', async () => {
@@ -114,6 +133,8 @@ describe('QA report 14: an outage is not reported as an expired session', () => 
     const res = await authenticate();
     expect(res.statusCode).toBe(503);
     expect(res.body.code).toBe('DATABASE_UNAVAILABLE');
+    // The next request re-probes the database, which resets a stuck pool
+    expect(isDatabaseConnected()).toBe(false);
   });
 
   it('a missing account with the database online is still an invalid session', async () => {

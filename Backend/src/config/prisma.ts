@@ -136,7 +136,13 @@ export async function checkDatabaseHealth(): Promise<{
         databaseName: rows?.[0]?.db || 'aiims',
       };
     } catch {
-      if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 300));
+      if (attempt === 0) {
+        // A warm serverless instance can keep connections the database already closed, and then
+        // every query waits for the pool and times out. Dropping the pool makes the retry (and
+        // every later query) open fresh connections.
+        await prisma.$disconnect().catch(() => undefined);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
     }
   }
   dbConnected = false;
