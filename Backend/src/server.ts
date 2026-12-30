@@ -11,6 +11,7 @@ import {
   disconnectDatabase,
   checkDatabaseHealth,
   isDatabaseConnected,
+  ensureDatabaseConnection,
 } from './config/prisma';
 import apiRoutes from './routes/api.routes';
 import { ToolDiscoveryService } from './services/wallet/toolDiscovery.service';
@@ -72,10 +73,13 @@ app.use(csrf());
 app.get('/api/csrf-token', getCsrfTokenHandler);
 
 // 3. Health & Readiness Endpoints
+// Liveness: always HTTP 200 while the API answers (the app's network banner relies on that), but
+// the body says "degraded" when the database is down so monitors are not misled. /api/ready
+// answers 503 in that case.
 const handleHealthCheck = async (_req: Request, res: Response) => {
-  const health = isDatabaseConnected() ? await checkDatabaseHealth() : { connected: false };
+  const health = await checkDatabaseHealth();
   res.status(200).json({
-    status: 'ok',
+    status: health.connected ? 'ok' : 'degraded',
     service: 'AIIMS Backend API',
     version: '1.0.0',
     environment: config.nodeEnv,
@@ -87,7 +91,7 @@ const handleHealthCheck = async (_req: Request, res: Response) => {
 };
 
 const handleReadinessCheck = async (_req: Request, res: Response) => {
-  const health = isDatabaseConnected() ? await checkDatabaseHealth() : { connected: false };
+  const health = await checkDatabaseHealth();
   if (health.connected) {
     res.status(200).json({
       status: 'ready',
@@ -116,6 +120,11 @@ app.get('/api/mascot', (_req: Request, res: Response) => {
 });
 
 // 5. Main API Router
+// A warm instance re-checks the database after a failure instead of refusing every request
+app.use('/api', async (_req: Request, _res: Response, next: NextFunction) => {
+  if (!isDatabaseConnected()) await ensureDatabaseConnection().catch(() => false);
+  next();
+});
 app.use('/api', stripServerErrorDetails, apiRoutes);
 
 // Unknown API routes answer with JSON, never Express's default HTML error page

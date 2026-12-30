@@ -952,6 +952,22 @@ html {
   }
 }
 
+/* Small laptops (1025px - 1279px) still show the middle navigation, so the search box keeps
+   only its icon and never covers the last link ("Clarity") */
+@media (min-width: 1025px) and (max-width: 1279px) {
+  .aiims-header-search kbd,
+  .aiims-header-search-label {
+    display: none !important;
+  }
+  .aiims-header-search {
+    width: 34px !important;
+    min-width: 0 !important;
+    height: 34px;
+    padding: 0 !important;
+    justify-content: center !important;
+  }
+}
+
 @media (max-width: 640px) {
   /* Phones show only the page name */
   .aiims-breadcrumb > :not(:last-child) {

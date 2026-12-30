@@ -13,8 +13,23 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'http';
 import { AddressInfo } from 'net';
 import { app } from '../../server';
-import { checkDatabaseHealth, setDatabaseConnected } from '../../config/prisma';
+import { prisma, checkDatabaseHealth, setDatabaseConnected } from '../../config/prisma';
 import { installPrismaTestDouble, uninstallPrismaTestDouble } from './helpers/prismaTestDouble';
+
+// Readiness now asks the database itself instead of trusting a cached flag (QA report 14), so an
+// outage is simulated by making the query fail
+const withDatabaseDown = async <T>(run: () => Promise<T>): Promise<T> => {
+  const client = prisma as any;
+  const original = client.$queryRaw;
+  client.$queryRaw = async () => {
+    throw new Error('Connection refused');
+  };
+  try {
+    return await run();
+  } finally {
+    client.$queryRaw = original;
+  }
+};
 
 let server: http.Server;
 let baseUrl: string;
@@ -89,7 +104,7 @@ describe('Production Observability & Health Check Endpoints', () => {
     expect(readyBody.database).toBe('connected');
 
     setDatabaseConnected(false);
-    const disconnectedRes = await fetch(`${baseUrl}/ready`);
+    const disconnectedRes = await withDatabaseDown(() => fetch(`${baseUrl}/ready`));
     expect(disconnectedRes.status).toBe(503);
     const disconnectedBody = await disconnectedRes.json();
     expect(disconnectedBody.status).toBe('not_ready');
@@ -104,9 +119,19 @@ describe('Production Observability & Health Check Endpoints', () => {
     expect(connectedRes.status).toBe(200);
 
     setDatabaseConnected(false);
-    const disconnectedRes = await fetch(`${baseUrl}/api/ready`);
+    const disconnectedRes = await withDatabaseDown(() => fetch(`${baseUrl}/api/ready`));
     expect(disconnectedRes.status).toBe(503);
 
+    setDatabaseConnected(true);
+  });
+
+  it('GET /api/health reports "degraded" instead of "ok" while the database is down', async () => {
+    const res = await withDatabaseDown(() => fetch(`${baseUrl}/api/health`));
+    // Still 200, so the app's offline banner (which only checks for an answer) stays hidden
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.status).toBe('degraded');
+    expect(body.database.connected).toBe(false);
     setDatabaseConnected(true);
   });
 

@@ -29,7 +29,8 @@ const loginFieldErrorStyle: React.CSSProperties = {
   margin: '4px 0 0 0',
   fontSize: '12px',
   fontWeight: 600,
-  color: '#DC2626',
+  // Theme token: dark red on light screens, light rose on dark screens (contrast above 4.5:1)
+  color: 'var(--aiims-card-rose-text, #9f1239)',
   lineHeight: 1.4,
 };
 

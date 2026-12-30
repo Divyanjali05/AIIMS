@@ -74,8 +74,11 @@ const HISTORY_STATUS_LABEL: Record<string, string> = {
 export function getHistoryStatusLabel(record: {
   status?: string;
   reviewStage?: ReviewStage;
+  type?: string;
 }): string {
   if (record.reviewStage) return REVIEW_STAGE_LABEL[record.reviewStage];
+  // A submitted Focus set counts however many questions were answered (QA BUG-038)
+  if (record.type === 'focus' && record.status === 'completed') return 'Attempted';
   return HISTORY_STATUS_LABEL[record.status || ''] || 'In Progress';
 }
 

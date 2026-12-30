@@ -1,3 +1,4 @@
+import { getAssessmentActionLabel } from '../../utils/assessmentStatus';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Brain,
@@ -349,7 +350,7 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
             icon={<ArrowRight size={16} />}
             onClick={() => setActiveTab && setActiveTab('assessment')}
           >
-            Start Assessment
+            {getAssessmentActionLabel(state.assessment, 'Start Assessment')}
           </Button>
         </Surface>
       </div>

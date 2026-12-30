@@ -104,6 +104,9 @@ export const authenticateStudent = async (
       req.cookieAuthenticated = fromCookie;
 
       let dbUser: IUser | null = null;
+      // A valid token whose account cannot be read because the database is down is not an
+      // expired session: say the service is unavailable so the app keeps the learner signed in
+      let databaseUnavailable = !isDatabaseConnected();
 
       if (isDatabaseConnected() && isSafeKey(email)) {
         try {
@@ -119,7 +122,17 @@ export const authenticateStudent = async (
           }
         } catch {
           dbUser = null;
+          databaseUnavailable = true;
         }
+      }
+
+      if (!dbUser && databaseUnavailable) {
+        req.authError = {
+          status: 503,
+          error: 'AIIMS is temporarily unavailable. Please try again in a moment.',
+          code: 'DATABASE_UNAVAILABLE',
+        };
+        return next();
       }
 
       if (dbUser) {

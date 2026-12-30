@@ -18,7 +18,7 @@ import {
 import { Surface } from './Surface';
 import { Button } from './Button';
 import { useLearner } from '../../context/LearnerContext';
-import { getFeatureAccess } from '../../services/featureAccessService';
+import { getFeatureAccess, getOpenUnlockStep } from '../../services/featureAccessService';
 import { getWalletUnlockProgress } from '../../config/canonicalCurriculum';
 
 interface LockedInterfaceScreenProps {
@@ -145,6 +145,8 @@ export const LockedInterfaceScreen: React.FC<LockedInterfaceScreenProps> = ({
 }) => {
   const { state } = useLearner();
   const access = getFeatureAccess(targetTab, state);
+  // The button never leads to another locked page (QA: locked AI Radar offered a locked Focus)
+  const nextStep = getOpenUnlockStep(targetTab, state);
 
   const isAssessmentCompleted = state.assessment.status === 'completed';
   // The same counter that opens the AI Wallet, so a tick here always means the step is done
@@ -199,8 +201,8 @@ export const LockedInterfaceScreen: React.FC<LockedInterfaceScreenProps> = ({
       setActiveTab(openTab);
     } else if (needsPractice) {
       setActiveTab('clarity');
-    } else if (access.targetTab) {
-      setActiveTab(access.targetTab);
+    } else if (nextStep.targetTab) {
+      setActiveTab(nextStep.targetTab);
     } else if (!isAssessmentCompleted) {
       setActiveTab('assessment');
     } else if (!practiceDone) {
@@ -216,7 +218,7 @@ export const LockedInterfaceScreen: React.FC<LockedInterfaceScreenProps> = ({
     }
     if (needsPractice) return 'Practise in Clarity';
     return (
-      access.unlockAction ||
+      nextStep.unlockAction ||
       (!isAssessmentCompleted
         ? 'Complete Baseline Assessment'
         : !practiceDone

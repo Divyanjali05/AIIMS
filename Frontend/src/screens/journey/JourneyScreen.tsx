@@ -41,6 +41,7 @@ import {
   getHistoryStatusLabel,
   type ReviewStage,
 } from '../../utils/submissionStatus';
+import { getAssessmentActionLabel, getAssessmentProgressLabel } from '../../utils/assessmentStatus';
 
 interface JourneyMilestone {
   id: string;
@@ -1038,7 +1039,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                         ? typeof overviewData?.latestAssessmentSummary?.score === 'number'
                           ? `${overviewData.latestAssessmentSummary.score}%`
                           : '—'
-                        : 'Pending'}
+                        : getAssessmentProgressLabel(state.assessment)}
                     </div>
                     <div style={{ fontSize: '12px', marginTop: '4px', opacity: 0.85 }}>
                       {isAssessmentDone
@@ -1649,7 +1650,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                     }}
                   >
                     <option value="all">All Statuses</option>
-                    <option value="completed">Completed</option>
+                    <option value="completed">Completed / Attempted</option>
                     <option value="evaluated">Evaluated</option>
                     <option value="pending_review">Awaiting Review</option>
                     <option value="revision_requested">Revision Needed</option>
@@ -1746,7 +1747,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                     ? 'Clear Filters'
                     : isAssessmentDone
                       ? 'Go to Clarity'
-                      : 'Start Baseline Assessment'}
+                      : getAssessmentActionLabel(state.assessment, 'Start Baseline Assessment')}
                 </Button>
               </div>
             ) : (

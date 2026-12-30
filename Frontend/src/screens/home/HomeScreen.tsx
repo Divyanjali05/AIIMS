@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { hasOwnDraft } from '../../utils/draftStorage';
+import { getAssessmentProgressLabel } from '../../utils/assessmentStatus';
 import { ArrowRight, CheckCircle2, Lock, Flame } from 'lucide-react';
 import { useLearner } from '../../context/LearnerContext';
 import { Badge } from '../../components/common/Badge';
@@ -276,9 +277,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
               ? typeof state.assessment?.evaluationResult?.overallScore === 'number'
                 ? `${state.assessment.evaluationResult.overallScore}/100`
                 : 'Completed'
-              : state.assessment?.status === 'in_progress'
-                ? 'In Progress'
-                : 'Not Started'}
+              : getAssessmentProgressLabel(state.assessment)}
           </div>
           <div
             style={{

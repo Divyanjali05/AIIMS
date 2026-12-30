@@ -726,7 +726,8 @@ export const Header: React.FC<HeaderProps> = ({
                     position: 'absolute',
                     top: '-3px',
                     right: '-3px',
-                    backgroundColor: '#ef4444',
+                    // Dark enough for the white number to reach 4.5:1 (QA BUG-014/026)
+                    backgroundColor: '#b91c1c',
                     color: '#ffffff',
                     fontSize: '9.5px',
                     fontWeight: 800,

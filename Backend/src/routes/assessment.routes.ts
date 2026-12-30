@@ -2,10 +2,11 @@ import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.middleware';
 import { generalApiRateLimiter } from '../middleware/rateLimit.middleware';
 import { validateBody } from '../middleware/validate.middleware';
-import { submitAssessmentSchema } from '../schemas/assessment.schema';
+import { assessmentProgressSchema, submitAssessmentSchema } from '../schemas/assessment.schema';
 import {
   getQuestions,
   submitAssessment,
+  saveAssessmentProgress,
   getPeerBenchmarks,
   getIndividualAnalysis,
   getComparativeAnalysis,
@@ -25,6 +26,13 @@ router.post(
   requireAuth,
   validateBody(submitAssessmentSchema),
   submitAssessment
+);
+router.put(
+  '/assessments/progress',
+  requireAuth,
+  generalApiRateLimiter,
+  validateBody(assessmentProgressSchema),
+  saveAssessmentProgress
 );
 
 // Analysis routes

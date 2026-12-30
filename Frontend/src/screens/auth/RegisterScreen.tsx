@@ -76,7 +76,8 @@ const fieldErrorTextStyle: React.CSSProperties = {
   margin: '4px 0 0 0',
   fontSize: '12px',
   fontWeight: 600,
-  color: '#DC2626',
+  // Theme token: dark red on light screens, light rose on dark screens (contrast above 4.5:1)
+  color: 'var(--aiims-card-rose-text, #9f1239)',
   lineHeight: 1.4,
 };
 
@@ -1029,7 +1030,10 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                   style={{
                     background: 'none',
                     border: 'none',
-                    color: resendCooldown > 0 ? 'var(--aiims-text-muted, #94A3B8)' : '#5B4BFF',
+                    color:
+                      resendCooldown > 0
+                        ? 'var(--aiims-text-muted, #94A3B8)'
+                        : 'var(--aiims-primary-text, #4338ca)',
                     fontSize: '13px',
                     fontWeight: 650,
                     cursor: resendCooldown > 0 ? 'not-allowed' : 'pointer',
@@ -1473,7 +1477,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                 href="/terms"
                 target="_blank"
                 rel="noopener noreferrer"
-                style={{ color: '#5B4BFF', fontWeight: 700 }}
+                style={{ color: 'var(--aiims-primary-text, #4338ca)', fontWeight: 700 }}
               >
                 Terms of Service
               </a>{' '}
@@ -1482,7 +1486,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                 href="/privacy"
                 target="_blank"
                 rel="noopener noreferrer"
-                style={{ color: '#5B4BFF', fontWeight: 700 }}
+                style={{ color: 'var(--aiims-primary-text, #4338ca)', fontWeight: 700 }}
               >
                 Privacy Policy
               </a>
@@ -2365,7 +2369,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
             style={{
               background: 'none',
               border: 'none',
-              color: '#5B4BFF',
+              color: 'var(--aiims-primary-text, #4338ca)',
               fontWeight: 700,
               cursor: 'pointer',
               padding: 0,
@@ -2390,7 +2394,11 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
         Need assistance? Contact{' '}
         <a
           href={`mailto:${SUPPORT_EMAIL}`}
-          style={{ color: '#5B4BFF', textDecoration: 'none', fontWeight: 600 }}
+          style={{
+            color: 'var(--aiims-primary-text, #4338ca)',
+            textDecoration: 'none',
+            fontWeight: 600,
+          }}
         >
           {SUPPORT_EMAIL}
         </a>

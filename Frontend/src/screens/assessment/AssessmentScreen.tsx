@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { readableText } from '../../utils/readableText';
+import { apiClient } from '../../api/client';
 import {
   ASSESSMENT_QUESTIONS,
   STORY_STATIONS,
@@ -72,6 +73,20 @@ const readAssessmentDraft = (): AssessmentDraft | null => {
   }
 };
 
+const ACCOUNT_SAVE_DELAY_MS = 1200;
+/** The account keeps written answers up to this length (same limit as the server). */
+export const ASSESSMENT_ANSWER_MAX_CHARS = 5000;
+
+/** What the learner is told about where their unfinished answers are kept. */
+export const describeAccountSave = (status: 'idle' | 'saving' | 'saved' | 'device'): string =>
+  status === 'saving'
+    ? 'Saving your answers…'
+    : status === 'saved'
+      ? 'Answers saved to your account. You can continue on any device.'
+      : status === 'device'
+        ? 'Saved on this device only. Your answers will not appear on another device until they can be saved to your account.'
+        : '';
+
 interface AssessmentScreenProps {
   onComplete: () => void;
   setActiveTab?: (tab: string) => void;
@@ -98,10 +113,15 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
   const isAlreadyCompleted = learnerState.assessment.status === 'completed';
   const savedQuestionIdx = learnerState.assessment.currentQuestionIndex || 0;
 
-  // Answers survive a refresh: the draft on this device fills in when the session has none
-  const [restoredDraft] = useState<AssessmentDraft | null>(() =>
-    isAlreadyCompleted || Object.keys(savedAnswers).length > 0 ? null : readAssessmentDraft()
-  );
+  // Answers come from the account; the copy on this device fills in when it holds more answers,
+  // for example when a save failed while the learner was offline
+  const [restoredDraft] = useState<AssessmentDraft | null>(() => {
+    if (isAlreadyCompleted) return null;
+    const draft = readAssessmentDraft();
+    return draft && Object.keys(draft.answers).length > Object.keys(savedAnswers).length
+      ? draft
+      : null;
+  });
 
   // Determine initial stage
   const [stage, setStage] = useState<AssessmentFlowStage>(() => {
@@ -145,10 +165,10 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
   // Sync answers with learnerState
   useEffect(() => {
     const sessionAnswers = (learnerState.assessment.answers || {}) as Record<number, AnswerValue>;
-    if (Object.keys(sessionAnswers).length === 0 && !isAlreadyCompleted) {
+    if (!isAlreadyCompleted) {
       // Submitting reads the answers from the session, so a restored draft goes back into it
       const draft = readAssessmentDraft();
-      if (draft) {
+      if (draft && Object.keys(draft.answers).length > Object.keys(sessionAnswers).length) {
         Object.entries(draft.answers).forEach(([id, value]) =>
           saveAssessmentAnswer(Number(id), value)
         );
@@ -174,6 +194,22 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
     );
     setIsDraftUnsaved(!saved);
   }, [answers, currentQuestionIndex, markedForReview, isAlreadyCompleted]);
+
+  // Save to the account as well, so the answers follow the learner to another device (BUG-053)
+  const [accountSave, setAccountSave] = useState<'idle' | 'saving' | 'saved' | 'device'>('idle');
+  useEffect(() => {
+    if (isAlreadyCompleted || Object.keys(answers).length === 0) return;
+    let cancelled = false;
+    setAccountSave('saving');
+    const timer = window.setTimeout(async () => {
+      const ok = await apiClient.saveAssessmentProgress(answers, currentQuestionIndex);
+      if (!cancelled) setAccountSave(ok ? 'saved' : 'device');
+    }, ACCOUNT_SAVE_DELAY_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [answers, currentQuestionIndex, isAlreadyCompleted]);
 
   // Leaving loses work only when the browser would not store it, or while a submission runs
   useEffect(() => {
@@ -251,13 +287,17 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
   }, [isQuestionAnswered]);
 
   // Dynamic baseline score evaluation
+  // After submitting, show the server's official result so this page matches My AI Profile;
+  // the browser estimate is only a preview before then
+  const officialResult = learnerState.assessment.evaluationResult;
   const evaluationPreview = useMemo(() => {
+    if (officialResult?.capabilities) return officialResult;
     try {
       return evaluateAssessment(answers);
     } catch {
       return null;
     }
-  }, [answers]);
+  }, [answers, officialResult]);
 
   // Answer selection handler
   const handleSelectAnswer = (val: AnswerValue) => {
@@ -2478,6 +2518,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
             <textarea
               rows={5}
               aria-label={activeQuestion.title}
+              maxLength={ASSESSMENT_ANSWER_MAX_CHARS}
               value={textVal}
               onChange={(e) => handleSelectAnswer(e.target.value)}
               placeholder={
@@ -2531,8 +2572,8 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
                   : `Write ${WRITTEN_ANSWER_RULE}.`}
               </span>
               <span style={{ fontWeight: 600 }}>
-                {wordCount} {wordCount === 1 ? 'word' : 'words'} · {textVal.length}{' '}
-                {textVal.length === 1 ? 'character' : 'characters'}
+                {wordCount} {wordCount === 1 ? 'word' : 'words'} · {textVal.length} /{' '}
+                {ASSESSMENT_ANSWER_MAX_CHARS} characters
               </span>
             </div>
           </div>
@@ -2825,6 +2866,24 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
               >
                 Return to Review
               </Button>
+            </div>
+          )}
+
+          {accountSave !== 'idle' && (
+            <div
+              role="status"
+              aria-live="polite"
+              style={{
+                fontSize: '12px',
+                fontWeight: 600,
+                color:
+                  accountSave === 'device'
+                    ? 'var(--aiims-tint-amber-text, #92400e)'
+                    : 'var(--aiims-text-muted, #5b6577)',
+                marginBottom: '10px',
+              }}
+            >
+              {describeAccountSave(accountSave)}
             </div>
           )}
 

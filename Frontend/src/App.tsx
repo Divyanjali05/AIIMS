@@ -35,6 +35,8 @@ import { Capacitor } from '@capacitor/core';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { NetworkStatusBanner } from './components/common/NetworkStatusBanner';
+import { ServiceUnavailableScreen } from './components/common/ServiceUnavailableScreen';
+import { getAssessmentProgressLabel } from './utils/assessmentStatus';
 import { apiClient } from './api/client';
 import { SUPPORT_EMAIL } from './config/appConfig';
 import { LegalScreen } from './screens/legal/LegalScreen';
@@ -272,7 +274,7 @@ const getNextSearchFromUrl = (): string => {
 };
 
 const AppContent: React.FC = () => {
-  const { state, isAuthenticated, isAuthLoading } = useLearner();
+  const { state, isAuthenticated, isAuthLoading, serviceUnavailable, retrySession } = useLearner();
   const { isDarkMode } = useTheme();
 
   // Hide splash screen smoothly on mount (Capacitor Native)
@@ -681,6 +683,11 @@ const AppContent: React.FC = () => {
         </span>
       </div>
     );
+  }
+
+  // The server is down, not the session: say so and keep retrying instead of showing sign-in
+  if (!isAuthenticated && serviceUnavailable) {
+    return <ServiceUnavailableScreen onRetry={retrySession} />;
   }
 
   // Handle Unauthenticated State (Unified Login for Student, Admin, and Evaluator)
@@ -1683,7 +1690,9 @@ const SettingsView: React.FC<SettingsViewProps> = ({ onNavigateTab }) => {
                 marginTop: '4px',
               }}
             >
-              {state.assessment.status === 'completed' ? '✓ Completed' : 'In Progress'}
+              {state.assessment.status === 'completed'
+                ? '✓ Completed'
+                : getAssessmentProgressLabel(state.assessment)}
             </div>
           </div>
           <div

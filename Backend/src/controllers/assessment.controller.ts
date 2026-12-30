@@ -53,6 +53,82 @@ export function isSubstantiveAnswer(text: string): boolean {
   return text.trim().length >= 20 && new Set(words).size >= 4;
 }
 
+/**
+ * Saves unfinished answers to the learner's account (QA BUG-053). Only the in-progress fields
+ * change: scores, results, rewards and quest claims are left as they are, and a completed
+ * assessment is never overwritten. Submitting still scores only the answers it is sent.
+ */
+export const saveAssessmentProgress = async (req: AuthenticatedRequest, res: Response) => {
+  if (!req.user) {
+    return res.status(401).json({ error: 'Authentication required', code: 'UNAUTHORIZED' });
+  }
+  if (!isDatabaseConnected()) {
+    return res.status(503).json({
+      error: 'Database service unavailable. PostgreSQL connection is required.',
+      code: 'DATABASE_UNAVAILABLE',
+    });
+  }
+  const userId = String(req.user.id || req.user._id);
+  if (!isValidId(userId)) {
+    return res.status(400).json({ error: 'Invalid user identifier', code: 'INVALID_USER_ID' });
+  }
+
+  const validIds = new Set(ASSESSMENT_QUESTIONS.map((q) => String(q.id)));
+  const rawAnswers = (req.body?.answers || {}) as Record<string, unknown>;
+  const answers = Object.fromEntries(Object.entries(rawAnswers).filter(([id]) => validIds.has(id)));
+  const maxIndex = ASSESSMENT_QUESTIONS.length - 1;
+  const requestedIndex = Number(req.body?.currentQuestionIndex);
+
+  try {
+    const outcome = await prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$executeRaw === 'function') {
+        await tx.$executeRaw`SELECT id FROM "users" WHERE id = ${userId} FOR UPDATE`;
+      }
+      const row = await tx.user.findUnique({
+        where: { id: userId },
+        select: { assessmentData: true, assessmentStatus: true },
+      });
+      if (!row) return 'NOT_FOUND' as const;
+      const current = { ...defaultAssessment(), ...toRecord(row.assessmentData) };
+      if (row.assessmentStatus === 'completed' || current.status === 'completed') {
+        return 'COMPLETED' as const;
+      }
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          assessmentStatus: Object.keys(answers).length > 0 ? 'in_progress' : row.assessmentStatus,
+          assessmentData: toJsonInput({
+            ...current,
+            status: Object.keys(answers).length > 0 ? 'in_progress' : current.status,
+            answers,
+            currentQuestionIndex: Number.isInteger(requestedIndex)
+              ? Math.min(Math.max(requestedIndex, 0), maxIndex)
+              : Number(current.currentQuestionIndex) || 0,
+            progressSavedAt: new Date().toISOString(),
+          }),
+        },
+      });
+      return 'SAVED' as const;
+    });
+
+    if (outcome === 'NOT_FOUND') {
+      return res.status(404).json({ error: 'User record not found', code: 'USER_NOT_FOUND' });
+    }
+    if (outcome === 'COMPLETED') {
+      return res.status(409).json({
+        error: 'The assessment is already submitted.',
+        code: 'ASSESSMENT_ALREADY_COMPLETED',
+      });
+    }
+    return res.json({ success: true, savedCount: Object.keys(answers).length });
+  } catch (err) {
+    console.error('Failed to save assessment progress:', err);
+    return res
+      .status(500)
+      .json({ error: 'Could not save your answers right now.', code: 'SAVE_FAILED' });
+  }
+};
+
 export const submitAssessment = async (req: AuthenticatedRequest, res: Response) => {
   if (!req.user) {
     return res.status(401).json({ error: 'Authentication required', code: 'UNAUTHORIZED' });

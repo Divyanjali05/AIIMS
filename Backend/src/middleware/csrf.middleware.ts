@@ -56,6 +56,10 @@ const CSRF_EXEMPT_PATHS = new Set([
   '/api/auth/otp/verify',
   '/api/auth/otp/resend',
   '/api/auth/totp/verify',
+  // Sign-out must always clear the session cookie, even with a stale CSRF token after an outage.
+  // Signing someone out is the most a forged request could do, and cookie requests still pass
+  // the Origin check in the auth middleware.
+  '/api/auth/logout',
   '/api/config/public',
   '/health',
   '/ready',

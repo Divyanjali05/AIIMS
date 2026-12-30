@@ -1,3 +1,4 @@
+import { getAssessmentActionLabel } from '../utils/assessmentStatus';
 import { hasOwnDraft } from '../utils/draftStorage';
 import { LearnerState } from '../context/LearnerContext';
 import { buildLearnerProfileContext } from './learnerProfileContext';
@@ -183,7 +184,7 @@ export const resolveLearnerNextAction = (state: LearnerState): LearnerNextAction
     nextActionReason =
       'Take your baseline diagnostic assessment to discover your AI skills and capability profile.';
     targetTab = 'assessment';
-    actionButtonLabel = 'Start Assessment';
+    actionButtonLabel = getAssessmentActionLabel(state.assessment, 'Start Assessment');
     progressPercent = 0;
   } else if (!isAnalysisViewed) {
     currentStageKey = 'analysis';
@@ -511,7 +512,7 @@ export const resolveJourneyState = (state: LearnerState): ResolvedJourney => {
     nextActionReason =
       'AIIMS needs to understand your usage habits, evaluation skills, and workflow patterns through a 25-question diagnostic.';
     targetTab = 'assessment';
-    actionButtonLabel = 'Start Baseline Assessment';
+    actionButtonLabel = getAssessmentActionLabel(state.assessment, 'Start Baseline Assessment');
   } else if (!isAnalysisViewed) {
     currentStageKey = 'learn';
     nextActionTitle = 'Review your AI profile analysis.';

@@ -1011,6 +1011,8 @@ export const LearnerSubmissionsSection: React.FC<LearnerSubmissionsSectionProps>
                 id={`submission-${subId}`}
                 tabIndex={-1}
                 style={{
+                  // A notification scrolls here; keep the title below the fixed header (BUG-054)
+                  scrollMarginTop: 'calc(var(--aiims-header-height, 60px) + 16px)',
                   backgroundColor: 'var(--aiims-bg-card)',
                   border: isCurrentTask
                     ? '1.5px solid #6366f1'

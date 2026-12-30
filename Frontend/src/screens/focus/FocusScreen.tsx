@@ -1,3 +1,4 @@
+import { getAssessmentActionLabel } from '../../utils/assessmentStatus';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Target,
@@ -415,7 +416,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
             icon={<ArrowRight size={16} />}
             onClick={() => setActiveTab && setActiveTab('assessment')}
           >
-            Start Assessment
+            {getAssessmentActionLabel(state.assessment, 'Start Assessment')}
           </Button>
         </Surface>
       </div>
@@ -1048,7 +1049,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                 <div
                   style={{ fontSize: '10.5px', fontWeight: 700, color: 'var(--aiims-text-muted)' }}
                 >
-                  COMPLETED SETS
+                  ATTEMPTED SETS
                 </div>
                 <div
                   style={{
@@ -1233,7 +1234,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                             </strong>
                           </div>
                           <div>
-                            Completed Sets: <strong>{stats?.completedSets ?? 0}</strong>
+                            Attempted Sets: <strong>{stats?.completedSets ?? 0}</strong>
                           </div>
                           <div>
                             Avg Accuracy:{' '}
@@ -1700,7 +1701,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                         Live Questions: <strong>{domain.totalQuestions}</strong>
                       </div>
                       <div>
-                        Completed Sets:{' '}
+                        Attempted Sets:{' '}
                         <strong>
                           {domain.completedSets}/{domain.publishedSetCount}
                         </strong>
@@ -1811,7 +1812,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
               }}
             >
               <div style={{ fontSize: '11px', color: 'var(--aiims-text-muted)', fontWeight: 700 }}>
-                COMPLETED SETS
+                ATTEMPTED SETS
               </div>
               <div
                 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--aiims-text-heading)' }}

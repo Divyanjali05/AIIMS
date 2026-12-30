@@ -401,6 +401,10 @@ interface LearnerContextType {
   ) => void;
   isAuthenticated: boolean;
   isAuthLoading: boolean;
+  /** True while the server answers that it is temporarily unavailable (5xx), not signed out. */
+  serviceUnavailable: boolean;
+  /** Asks the server again after an outage. */
+  retrySession: () => void;
   login: (
     email: string,
     password: string,
@@ -814,6 +818,15 @@ const normalizeUserState = (rawState: LearnerState, fallbackRole?: string): Lear
   };
 };
 
+/** A 5xx answer, including the backend's DATABASE_UNAVAILABLE and STARTUP_FAILED codes. */
+export const isServiceUnavailableResponse = (res: { status?: unknown; code?: unknown } | null) =>
+  Boolean(
+    res &&
+    ((typeof res.status === 'number' && res.status >= 500) ||
+      res.code === 'DATABASE_UNAVAILABLE' ||
+      res.code === 'STARTUP_FAILED')
+  );
+
 const SESSION_MARKER_KEY = 'aiims_active_session_marker';
 
 function hashSessionIdentity(raw?: string | null): string {
@@ -863,6 +876,7 @@ const clearClientSessionStorage = () => {
 
 export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
+  const [serviceUnavailable, setServiceUnavailable] = useState<boolean>(false);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const isHydratingRef = useRef<boolean>(true);
   const lastSyncedPayloadRef = useRef<string | null>(null);
@@ -888,6 +902,12 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
             if (isStale()) {
               return { authenticated: false, superseded: true };
             }
+            // An outage is not a sign-out: keep the session and show that the service is down
+            if (isServiceUnavailableResponse(res)) {
+              setServiceUnavailable(true);
+              return { authenticated: false };
+            }
+            setServiceUnavailable(false);
             if (res?.user || res?.id || res?.email) {
               const authRole = normalizeUserRole(
                 res?.user?.role || res?.role || res?.state?.profile?.role
@@ -1005,6 +1025,10 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     },
     []
   );
+
+  const retrySession = useCallback(() => {
+    syncSessionFromServer(false, { forceFresh: true });
+  }, [syncSessionFromServer]);
 
   // Restore session on mount via /auth/me endpoint using httpOnly cookie or mobile bearer token
   useEffect(() => {
@@ -2792,7 +2816,13 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setIsAuthenticated(false);
     setState(initialLearnerState);
     try {
-      await apiClient.logout();
+      // The server must clear the session cookie; ask again once if it did not confirm
+      const first = await apiClient.logout().catch(() => null);
+      if (!first?.success) {
+        await refreshCsrfToken().catch(() => null);
+        const second = await apiClient.logout().catch(() => null);
+        if (!second?.success) console.warn('Backend logout was not confirmed:', second || first);
+      }
       await refreshCsrfToken().catch(() => null);
     } catch (err) {
       console.warn('Backend logout warning:', err);
@@ -2971,6 +3001,8 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
         state,
         isAuthenticated,
         isAuthLoading,
+        serviceUnavailable,
+        retrySession,
         login,
         verifyTotp,
         verifyEmailOtp,

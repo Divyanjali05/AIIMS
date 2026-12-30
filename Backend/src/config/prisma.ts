@@ -125,17 +125,52 @@ export async function checkDatabaseHealth(): Promise<{
     return { connected: false };
   }
 
-  try {
-    const rows = await prisma.$queryRaw<Array<{ db: string }>>`SELECT current_database() AS db`;
-    dbConnected = true;
-    return {
-      connected: true,
-      databaseName: rows?.[0]?.db || 'aiims',
-    };
-  } catch {
-    dbConnected = false;
-    return { connected: false };
+  // One retry: after the database closes an idle connection the first query fails, and Prisma
+  // opens a fresh connection for the next one
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const rows = await prisma.$queryRaw<Array<{ db: string }>>`SELECT current_database() AS db`;
+      dbConnected = true;
+      return {
+        connected: true,
+        databaseName: rows?.[0]?.db || 'aiims',
+      };
+    } catch {
+      if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 300));
+    }
   }
+  dbConnected = false;
+  return { connected: false };
+}
+
+export const DATABASE_REPROBE_INTERVAL_MS = 3000;
+let reprobe: Promise<boolean> | null = null;
+let lastFailedProbeAt = 0;
+
+/**
+ * Lets a warm server instance recover after a database blip. Before, one failed probe left the
+ * cached flag false until the instance was replaced, so every signed-in page failed for minutes.
+ * Probes are shared and spaced out, so an outage does not turn into a flood of queries.
+ */
+export async function ensureDatabaseConnection(now: number = Date.now()): Promise<boolean> {
+  if (dbConnected) return true;
+  if (reprobe) return reprobe;
+  if (now - lastFailedProbeAt < DATABASE_REPROBE_INTERVAL_MS) return false;
+  reprobe = checkDatabaseHealth()
+    .then(({ connected }) => {
+      if (!connected) lastFailedProbeAt = Date.now();
+      return connected;
+    })
+    .finally(() => {
+      reprobe = null;
+    });
+  return reprobe;
+}
+
+/** Test helper: forgets the last failed probe so the next call probes again. */
+export function resetDatabaseReprobe(): void {
+  reprobe = null;
+  lastFailedProbeAt = 0;
 }
 
 /**

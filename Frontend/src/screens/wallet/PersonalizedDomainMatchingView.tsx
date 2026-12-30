@@ -300,7 +300,7 @@ export const PersonalizedDomainMatchingView: React.FC<PersonalizedDomainMatching
           variant="bordered"
           radius="lg"
           padding="lg"
-          style={{ textAlign: 'center', color: '#64748b' }}
+          style={{ textAlign: 'center', color: 'var(--aiims-text-muted, #5b6577)' }}
         >
           Loading personalized tool matches...
         </Surface>
@@ -309,7 +309,7 @@ export const PersonalizedDomainMatchingView: React.FC<PersonalizedDomainMatching
           variant="bordered"
           radius="lg"
           padding="lg"
-          style={{ textAlign: 'center', color: '#64748b' }}
+          style={{ textAlign: 'center', color: 'var(--aiims-text-muted, #5b6577)' }}
         >
           No tools match the selected domain filter.
         </Surface>
@@ -344,14 +344,14 @@ export const PersonalizedDomainMatchingView: React.FC<PersonalizedDomainMatching
                   style={{
                     fontSize: '13px',
                     fontWeight: 800,
-                    color: '#059669',
+                    color: 'var(--aiims-token-mint-text, #047857)',
                     letterSpacing: '0.02em',
                     textTransform: 'uppercase',
                   }}
                 >
                   Beginner-Friendly Options ({dResult.recommendations.beginner.length})
                 </span>
-                <span style={{ fontSize: '12px', color: '#64748b' }}>
+                <span style={{ fontSize: '12px', color: 'var(--aiims-text-muted, #5b6577)' }}>
                   — Easy onboarding & intuitive interfaces
                 </span>
               </div>
@@ -376,14 +376,14 @@ export const PersonalizedDomainMatchingView: React.FC<PersonalizedDomainMatching
                     style={{
                       fontSize: '13px',
                       fontWeight: 800,
-                      color: '#7c3aed',
+                      color: 'var(--aiims-token-lavender-text, #5b21b6)',
                       letterSpacing: '0.02em',
                       textTransform: 'uppercase',
                     }}
                   >
                     Advanced & High-Fidelity Platforms ({dResult.recommendations.advanced.length})
                   </span>
-                  <span style={{ fontSize: '12px', color: '#64748b' }}>
+                  <span style={{ fontSize: '12px', color: 'var(--aiims-text-muted, #5b6577)' }}>
                     — Fine-grained control, parameters & API pipelines
                   </span>
                 </div>

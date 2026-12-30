@@ -901,6 +901,23 @@ export const apiClient = {
     return parseApiJsonResponse(res);
   },
 
+  /** Saves unfinished assessment answers to the account. Returns false when they were not saved. */
+  async saveAssessmentProgress(
+    answers: Record<string | number, unknown>,
+    currentQuestionIndex: number
+  ): Promise<boolean> {
+    try {
+      const res = await apiFetch(`${API_BASE}/assessments/progress`, {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ answers, currentQuestionIndex }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  },
+
   async getPeerBenchmarks() {
     const res = await apiFetch(`${API_BASE}/analysis/peer-benchmarks`, {
       headers: getAuthHeaders(),

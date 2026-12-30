@@ -1,3 +1,4 @@
+import { getAssessmentActionLabel } from '../../utils/assessmentStatus';
 import React, { useState, useEffect, useRef } from 'react';
 import { useLearner } from '../../context/LearnerContext';
 import { apiClient } from '../../api/client';
@@ -160,7 +161,7 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
             icon={<ArrowRight size={16} />}
             onClick={() => setActiveTab && setActiveTab('assessment')}
           >
-            Start Baseline Assessment
+            {getAssessmentActionLabel(state.assessment, 'Start Baseline Assessment')}
           </Button>
         </Surface>
       </div>

@@ -1,3 +1,4 @@
+import { getAssessmentActionLabel } from '../utils/assessmentStatus';
 import { LearnerState } from '../context/LearnerContext';
 import {
   MIN_COMPLETED_QUESTIONS_FOR_WALLET,
@@ -137,6 +138,26 @@ const notOpenYet = (name: string): string =>
   `${name} ${name === 'Projects' ? 'are' : 'is'} not open to learners yet. No extra step or score is needed from you; it will open here when it is released.`;
 
 /**
+ * The next step a locked page should offer. A page's own target can itself be locked (AI Radar
+ * points to Focus, which stays locked until the assessment is done), so this follows the chain
+ * until the button leads to a page the learner can open today.
+ */
+export function getOpenUnlockStep(
+  rawFeatureId: string,
+  state: LearnerState
+): { unlockAction?: string; targetTab?: string } {
+  let access = getFeatureAccess(rawFeatureId, state);
+  const seen = new Set<string>([access.featureId]);
+  for (let hop = 0; hop < 6 && access.targetTab; hop++) {
+    const target = getFeatureAccess(access.targetTab, state);
+    if (target.unlocked || !target.targetTab || seen.has(target.featureId)) break;
+    seen.add(target.featureId);
+    access = target;
+  }
+  return { unlockAction: access.unlockAction, targetTab: access.targetTab };
+}
+
+/**
  * Evaluates the single source of truth (LearnerState) to determine access,
  * lock state, human-readable explanations, and next actions for any feature.
  */
@@ -195,7 +216,7 @@ export function getFeatureAccess(rawFeatureId: string, state: LearnerState): Fea
         visible: true,
         unlocked: false,
         reason: 'My AI Profile unlocks after you complete your baseline assessment.',
-        unlockAction: 'Start Baseline Assessment',
+        unlockAction: getAssessmentActionLabel(state?.assessment, 'Start Baseline Assessment'),
         targetTab: 'assessment',
         requiredConditions: ['Baseline Assessment completed'],
       };
@@ -228,7 +249,13 @@ export function getFeatureAccess(rawFeatureId: string, state: LearnerState): Fea
       if (!unlocked) {
         // The button leads to the first step that is open, not to another locked page
         const nextStep = !isAssessmentCompleted
-          ? { unlockAction: 'Start Baseline Assessment', targetTab: 'assessment' }
+          ? {
+              unlockAction: getAssessmentActionLabel(
+                state?.assessment,
+                'Start Baseline Assessment'
+              ),
+              targetTab: 'assessment',
+            }
           : !isAnalysisViewed
             ? { unlockAction: 'View My AI Profile', targetTab: 'analysis' }
             : { unlockAction: 'Practice in Clarity', targetTab: 'clarity' };
