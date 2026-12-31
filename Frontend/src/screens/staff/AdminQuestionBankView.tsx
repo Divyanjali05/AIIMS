@@ -57,7 +57,7 @@ export const AdminQuestionBankView: React.FC = () => {
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
 
   // Filters
-  const [moduleFilter, setModuleFilter] = useState<'ALL' | 'CLARITY' | 'FOCUS'>('ALL');
+  const [moduleFilter, setModuleFilter] = useState<'ALL' | 'CLARITY' | 'FOCUS' | 'OTHER'>('ALL');
   const [levelFilter, setLevelFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -124,7 +124,7 @@ export const AdminQuestionBankView: React.FC = () => {
   const clarityTopics = ['understanding', 'workflow', 'ai agents', 'checking ai', 'prompting'];
   const focusTopics = ['prompt engineering', 'evaluation & auditing', 'agentic systems'];
 
-  const matchesModule = (q: (typeof questions)[number], module: string) => {
+  const matchesModule = (q: (typeof questions)[number], module: string): boolean => {
     if (module === 'CLARITY') {
       return (
         clarityTopics.some((t) => q.topic.toLowerCase().includes(t)) ||
@@ -140,12 +140,15 @@ export const AdminQuestionBankView: React.FC = () => {
         q.questionId.toLowerCase().includes('focus')
       );
     }
+    // Questions that belong to neither lab (for example the coding track), so the tabs add up
+    if (module === 'OTHER') return !matchesModule(q, 'CLARITY') && !matchesModule(q, 'FOCUS');
     return true;
   };
   const filteredQuestions = questions.filter((q) => matchesModule(q, moduleFilter));
   // These tabs count questions, not sets (BUG-034)
   const clarityQuestionCount = questions.filter((q) => matchesModule(q, 'CLARITY')).length;
   const focusQuestionCount = questions.filter((q) => matchesModule(q, 'FOCUS')).length;
+  const otherQuestionCount = questions.filter((q) => matchesModule(q, 'OTHER')).length;
 
   const handleOpenCreateModal = () => {
     setEditingQuestion(null);
@@ -490,6 +493,27 @@ export const AdminQuestionBankView: React.FC = () => {
             >
               Focus Lab ({pluralize(focusQuestionCount, 'question')})
             </button>
+            {otherQuestionCount > 0 && (
+              <button
+                onClick={() => setModuleFilter('OTHER')}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: '6px',
+                  border: '1px solid var(--aiims-input-border, #cbd5e1)',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  backgroundColor:
+                    moduleFilter === 'OTHER'
+                      ? 'var(--aiims-text-secondary, #475569)'
+                      : 'var(--aiims-bg-card, #ffffff)',
+                  color:
+                    moduleFilter === 'OTHER' ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
+                }}
+              >
+                Other ({pluralize(otherQuestionCount, 'question')})
+              </button>
+            )}
           </div>
 
           {/* Difficulty & Status Selectors */}

@@ -184,7 +184,11 @@ describe('QA report 15: wording and labels (BUG-016 to BUG-019, BUG-034)', () =>
     const bank = source('screens/staff/AdminQuestionBankView.tsx');
     expect(bank).not.toContain('All Sets (');
     expect(bank).not.toContain('(30 Sets)');
-    expect(bank).toContain('All Questions ({questions.length})');
+    expect(bank).toContain('All Questions ({questions.length})'); // Questions in neither lab get their own tab, so Clarity + Focus + Other = All
+    expect(bank).toContain(
+      "if (module === 'OTHER') return !matchesModule(q, 'CLARITY') && !matchesModule(q, 'FOCUS');"
+    );
+    expect(bank).toContain("Other ({pluralize(otherQuestionCount, 'question')})");
   });
 });
 
