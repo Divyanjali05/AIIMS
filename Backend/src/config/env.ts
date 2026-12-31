@@ -62,26 +62,29 @@ function databaseHostOf(url?: string): string | null {
 }
 
 /**
- * Preview deployments must never use the production database: their startup seeding and any
- * testing would change real data. A preview must name the production host in
- * PRODUCTION_DATABASE_HOST (a hostname, not a credential) and use a different DATABASE_URL host.
- * Fails closed: without that variable, or with a matching host, the preview does not start.
+ * Preview deployments, and local QA runs that set REQUIRE_NON_PRODUCTION_DATABASE=true, must
+ * never use the production database: their startup seeding and any testing would change real
+ * data. They must name the production host in PRODUCTION_DATABASE_HOST (a hostname, not a
+ * credential) and use a different DATABASE_URL host.
+ * Fails closed: without that variable, or with a matching host, the server does not start.
  */
 export function assertPreviewDatabaseIsolated(env: NodeJS.ProcessEnv = process.env): void {
-  if (env.VERCEL_ENV !== 'preview') return;
+  const mustAvoidProduction =
+    env.VERCEL_ENV === 'preview' || env.REQUIRE_NON_PRODUCTION_DATABASE === 'true';
+  if (!mustAvoidProduction) return;
 
   const productionHost = env.PRODUCTION_DATABASE_HOST?.trim()
     ? normalizeDatabaseHost(env.PRODUCTION_DATABASE_HOST)
     : null;
   if (!productionHost) {
     throw new Error(
-      'FATAL: Configuration error for variable PRODUCTION_DATABASE_HOST: required on preview deployments so the preview can prove it is not using the production database.'
+      'FATAL: Configuration error for variable PRODUCTION_DATABASE_HOST: required on preview deployments and local QA runs to prove they are not using the production database.'
     );
   }
   const previewHost = databaseHostOf(env.DATABASE_URL);
   if (!previewHost || previewHost === productionHost) {
     throw new Error(
-      'FATAL: Configuration error for variable DATABASE_URL: this preview deployment points at the production database. Refusing to start before any database write.'
+      'FATAL: Configuration error for variable DATABASE_URL: this deployment points at the production database. Refusing to start before any database write.'
     );
   }
 }

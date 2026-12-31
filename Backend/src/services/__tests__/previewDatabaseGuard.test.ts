@@ -51,6 +51,30 @@ describe('Preview database guard', () => {
     ).toThrow(/points at the production database/);
   });
 
+  it('applies the same check to a local QA run that opts in', () => {
+    expect(() =>
+      assertPreviewDatabaseIsolated({
+        REQUIRE_NON_PRODUCTION_DATABASE: 'true',
+        NODE_ENV: 'development',
+        PRODUCTION_DATABASE_HOST: PROD_HOST,
+        DATABASE_URL: prodUrl,
+      })
+    ).toThrow(/points at the production database/);
+    expect(() =>
+      assertPreviewDatabaseIsolated({
+        REQUIRE_NON_PRODUCTION_DATABASE: 'true',
+        DATABASE_URL: branchUrl,
+      })
+    ).toThrow(/PRODUCTION_DATABASE_HOST/);
+    expect(() =>
+      assertPreviewDatabaseIsolated({
+        REQUIRE_NON_PRODUCTION_DATABASE: 'true',
+        PRODUCTION_DATABASE_HOST: PROD_HOST,
+        DATABASE_URL: branchUrl,
+      })
+    ).not.toThrow();
+  });
+
   it('allows a preview on a separate database branch', () => {
     expect(() =>
       assertPreviewDatabaseIsolated({
