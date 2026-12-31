@@ -658,6 +658,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
       {/* Theme Toggle in top right (same icon-only style as Sign In) */}
       <button
         id="register-theme-toggle-btn"
+        className="aiims-tap-icon aiims-tap-toggle"
         type="button"
         onClick={toggleTheme}
         aria-label={isDarkMode ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
@@ -1326,6 +1327,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                   />
                   <button
                     type="button"
+                    className="aiims-tap-icon aiims-tap-eye"
                     onClick={() => setShowPassword(!showPassword)}
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
                     aria-pressed={showPassword}
@@ -1428,6 +1430,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
                   />
                   <button
                     type="button"
+                    className="aiims-tap-icon aiims-tap-eye"
                     onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                     aria-label={
                       showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'
@@ -2365,6 +2368,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
           Already have an account?{' '}
           <button
             type="button"
+            className="aiims-tap-link"
             onClick={onNavigateToLogin}
             style={{
               background: 'none',
@@ -2394,6 +2398,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
         Need assistance? Contact{' '}
         <a
           href={`mailto:${SUPPORT_EMAIL}`}
+          className="aiims-tap-link"
           style={{
             color: 'var(--aiims-primary-text, #4338ca)',
             textDecoration: 'none',

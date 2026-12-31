@@ -166,3 +166,25 @@ describe('QA report 14: header and registration page layout', () => {
     }
   });
 });
+
+describe('QA report 14: sign-in and registration tap targets on mobile', () => {
+  it('touch screens get 44px links and icon buttons, desktop is unchanged', () => {
+    const css = source('index.css');
+    const start = css.indexOf('@media (max-width: 768px), (pointer: coarse)');
+    expect(start).toBeGreaterThan(-1);
+    const block = css.slice(start, css.indexOf('\n}', start));
+    expect(block).toMatch(/\.aiims-tap-link \{[^}]*min-height: 44px;[^}]*min-width: 44px;/);
+    expect(block).toMatch(/\.aiims-tap-icon \{[^}]*min-width: 44px !important;/);
+  });
+
+  it('the standalone links and icon buttons use the tap classes', () => {
+    const login = source('screens/auth/LoginScreen.tsx');
+    expect(login.match(/className="aiims-tap-link"/g)?.length).toBeGreaterThanOrEqual(7);
+    expect(login.match(/aiims-tap-icon aiims-tap-eye/g)?.length).toBe(2);
+    expect(login).toContain('className="aiims-tap-icon aiims-tap-toggle"');
+    const register = source('screens/auth/RegisterScreen.tsx');
+    expect(register.match(/className="aiims-tap-link"/g)?.length).toBe(2);
+    expect(register.match(/aiims-tap-icon aiims-tap-eye/g)?.length).toBe(2);
+    expect(register).toContain('className="aiims-tap-icon aiims-tap-toggle"');
+  });
+});

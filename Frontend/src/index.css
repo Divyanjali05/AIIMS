@@ -952,6 +952,33 @@ html {
   }
 }
 
+/* Touch screens get 44px tap areas on the sign-in and registration pages (QA: links and icon
+   buttons were 15-24px high). Desktop layout with a mouse is unchanged. */
+@media (max-width: 768px), (pointer: coarse) {
+  .aiims-tap-link {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .aiims-tap-icon {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px !important;
+    min-height: 44px !important;
+  }
+  /* Show/hide password sits flush right inside the field so it never covers the typed text */
+  .aiims-tap-icon.aiims-tap-eye {
+    right: 0 !important;
+  }
+  .aiims-tap-icon.aiims-tap-toggle {
+    width: 44px !important;
+    height: 44px !important;
+  }
+}
+
 /* Small laptops (1025px - 1279px) still show the middle navigation, so the search box keeps
    only its icon and never covers the last link ("Clarity") */
 @media (min-width: 1025px) and (max-width: 1279px) {

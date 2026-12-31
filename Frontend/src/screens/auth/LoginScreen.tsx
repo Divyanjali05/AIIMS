@@ -505,6 +505,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
       {/* Logged-out Theme Toggle */}
       <button
         id="login-theme-toggle-btn"
+        className="aiims-tap-icon aiims-tap-toggle"
         onClick={toggleTheme}
         aria-label={isDarkMode ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
         title={isDarkMode ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
@@ -639,6 +640,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
           <AiimsLogo size="lg" showWordmark={true} onClick={() => navigateTo('home')} />
           <button
             type="button"
+            className="aiims-tap-link"
             onClick={() => navigateTo('home')}
             style={{
               display: 'inline-flex',
@@ -828,6 +830,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                     />
                     <button
                       type="button"
+                      className="aiims-tap-icon aiims-tap-eye"
                       onClick={() => setShowNewPassword((prev) => !prev)}
                       aria-label={showNewPassword ? 'Hide password' : 'Show password'}
                       style={{
@@ -1402,6 +1405,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                     />
                     <button
                       type="button"
+                      className="aiims-tap-icon aiims-tap-eye"
                       onClick={() => setShowPassword(!showPassword)}
                       aria-label={showPassword ? 'Hide password' : 'Show password'}
                       style={{
@@ -1488,6 +1492,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                 {isStaffPortal ? 'Are you a student?' : "Don't have an account?"}{' '}
                 <button
                   type="button"
+                  className="aiims-tap-link"
                   onClick={
                     isStaffPortal ? () => goToSignIn('/login') : () => navigateTo('register')
                   }
@@ -1518,6 +1523,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                   <AppLink
                     href="/staff/login"
                     onNavigate={() => goToSignIn('/staff/login')}
+                    className="aiims-tap-link"
                     style={{ color: 'var(--aiims-primary, #5B4BFF)', fontWeight: 700 }}
                   >
                     Staff sign in
@@ -1738,6 +1744,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                 window.history.pushState(null, '', '/privacy');
                 window.dispatchEvent(new PopStateEvent('popstate'));
               }}
+              className="aiims-tap-link"
               style={{ color: 'inherit', textDecoration: 'none' }}
               onMouseOver={(e) => (e.currentTarget.style.color = '#5B4BFF')}
               onMouseOut={(e) => (e.currentTarget.style.color = 'inherit')}
@@ -1752,6 +1759,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                 window.history.pushState(null, '', '/terms');
                 window.dispatchEvent(new PopStateEvent('popstate'));
               }}
+              className="aiims-tap-link"
               style={{ color: 'inherit', textDecoration: 'none' }}
               onMouseOver={(e) => (e.currentTarget.style.color = '#5B4BFF')}
               onMouseOut={(e) => (e.currentTarget.style.color = 'inherit')}
@@ -1766,6 +1774,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                 window.history.pushState(null, '', '/refunds');
                 window.dispatchEvent(new PopStateEvent('popstate'));
               }}
+              className="aiims-tap-link"
               style={{ color: 'inherit', textDecoration: 'none' }}
               onMouseOver={(e) => (e.currentTarget.style.color = '#5B4BFF')}
               onMouseOut={(e) => (e.currentTarget.style.color = 'inherit')}
@@ -1775,6 +1784,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
             <span>•</span>
             <a
               href={`mailto:${SUPPORT_EMAIL}`}
+              className="aiims-tap-link"
               style={{ color: 'inherit', textDecoration: 'none' }}
               onMouseOver={(e) => (e.currentTarget.style.color = '#5B4BFF')}
               onMouseOut={(e) => (e.currentTarget.style.color = 'inherit')}
