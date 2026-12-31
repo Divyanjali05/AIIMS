@@ -44,7 +44,52 @@ export function isValidProductionTotpKey(rawKey?: string | null): boolean {
  *  - ALLOWED_ORIGINS is missing or contains '*'
  * Prints which variable is wrong, NEVER its value.
  */
+/** Neon pooled and direct hosts differ only by "-pooler"; both point at the same database. */
+function normalizeDatabaseHost(host: string): string {
+  return host
+    .trim()
+    .toLowerCase()
+    .replace(/-pooler(?=\.)/, '');
+}
+
+function databaseHostOf(url?: string): string | null {
+  if (!url || !url.trim()) return null;
+  try {
+    return normalizeDatabaseHost(new URL(url.trim()).hostname);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Preview deployments must never use the production database: their startup seeding and any
+ * testing would change real data. A preview must name the production host in
+ * PRODUCTION_DATABASE_HOST (a hostname, not a credential) and use a different DATABASE_URL host.
+ * Fails closed: without that variable, or with a matching host, the preview does not start.
+ */
+export function assertPreviewDatabaseIsolated(env: NodeJS.ProcessEnv = process.env): void {
+  if (env.VERCEL_ENV !== 'preview') return;
+
+  const productionHost = env.PRODUCTION_DATABASE_HOST?.trim()
+    ? normalizeDatabaseHost(env.PRODUCTION_DATABASE_HOST)
+    : null;
+  if (!productionHost) {
+    throw new Error(
+      'FATAL: Configuration error for variable PRODUCTION_DATABASE_HOST: required on preview deployments so the preview can prove it is not using the production database.'
+    );
+  }
+  const previewHost = databaseHostOf(env.DATABASE_URL);
+  if (!previewHost || previewHost === productionHost) {
+    throw new Error(
+      'FATAL: Configuration error for variable DATABASE_URL: this preview deployment points at the production database. Refusing to start before any database write.'
+    );
+  }
+}
+
 export function validateStartupConfig(env: NodeJS.ProcessEnv = process.env): void {
+  // Runs first, whatever NODE_ENV is, so a preview stops before seeding or any query
+  assertPreviewDatabaseIsolated(env);
+
   const nodeEnv = env.NODE_ENV || 'development';
   if (nodeEnv !== 'production') {
     return;
