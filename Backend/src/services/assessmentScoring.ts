@@ -1541,7 +1541,9 @@ export function scoreQuestion(
         rawAnswer,
         score: opt.score,
         confidence: 1.0,
-        evidenceLevel: opt.evidenceLevel,
+        // Choosing an option is an answer, even "I am not familiar with this": score it as weak
+        // evidence (0) instead of leaving the question out as unanswered (QA BUG-006).
+        evidenceLevel: opt.evidenceLevel === 'none' ? 'weak' : opt.evidenceLevel,
         scoringMethod: 'question_rubric',
         reason: opt.demonstration,
       };

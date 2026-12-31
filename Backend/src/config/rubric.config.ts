@@ -67,6 +67,9 @@ export interface RubricValidationResult {
  * Validates that all criteria in the rubric are scored with integer values between 1 and 5,
  * and that writtenFeedback is present and non-empty.
  */
+/** Shortest written feedback an evaluator can send with a review decision ("ok" is not feedback). */
+export const MIN_REVIEW_FEEDBACK_LENGTH = 20;
+
 export function validateRubricEvaluation(
   rubricScores: Record<string, any> | undefined,
   writtenFeedback: string | undefined

@@ -1008,11 +1008,10 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
             if (isStale()) {
               return { authenticated: false, superseded: true };
             }
-            console.warn('Session check failed or unauthenticated:', err);
-            sessionMarkerRef.current = buildSessionMarker(null, null);
-            clearClientSessionStorage();
-            setIsAuthenticated(false);
-            setState(initialLearnerState);
+            // No answer at all (timeout or network failure) says nothing about the session: only a
+            // 401 from the server ends it. Keep the session and show the outage screen with Retry.
+            console.warn('Session check could not reach the server:', err);
+            setServiceUnavailable(true);
             return { authenticated: false };
           } finally {
             isHydratingRef.current = false;

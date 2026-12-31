@@ -23,6 +23,7 @@ import { Button } from '../../components/common/Button';
 import { SubmissionItem } from '../../types';
 import { formatDate, formatDateTime } from '../../utils/formatDate';
 import { getReviewStage } from '../../utils/submissionStatus';
+import { ModalOverlay } from '../../components/common/ModalOverlay';
 
 interface SubmissionStats {
   total: number;
@@ -869,22 +870,16 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
 
       {/* 4. READ-ONLY SUBMISSION DETAIL MODAL */}
       {selectedSubmission && (
-        <div
+        // Dialog semantics, focus handling and Escape come from ModalOverlay (BUG-029)
+        <ModalOverlay
+          label={`Submission: ${selectedSubmission.taskTitle || selectedSubmission.taskId}`}
+          onClose={() => setSelectedSubmission(null)}
+          zIndex={9999}
           style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
             backgroundColor: 'rgba(15, 23, 42, 0.65)',
             backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
             padding: '20px',
           }}
-          onClick={() => setSelectedSubmission(null)}
         >
           <div
             style={{
@@ -1372,7 +1367,7 @@ export const AdminSubmissionsReviewView: React.FC<AdminSubmissionsReviewViewProp
               </div>
             </div>
           </div>
-        </div>
+        </ModalOverlay>
       )}
     </div>
   );

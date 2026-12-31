@@ -1614,7 +1614,7 @@ export const adminListSubmissions = async (req: AuthenticatedRequest, res: Respo
     const [rows, rawTotal] = await Promise.all([
       prisma.submission.findMany({
         where,
-        orderBy: { submittedAt: 'desc' },
+        orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
         skip: useInMemoryPostFilter ? undefined : (page - 1) * limit,
         take: useInMemoryPostFilter ? 500 : limit,
         select: ADMIN_SUBMISSION_SAFE_SELECT,
@@ -1981,7 +1981,7 @@ export const adminGetDashboardAnalytics = async (_req: AuthenticatedRequest, res
       }),
       prisma.submission.findMany({
         where: studentSubmissionWhere,
-        orderBy: { submittedAt: 'desc' },
+        orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
         select: ADMIN_SUBMISSION_SAFE_SELECT,
       }),
       prisma.aiTool.count(),
@@ -2269,13 +2269,13 @@ export const adminGetLearnerById = async (req: AuthenticatedRequest, res: Respon
       prisma.submission.findMany({
         where: { learnerId: user.id },
         take: 10,
-        orderBy: { submittedAt: 'desc' },
+        orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
         select: ADMIN_SUBMISSION_SAFE_SELECT,
       }),
       prisma.questionAttempt.findMany({
         where: { learnerId: user.id },
         take: 10,
-        orderBy: { submittedAt: 'desc' },
+        orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
       }),
       prisma.creditLedger.findMany({
         where: { userId: user.id },
@@ -3979,7 +3979,7 @@ export const adminListAssignments = async (req: AuthenticatedRequest, res: Respo
               evaluationStatus: true,
               submittedAt: true,
             },
-            orderBy: { submittedAt: 'desc' },
+            orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
             take: 1,
           },
         },
@@ -4008,7 +4008,7 @@ export const adminListAssignments = async (req: AuthenticatedRequest, res: Respo
               learnerId: { in: learnerIds },
               taskId: { in: Array.from(new Set(assignments.map((a) => a.questionId))) },
             },
-            orderBy: { submittedAt: 'desc' },
+            orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
             select: { learnerId: true, taskId: true, status: true, rubricScores: true },
           })
         : [];
@@ -4084,7 +4084,7 @@ export const adminGetAssignmentById = async (req: AuthenticatedRequest, res: Res
       include: {
         question: true,
         attempts: {
-          orderBy: { submittedAt: 'desc' },
+          orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
         },
       },
     });
@@ -4331,7 +4331,7 @@ export const adminGetEvaluatorMonitoring = async (_req: AuthenticatedRequest, re
     const [finalizedSubmissions, pendingSubmissions, errorLogs] = await Promise.all([
       prisma.submission.findMany({
         where: { status: { in: ['finalized', 'accepted'] } },
-        orderBy: { submittedAt: 'desc' },
+        orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
         select: {
           id: true,
           taskId: true,

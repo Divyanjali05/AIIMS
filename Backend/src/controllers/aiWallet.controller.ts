@@ -1569,7 +1569,12 @@ export const getPersonalizedToolMatching = async (req: AuthenticatedRequest, res
   });
 
   const analysis: any = user?.analysisData ? toRecord(user.analysisData) : {};
-  const persistentProfile = analysis.aiLearnerProfile || null;
+  // My AI Profile saves the generated profile as analysisData.aiProfile (BUG-004); older rows used
+  // aiLearnerProfile, and a synthesised profile without AI generation keeps topCapability on analysis.
+  const persistentProfile =
+    analysis.aiProfile ||
+    analysis.aiLearnerProfile ||
+    (analysis.topCapability || analysis.executiveSummary ? analysis : null);
 
   const domain = req.body?.domain || req.query?.domain || 'All';
   const freeOnly = Boolean(req.body?.freeOnly ?? req.query?.freeOnly === 'true');

@@ -474,6 +474,7 @@ export const AdminAssignmentsView: React.FC = () => {
         <Surface variant="bordered" padding="none" style={{ overflow: 'hidden' }}>
           <div style={{ overflowX: 'auto' }}>
             <table
+              className="aiims-sticky-last"
               style={{
                 width: '100%',
                 borderCollapse: 'collapse',

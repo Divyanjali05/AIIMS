@@ -70,6 +70,7 @@ import {
 import { PromptToolAnalysisSection } from './PromptToolAnalysisSection';
 import { formatDate } from '../../utils/formatDate';
 import { pushViewParams, readViewParams } from '../../utils/viewParams';
+import { pluralize } from '../../utils/pluralize';
 
 /**
  * Startup Toolkit Gaps — capability categories identified as essential
@@ -789,10 +790,13 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
                     ).toLocaleString()} AC`}
             </Badge>
             <Badge variant="primary" icon={<Briefcase size={12} />}>
-              {userTools.length} Tools in Wallet
+              {pluralize(userTools.length, 'Tool')} in Wallet
             </Badge>
             <Badge variant="cyan" icon={<Sparkles size={12} />}>
-              {catalog.filter((t) => t.verificationStatus === 'VERIFIED').length} Verified Tools
+              {pluralize(
+                catalog.filter((t) => t.verificationStatus === 'VERIFIED').length,
+                'Verified Tool'
+              )}
             </Badge>
           </div>
         }
@@ -1281,7 +1285,7 @@ export const AIWalletScreen: React.FC<AIWalletScreenProps> = ({ setActiveTab: _s
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <Badge variant="purple" icon={<Sparkles size={12} />}>
-                      {searchResult.totalMatches} Verified Matches
+                      {pluralize(searchResult.totalMatches, 'Verified Match', 'Verified Matches')}
                     </Badge>
                     <button
                       onClick={() => setSearchResult(null)}

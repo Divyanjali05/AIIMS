@@ -54,6 +54,7 @@ interface NavItem {
   lockMsg?: string;
   unlockAction?: string;
   targetTab?: string;
+  isUnresolved?: boolean;
 }
 
 interface NavGroup {
@@ -97,8 +98,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
       locked: !access.unlocked,
       badge: customBadge,
       lockMsg: access.reason,
-      unlockAction: access.unlockAction,
+      // A page that is not released has no step that opens it, so its dialog offers none (BUG-012)
+      unlockAction: access.isUnresolved ? undefined : access.unlockAction,
       targetTab: access.targetTab,
+      isUnresolved: access.isUnresolved,
     };
   };
 
@@ -199,7 +202,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         title: item.label,
         message:
           item.lockMsg || 'This workspace is locked pending prerequisite milestone completion.',
-        unlockAction: item.unlockAction || 'Complete Prerequisite',
+        unlockAction: item.isUnresolved ? '' : item.unlockAction || 'Complete Prerequisite',
         targetTab: item.targetTab || 'home',
         featureTab: item.id,
       });
@@ -852,13 +855,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
               >
                 Explore Details
               </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => leaveLockedModalFor(lockedModal.targetTab)}
-              >
-                {lockedModal.unlockAction} <ArrowRight size={14} aria-hidden="true" />
-              </Button>
+              {lockedModal.unlockAction && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => leaveLockedModalFor(lockedModal.targetTab)}
+                >
+                  {lockedModal.unlockAction} <ArrowRight size={14} aria-hidden="true" />
+                </Button>
+              )}
             </div>
           }
         >

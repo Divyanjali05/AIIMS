@@ -69,7 +69,7 @@ Summarize the provided changelog focusing solely on user impact, uptime stabilit
 Rules:
 - Forbid all conversational pleasantries, introductory greetings, and conclusions.
 - Output exactly 3 bullet points highlighting business impact.
-- Total response must not exceed 80 words.`,
+- Total response must stay under 100 words.`,
     visualReference: {
       title: 'Executive Release Digest Dashboard',
       category: 'dashboard',
@@ -115,33 +115,34 @@ Strict Guardrails:
 
   'clarity-und-03': {
     questionId: 'clarity-und-03',
-    industry: 'Healthcare & Clinical Operations',
-    whoNeedsIt: 'Clinical triage director verifying patient prescription intake records.',
+    // Matches the graded task: a revenue figure checked against financial source data (BUG-017)
+    industry: 'Finance & Investor Reporting',
+    whoNeedsIt:
+      'Investor relations analyst checking AI-drafted earnings statements before release.',
     problem:
-      'AI data extractors can confuse patient dosage frequencies with total pill quantities, introducing severe medication errors.',
+      'AI-drafted summaries can misstate a single growth figure, and a wrong number in an earnings statement misleads investors.',
     whyItMatters:
-      'Zero-tolerance verification in clinical data protects patient safety and satisfies HIPAA compliance.',
+      'Verifying each published figure against the source table protects credibility and avoids corrective disclosures.',
     missionSummary:
-      'Construct a verification prompt that isolates patient dosage into strict numeric and unit fields.',
+      'Construct a verification prompt that checks one numerical claim against raw financial source data and returns a TRUE or FALSE verdict.',
     missionSteps: [
-      'Extract patient medication name, exact metric dosage (mg/ml), and daily administration frequency.',
-      'Require direct quote citation for each extracted value from the raw clinical intake note.',
-      'Flag any ambiguous or conflicting instructions for immediate physician review.',
+      'Isolate the single numerical figure in the AI-generated statement.',
+      'Recalculate the figure from the source financial table and quote the values used.',
+      'Return an authoritative TRUE or FALSE verdict with the supporting evidence.',
     ],
     expectedOutputType: 'schema',
-    expectedOutputPreview: `Extract medication details:
-- Medication: [Exact Name]
-- Dosage: [Numeric Value + Unit] (Quote: "...")
-- Frequency: [Times per day] (Quote: "...")
-- Verification Status: [CONFIRMED | AMBIGUOUS]`,
+    expectedOutputPreview: `Verify the statement against the source table:
+- Claimed Figure: [Value from statement]
+- Source Figure: [Recalculated value] (Quote: "...")
+- Verdict: [TRUE | FALSE]
+- Evidence: [One sentence showing the calculation]`,
     visualReference: {
-      title: 'Clinical Triage & Patient Intake Dashboard',
-      category: 'healthcare',
-      caption:
-        'Hospital clinical dashboard verifying patient medication intake and dosage schedules.',
+      title: 'Earnings Statement Fact-Check View',
+      category: 'dashboard',
+      caption: 'Financial table used to confirm or reject a reported quarterly growth figure.',
       imageUrl:
-        'https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?auto=format&fit=crop&w=1200&q=80',
-      fallbackSvgTitle: 'Clinical Medication Intake Verification Panel',
+        'https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?auto=format&fit=crop&w=1200&q=80',
+      fallbackSvgTitle: 'Revenue Growth Verification Panel',
     },
   },
 
@@ -211,65 +212,68 @@ Return findings as: [Clause Name] | [Standard] | [Revised] | [Risk Level]`,
 
   'clarity-und-06': {
     questionId: 'clarity-und-06',
-    industry: 'Hospitality & Travel Operations',
+    // Matches the graded task: contradictory uptime figures in two engineering reports (BUG-017)
+    industry: 'Cloud Infrastructure & Site Reliability',
     whoNeedsIt:
-      'Travel operations manager consolidating conflicting flight itineraries and hotel bookings.',
+      'Site reliability lead reconciling quarterly availability figures before an SLA report to customers.',
     problem:
-      'Booking confirmations from different vendors list conflicting arrival times and cancellation deadlines.',
+      'Two internal reports state different quarterly uptime figures, one meeting the SLA and one breaching it.',
     whyItMatters:
-      'Resolving itinerary discrepancies prevents missed connections and hotel no-show penalties.',
+      'Reporting the wrong availability figure can hide an SLA breach or trigger needless service credits.',
     missionSummary:
-      'Formulate a conflict-isolation prompt to compare multiple travel confirmation receipts.',
+      'Formulate a conflict-isolation prompt that compares both reports, isolates the contradiction and asks for human review instead of choosing one.',
     missionSteps: [
-      'Ingest multiple travel booking receipts and extract event timestamps.',
-      'Detect temporal overlaps (e.g., flight landing after hotel check-in cutoff).',
-      'Output a chronologically ordered itinerary with explicit conflict alerts.',
+      'Extract the availability figure and its stated basis from each report.',
+      'Isolate the exact contradiction (for example 99.95% vs 99.40%) and the event that explains it.',
+      'Request human review rather than picking a favourite figure.',
     ],
     expectedOutputType: 'workflow',
-    expectedOutputPreview: `Analyze receipts A and B:
-1. Build consolidated chronological timeline.
-2. Flag CONFLICT if arrival time > connection departure.
-3. For each booking list: Confirmation Code, Date/Time, Vendor, Status.`,
+    expectedOutputPreview: `Compare Report A and Report B:
+1. Availability per report: [Value] (Quote: "...")
+2. CONFLICT: [What differs and why, e.g. outage excluded in one report]
+3. SLA status per report: [MET | BREACHED]
+4. Action: HUMAN REVIEW REQUIRED before publishing.`,
     visualReference: {
-      title: 'Travel Booking & Itinerary Management Console',
-      category: 'travel',
-      caption:
-        'Travel concierge console showing flight legs, hotel vouchers, and timeline conflicts.',
+      title: 'Service Availability & SLA Reconciliation Console',
+      category: 'engineering',
+      caption: 'Uptime figures from two reports side by side, with the contradiction flagged.',
       imageUrl:
-        'https://images.unsplash.com/photo-1436491865332-7a61a109cc05?auto=format&fit=crop&w=1200&q=80',
-      fallbackSvgTitle: 'Flight & Hotel Itinerary Reconciliation View',
+        'https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&w=1200&q=80',
+      fallbackSvgTitle: 'Quarterly Uptime Conflict View',
     },
   },
 
   'clarity-und-07': {
     questionId: 'clarity-und-07',
-    industry: 'EdTech & Online Learning Platforms',
+    // Matches the graded task: chunking a long legal policy without losing boundary clauses (BUG-017)
+    industry: 'Legal & Compliance Operations',
     whoNeedsIt:
-      'Curriculum architect processing extensive textbook chapters into digestible micro-learning modules.',
+      'Compliance lead summarizing a 50-page enterprise policy that must be processed in chunks.',
     problem:
-      'Large textbook chapters exceed single-prompt context focus, causing AI to omit middle sections.',
+      'Splitting a long policy into token-limited chunks can sever clauses and cross-references that span a page boundary.',
     whyItMatters:
-      'Systematic chunking ensures complete syllabus coverage without content gaps or student confusion.',
+      'A clause lost at a chunk boundary can leave an obligation out of the summary and create compliance risk.',
     missionSummary:
-      'Create a chunking specification prompt that breaks extensive chapters into modular lessons.',
+      'Create a chunking protocol prompt that keeps boundary clauses and cross-references intact across chunks.',
     missionSteps: [
-      'Deconstruct long educational text into standalone 5-minute learning concepts.',
-      'Ensure each concept contains title, learning objective, core explanation, and check-for-understanding question.',
-      'Maintain prerequisite dependency ordering across modules.',
+      'Split the policy into chunks with an overlap so no clause is cut in half.',
+      'Carry forward any clause or cross-reference that continues into the next chunk.',
+      'Produce a final pass that checks every section reference was resolved.',
     ],
     expectedOutputType: 'schema',
-    expectedOutputPreview: `Chunk chapter into modules:
-Module [N]: [Title]
-- Prerequisites: [...]
-- Core Concept: [Max 150 words]
-- Quiz Question: [1 Multiple-choice with explanation]`,
+    expectedOutputPreview: `Process the policy in chunks:
+Chunk [N]: [Section range]
+- Overlap: last clause of chunk [N-1] repeated
+- Open References: [Clauses continuing into the next chunk]
+- Summary: [Key obligations, max 150 words]
+Final check: all cross-references resolved [YES | NO]`,
     visualReference: {
-      title: 'Modern EdTech Course Syllabus & Micro-Learning Platform',
-      category: 'education',
-      caption: 'EdTech student portal with structured learning modules and progress checkpoints.',
+      title: 'Policy Document Chunking & Clause Tracking View',
+      category: 'workflow',
+      caption: 'Long policy split into overlapping chunks with cross-references tracked.',
       imageUrl:
-        'https://images.unsplash.com/photo-1501504905252-473c47e087f8?auto=format&fit=crop&w=1200&q=80',
-      fallbackSvgTitle: 'Micro-Learning Module Breakdown Interface',
+        'https://images.unsplash.com/photo-1450133064473-71024230f91b?auto=format&fit=crop&w=1200&q=80',
+      fallbackSvgTitle: 'Clause Boundary Tracking Panel',
     },
   },
 

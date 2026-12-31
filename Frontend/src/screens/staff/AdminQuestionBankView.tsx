@@ -25,6 +25,7 @@ import { Button } from '../../components/common/Button';
 import { Badge } from '../../components/common/Badge';
 import { ModalOverlay } from '../../components/common/ModalOverlay';
 import { InlineAlert } from '../../components/common/InlineAlert';
+import { pluralize } from '../../utils/pluralize';
 
 export interface QuestionBankItem {
   id: string;
@@ -123,8 +124,8 @@ export const AdminQuestionBankView: React.FC = () => {
   const clarityTopics = ['understanding', 'workflow', 'ai agents', 'checking ai', 'prompting'];
   const focusTopics = ['prompt engineering', 'evaluation & auditing', 'agentic systems'];
 
-  const filteredQuestions = questions.filter((q) => {
-    if (moduleFilter === 'CLARITY') {
+  const matchesModule = (q: (typeof questions)[number], module: string) => {
+    if (module === 'CLARITY') {
       return (
         clarityTopics.some((t) => q.topic.toLowerCase().includes(t)) ||
         q.questionId.toLowerCase().includes('clarity') ||
@@ -133,14 +134,18 @@ export const AdminQuestionBankView: React.FC = () => {
         q.questionId.toLowerCase().includes('qb-agt')
       );
     }
-    if (moduleFilter === 'FOCUS') {
+    if (module === 'FOCUS') {
       return (
         focusTopics.some((t) => q.topic.toLowerCase().includes(t)) ||
         q.questionId.toLowerCase().includes('focus')
       );
     }
     return true;
-  });
+  };
+  const filteredQuestions = questions.filter((q) => matchesModule(q, moduleFilter));
+  // These tabs count questions, not sets (BUG-034)
+  const clarityQuestionCount = questions.filter((q) => matchesModule(q, 'CLARITY')).length;
+  const focusQuestionCount = questions.filter((q) => matchesModule(q, 'FOCUS')).length;
 
   const handleOpenCreateModal = () => {
     setEditingQuestion(null);
@@ -449,7 +454,7 @@ export const AdminQuestionBankView: React.FC = () => {
                 color: moduleFilter === 'ALL' ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
               }}
             >
-              All Sets ({questions.length})
+              All Questions ({questions.length})
             </button>
             <button
               onClick={() => setModuleFilter('CLARITY')}
@@ -466,7 +471,7 @@ export const AdminQuestionBankView: React.FC = () => {
                   moduleFilter === 'CLARITY' ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
               }}
             >
-              Clarity Lab (30 Sets)
+              Clarity Lab ({pluralize(clarityQuestionCount, 'question')})
             </button>
             <button
               onClick={() => setModuleFilter('FOCUS')}
@@ -483,7 +488,7 @@ export const AdminQuestionBankView: React.FC = () => {
                   moduleFilter === 'FOCUS' ? '#ffffff' : 'var(--aiims-text-secondary, #475569)',
               }}
             >
-              Focus Lab (Dynamic Sets)
+              Focus Lab ({pluralize(focusQuestionCount, 'question')})
             </button>
           </div>
 

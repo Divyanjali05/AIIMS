@@ -176,7 +176,13 @@ export const LockedInterfaceScreen: React.FC<LockedInterfaceScreenProps> = ({
     },
   ];
 
-  const stepsDone = unlockSteps.filter((step) => step.done).length;
+  // Only the AI Wallet needs the practice steps; Clarity, Focus, My AI Profile and Growth
+  // Insights open with the Baseline Assessment alone, so list only what this page needs (BUG-010)
+  const visibleSteps =
+    access.isUnresolved || access.targetTab === 'wallet' || targetTab === 'wallet'
+      ? unlockSteps
+      : unlockSteps.slice(0, 1);
+  const stepsDone = visibleSteps.filter((step) => step.done).length;
 
   const currentConfig: InterfaceConfig = INTERFACE_CONFIGS[targetTab] || {
     name: access.name || 'Advanced Interface',
@@ -195,9 +201,14 @@ export const LockedInterfaceScreen: React.FC<LockedInterfaceScreenProps> = ({
   // Nothing unlocks an unreleased page, so its button leads to a page that is open today
   const openTab = practice.unlocked ? 'wallet' : 'clarity';
   const isReleasePending = isAssessmentCompleted && practiceDone && Boolean(access.isUnresolved);
+  // Nothing unlocks a page that is not released, so every such page offers the same way back
+  // home instead of a step that does not apply to it (BUG-013, BUG-014)
+  const isUnreleased = Boolean(access.isUnresolved);
 
   const handleNextActiveTab = () => {
-    if (isReleasePending) {
+    if (isUnreleased) {
+      setActiveTab('home');
+    } else if (isReleasePending) {
       setActiveTab(openTab);
     } else if (needsPractice) {
       setActiveTab('clarity');
@@ -213,6 +224,7 @@ export const LockedInterfaceScreen: React.FC<LockedInterfaceScreenProps> = ({
   };
 
   const getRecommendedActionLabel = () => {
+    if (isUnreleased) return 'Go to Home';
     if (isReleasePending) {
       return openTab === 'wallet' ? 'Open AI Wallet' : 'Practise in Clarity';
     }
@@ -402,21 +414,24 @@ export const LockedInterfaceScreen: React.FC<LockedInterfaceScreenProps> = ({
               View My Journey
             </Button>
 
-            <button
-              onClick={() => setActiveTab('home')}
-              style={{
-                background: 'none',
-                border: 'none',
-                color: 'var(--aiims-text-secondary, #64748b)',
-                fontSize: '13px',
-                fontWeight: 700,
-                cursor: 'pointer',
-                padding: '8px 12px',
-                borderRadius: '8px',
-              }}
-            >
-              Return to Home
-            </button>
+            {!isUnreleased && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('home')}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  padding: '8px 12px',
+                  borderRadius: '8px',
+                }}
+              >
+                Return to Home
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -447,14 +462,16 @@ export const LockedInterfaceScreen: React.FC<LockedInterfaceScreenProps> = ({
           }}
         >
           {access.isUnresolved
-            ? `${stepsDone} of ${unlockSteps.length} steps below are done. They open everything that is available today. This page itself is not released yet, so nothing more is needed from you for it.`
-            : 'Finish the steps below to open this page:'}
+            ? `${stepsDone} of ${visibleSteps.length} steps below are done. They open everything that is available today. This page itself is not released yet, so nothing more is needed from you for it.`
+            : visibleSteps.length === 1
+              ? 'Finish the step below to open this page:'
+              : 'Finish the steps below to open this page:'}
         </p>
 
         {/* 4 Steps Visual Progression */}
         <div className="aiims-grid-host">
           <div className="aiims-kpi-grid">
-            {unlockSteps.map((step, idx) => (
+            {visibleSteps.map((step, idx) => (
               <div
                 key={step.title}
                 style={{

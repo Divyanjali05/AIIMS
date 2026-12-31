@@ -142,9 +142,38 @@ export interface DatabaseConnectionStatus {
   warning?: string;
 }
 
+/**
+ * Startup upkeep that is not needed to answer a request: index verification and reference seeding.
+ * Each step is idempotent and only logs on failure.
+ */
+export async function runStartupMaintenance(): Promise<void> {
+  try {
+    await syncAllDatabaseIndexes();
+  } catch (indexErr: any) {
+    logger.warn(`[Database] Index verification notice: ${indexErr.message}`);
+  }
+
+  try {
+    await seedReferenceCatalog();
+    await initSeedQuestions();
+  } catch (seedErr: any) {
+    logger.warn(`[Database] Reference seed notice: ${seedErr.message}`);
+  }
+
+  try {
+    const filled = await backfillEmptyContent();
+    if (Object.keys(filled).length > 0) {
+      logger.info('[ContentBackfill] Filled empty sections', filled);
+    }
+  } catch (backfillErr: any) {
+    logger.warn(`[ContentBackfill] Skipped: ${backfillErr.message}`);
+  }
+}
+
 export async function initDatabase(
   maxRetries: number = 2,
-  timeoutMs: number = 5000
+  timeoutMs: number = 5000,
+  options: { deferMaintenance?: boolean } = {}
 ): Promise<DatabaseConnectionStatus> {
   if (!config.databaseUrl) {
     if (config.nodeEnv === 'production') {
@@ -184,26 +213,10 @@ export async function initDatabase(
       logger.info('[Database] Connected to PostgreSQL successfully.');
     }
 
-    try {
-      await syncAllDatabaseIndexes();
-    } catch (indexErr: any) {
-      logger.warn(`[Database] Index verification notice: ${indexErr.message}`);
-    }
-
-    try {
-      await seedReferenceCatalog();
-      await initSeedQuestions();
-    } catch (seedErr: any) {
-      logger.warn(`[Database] Reference seed notice: ${seedErr.message}`);
-    }
-
-    try {
-      const filled = await backfillEmptyContent();
-      if (Object.keys(filled).length > 0) {
-        logger.info('[ContentBackfill] Filled empty sections', filled);
-      }
-    } catch (backfillErr: any) {
-      logger.warn(`[ContentBackfill] Skipped: ${backfillErr.message}`);
+    // On serverless the caller runs this after the first requests are served: the sequential seed
+    // upserts can take many seconds and requests would otherwise wait on every cold start.
+    if (!options.deferMaintenance) {
+      await runStartupMaintenance();
     }
 
     try {

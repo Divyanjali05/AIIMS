@@ -10,7 +10,7 @@
  * here, because serverless functions do not stay alive between requests.
  */
 import type { Request, Response } from 'express';
-import { app, initDatabase } from '../src/server';
+import { app, initDatabase, runStartupMaintenance } from '../src/server';
 import { validateStartupConfig } from '../src/config/env';
 
 let configChecked = false;
@@ -26,8 +26,18 @@ const DATABASE_INIT_RETRY_MS = 15000;
 function ensureDatabase(): Promise<void> | null {
   if (databaseReady) return databaseReady;
   if (Date.now() - lastDatabaseFailureAt < DATABASE_INIT_RETRY_MS) return null;
-  databaseReady = initDatabase()
-    .then(() => undefined)
+  // Requests wait only for the connection and the tool catalog; seeding and index checks run after.
+  databaseReady = initDatabase(undefined, undefined, { deferMaintenance: true })
+    .then((status) => {
+      if (status.connected) {
+        void runStartupMaintenance().catch((err) => {
+          console.error(
+            '[Vercel] Startup maintenance failed:',
+            err instanceof Error ? err.message : err
+          );
+        });
+      }
+    })
     .catch((err) => {
       databaseReady = null;
       lastDatabaseFailureAt = Date.now();

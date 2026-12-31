@@ -168,7 +168,9 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
       return data.submissions;
     }
     return [...(data.clarity || []), ...(data.focus || [])].sort(
-      (a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime()
+      (a, b) =>
+        new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime() ||
+        String(b.id).localeCompare(String(a.id))
     );
   }, [data]);
 
@@ -683,7 +685,15 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
               {moduleFilter === 'CLARITY' ? 'Filter active' : 'Filter list'}
             </span>
           </div>
-          <div style={{ display: 'flex', gap: '20px', fontSize: '13px', fontWeight: 600 }}>
+          <div
+            style={{
+              display: 'flex',
+              gap: '8px 20px',
+              fontSize: '13px',
+              fontWeight: 600,
+              flexWrap: 'wrap',
+            }}
+          >
             <span>
               Total: <strong>{stats.clarityStats.total}</strong>
             </span>
@@ -693,6 +703,11 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
             <span style={{ color: 'var(--aiims-token-mint-accent, #059669)' }}>
               Reviewed: <strong>{stats.clarityStats.completed}</strong>
             </span>
+            {(stats.clarityStats.revisionRequested || 0) > 0 && (
+              <span style={{ color: 'var(--aiims-card-rose-text, #9f1239)' }}>
+                Revision requested: <strong>{stats.clarityStats.revisionRequested}</strong>
+              </span>
+            )}
           </div>
         </button>
 
@@ -776,7 +791,15 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
               {moduleFilter === 'FOCUS' ? 'Filter active' : 'Filter list'}
             </span>
           </div>
-          <div style={{ display: 'flex', gap: '20px', fontSize: '13px', fontWeight: 600 }}>
+          <div
+            style={{
+              display: 'flex',
+              gap: '8px 20px',
+              fontSize: '13px',
+              fontWeight: 600,
+              flexWrap: 'wrap',
+            }}
+          >
             <span>
               Total: <strong>{stats.focusStats.total}</strong>
             </span>
@@ -786,6 +809,11 @@ export const LearnerSubmissionsScreen: React.FC<LearnerSubmissionsScreenProps> =
             <span style={{ color: 'var(--aiims-token-mint-accent, #059669)' }}>
               Reviewed: <strong>{stats.focusStats.completed}</strong>
             </span>
+            {(stats.focusStats.revisionRequested || 0) > 0 && (
+              <span style={{ color: 'var(--aiims-card-rose-text, #9f1239)' }}>
+                Revision requested: <strong>{stats.focusStats.revisionRequested}</strong>
+              </span>
+            )}
           </div>
         </button>
       </div>

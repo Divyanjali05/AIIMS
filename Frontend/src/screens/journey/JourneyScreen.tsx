@@ -2603,6 +2603,9 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                         >
                           {s.difficulty}
                           {typeof s.accuracyPct === 'number' && ` · ${s.accuracyPct}% accuracy`}
+                          {typeof s.pendingReviewCount === 'number' &&
+                            s.pendingReviewCount > 0 &&
+                            ` · ${s.pendingReviewCount} awaiting review`}
                         </div>
                       )}
                     </div>

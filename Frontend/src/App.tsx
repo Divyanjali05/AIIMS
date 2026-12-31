@@ -134,7 +134,12 @@ const StaffPortalFallback: React.FC = () => (
 import { NotFoundScreen } from './screens/common/NotFoundScreen';
 import { getSafeRedirectPath } from './utils/formValidation';
 import { formatPageTitle } from './utils/pageTitle';
-import { getLastStudentsPath, getReviewOrigin, isEvaluatorPath } from './utils/evaluatorRoutes';
+import {
+  getEvaluatorSection,
+  getLastStudentsPath,
+  getReviewOrigin,
+  isEvaluatorPath,
+} from './utils/evaluatorRoutes';
 import { mapTabToPath } from './utils/tabRoutes';
 import { ADMIN_BASE_PATH, parseAdminPath } from './utils/adminRoutes';
 import { FEATURE_NAMES } from './config/featureNames';
@@ -339,7 +344,7 @@ const AppContent: React.FC = () => {
   const [evaluatorMenuOpen, setEvaluatorMenuOpen] = useState(false);
   const closeEvaluatorMenu = useCallback(() => setEvaluatorMenuOpen(false), []);
   // Filters inside the evaluator workspace rewrite the URL; the sidebar and header read it again
-  const [, setEvaluatorUrlTick] = useState(0);
+  const [evaluatorUrlTick, setEvaluatorUrlTick] = useState(0);
   const handleEvaluatorUrlChange = useCallback(() => setEvaluatorUrlTick((t) => t + 1), []);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     return localStorage.getItem('aiims_sidebar_collapsed') === 'true';
@@ -430,6 +435,9 @@ const AppContent: React.FC = () => {
       ];
 
       if (!isAuthenticated) {
+        // During an outage the session is unknown, not ended: keep the address so Retry returns
+        // the learner to the same page (BUG-001)
+        if (serviceUnavailable) return;
         if (currentPath.startsWith('/staff')) {
           if (currentPath !== '/staff/login') {
             // Keep the requested staff page so it can be restored after sign-in (QA BUG-007)
@@ -556,7 +564,7 @@ const AppContent: React.FC = () => {
     handleLocationSync();
     window.addEventListener('popstate', handleLocationSync);
     return () => window.removeEventListener('popstate', handleLocationSync);
-  }, [isAuthLoading, isAuthenticated, state?.profile?.role]);
+  }, [isAuthLoading, isAuthenticated, state?.profile?.role, serviceUnavailable]);
 
   // QA BUG-006: start every in-app page change at the top of the page
   useLayoutEffect(() => {
@@ -572,11 +580,20 @@ const AppContent: React.FC = () => {
     if (role === 'admin') {
       document.title = formatPageTitle('Admin Console');
     } else if (role === 'evaluator') {
-      document.title = formatPageTitle('Evaluator Portal');
+      // Each evaluator page names itself, like the admin console does (BUG-030)
+      const section = getEvaluatorSection(`${window.location.pathname}${window.location.search}`);
+      document.title = formatPageTitle(`${section.label} · Evaluator Portal`);
     } else {
       document.title = formatPageTitle(LEARNER_TAB_TITLES[activeTab] || 'Page Not Found');
     }
-  }, [activeTab, isAuthenticated, isAuthLoading, state?.profile?.role]);
+  }, [
+    activeTab,
+    isAuthenticated,
+    isAuthLoading,
+    state?.profile?.role,
+    staffNavTick,
+    evaluatorUrlTick,
+  ]);
 
   const handleStartInvestigation = (signal: RadarSignal) => {
     setSelectedSignal(signal);

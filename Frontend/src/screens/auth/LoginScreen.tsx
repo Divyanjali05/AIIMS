@@ -1499,7 +1499,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess, initialMode
                   style={{
                     background: 'none',
                     border: 'none',
-                    color: '#5B4BFF',
+                    // Theme token: readable on the dark card too (BUG-035)
+                    color: 'var(--aiims-primary-text, #4338ca)',
                     fontWeight: 700,
                     cursor: 'pointer',
                     padding: 0,

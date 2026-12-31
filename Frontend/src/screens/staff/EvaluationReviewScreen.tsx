@@ -34,6 +34,9 @@ import { formatDateTime } from '../../utils/formatDate';
 
 export { RUBRIC_CRITERIA_LIST };
 
+/** Same minimum as the server's review check ("ok" is not feedback). */
+export const MIN_REVIEW_FEEDBACK_LENGTH = 20;
+
 interface EvaluationReviewScreenProps {
   submissionId: string;
   onBackToQueue: () => void;
@@ -73,6 +76,8 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
   const [promptMode, setPromptMode] = useState<'original' | 'test'>('original');
   const [testPrompt, setTestPrompt] = useState('');
   const [testInput, setTestInput] = useState('');
+  // The input the last run actually used (the question's test data unless the evaluator typed one)
+  const [lastRunInput, setLastRunInput] = useState<{ text: string; source: string } | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
   // Middle Panel Output & Preview state
@@ -93,6 +98,7 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
   const [improvements, setImprovements] = useState('');
   const [decision, setDecision] = useState<'accepted' | 'revision_requested'>('accepted');
   const isSubmittingRef = useRef(false);
+  const statusBannerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -207,8 +213,21 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
     return typeof s === 'number' && s >= crit.minScore && s <= crit.maxScore;
   });
   const calculatedPercentage = isRubricComplete ? Math.round((rawScore / 25) * 100) : null;
-  const isFeedbackComplete = writtenFeedback.trim().length > 0;
+  const isFeedbackComplete = writtenFeedback.trim().length >= MIN_REVIEW_FEEDBACK_LENGTH;
   const isFormValid = isRubricComplete && isFeedbackComplete;
+  const missingRubricCount = RUBRIC_CRITERIA_LIST.filter((crit) => {
+    const s = scores[crit.id];
+    return !(typeof s === 'number' && s >= crit.minScore && s <= crit.maxScore);
+  }).length;
+  const feedbackLength = writtenFeedback.trim().length;
+  const reviewBlockers = [
+    missingRubricCount > 0
+      ? `score ${missingRubricCount} more rubric ${missingRubricCount === 1 ? 'criterion' : 'criteria'}`
+      : '',
+    !isFeedbackComplete
+      ? `write at least ${MIN_REVIEW_FEEDBACK_LENGTH - feedbackLength} more ${MIN_REVIEW_FEEDBACK_LENGTH - feedbackLength === 1 ? 'character' : 'characters'} of feedback`
+      : '',
+  ].filter(Boolean);
   const qualifiesForReward =
     decision === 'accepted' && calculatedPercentage !== null && calculatedPercentage > 95;
 
@@ -280,6 +299,7 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
         setExecutionLatency(exec.latencyMs || null);
         setActiveOutputTab('preview');
         setExecutionLogs((prev) => [...prev, exec]);
+        setLastRunInput({ text: exec.testInput || '', source: exec.testInputSource || '' });
       } else {
         const errMsg = res?.error || 'Live AI execution failed.';
         setExecutionError(errMsg);
@@ -299,6 +319,11 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
 
   const handleSubmitReview = async () => {
     if (!isFormValid || submittingReview || isSubmittingRef.current || isFinalized) return;
+    const confirmText =
+      decision === 'accepted'
+        ? `Finalize this review with a score of ${calculatedPercentage ?? 0}%? The student is notified and the evaluation cannot be changed afterwards.`
+        : 'Send this revision request? The student is notified and this review closes until they resubmit.';
+    if (!window.confirm(confirmText)) return;
 
     isSubmittingRef.current = true;
     setSubmittingReview(true);
@@ -333,6 +358,11 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
           }
         );
         notifyPendingUpdated();
+        // The result banner sits at the top of the page; bring it into view (BUG-007)
+        window.requestAnimationFrame(() => {
+          statusBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          statusBannerRef.current?.focus({ preventScroll: true });
+        });
 
         const learnerRef = String(
           (res.submission as any)?.learner ||
@@ -605,6 +635,9 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
 
       {successBanner && (
         <div
+          ref={statusBannerRef}
+          tabIndex={-1}
+          role="status"
           style={{
             padding: '12px 16px',
             borderRadius: '10px',
@@ -1137,7 +1170,7 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
               aria-label="Runtime test input"
               value={testInput}
               onChange={(e) => setTestInput(e.target.value)}
-              placeholder="Optional runtime test input / context..."
+              placeholder="Leave empty to use the question's test data, or type your own input"
               style={{
                 flex: '1 1 200px',
                 padding: '9px 12px',
@@ -1156,6 +1189,35 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
               {isExecuting ? 'Running Live AI...' : 'Run Prompt'}
             </Button>
           </div>
+
+          {lastRunInput && (
+            <details style={{ fontSize: '12px', color: 'var(--aiims-text-secondary, #64748b)' }}>
+              <summary style={{ cursor: 'pointer' }}>
+                {lastRunInput.source === 'evaluator'
+                  ? 'Input used in the last run: your test input'
+                  : lastRunInput.text
+                    ? "Input used in the last run: the question's test data"
+                    : 'The last run used no test data (this question has none)'}
+              </summary>
+              {lastRunInput.text && (
+                <div
+                  style={{
+                    marginTop: '4px',
+                    padding: '8px 10px',
+                    borderRadius: '6px',
+                    background: 'var(--aiims-bg-card-subtle, #f8fafc)',
+                    border: '1px solid var(--aiims-border-subtle, #e2e8f0)',
+                    whiteSpace: 'pre-wrap',
+                    maxHeight: '160px',
+                    overflowY: 'auto',
+                    color: 'var(--aiims-text-body, #334155)',
+                  }}
+                >
+                  {lastRunInput.text}
+                </div>
+              )}
+            </details>
+          )}
 
           {/* Output Display Area */}
           <div
@@ -1253,6 +1315,18 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
                 >
                   Executing prompt against live AI provider...
                 </div>
+              ) : activeOutputTab === 'error' && !executionError ? (
+                <div
+                  style={{
+                    padding: '20px',
+                    fontSize: '13px',
+                    color: 'var(--aiims-text-secondary, #64748b)',
+                  }}
+                >
+                  {executionLogs.length > 0
+                    ? 'No errors. The last run finished successfully.'
+                    : 'No errors. Run the prompt to see any execution problems here.'}
+                </div>
               ) : activeOutputTab === 'error' ||
                 (executionError && activeOutputTab === 'preview' && !activeOutput) ? (
                 <div
@@ -1275,7 +1349,7 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
                     <AlertCircle size={15} /> Execution Failed
                   </div>
                   <div style={{ whiteSpace: 'pre-wrap', marginBottom: '12px' }}>
-                    {executionError || 'No live execution error recorded.'}
+                    {executionError}
                   </div>
                   <Button
                     variant="outline"
@@ -1720,6 +1794,7 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
               disabled={isFinalized}
               rows={4}
               placeholder="Write clear, constructive feedback visible in the student's workspace..."
+              aria-describedby="review-feedback-count"
               style={{
                 width: '100%',
                 boxSizing: 'border-box',
@@ -1730,6 +1805,18 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
                 resize: 'vertical',
               }}
             />
+            {!isFinalized && (
+              <div
+                id="review-feedback-count"
+                style={{
+                  fontSize: '11.5px',
+                  marginTop: '2px',
+                  color: 'var(--aiims-text-secondary, #64748b)',
+                }}
+              >
+                {feedbackLength}/{MIN_REVIEW_FEEDBACK_LENGTH} characters minimum
+              </div>
+            )}
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
@@ -1796,7 +1883,19 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
           </div>
 
           {/* Finalize Action (Immutable once finalized) */}
+          {!isFinalized && reviewBlockers.length > 0 && (
+            <div
+              id="review-submit-blockers"
+              style={{ fontSize: '12px', color: 'var(--aiims-text-secondary, #64748b)' }}
+            >
+              To {decision === 'accepted' ? 'finalize' : 'send the revision request'}:{' '}
+              {reviewBlockers.join(' and ')}.
+            </div>
+          )}
           <Button
+            aria-describedby={
+              !isFinalized && reviewBlockers.length > 0 ? 'review-submit-blockers' : undefined
+            }
             variant="primary"
             onClick={handleSubmitReview}
             disabled={!isFormValid || submittingReview || isFinalized}
@@ -1811,12 +1910,16 @@ export const EvaluationReviewScreen: React.FC<EvaluationReviewScreenProps> = ({
             }
           >
             {submittingReview
-              ? 'Finalizing Review...'
+              ? decision === 'accepted'
+                ? 'Finalizing Review...'
+                : 'Sending Revision Request...'
               : isFinalized
                 ? submission.status === 'revision_requested'
                   ? 'Revision Requested · Awaiting Resubmission'
                   : 'Evaluation Finalized (Immutable)'
-                : 'Finalize Review'}
+                : decision === 'accepted'
+                  ? 'Finalize Review'
+                  : 'Send Revision Request'}
           </Button>
         </Surface>
       </div>

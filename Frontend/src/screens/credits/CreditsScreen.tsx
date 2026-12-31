@@ -25,6 +25,7 @@ import { describeSubmissionPrice, useCreditPrices } from '../../hooks/useCreditP
 import { ModalOverlay } from '../../components/common/ModalOverlay';
 import { getRankMetric } from '../../utils/rankMetric';
 import { describeLedgerReason, splitLedgerTotals } from '../../utils/ledgerText';
+import { pluralize } from '../../utils/pluralize';
 
 export interface LedgerItem {
   id: string;
@@ -1738,7 +1739,7 @@ export const CreditsScreen: React.FC = () => {
                     fontFamily: "'Fredoka', sans-serif",
                   }}
                 >
-                  {auditReport.entriesCount} Records
+                  {pluralize(auditReport.entriesCount, 'Record')}
                 </div>
               </div>
             </div>

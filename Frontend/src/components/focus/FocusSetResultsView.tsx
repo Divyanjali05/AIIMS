@@ -15,6 +15,7 @@ import { Surface } from '../common/Surface';
 import { Button } from '../common/Button';
 import { Badge } from '../common/Badge';
 import { formatDateTime } from '../../utils/formatDate';
+import { isAwaitingReview, summarizeFocusResults } from '../../utils/focusResults';
 
 interface FocusSetResultsViewProps {
   results: FocusSetResultsResponse;
@@ -39,9 +40,14 @@ export const FocusSetResultsView: React.FC<FocusSetResultsViewProps> = ({
   const { attempt, set, previousAttempts } = results;
   const passed = attempt.score >= set.passingScore;
   // Written answers go to the evaluator queue, so their AI marks are not final yet
-  const scoreIsProvisional = attempt.questionResults.some(
-    (qr) => qr.isAnswered && qr.questionType !== 'MCQ'
-  );
+  const counts = summarizeFocusResults(attempt.questionResults);
+  const scoreIsProvisional = counts.pendingReviewCount > 0;
+  const accuracyLabel =
+    counts.accuracyPct === null
+      ? 'Accuracy: after review'
+      : scoreIsProvisional
+        ? `Accuracy: ${counts.accuracyPct}% of ${counts.finalisedCount} marked`
+        : `Accuracy: ${counts.accuracyPct}%`;
 
   return (
     <div
@@ -103,8 +109,11 @@ export const FocusSetResultsView: React.FC<FocusSetResultsViewProps> = ({
         >
           <div>
             <div style={{ display: 'flex', gap: '8px', marginBottom: '8px', flexWrap: 'wrap' }}>
-              <Badge variant={passed ? 'success' : 'warning'} size="sm">
-                {passed ? 'Target Met' : 'Needs Practice'}
+              <Badge
+                variant={passed ? 'success' : scoreIsProvisional ? 'sky' : 'warning'}
+                size="sm"
+              >
+                {passed ? 'Target Met' : scoreIsProvisional ? 'Awaiting Review' : 'Needs Practice'}
               </Badge>
               <span
                 style={{
@@ -158,7 +167,7 @@ export const FocusSetResultsView: React.FC<FocusSetResultsViewProps> = ({
             <div style={{ fontSize: '34px', fontWeight: 800, lineHeight: 1.15 }}>
               {attempt.score}%
             </div>
-            <div style={{ fontSize: '12px', opacity: 0.9 }}>Accuracy: {attempt.accuracyPct}%</div>
+            <div style={{ fontSize: '12px', opacity: 0.9 }}>{accuracyLabel}</div>
             {scoreIsProvisional && (
               <div
                 style={{ fontSize: '11.5px', opacity: 0.9, marginTop: '4px', maxWidth: '190px' }}
@@ -199,7 +208,7 @@ export const FocusSetResultsView: React.FC<FocusSetResultsViewProps> = ({
               marginTop: '4px',
             }}
           >
-            {attempt.correctCount} / {attempt.totalQuestions}
+            {counts.correctCount} / {attempt.totalQuestions}
           </div>
         </Surface>
 
@@ -224,9 +233,36 @@ export const FocusSetResultsView: React.FC<FocusSetResultsViewProps> = ({
               marginTop: '4px',
             }}
           >
-            {attempt.incorrectCount}
+            {counts.incorrectCount}
           </div>
         </Surface>
+
+        {counts.pendingReviewCount > 0 && (
+          <Surface variant="bordered" radius="lg" padding="md">
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                color: 'var(--aiims-primary-text, #4338ca)',
+                fontSize: '12px',
+                fontWeight: 700,
+              }}
+            >
+              <Clock size={16} /> AWAITING REVIEW
+            </div>
+            <div
+              style={{
+                fontSize: '24px',
+                fontWeight: 800,
+                color: 'var(--aiims-text-heading)',
+                marginTop: '4px',
+              }}
+            >
+              {counts.pendingReviewCount}
+            </div>
+          </Surface>
+        )}
 
         <Surface variant="bordered" radius="lg" padding="md">
           <div
@@ -391,12 +427,21 @@ export const FocusSetResultsView: React.FC<FocusSetResultsViewProps> = ({
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {attempt.questionResults.map((qr, idx) => {
-            const statusVariant = !qr.isAnswered ? 'neutral' : qr.isCorrect ? 'success' : 'coral';
+            const pendingReview = isAwaitingReview(qr);
+            const statusVariant = !qr.isAnswered
+              ? 'neutral'
+              : pendingReview
+                ? 'sky'
+                : qr.isCorrect
+                  ? 'success'
+                  : 'coral';
             const statusLabel = !qr.isAnswered
               ? 'Unanswered'
-              : qr.isCorrect
-                ? 'Correct / Passed'
-                : 'Needs Improvement';
+              : pendingReview
+                ? 'Awaiting Review'
+                : qr.isCorrect
+                  ? 'Correct / Passed'
+                  : 'Needs Improvement';
 
             return (
               <div

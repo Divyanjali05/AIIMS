@@ -1055,10 +1055,13 @@ export interface LearnerSubmissionsResponse {
     pendingReviews: number;
     inProgressCount: number;
     completedReviews: number;
+    /** Sent back to the student for changes; neither pending nor reviewed. */
+    revisionRequestedCount?: number;
     clarityStats: {
       total: number;
       pending: number;
       completed: number;
+      revisionRequested?: number;
       easy: { total: number; pending: number };
       medium: { total: number; pending: number };
       hard: { total: number; pending: number };
@@ -1067,6 +1070,7 @@ export interface LearnerSubmissionsResponse {
       total: number;
       pending: number;
       completed: number;
+      revisionRequested?: number;
       sections: Record<string, { total: number; pending: number; completed: number }>;
     };
   };
@@ -1811,6 +1815,8 @@ export interface FocusSetResultsResponse {
     accuracyPct: number;
     correctCount: number;
     incorrectCount: number;
+    /** Written answers waiting for an evaluator; not counted as correct or incorrect. */
+    pendingReviewCount?: number;
     unansweredCount: number;
     totalQuestions: number;
     timeSpentSeconds: number;

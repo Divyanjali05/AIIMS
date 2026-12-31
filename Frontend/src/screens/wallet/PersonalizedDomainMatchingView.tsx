@@ -22,6 +22,7 @@ import {
   AITool,
 } from '../../types';
 import { sanitizeExternalNavigationUrl } from '../../utils/urlSecurity';
+import { pluralize } from '../../utils/pluralize';
 
 interface PersonalizedDomainMatchingViewProps {
   onAddTool: (tool: { id: string; name: string; category?: any }) => void;
@@ -331,7 +332,7 @@ export const PersonalizedDomainMatchingView: React.FC<PersonalizedDomainMatching
                 {dResult.domain} Recommendations
               </h3>
               <Badge variant="cyan" size="sm">
-                {dResult.totalMatches} Verified Matches
+                {pluralize(dResult.totalMatches, 'Verified Match', 'Verified Matches')}
               </Badge>
             </div>
 

@@ -116,6 +116,36 @@ export function getFocusAttemptElapsedSeconds(attempt: FocusAttemptTiming, now: 
   return Math.max(0, Math.min(attempt.durationSeconds || 0, elapsed));
 }
 
+/**
+ * Counts for a submitted Focus attempt. Written (non-MCQ) answers go to the evaluator queue, so
+ * they are pending, never Incorrect, and accuracy covers only the finalised (MCQ) answers.
+ */
+export function summarizeFocusQuestionResults(
+  results: Array<{ isAnswered?: unknown; isCorrect?: unknown; questionType?: unknown }>
+): {
+  correctCount: number;
+  incorrectCount: number;
+  pendingReviewCount: number;
+  accuracyPct: number;
+} {
+  let correctCount = 0;
+  let incorrectCount = 0;
+  let pendingReviewCount = 0;
+  for (const r of results) {
+    if (!r || !r.isAnswered) continue;
+    if (String(r.questionType || '').toUpperCase() !== 'MCQ') pendingReviewCount++;
+    else if (r.isCorrect) correctCount++;
+    else incorrectCount++;
+  }
+  const finalised = correctCount + incorrectCount;
+  return {
+    correctCount,
+    incorrectCount,
+    pendingReviewCount,
+    accuracyPct: finalised > 0 ? Math.round((correctCount / finalised) * 100) : 0,
+  };
+}
+
 export class FocusSetService {
   /**
    * Returns real student progress, performance metrics, active/recent attempts,
@@ -1172,7 +1202,11 @@ export class FocusSetService {
 
       const totalQ = questions.length;
       const overallScore = totalQ > 0 ? Math.round(scoreSum / totalQ) : 0;
-      const accuracyPct = totalQ > 0 ? Math.round((correctCount / totalQ) * 100) : 0;
+      // Written answers awaiting review are neither correct nor incorrect yet (BUG-005)
+      const finalCounts = summarizeFocusQuestionResults(questionResults);
+      correctCount = finalCounts.correctCount;
+      incorrectCount = finalCounts.incorrectCount;
+      const accuracyPct = finalCounts.accuracyPct;
 
       finalAttemptRow = await tx.focusSetAttempt.update({
         where: { id: attempt.id },
@@ -1285,22 +1319,34 @@ export class FocusSetService {
       },
     });
 
+    const storedResults = toArray<Record<string, unknown>>(attempt.questionResults);
+    const counts =
+      storedResults.length > 0
+        ? summarizeFocusQuestionResults(storedResults)
+        : {
+            correctCount: attempt.correctCount,
+            incorrectCount: attempt.incorrectCount,
+            pendingReviewCount: 0,
+            accuracyPct: Math.round(attempt.accuracyPct),
+          };
+
     return {
       attempt: {
         id: attempt.id,
         attemptNumber: attempt.attemptNumber,
         status: attempt.status,
         score: Math.round(attempt.score),
-        accuracyPct: Math.round(attempt.accuracyPct),
-        correctCount: attempt.correctCount,
-        incorrectCount: attempt.incorrectCount,
+        accuracyPct: counts.accuracyPct,
+        correctCount: counts.correctCount,
+        incorrectCount: counts.incorrectCount,
+        pendingReviewCount: counts.pendingReviewCount,
         unansweredCount: attempt.unansweredCount,
         totalQuestions: attempt.totalQuestions,
         timeSpentSeconds: attempt.timeSpentSeconds,
         creditsCharged: attempt.creditsCharged,
         startedAt: attempt.startedAt,
         submittedAt: attempt.submittedAt,
-        questionResults: toArray(attempt.questionResults),
+        questionResults: storedResults,
       },
       set: attempt.set,
       previousAttempts,

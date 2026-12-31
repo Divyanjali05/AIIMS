@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { readableText } from '../../utils/readableText';
 import { apiClient } from '../../api/client';
 import {
@@ -161,6 +161,15 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
 
   const isEligibleForReward = overallAssessmentScore > 95;
   const isRewardClaimed = isEligibleForReward && Boolean(learnerState.assessment.rewardClaimed);
+
+  // The completion screen replaces the last question in place: start it at the top and move focus
+  // to its heading so it is read first (BUG-015)
+  const completionHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => {
+    if (stage !== 'COMPLETE') return;
+    window.scrollTo(0, 0);
+    completionHeadingRef.current?.focus({ preventScroll: true });
+  }, [stage]);
 
   // Sync answers with learnerState
   useEffect(() => {
@@ -1294,7 +1303,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
               setStage('QUESTION');
             }}
           >
-            Enter Station 0{nextStation.id}: {nextStation.stationName} →
+            Enter Station 0{nextStation.id}: {nextStation.stationName}
           </Button>
         </Surface>
       </div>
@@ -1735,6 +1744,8 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
           </div>
 
           <h1
+            ref={completionHeadingRef}
+            tabIndex={-1}
             style={{
               fontSize: '32px',
               fontWeight: 800,
@@ -1742,6 +1753,7 @@ export const AssessmentScreen: React.FC<AssessmentScreenProps> = ({ onComplete, 
               margin: '0 0 10px',
               fontFamily: "'Fredoka', 'Outfit', sans-serif",
               letterSpacing: '-0.5px',
+              outline: 'none',
             }}
           >
             Assessment Complete!

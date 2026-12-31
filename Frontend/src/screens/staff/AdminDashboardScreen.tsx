@@ -1499,6 +1499,8 @@ export const AdminDashboardScreen: React.FC = () => {
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 12,
                   marginBottom: 16,
                 }}
               >
@@ -1531,7 +1533,9 @@ export const AdminDashboardScreen: React.FC = () => {
               </div>
 
               <Surface style={{ padding: 0, overflowX: 'auto' }}>
+                {/* Phones get one card per evaluator instead of desktop columns (BUG-026) */}
                 <table
+                  className="aiims-card-table"
                   style={{
                     width: '100%',
                     borderCollapse: 'collapse',

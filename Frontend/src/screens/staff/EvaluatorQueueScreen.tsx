@@ -1604,7 +1604,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
             ) : (
               <div style={{ overflowX: 'auto' }}>
                 <table
-                  className="aiims-card-table"
+                  className="aiims-card-table aiims-sticky-last"
                   style={{
                     width: '100%',
                     borderCollapse: 'collapse',
@@ -2035,7 +2035,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
             ) : (
               <div style={{ overflowX: 'auto' }}>
                 <table
-                  className="aiims-students-table aiims-card-table"
+                  className="aiims-students-table aiims-card-table aiims-sticky-last"
                   style={{
                     width: '100%',
                     borderCollapse: 'collapse',
@@ -2785,7 +2785,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
             ) : (
               <div style={{ overflowX: 'auto' }}>
                 <table
-                  className="aiims-card-table"
+                  className="aiims-card-table aiims-sticky-last"
                   style={{
                     width: '100%',
                     minWidth: '760px',
@@ -3302,7 +3302,7 @@ export const EvaluatorQueueScreen: React.FC<EvaluatorQueueScreenProps> = ({
             ) : (
               <div style={{ overflowX: 'auto' }}>
                 <table
-                  className="aiims-review-history-table"
+                  className="aiims-review-history-table aiims-sticky-last"
                   style={{
                     width: '100%',
                     borderCollapse: 'collapse',

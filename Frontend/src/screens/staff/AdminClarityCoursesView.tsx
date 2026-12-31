@@ -39,6 +39,7 @@ import {
 } from '../../utils/clarityMaterialFormats';
 import { ModalOverlay } from '../../components/common/ModalOverlay';
 import { InlineAlert } from '../../components/common/InlineAlert';
+import { pluralize } from '../../utils/pluralize';
 
 interface AdminMaterialRow {
   id: string;
@@ -2152,9 +2153,10 @@ export const AdminClarityCoursesView: React.FC = () => {
             ) : (
               <>
                 <div style={{ fontSize: '12.5px', color: 'var(--text-secondary, #64748b)' }}>
-                  {activeCourse.materials.length} materials · {activeCourse.aiToolLinks.length} AI
-                  tools · {activeCourse.quizzes.length} quizzes · {activeCourse.assignments.length}{' '}
-                  assignments
+                  {pluralize(activeCourse.materials.length, 'material')} ·{' '}
+                  {pluralize(activeCourse.aiToolLinks.length, 'AI tool')} ·{' '}
+                  {pluralize(activeCourse.quizzes.length, 'quiz', 'quizzes')} ·{' '}
+                  {pluralize(activeCourse.assignments.length, 'assignment')}
                 </div>
 
                 {/* Level Question Counts & Scoped Level Question Management */}

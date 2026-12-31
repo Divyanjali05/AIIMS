@@ -32,6 +32,7 @@ import {
   IStatusHistoryEntry,
 } from '../types/models';
 import { FocusSessionService } from './focusSession.service';
+import { summarizeFocusQuestionResults } from './focusSet.service';
 import { isValidId, toArray, toRecord, withLegacyId } from '../utils/id';
 import { userRecordToIUser } from '../utils/userMapper';
 import { getBaselinePercentScore, normalizeCapabilityScores } from '../utils/assessmentScore';
@@ -168,6 +169,8 @@ export interface FocusActivityResult {
     completedAt: string | null;
     difficulty?: string | null;
     accuracyPct?: number | null;
+    /** Written answers still waiting for an evaluator. */
+    pendingReviewCount?: number;
   }>;
   dataRulesNotice: string;
 }
@@ -911,6 +914,7 @@ export class JourneyService {
           submittedAt: true,
           timeSpentSeconds: true,
           accuracyPct: true,
+          questionResults: true,
           set: { select: { title: true, difficulty: true } },
         },
         orderBy: { startedAt: 'desc' },
@@ -922,9 +926,30 @@ export class JourneyService {
     const attemptEnd = (a: (typeof setAttempts)[number]) => a.submittedAt || a.startedAt;
     const attemptsToday = setAttempts.filter((a) => attemptEnd(a) >= startOfToday);
     const practiceSecondsToday = attemptsToday.reduce((sum, a) => sum + a.timeSpentSeconds, 0);
+    // Written answers awaiting review are not wrong answers: accuracy covers marked answers only
+    const attemptCounts = new Map(
+      setAttempts.map((a) => {
+        const results = toArray<Record<string, unknown>>(a.questionResults);
+        if (results.length === 0) {
+          return [a.id, { accuracyPct: Math.round(a.accuracyPct), pendingReviewCount: 0 }];
+        }
+        const c = summarizeFocusQuestionResults(results);
+        const marked = c.correctCount + c.incorrectCount;
+        return [
+          a.id,
+          {
+            accuracyPct: marked > 0 ? c.accuracyPct : null,
+            pendingReviewCount: c.pendingReviewCount,
+          },
+        ];
+      })
+    );
+    const markedAccuracies = setAttempts
+      .map((a) => attemptCounts.get(a.id)?.accuracyPct)
+      .filter((v): v is number => typeof v === 'number');
     const averageAccuracyPct =
-      setAttempts.length > 0
-        ? Math.round(setAttempts.reduce((sum, a) => sum + a.accuracyPct, 0) / setAttempts.length)
+      markedAccuracies.length > 0
+        ? Math.round(markedAccuracies.reduce((sum, v) => sum + v, 0) / markedAccuracies.length)
         : null;
 
     const recentSessions = [
@@ -936,7 +961,8 @@ export class JourneyService {
         status: 'completed',
         completedAt: attemptEnd(a).toISOString(),
         difficulty: a.set.difficulty,
-        accuracyPct: Math.round(a.accuracyPct),
+        accuracyPct: attemptCounts.get(a.id)?.accuracyPct ?? null,
+        pendingReviewCount: attemptCounts.get(a.id)?.pendingReviewCount ?? 0,
       })),
       ...history.slice(0, 10).map((s) => ({
         sessionId: s.sessionId,

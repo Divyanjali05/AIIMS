@@ -3,7 +3,11 @@ import crypto from 'crypto';
 import { Prisma } from '@prisma/client';
 import { AuthenticatedRequest } from '../middleware/auth.middleware';
 import { prisma, isDatabaseConnected } from '../config/prisma';
-import { RUBRIC_CRITERIA, validateRubricEvaluation } from '../config/rubric.config';
+import {
+  MIN_REVIEW_FEEDBACK_LENGTH,
+  RUBRIC_CRITERIA,
+  validateRubricEvaluation,
+} from '../config/rubric.config';
 import { syncAssignmentReview } from '../services/courseAssignmentReview.service';
 import { writeAuditLog } from '../services/auditLog.service';
 import { creditsLedgerService } from '../services/creditsLedger.service';
@@ -948,7 +952,7 @@ export const getLearnerSubmissions = async (req: AuthenticatedRequest, res: Resp
         where: {
           AND: [{ learnerId }, accessWhere],
         },
-        orderBy: [{ submittedAt: 'desc' }, { createdAt: 'desc' }],
+        orderBy: [{ submittedAt: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
         select: SUBMISSION_SAFE_SELECT,
       }),
     ]);
@@ -994,6 +998,10 @@ export const getLearnerSubmissions = async (req: AuthenticatedRequest, res: Resp
     const completedReviews = enriched.filter((s) =>
       REVIEWED_STATUSES.includes((s.status || '').toLowerCase())
     ).length;
+    // Sent back to the student: neither pending nor reviewed, so counted on its own (BUG-023)
+    const isRevisionRequested = (s: { status?: string | null }) =>
+      (s.status || '').toLowerCase() === 'revision_requested';
+    const revisionRequestedCount = enriched.filter(isRevisionRequested).length;
 
     const claritySubmissions = enriched.filter((s) => s.module === 'CLARITY');
     const focusSubmissions = enriched.filter((s) => s.module === 'FOCUS');
@@ -1028,7 +1036,11 @@ export const getLearnerSubmissions = async (req: AuthenticatedRequest, res: Resp
       const aPending = PENDING_STATUSES.includes((a.status || '').toLowerCase()) ? 0 : 1;
       const bPending = PENDING_STATUSES.includes((b.status || '').toLowerCase()) ? 0 : 1;
       if (aPending !== bPending) return aPending - bPending;
-      return new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime();
+      // Same timestamp: order by id so the list does not reshuffle between loads (BUG-025)
+      return (
+        new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime() ||
+        String(b.id).localeCompare(String(a.id))
+      );
     });
 
     const totalFiltered = filtered.length;
@@ -1044,6 +1056,7 @@ export const getLearnerSubmissions = async (req: AuthenticatedRequest, res: Resp
       completed: claritySubmissions.filter((s) =>
         REVIEWED_STATUSES.includes((s.status || '').toLowerCase())
       ).length,
+      revisionRequested: claritySubmissions.filter(isRevisionRequested).length,
       easy: {
         total: claritySubmissions.filter((s) => (s.difficulty || '').toLowerCase() === 'easy')
           .length,
@@ -1096,6 +1109,7 @@ export const getLearnerSubmissions = async (req: AuthenticatedRequest, res: Resp
       completed: focusSubmissions.filter((s) =>
         REVIEWED_STATUSES.includes((s.status || '').toLowerCase())
       ).length,
+      revisionRequested: focusSubmissions.filter(isRevisionRequested).length,
       sections: focusSectionsMap,
     };
 
@@ -1123,6 +1137,7 @@ export const getLearnerSubmissions = async (req: AuthenticatedRequest, res: Resp
         pendingReviews,
         inProgressCount,
         completedReviews,
+        revisionRequestedCount,
         clarityStats,
         focusStats,
       },
@@ -1174,7 +1189,7 @@ export const getPendingSummary = async (req: AuthenticatedRequest, res: Response
         submittedAt: true,
         createdAt: true,
       },
-      orderBy: [{ submittedAt: 'desc' }, { createdAt: 'desc' }],
+      orderBy: [{ submittedAt: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
     });
 
     const pendingSubmissions = await withLearnerIdentity(pendingRows);
@@ -1627,12 +1642,33 @@ export const executePrompt = async (req: AuthenticatedRequest, res: Response) =>
     const startTime = Date.now();
     const existingExecMeta = toRecord(submission.rubricScores);
 
+    // Run against the same test data the learner's Run used, unless the evaluator typed their own
+    const typedTestInput = typeof testInput === 'string' ? testInput.trim() : '';
+    let effectiveTestInput = typedTestInput;
+    if (!effectiveTestInput) {
+      const qbRow = await prisma.questionBank
+        .findUnique({ where: { questionId: submission.taskId }, select: { testScenario: true } })
+        .catch(() => null);
+      const lookupModule = resolveEffectiveModule(submission) === 'FOCUS' ? 'FOCUS' : 'CLARITY';
+      effectiveTestInput = (
+        qbRow?.testScenario ||
+        (typeof existingExecMeta.instructions === 'string' ? existingExecMeta.instructions : '') ||
+        questionLookupService.resolveQuestion(submission.taskId, lookupModule).instructions ||
+        ''
+      ).trim();
+    }
+    const testInputSource = typedTestInput ? 'evaluator' : effectiveTestInput ? 'question' : 'none';
+
     try {
       // Execute through backend AI service with explicit timeout (live configured provider only; never fabricate output)
-      const executionResult = await claudeService.executePromptWithAI(promptToRun, testInput, {
-        expectedOutputType: expectedOutputType || 'text',
-        strictLiveExecution: true,
-      });
+      const executionResult = await claudeService.executePromptWithAI(
+        promptToRun,
+        effectiveTestInput || undefined,
+        {
+          expectedOutputType: expectedOutputType || 'text',
+          strictLiveExecution: true,
+        }
+      );
 
       const latencyMs = Date.now() - startTime;
       const outputText = executionResult?.output || '';
@@ -1645,7 +1681,8 @@ export const executePrompt = async (req: AuthenticatedRequest, res: Response) =>
         id: executionId,
         executedAt: now.toISOString(),
         promptUsed: promptToRun,
-        testInput: testInput || '',
+        testInput: effectiveTestInput,
+        testInputSource,
         output: outputText,
         outputType,
         model: modelName,
@@ -1680,7 +1717,8 @@ export const executePrompt = async (req: AuthenticatedRequest, res: Response) =>
         id: executionId,
         executedAt: now.toISOString(),
         promptUsed: promptToRun,
-        testInput: testInput || '',
+        testInput: effectiveTestInput,
+        testInputSource,
         output: '',
         outputType: 'error',
         model: 'Provider Unavailable',
@@ -1849,6 +1887,13 @@ export const submitReview = async (req: AuthenticatedRequest, res: Response) => 
 
     // 4. RUBRIC & FEEDBACK VALIDATION (5 Criteria: 1-5 integer)
     const validation = validateRubricEvaluation(rubricScores, writtenFeedback);
+    const feedbackLength = typeof writtenFeedback === 'string' ? writtenFeedback.trim().length : 0;
+    if (validation.valid && feedbackLength < MIN_REVIEW_FEEDBACK_LENGTH) {
+      return res.status(400).json({
+        error: `Write at least ${MIN_REVIEW_FEEDBACK_LENGTH} characters of feedback so the student knows what to keep or change.`,
+        code: 'FEEDBACK_TOO_SHORT',
+      });
+    }
     if (!validation.valid) {
       return res.status(400).json({
         error: validation.error,
@@ -2605,7 +2650,7 @@ export const getEvaluatorDashboardSummary = async (req: AuthenticatedRequest, re
       prisma.submission.findMany({
         where: accessWhere,
         take: 10,
-        orderBy: [{ submittedAt: 'desc' }, { createdAt: 'desc' }],
+        orderBy: [{ submittedAt: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
         select: {
           id: true,
           learnerId: true,
@@ -2624,7 +2669,7 @@ export const getEvaluatorDashboardSummary = async (req: AuthenticatedRequest, re
           AND: [accessWhere, { status: { in: PENDING_STATUSES } }],
         },
         take: 8,
-        orderBy: [{ submittedAt: 'asc' }, { createdAt: 'asc' }],
+        orderBy: [{ submittedAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
         select: {
           id: true,
           learnerId: true,
@@ -3051,7 +3096,7 @@ export const getNextPendingSubmission = async (req: AuthenticatedRequest, res: R
         where: {
           AND: [accessWhere, excludeClause, { learnerId }, { status: { in: PENDING_STATUSES } }],
         },
-        orderBy: [{ submittedAt: 'asc' }, { createdAt: 'asc' }],
+        orderBy: [{ submittedAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
         select: { id: true, learnerId: true, taskTitle: true },
       });
     }
@@ -3061,7 +3106,7 @@ export const getNextPendingSubmission = async (req: AuthenticatedRequest, res: R
         where: {
           AND: [accessWhere, excludeClause, { status: { in: PENDING_STATUSES } }],
         },
-        orderBy: [{ submittedAt: 'asc' }, { createdAt: 'asc' }],
+        orderBy: [{ submittedAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
         select: { id: true, learnerId: true, taskTitle: true },
       });
     }

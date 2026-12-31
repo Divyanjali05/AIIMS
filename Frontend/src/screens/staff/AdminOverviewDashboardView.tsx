@@ -698,6 +698,9 @@ export const AdminOverviewDashboardView: React.FC<AdminOverviewDashboardViewProp
               <strong>{ov.completedSubmissions}</strong> Evaluated
             </span>
             <span>
+              <strong>{ov.revisionRequestedSubmissions || 0}</strong> Revision Requested
+            </span>
+            <span>
               <strong>{ov.totalAssignments}</strong> Assignments ({ov.submittedAssignments}{' '}
               Submitted • {ov.pendingAssignments} Assigned)
             </span>
