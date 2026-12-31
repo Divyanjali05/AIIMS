@@ -8,6 +8,7 @@ import { isSafeKey, isValidId } from '../utils/id';
 import { userRecordToIUser } from '../utils/userMapper';
 import { sessionService } from '../services/session.service';
 import { extractDeviceInfo } from '../utils/deviceIdentifier';
+import { isRegistrationEmailOtpRequired } from '../utils/emailVerificationPolicy';
 
 export interface AuthenticatedRequest extends Request {
   user?: IUser;
@@ -148,8 +149,13 @@ export const authenticateStudent = async (
           return next();
         }
 
-        // 4b. Unverified Learner Guard (Email OTP must be completed before accessing protected routes)
-        if (dbUser.role === 'learner' && dbUser.emailVerified === false) {
+        // 4b. Unverified Learner Guard: while Email OTP is on, the emailed code must be entered
+        // before protected routes can be used. With Email OTP off, learners are not blocked.
+        if (
+          dbUser.role === 'learner' &&
+          dbUser.emailVerified === false &&
+          isRegistrationEmailOtpRequired()
+        ) {
           req.authError = {
             status: 403,
             error: 'Please verify your email address before accessing AIIMS.',

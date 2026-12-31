@@ -56,59 +56,18 @@ import {
   verifyPasswordChangeChallengeToken,
 } from '../services/totp.service';
 import { isEmailConfigured, sendOtpEmail } from '../services/email.service';
+import {
+  isDevConsoleOtpAllowed,
+  isRegistrationEmailOtpRequired,
+} from '../utils/emailVerificationPolicy';
 import { emailOtpService } from '../services/emailOtp.service';
 import { logger } from '../utils/logger';
 
 /** 7-day cookie / token lifetime */
 const COOKIE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-/**
- * Strict security guard for local development console OTP fallback.
- * ONLY permits console OTP logging if ALL three conditions hold:
- * 1. NODE_ENV is strictly 'development' (production, staging, test are strictly blocked)
- * 2. SMTP is unconfigured (!isEmailConfigured())
- * 3. ALLOW_DEV_CONSOLE_OTP is explicitly set to 'true'
- */
-export const isDevConsoleOtpAllowed = (): boolean => {
-  const currentEnv = process.env.NODE_ENV || config.nodeEnv;
-  if (currentEnv !== 'development') {
-    return false;
-  }
-  return process.env.ALLOW_DEV_CONSOLE_OTP === 'true' || config.allowDevConsoleOtp === true;
-};
-
-/**
- * Determines whether newly registered learner accounts must verify their email via 6-digit OTP
- * before receiving their welcome credit grant and active session.
- * - Production: required unless explicitly disabled via EMAIL_OTP_ENABLED=false.
- * - Development: required whenever email delivery or explicit dev console OTP is enabled.
- * - Test: enabled when email sender mock or EMAIL_OTP_ENABLED=true / REGISTRATION_EMAIL_OTP_ENABLED=true is active.
- */
-export const isRegistrationEmailOtpRequired = (): boolean => {
-  if (
-    process.env.EMAIL_OTP_ENABLED === 'false' ||
-    process.env.REGISTRATION_EMAIL_OTP_ENABLED === 'false'
-  ) {
-    return false;
-  }
-  const currentEnv = process.env.NODE_ENV || config.nodeEnv;
-  if (currentEnv === 'production') {
-    return true;
-  }
-  if (currentEnv === 'test') {
-    return (
-      process.env.REGISTRATION_EMAIL_OTP_ENABLED === 'true' ||
-      process.env.EMAIL_OTP_ENABLED === 'true' ||
-      isEmailConfigured()
-    );
-  }
-  return (
-    config.emailOtpEnabled ||
-    isEmailConfigured() ||
-    isDevConsoleOtpAllowed() ||
-    process.env.REGISTRATION_EMAIL_OTP_ENABLED === 'true'
-  );
-};
+// Email OTP policy lives in a shared util so the auth middleware can apply it too
+export { isDevConsoleOtpAllowed, isRegistrationEmailOtpRequired };
 
 /**
  * Shared helper that creates a persistent Email OTP challenge and dispatches it via SMTP
@@ -520,9 +479,10 @@ export const login = async (req: Request, res: Response) => {
       });
     }
 
-    // Unverified learners must complete Email OTP verification before any session is issued.
-    // Verified learners proceed directly without recurring Email OTP prompts on login.
-    if (dbUser.role === 'learner' && row.emailVerified === false) {
+    // While Email OTP is on, unverified learners must enter the emailed code before any session
+    // is issued. Verified learners proceed directly without recurring Email OTP prompts on login.
+    const awaitingEmailVerification = dbUser.role === 'learner' && row.emailVerified === false;
+    if (awaitingEmailVerification && isRegistrationEmailOtpRequired()) {
       const outcome = await dispatchEmailOtpChallenge(
         res,
         {
@@ -561,6 +521,22 @@ export const login = async (req: Request, res: Response) => {
     const deviceResult = await verifyAndBindDevice(dbUser, req, res);
     if (!deviceResult.success) {
       return;
+    }
+
+    // With Email OTP off (no email service), learners whose account was created while sign-up
+    // asked for a code sign in without one. Their held-back welcome credits are granted here;
+    // the ledger allows this grant only once per learner.
+    if (awaitingEmailVerification) {
+      const welcomeGrant = await prisma.$transaction((tx) =>
+        creditsLedgerService.grantInitialStudentCreditsWithClient(
+          tx,
+          String(dbUser.id),
+          STARTING_CREDITS
+        )
+      );
+      if (welcomeGrant.success && typeof welcomeGrant.balance === 'number') {
+        dbUser.aiimsCredits = welcomeGrant.balance;
+      }
     }
 
     const token = generateAuthToken(
@@ -1926,7 +1902,8 @@ export const setPassword = async (req: AuthenticatedRequest, res: Response) => {
       if (
         authMode.kind !== 'invite' &&
         freshRow.role === 'learner' &&
-        freshRow.emailVerified === false
+        freshRow.emailVerified === false &&
+        isRegistrationEmailOtpRequired()
       ) {
         return { kind: 'EMAIL_NOT_VERIFIED' as const };
       }

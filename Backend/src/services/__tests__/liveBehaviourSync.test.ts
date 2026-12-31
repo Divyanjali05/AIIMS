@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
 import { prisma } from '../../config/prisma';
 import { resetPrismaTestDouble, uninstallPrismaTestDouble } from './helpers/prismaTestDouble';
-import { register, login } from '../../controllers/auth.controller';
+import { register, login, generateAuthToken } from '../../controllers/auth.controller';
+import { authenticateStudent } from '../../middleware/auth.middleware';
 import { CREDIT_ECONOMY_CONFIG } from '../../config/creditEconomy.config';
 import { FreeQuestionsService } from '../freeQuestions.service';
 import { FOCUS_SUBSEQUENT_PRICE_AC } from '../focusTask.service';
@@ -13,7 +14,9 @@ import { clearRateLimitStore } from '../../middleware/rateLimit.middleware';
 /**
  * Keeps the repo in step with the behaviour already live in production:
  * Focus paid questions cost 15 AC, the free first Focus question leaves a 0 AC ledger row,
- * and learners must confirm their email before they can sign in or re-register.
+ * and email verification follows EMAIL_OTP_ENABLED: with OTP on, learners must confirm their
+ * email before they can sign in; with OTP off (no email service), unverified learners sign in
+ * without a code and receive their welcome credits once.
  */
 
 function createMockReq(overrides: Record<string, any> = {}): any {
@@ -153,6 +156,26 @@ describe('Live behaviour kept in the repo', () => {
         },
       });
 
+    const runMiddleware = async (userId: string) => {
+      const req = createMockReq({
+        method: 'GET',
+        headers: { authorization: `Bearer ${generateAuthToken(userId, email, 'learner')}` },
+      });
+      let nextCalled = false;
+      await authenticateStudent(req, createMockRes(), () => {
+        nextCalled = true;
+      });
+      expect(nextCalled).toBe(true);
+      return req.authError;
+    };
+
+    it('with Email OTP on, blocks protected routes until the email is verified', async () => {
+      const user = await createUnverifiedLearner();
+      const authError = await runMiddleware(user.id);
+      expect(authError?.status).toBe(403);
+      expect(authError?.code).toBe('EMAIL_NOT_VERIFIED');
+    });
+
     it('asks an unverified learner for the email code and grants no welcome credits at sign-in', async () => {
       const user = await createUnverifiedLearner();
       const res = createMockRes();
@@ -164,6 +187,43 @@ describe('Live behaviour kept in the repo', () => {
       const after = await prisma.user.findUnique({ where: { id: user.id } });
       expect(after?.aiimsCredits).toBe(0);
       expect(await prisma.creditLedger.findMany({ where: { userId: user.id } })).toHaveLength(0);
+    });
+
+    describe('with Email OTP off (EMAIL_OTP_ENABLED=false)', () => {
+      const previous = process.env.EMAIL_OTP_ENABLED;
+      beforeEach(() => {
+        process.env.EMAIL_OTP_ENABLED = 'false';
+      });
+      afterEach(() => {
+        if (previous === undefined) delete process.env.EMAIL_OTP_ENABLED;
+        else process.env.EMAIL_OTP_ENABLED = previous;
+      });
+
+      it('signs an unverified learner in without a code and grants welcome credits once', async () => {
+        const user = await createUnverifiedLearner();
+
+        const first = createMockRes();
+        await login(createMockReq({ body: { email, password } }), first);
+        expect(first.data.otpRequired).toBeUndefined();
+        expect(first.data.token).toBeTruthy();
+        expect(first.data.user.aiimsCredits).toBe(500);
+
+        const second = createMockRes();
+        await login(createMockReq({ body: { email, password } }), second);
+        expect(second.data.token).toBeTruthy();
+        expect(second.data.user.aiimsCredits).toBe(500);
+
+        const grants = await prisma.creditLedger.findMany({
+          where: { userId: user.id, type: 'EARN' },
+        });
+        expect(grants).toHaveLength(1);
+        expect(grants[0].amount).toBe(500);
+      });
+
+      it('lets an unverified learner use protected routes', async () => {
+        const user = await createUnverifiedLearner();
+        expect(await runMiddleware(user.id)).toBeUndefined();
+      });
     });
 
     it('does not let someone register again over an unverified account', async () => {
