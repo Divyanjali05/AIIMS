@@ -520,6 +520,27 @@ export const login = async (req: Request, res: Response) => {
       });
     }
 
+    // Unverified learners must complete Email OTP verification before any session is issued.
+    // Verified learners proceed directly without recurring Email OTP prompts on login.
+    if (dbUser.role === 'learner' && row.emailVerified === false) {
+      const outcome = await dispatchEmailOtpChallenge(
+        res,
+        {
+          id: String(dbUser.id),
+          email: dbUser.email,
+          role: dbUser.role,
+          track: dbUser.track,
+        },
+        'UNVERIFIED_LOGIN',
+        200,
+        {
+          message:
+            'Please verify your email address using the 6-digit code sent to your inbox before signing in.',
+        }
+      );
+      return outcome.response;
+    }
+
     // Staff must meet the password rule that already applies to learner registration
     const hasWeakStaffPassword =
       (dbUser.role === 'evaluator' || dbUser.role === 'admin') && isCommonPassword(password);
@@ -540,21 +561,6 @@ export const login = async (req: Request, res: Response) => {
     const deviceResult = await verifyAndBindDevice(dbUser, req, res);
     if (!deviceResult.success) {
       return;
-    }
-
-    // Learners sign in without an email code. Accounts created while sign-up asked for one had
-    // their welcome credits held back, so grant them here (the ledger allows this only once).
-    if (dbUser.role === 'learner' && row.emailVerified === false) {
-      const welcomeGrant = await prisma.$transaction((tx) =>
-        creditsLedgerService.grantInitialStudentCreditsWithClient(
-          tx,
-          String(dbUser.id),
-          STARTING_CREDITS
-        )
-      );
-      if (welcomeGrant.success && typeof welcomeGrant.balance === 'number') {
-        dbUser.aiimsCredits = welcomeGrant.balance;
-      }
     }
 
     const token = generateAuthToken(
@@ -970,6 +976,14 @@ export const register = async (req: Request, res: Response) => {
       // 1. Email uniqueness check inside transaction
       const existingUser = await tx.user.findUnique({ where: { email: normalizedEmail } });
       if (existingUser) {
+        if (existingUser.role === 'learner' && existingUser.emailVerified === false) {
+          const err = new Error(
+            'An unverified account with this email already exists. Please sign in to complete email verification.'
+          );
+          (err as any).code = 'EMAIL_ALREADY_EXISTS';
+          (err as any).field = 'email';
+          throw err;
+        }
         const err = new Error('An account with this email already exists. Please sign in.');
         (err as any).code = 'EMAIL_ALREADY_EXISTS';
         (err as any).field = 'email';
@@ -1909,6 +1923,14 @@ export const setPassword = async (req: AuthenticatedRequest, res: Response) => {
         }
       }
 
+      if (
+        authMode.kind !== 'invite' &&
+        freshRow.role === 'learner' &&
+        freshRow.emailVerified === false
+      ) {
+        return { kind: 'EMAIL_NOT_VERIFIED' as const };
+      }
+
       const usedInviteFlow = authMode.kind === 'invite';
       const updatedRow = await tx.user.update({
         where: { id: freshRow.id },
@@ -2038,6 +2060,12 @@ export const setPassword = async (req: AuthenticatedRequest, res: Response) => {
         error: 'Invalid 2FA code.',
         code: 'INVALID_TOTP',
         attemptsRemaining: txOutcome.attemptsRemaining,
+      });
+    }
+    if (txOutcome.kind === 'EMAIL_NOT_VERIFIED') {
+      return res.status(403).json({
+        error: 'Please verify your email address before updating your password.',
+        code: 'EMAIL_NOT_VERIFIED',
       });
     }
 

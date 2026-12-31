@@ -226,7 +226,7 @@ describe('AIIMS Registration Email OTP, Verified Login & Financial Summary Recon
     expect(firstOtp).toMatch(/^\d{6}$/);
     expect(challengeRow?.hashedOtp).not.toBe(firstOtp);
 
-    // 2. A learner who never confirmed the email address can still use protected routes
+    // 2. Unverified learner calling protected route is blocked with 403 EMAIL_NOT_VERIFIED
     const preToken = generateAuthToken(unverifiedUser!.id, email, 'learner');
     const authReq = createMockReq({
       method: 'GET',
@@ -238,9 +238,10 @@ describe('AIIMS Registration Email OTP, Verified Login & Financial Summary Recon
       nextCalled = true;
     });
     expect(nextCalled).toBe(true);
-    expect(authReq.authError).toBeUndefined();
+    expect(authReq.authError?.status).toBe(403);
+    expect(authReq.authError?.code).toBe('EMAIL_NOT_VERIFIED');
 
-    // 3. Signing in needs no email code, and grants the held-back welcome credits once
+    // 3. Unverified learner login cannot bypass verification
     const unverifiedLoginReq = createMockReq({
       method: 'POST',
       headers: { 'x-client': 'mobile', 'x-device-id': 'dev-otp-test-01' },
@@ -249,19 +250,11 @@ describe('AIIMS Registration Email OTP, Verified Login & Financial Summary Recon
     const unverifiedLoginRes = createMockRes();
     await login(unverifiedLoginReq, unverifiedLoginRes);
     expect(unverifiedLoginRes.statusCode).toBe(200);
-    expect(unverifiedLoginRes.data.otpRequired).toBeUndefined();
-    expect(unverifiedLoginRes.data.token).toBeTruthy();
-    expect(unverifiedLoginRes.data.user.aiimsCredits).toBe(500);
-    expect(sentEmails.length).toBe(1);
+    expect(unverifiedLoginRes.data.otpRequired).toBe(true);
+    expect(unverifiedLoginRes.data.token).toBeUndefined();
 
-    const secondLoginRes = createMockRes();
-    await login(unverifiedLoginReq, secondLoginRes);
-    expect(secondLoginRes.data.user.aiimsCredits).toBe(500);
-    const signedInUser = await prisma.user.findUnique({ where: { email } });
-    expect(signedInUser?.emailVerified).toBe(false);
-
-    const activeChallengeId = challengeId;
-    const activeOtp = firstOtp;
+    const activeChallengeId = unverifiedLoginRes.data.challengeId;
+    const activeOtp = extractOtpFromEmail(sentEmails[sentEmails.length - 1]);
 
     // 4. Wrong OTP decrements remaining attempts
     const badVerifyReq = createMockReq({

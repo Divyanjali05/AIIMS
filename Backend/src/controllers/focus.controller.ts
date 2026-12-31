@@ -16,6 +16,7 @@ import {
 } from '../config/walletUnlock.config';
 import { defaultFocus } from '../utils/userMapper';
 import { logger } from '../utils/logger';
+import { CREDIT_ECONOMY_CONFIG } from '../config/creditEconomy.config';
 
 function isDbUnavailable(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
@@ -900,7 +901,7 @@ export const submitFocusTaskAttemptHandler = async (req: AuthenticatedRequest, r
       return res.status(402).json({
         error: err.message,
         code: 'INSUFFICIENT_CREDITS',
-        requiredCredits: err.requiredCredits || 25,
+        requiredCredits: err.requiredCredits || CREDIT_ECONOMY_CONFIG.FOCUS_PAID_SUBMISSION_CHARGE,
         currentBalance: err.currentBalance || 0,
       });
     }

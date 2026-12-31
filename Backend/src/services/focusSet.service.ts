@@ -1016,52 +1016,52 @@ export class FocusSetService {
 
         const costAC =
           perQuestionCosts[answeredIdx] ?? CREDIT_ECONOMY_CONFIG.FOCUS_PAID_SUBMISSION_CHARGE;
+        const isFreeThisQ = costAC === 0;
         answeredIdx++;
-        let qCreditTxId: string | null = null;
 
-        if (costAC > 0) {
-          const idempKey = `focus-set-${attempt.id}-q-${q.id}`;
-          const spendRes = await creditsLedgerService.executeTransactionWithClient(tx, {
-            userId: learnerId,
-            type: 'SPEND',
-            category: 'TASK_USAGE',
-            amount: costAC,
-            reason: `Focus Practice Question (${attempt.set.title})`,
-            source: 'FOCUS',
-            sourceId: attempt.id,
-            idempotencyKey: idempKey,
-            relatedTaskId: attempt.setId,
-            metadata: {
-              setId: attempt.setId,
-              attemptId: attempt.id,
-              setQuestionId: q.id,
-              questionId: q.questionId,
-              difficulty: attempt.set.difficulty,
-              isFree: false,
-            },
-          });
+        const idempKey = `focus-set-${attempt.id}-q-${q.id}`;
+        const spendRes = await creditsLedgerService.executeTransactionWithClient(tx, {
+          userId: learnerId,
+          type: 'SPEND',
+          category: 'TASK_USAGE',
+          amount: costAC,
+          allowZeroAmount: costAC === 0,
+          reason: isFreeThisQ
+            ? `First Focus Question (${attempt.set.difficulty}) — Free`
+            : `Focus Practice Question (${attempt.set.title})`,
+          source: 'FOCUS',
+          sourceId: attempt.id,
+          idempotencyKey: idempKey,
+          relatedTaskId: attempt.setId,
+          metadata: {
+            setId: attempt.setId,
+            attemptId: attempt.id,
+            setQuestionId: q.id,
+            questionId: q.questionId,
+            difficulty: attempt.set.difficulty,
+            isFree: isFreeThisQ,
+          },
+        });
 
-          if (spendRes.conflict) {
-            const conflictErr: Error & { status?: number } = new Error(
-              'Duplicate credit transaction blocked.'
-            );
-            conflictErr.status = 409;
-            throw conflictErr;
-          }
-          if (!spendRes.success) {
-            const payErr: Error & { status?: number; code?: string } = new Error(
-              spendRes.error || 'Credit deduction failed.'
-            );
-            payErr.status = 402;
-            payErr.code = spendRes.code || 'INSUFFICIENT_CREDITS';
-            throw payErr;
-          }
+        if (spendRes.conflict) {
+          const conflictErr: Error & { status?: number } = new Error(
+            'Duplicate credit transaction blocked.'
+          );
+          conflictErr.status = 409;
+          throw conflictErr;
+        }
+        if (!spendRes.success) {
+          const payErr: Error & { status?: number; code?: string } = new Error(
+            spendRes.error || 'Credit deduction failed.'
+          );
+          payErr.status = 402;
+          payErr.code = spendRes.code || 'INSUFFICIENT_CREDITS';
+          throw payErr;
+        }
 
-          creditsCharged += costAC;
-          qCreditTxId = String(spendRes.transaction?.id || idempKey);
-          if (spendRes.transaction?.id) {
-            creditTxIds.push(String(spendRes.transaction.id));
-          }
+        creditsCharged += costAC;
+        if (spendRes.transaction?.id) {
+          creditTxIds.push(String(spendRes.transaction.id));
         }
 
         let qScore = 0;
@@ -1140,7 +1140,7 @@ export class FocusSetService {
               overallFeedback: feedbackText,
               evaluationStatus: 'EVALUATED',
               timeTakenSeconds: perQuestionElapsed,
-              creditTransactionId: qCreditTxId,
+              creditTransactionId: String(spendRes.transaction?.id || idempKey),
             },
           });
 

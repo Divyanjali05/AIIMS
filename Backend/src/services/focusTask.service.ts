@@ -782,47 +782,46 @@ export class FocusTaskService {
       submissionCost = authoritativePricing.costAC;
       isFirstAttemptFree = authoritativePricing.isFree;
 
-      if (submissionCost > 0) {
-        const spendResult = await creditsLedgerService.executeTransactionWithClient(tx, {
-          userId: learnerId,
-          type: 'SPEND',
-          category: 'TASK_USAGE',
-          amount: submissionCost,
-          reason: 'Focus Question Submission',
-          source: 'FOCUS',
-          sourceId: assignmentId,
-          idempotencyKey: finalIdempotencyKey,
-          relatedTaskId: assignmentId,
-          metadata: {
-            questionId: assignment.questionId,
-            level: authoritativePricing.level,
-            topic: assignment.topic,
-            title: question.title,
-            isFree: false,
-          },
-        });
+      const spendResult = await creditsLedgerService.executeTransactionWithClient(tx, {
+        userId: learnerId,
+        type: 'SPEND',
+        category: 'TASK_USAGE',
+        amount: submissionCost,
+        allowZeroAmount: submissionCost === 0,
+        reason: isFirstAttemptFree ? 'First Focus Question — Free' : 'Focus Question Submission',
+        source: 'FOCUS',
+        sourceId: assignmentId,
+        idempotencyKey: finalIdempotencyKey,
+        relatedTaskId: assignmentId,
+        metadata: {
+          questionId: assignment.questionId,
+          level: authoritativePricing.level,
+          topic: assignment.topic,
+          title: question.title,
+          isFree: isFirstAttemptFree,
+        },
+      });
 
-        if (spendResult.conflict) {
-          const conflictErr: any = new Error('Idempotency key reuse conflict');
-          conflictErr.status = 409;
-          throw conflictErr;
-        }
-
-        if (!spendResult.success) {
-          const overdraftErr: any = new Error(
-            spendResult.error ||
-              `Insufficient AIIMS Credits balance. Submitting this challenge requires ${submissionCost} AC. Current balance: ${spendResult.balance ?? 0} AC.`
-          );
-          overdraftErr.code = spendResult.code || 'INSUFFICIENT_CREDITS';
-          overdraftErr.status = spendResult.code === 'DATABASE_UNAVAILABLE' ? 503 : 402;
-          overdraftErr.requiredCredits = submissionCost;
-          overdraftErr.currentBalance = spendResult.balance ?? 0;
-          throw overdraftErr;
-        }
-
-        creditTransactionId =
-          (spendResult.transaction?.id as string | undefined) || finalIdempotencyKey;
+      if (spendResult.conflict) {
+        const conflictErr: any = new Error('Idempotency key reuse conflict');
+        conflictErr.status = 409;
+        throw conflictErr;
       }
+
+      if (!spendResult.success) {
+        const overdraftErr: any = new Error(
+          spendResult.error ||
+            `Insufficient AIIMS Credits balance. Submitting this challenge requires ${submissionCost} AC. Current balance: ${spendResult.balance ?? 0} AC.`
+        );
+        overdraftErr.code = spendResult.code || 'INSUFFICIENT_CREDITS';
+        overdraftErr.status = spendResult.code === 'DATABASE_UNAVAILABLE' ? 503 : 402;
+        overdraftErr.requiredCredits = submissionCost;
+        overdraftErr.currentBalance = spendResult.balance ?? 0;
+        throw overdraftErr;
+      }
+
+      creditTransactionId =
+        (spendResult.transaction?.id as string | undefined) || finalIdempotencyKey;
 
       await tx.questionAttempt.create({
         data: {

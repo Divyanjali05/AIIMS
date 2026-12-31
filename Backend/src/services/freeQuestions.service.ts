@@ -84,7 +84,7 @@ export class FreeQuestionsService {
   }
 
   /**
-   * Returns the module-specific paid submission rate ('FOCUS' = 25 AC, 'CLARITY' = 15 AC).
+   * Returns the module-specific paid submission rate ('FOCUS' and 'CLARITY' are both 15 AC; kept separate so they can differ).
    */
   public static getPaidChargeForModule(moduleName: 'CLARITY' | 'FOCUS' | string): number {
     const cleanMod = (moduleName || '').trim().toUpperCase();
@@ -183,7 +183,7 @@ export class FreeQuestionsService {
   }
 
   /**
-   * Returns authoritative submission cost for a question (0 AC if free, 25 AC for Focus, 15 AC for Clarity).
+   * Returns authoritative submission cost for a question (0 AC if free, otherwise the module's paid rate).
    */
   public static getSubmissionCharge(
     moduleName: 'CLARITY' | 'FOCUS' | string,

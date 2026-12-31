@@ -48,7 +48,7 @@ export const FocusQuestionListView: React.FC<FocusQuestionListViewProps> = ({
   onBackToDashboard,
   userId = 'learner-default',
   isFirstAttemptFree = true,
-  paidQuestionCostAC = 25,
+  paidQuestionCostAC = 15,
   isLoading = false,
   error = null,
   onRetry,

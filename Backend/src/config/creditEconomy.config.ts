@@ -8,7 +8,7 @@
  *  - Baseline Assessment Completion: -100 AC (deducted strictly once per completed attempt; 0 AC bonus)
  *  - Clarity & Focus First Question in each level (Easy, Medium, Hard): FREE (0 AC)
  *  - Clarity Subsequent Question Submissions: -15 AC (only on accepted submission)
- *  - Focus Subsequent Question Submissions: -25 AC (only on accepted submission)
+ *  - Focus Subsequent Question Submissions: -15 AC (only on accepted submission)
  *  - Prompt Paste Charge: 0 AC (disabled)
  *  - Evaluator Finalization Bonus (Clarity & Focus only): +10 AC when score > 95 (<= 95 gives 0 AC)
  * ============================================================================
@@ -17,7 +17,7 @@
 export const CREDIT_ECONOMY_CONFIG = {
   INITIAL_WALLET_GRANT: 500,
   PAID_SUBMISSION_CHARGE: 15,
-  FOCUS_PAID_SUBMISSION_CHARGE: 25,
+  FOCUS_PAID_SUBMISSION_CHARGE: 15,
   PROMPT_PASTE_CHARGE: 0,
   HIGH_SCORE_THRESHOLD: 95,
   HIGH_SCORE_DEFAULT_REWARD: 10,

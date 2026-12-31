@@ -153,7 +153,7 @@ export const FocusWorkspaceView: React.FC<FocusWorkspaceViewProps> = ({
           setDurationSeconds(res.durationSeconds || initialDuration);
           setRemainingSeconds(res.remainingSeconds);
           setIsFirstAttemptFree(res.isFirstAttemptFree ?? true);
-          setCostAC(res.costAC ?? 25);
+          setCostAC(res.costAC ?? 15);
 
           const taskLocked = Boolean(
             res.isLocked ||

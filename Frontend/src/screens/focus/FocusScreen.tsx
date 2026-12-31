@@ -196,7 +196,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
         setSetsMeta({
           publishedSetCount: res.publishedSetCount ?? res.sets.length,
           isFirstQuestionFree: Boolean(res.isFirstQuestionFree),
-          paidQuestionCostAC: res.paidQuestionCostAC ?? 25,
+          paidQuestionCostAC: res.paidQuestionCostAC ?? 15,
         });
       } else {
         setSetsList([]);
@@ -677,7 +677,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
                 ? 'Your 1st question submission in this level is FREE (0 AC). '
                 : 'First-free question in this level has been used. '}
               Every subsequent answered question costs{' '}
-              <strong>{setsMeta?.paidQuestionCostAC ?? 25} AC</strong>. Unanswered questions cost 0
+              <strong>{setsMeta?.paidQuestionCostAC ?? 15} AC</strong>. Unanswered questions cost 0
               AC.
             </div>
             <Button

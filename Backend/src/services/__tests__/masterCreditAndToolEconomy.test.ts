@@ -61,7 +61,7 @@ describe('AIIMS Master Credit Economy & AI Tool Discovery Pipeline', () => {
       ).toBe(true);
     });
 
-    it('should charge 0 AC for free questions, 15 AC for Clarity paid questions, and 25 AC for Focus paid questions', () => {
+    it('should charge 0 AC for free questions, 15 AC for Clarity paid questions, and 15 AC for Focus paid questions', () => {
       // Free questions
       expect(
         FreeQuestionsService.getSubmissionCharge('CLARITY', 'Understanding', 'clarity-und-01')
@@ -79,13 +79,13 @@ describe('AIIMS Master Credit Economy & AI Tool Discovery Pipeline', () => {
         FreeQuestionsService.getPasteCharge('CLARITY', 'Understanding', 'clarity-und-02')
       ).toBe(0);
 
-      // Paid Focus question (25 AC)
+      // Paid Focus question (15 AC)
       expect(FreeQuestionsService.getSubmissionCharge('FOCUS', 'Easy', 'focus-pe-easy-02')).toBe(
         CREDIT_ECONOMY_CONFIG.FOCUS_PAID_SUBMISSION_CHARGE
-      ); // 25 AC
+      ); // 15 AC
 
       expect(CREDIT_ECONOMY_CONFIG.PAID_SUBMISSION_CHARGE).toBe(15);
-      expect(CREDIT_ECONOMY_CONFIG.FOCUS_PAID_SUBMISSION_CHARGE).toBe(25);
+      expect(CREDIT_ECONOMY_CONFIG.FOCUS_PAID_SUBMISSION_CHARGE).toBe(15);
       expect(CREDIT_ECONOMY_CONFIG.PROMPT_PASTE_CHARGE).toBe(0);
       expect(CREDIT_ECONOMY_CONFIG.INITIAL_WALLET_GRANT).toBe(500);
       expect(CREDIT_ECONOMY_CONFIG.HIGH_SCORE_THRESHOLD).toBe(95);
