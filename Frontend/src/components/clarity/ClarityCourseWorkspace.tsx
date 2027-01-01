@@ -1091,8 +1091,7 @@ export const ClarityCourseWorkspace: React.FC<ClarityCourseWorkspaceProps> = ({
             </h2>
           </div>
           <span style={{ fontSize: '12.5px', color: 'var(--aiims-text-secondary)' }}>
-            Select a level to launch its prompt engineering challenges (first question free at each
-            difficulty level, counted across all courses)
+            Pick a level to start. Your first question at each level is free.
           </span>
         </div>
 

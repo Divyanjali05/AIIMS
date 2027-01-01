@@ -267,7 +267,7 @@ describe('content rules', () => {
       expect(RETIRED_FOCUS_TITLES[question.questionId]).not.toBe(question.title);
     }
     const first = FOCUS_45_APPROVED_QUESTIONS.find((q) => q.questionId === 'focus-pe-easy-01');
-    expect(first?.title).toBe('Zero-Shot Role Framing for Executive Briefings');
+    expect(first?.title).toBe('Explaining Business Results to a Board in Plain English');
   });
 });
 

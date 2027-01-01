@@ -68,38 +68,29 @@ export interface FocusCategorySummary {
 export const CANONICAL_FOCUS_CATEGORIES = [
   {
     category: 'Prompt Engineering',
-    displayName: 'Prompt Engineering & Context Design',
-    description:
-      'Master role framing, few-shot exemplars, structured schemas, CoT reasoning, and prompt injection defense.',
-    whyThisMatters:
-      'Precision prompting eliminates hallucinations, enforces predictable machine-readable outputs, and secures LLM inputs.',
-    practicalApplication:
-      'Design production system prompts, extraction tables, and adversarial guardrails.',
-    suggestedTool: 'Claude 3.5 Sonnet / ChatGPT',
+    displayName: 'Prompt Engineering',
+    description: 'Write clear prompts that get accurate, well-structured answers from AI.',
+    whyThisMatters: 'Clear prompts give reliable answers and save rework.',
+    practicalApplication: 'Summaries, labelling, data extraction and safe chatbots.',
+    suggestedTool: 'ChatGPT / Claude / Gemini',
     suggestedToolUrl: 'https://claude.ai',
   },
   {
     category: 'Evaluation & Auditing',
-    displayName: 'Evaluation, Grounding & Auditing',
-    description:
-      'Audit AI outputs against ground-truth facts, RAG Triad metrics, legal precedents, and algorithmic bias standards.',
-    whyThisMatters:
-      'Unverified AI outputs create massive financial, legal, and clinical liability in production environments.',
-    practicalApplication:
-      'Conduct RAG Triad audits, fact-check financial summaries, and evaluate model drift.',
-    suggestedTool: 'Perplexity AI / LangSmith',
+    displayName: 'Checking AI Output',
+    description: 'Check AI answers for wrong facts, unsafe advice and unfair results.',
+    whyThisMatters: 'Unchecked AI mistakes can cost money, trust and safety.',
+    practicalApplication: 'Fact-checking reports, reviewing chatbot replies and testing for bias.',
+    suggestedTool: 'Perplexity / ChatGPT',
     suggestedToolUrl: 'https://perplexity.ai',
   },
   {
     category: 'Agentic Systems',
-    displayName: 'Autonomous Agents & Multi-Agent Swarms',
-    description:
-      'Orchestrate ReAct loops, DAG task decomposition, autonomous coding iteration, and blackboard agent swarms.',
-    whyThisMatters:
-      'Shifts capability from one-off conversational prompts to scalable, multi-step autonomous goal execution.',
-    practicalApplication:
-      'Build self-evolving tool agents, human-in-the-loop gates, and SRE incident response agents.',
-    suggestedTool: 'Cursor / AutoGen / LangGraph',
+    displayName: 'AI Agents',
+    description: 'Design AI helpers that plan, use tools and know when to ask a person.',
+    whyThisMatters: 'Agents can finish multi-step work, but only with clear limits.',
+    practicalApplication: 'Assistants that research, book, code and route requests safely.',
+    suggestedTool: 'ChatGPT / Claude / Cursor',
     suggestedToolUrl: 'https://cursor.com',
   },
 ] as const;

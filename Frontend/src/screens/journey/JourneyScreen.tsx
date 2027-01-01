@@ -341,7 +341,7 @@ export const SvgScoreGraph: React.FC<SvgScoreGraphProps> = ({
                 fontFamily: "'Fredoka', sans-serif",
               }}
             >
-              Chronological Score Trajectory
+              Score History
             </h3>
             <Badge variant="primary" style={{ fontSize: '10px' }}>
               {N} {N === 1 ? 'Point' : 'Points'} Plotted
@@ -354,7 +354,7 @@ export const SvgScoreGraph: React.FC<SvgScoreGraphProps> = ({
               color: 'var(--aiims-text-muted)',
             }}
           >
-            Chronological plot of verified assessment and task scores over time (0–100% scale).
+            Each point is one scored submission (0–100%).
           </p>
         </div>
 
@@ -1213,13 +1213,12 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                     fontFamily: "'Fredoka', sans-serif",
                   }}
                 >
-                  10-Stage Canonical Learning Milestones
+                  Your 10 Learning Stages
                 </h3>
                 <p
                   style={{ margin: '4px 0 0', fontSize: '13px', color: 'var(--aiims-text-muted)' }}
                 >
-                  Server-verified progress tracking across all foundational and applied learning
-                  modules.
+                  Your progress through every stage.
                 </p>
               </div>
               <Badge variant="purple" style={{ fontSize: '11px' }}>
@@ -1542,7 +1541,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                     fontFamily: "'Fredoka', sans-serif",
                   }}
                 >
-                  Score Progression Trajectory
+                  Your Scores Over Time
                 </h3>
                 <p
                   style={{
@@ -1551,7 +1550,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({ setActiveTab }) =>
                     color: 'var(--aiims-text-muted)',
                   }}
                 >
-                  Chronological scoring trend across verified diagnostic and challenge submissions.
+                  Scores from your assessment and practice submissions.
                 </p>
               </div>
               <Button

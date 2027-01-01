@@ -171,8 +171,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
             lineHeight: 1.5,
           }}
         >
-          Welcome to your personal AI learning command center. Here is your current progress and
-          next step.
+          Here is your progress and your next step.
         </p>
       </header>
 
@@ -421,7 +420,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ setActiveTab }) => {
                 margin: '2px 0 0 0',
               }}
             >
-              Structured progression from baseline awareness to continuous improvement.
+              Your path from the first assessment to ongoing improvement.
             </p>
           </div>
         </div>

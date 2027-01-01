@@ -1337,10 +1337,10 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({ setActiveTab }) => {
           <div style={{ flex: '1 1 520px' }}>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
               <Badge variant="purple" size="sm" icon={<Sparkles size={12} />}>
-                AIIMS Focus Practice Engine
+                AIIMS Focus Practice
               </Badge>
               <Badge variant="neutral" size="sm">
-                Server-Timed Sets · No Distractions
+                Timed Sets
               </Badge>
             </div>
 

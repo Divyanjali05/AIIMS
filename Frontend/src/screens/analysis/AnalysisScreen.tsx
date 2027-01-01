@@ -235,7 +235,7 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
       <PageHeader
         icon={<FileText size={24} />}
         title="MY AI PROFILE"
-        description="Evidence-backed AI Capability Profile from your AIIMS Diagnostic Evaluation."
+        description="Your AI skills, based on your baseline assessment."
         badge={{
           label: 'Evidence-based scoring',
           variant: 'primary',
@@ -469,7 +469,7 @@ export const AnalysisScreen: React.FC<AnalysisScreenProps> = ({ setActiveTab }) 
                     margin: 0,
                   }}
                 >
-                  Evaluated strictly against demonstrated diagnostic evidence:
+                  Based on your assessment answers.
                 </p>
               </div>
               <Badge variant="primary">Overall Score: {overallScore}/100</Badge>

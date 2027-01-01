@@ -743,9 +743,8 @@ export const ClarityScreen: React.FC<ClarityScreenProps> = ({ setActiveTab }) =>
                 maxWidth: '660px',
               }}
             >
-              Explore our published learning streams. Study structured course materials, inspect
-              ecosystem AI tools, take optional concept quizzes, and complete Beginner,
-              Intermediate, and Advanced prompt labs.
+              Read short course materials, try optional quizzes, and practise at Beginner,
+              Intermediate and Advanced levels.
             </p>
 
             <div

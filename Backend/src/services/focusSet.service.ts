@@ -38,11 +38,9 @@ function getFocusDomainMeta(category: string) {
     return {
       category: 'General Practice',
       title: 'General AI Practice',
-      description:
-        'Curated timed practice sets spanning Prompt Engineering, Evaluation & Auditing, and Agentic Systems.',
-      whyThisMatters:
-        'Cross-domain timed sets build balanced speed and accuracy across core AI workflows.',
-      suggestedTool: 'Claude 3.5 Sonnet / ChatGPT',
+      description: 'Mixed timed sets from all three Focus domains.',
+      whyThisMatters: 'Builds balanced speed and accuracy across everyday AI tasks.',
+      suggestedTool: 'ChatGPT / Claude / Gemini',
     };
   }
   return {

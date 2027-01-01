@@ -5,6 +5,7 @@ import { toJsonInput } from '../utils/userMapper';
 import { CLARITY_30_APPROVED_QUESTIONS } from '../data/clarityQuestionBank';
 import { FOCUS_45_APPROVED_QUESTIONS } from '../data/focusQuestionBank';
 import { RETIRED_FOCUS_TITLES } from '../data/retiredFocusTitles';
+import { RETIRED_FOCUS_PROMPTS } from '../data/retiredFocusPrompts';
 import { TOOL_CAPABILITY_BACKFILL } from '../data/toolCapabilityBackfill';
 
 export interface SeedQuestionDefinition {
@@ -535,6 +536,7 @@ export async function initSeedQuestions(): Promise<number> {
     }
 
     for (const q of FOCUS_45_APPROVED_QUESTIONS) {
+      await refreshUneditedFocusSetCopies(q);
       await prisma.questionBank.upsert({
         where: { questionId: q.questionId },
         create: {
@@ -583,6 +585,31 @@ export async function initSeedQuestions(): Promise<number> {
   }
 
   return synced;
+}
+
+/**
+ * Focus sets store their own copy of each question, and learners are shown and marked on that copy.
+ * Copies that still carry a seed question's retired wording are brought up to date with the current
+ * seed. Copies an admin has edited no longer match the retired wording and are left alone.
+ */
+export async function refreshUneditedFocusSetCopies(
+  q: (typeof FOCUS_45_APPROVED_QUESTIONS)[number]
+): Promise<number> {
+  const retiredPrompt = RETIRED_FOCUS_PROMPTS[q.questionId];
+  if (!retiredPrompt || retiredPrompt === q.promptText) return 0;
+
+  const result = await prisma.focusSetQuestion.updateMany({
+    where: { questionId: q.questionId, promptText: retiredPrompt },
+    data: {
+      title: q.title,
+      promptText: q.promptText,
+      instructions: q.testScenario,
+      hint: q.hint,
+      expectedCriteria: q.expectedCriteria,
+      scoringRubric: toJsonInput(q.scoringRubric),
+    },
+  });
+  return result.count;
 }
 
 /** Focus sets store a copy of each question title; bring copies of mismatched seed titles up to date. */
