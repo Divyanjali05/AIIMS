@@ -61,7 +61,9 @@ describe('QA report 15: cold starts do not wait for seeding (BUG-002)', () => {
   it('the serverless entry defers the seed and index upkeep until after the connection', () => {
     const entry = source('../vercel/entry.ts');
     expect(entry).toContain('initDatabase(undefined, undefined, { deferMaintenance: true })');
-    expect(entry).toContain('void runStartupMaintenance()');
+    // Vercel is asked to keep the function alive until the upkeep ends, instead of freezing it
+    expect(entry).toMatch(/keepAliveUntil\(\s*runStartupMaintenance\(\)/);
+    expect(entry).toContain("Symbol.for('@vercel/request-context')");
     const server = source('server.ts');
     expect(server).toContain('if (!options.deferMaintenance)');
     expect(server).toContain('export async function runStartupMaintenance()');

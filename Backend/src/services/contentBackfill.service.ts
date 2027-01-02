@@ -265,6 +265,55 @@ const fillToolDetails: BackfillStep = async (tx) => {
   return { toolsUpdated: updated, courseToolNotesAdded: notes.count };
 };
 
+/** Tool links that no longer load, and their replacements. Only exact old values are replaced. */
+export const DEAD_TOOL_LINKS: Record<string, { from: string; to: string }[]> = {
+  'tool-casetext-cocounsel': [
+    {
+      from: 'https://casetext.com/cocounsel',
+      to: 'https://legal.thomsonreuters.com/en/c/cocounsel',
+    },
+    { from: 'https://casetext.com/pricing', to: 'https://legal.thomsonreuters.com/en/c/cocounsel' },
+  ],
+  'tool-glass-health': [{ from: 'https://glass.health/ai', to: 'https://glass.health' }],
+  'tool-hex': [{ from: 'https://hex.tech/product', to: 'https://hex.tech' }],
+  'tool-paperpal': [{ from: 'https://paperpal.com/researchers', to: 'https://paperpal.com' }],
+  'tool-openlaw': [{ from: 'https://openlaw.io', to: 'https://github.com/openlawteam' }],
+};
+
+const replaceDeadToolLinks: BackfillStep = async (tx) => {
+  const tools = await tx.aiTool.findMany({
+    where: { id: { in: Object.keys(DEAD_TOOL_LINKS) } },
+    select: {
+      id: true,
+      officialWebsite: true,
+      websiteUrl: true,
+      pricingSourceUrl: true,
+      sourceUrls: true,
+    },
+  });
+  let updated = 0;
+  for (const tool of tools) {
+    const swap = (url: string | null) =>
+      DEAD_TOOL_LINKS[tool.id].find((link) => link.from === url)?.to ?? url;
+    const sourceUrls = [...new Set(tool.sourceUrls.map((url) => swap(url) as string))];
+    const data = {
+      officialWebsite: swap(tool.officialWebsite) as string,
+      websiteUrl: swap(tool.websiteUrl),
+      pricingSourceUrl: swap(tool.pricingSourceUrl),
+      sourceUrls,
+    };
+    const changed =
+      data.officialWebsite !== tool.officialWebsite ||
+      data.websiteUrl !== tool.websiteUrl ||
+      data.pricingSourceUrl !== tool.pricingSourceUrl ||
+      sourceUrls.join('|') !== tool.sourceUrls.join('|');
+    if (!changed) continue;
+    await tx.aiTool.update({ where: { id: tool.id }, data });
+    updated++;
+  }
+  return updated > 0 ? { toolLinksReplaced: updated } : null;
+};
+
 const DIFFICULTIES: Difficulty[] = ['Easy', 'Medium', 'Hard'];
 const FOCUS_DOMAINS = ['Prompt Engineering', 'Evaluation & Auditing', 'Agentic Systems'];
 
@@ -289,6 +338,7 @@ const STEPS: Array<[name: string, step: BackfillStep]> = [
     ])
   ),
   ['tool-details', fillToolDetails],
+  ['tool-links:2027-01', replaceDeadToolLinks],
 ];
 
 /** Runs every step that has not run yet. One failing step does not stop the others. */

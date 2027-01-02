@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'fs';
+import { describe, expect, it, vi } from 'vitest';
 import { CLARITY_COURSE_CONTENT } from '../../data/clarityCourseContent';
 import {
   CLARITY_IOT_QUESTIONS,
@@ -8,6 +9,10 @@ import { CLARITY_30_APPROVED_QUESTIONS } from '../../data/clarityQuestionBank';
 import { FOCUS_45_APPROVED_QUESTIONS } from '../../data/focusQuestionBank';
 import { FOCUS_EXPANSION_QUESTIONS } from '../../data/focusQuestionExpansion';
 import { TOOL_DETAILS_BACKFILL } from '../../data/toolDetailsBackfill';
+import { resolveDatasetPath } from '../../scripts/importMarketCandidates';
+import { DEAD_TOOL_LINKS } from '../contentBackfill.service';
+
+vi.mock('../../config/prisma', () => ({ prisma: {}, isDatabaseConnected: () => false }));
 
 const LEVELS = ['Easy', 'Medium', 'Hard'];
 const expansion = [
@@ -80,6 +85,21 @@ describe('content backfill data', () => {
   it('describes every listed tool in all four fields', () => {
     for (const [id, tool] of Object.entries(TOOL_DETAILS_BACKFILL)) {
       for (const list of Object.values(tool)) expect(list.length, id).toBeGreaterThan(0);
+    }
+  });
+
+  it('replaces dead tool links with working https pages, also in the import data', () => {
+    const candidates = readFileSync(
+      resolveDatasetPath('AIIMS_MARKET_TOOLS_CANDIDATES.json'),
+      'utf8'
+    );
+    for (const [id, links] of Object.entries(DEAD_TOOL_LINKS)) {
+      expect(candidates, id).toContain(`"${id}"`);
+      for (const { from, to } of links) {
+        expect(to).toMatch(/^https:\/\//);
+        expect(to).not.toBe(from);
+        expect(candidates, from).not.toContain(`"${from}"`);
+      }
     }
   });
 });

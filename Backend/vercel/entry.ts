@@ -19,6 +19,19 @@ let lastDatabaseFailureAt = 0;
 const DATABASE_INIT_RETRY_MS = 15000;
 
 /**
+ * Vercel freezes a function once its response is sent, so background work left running stalls and
+ * starts again on the next cold start. Passing the promise to the platform's waitUntil (the same
+ * request context that @vercel/functions reads) keeps the function running until the work is done.
+ * Outside Vercel there is no such context and the promise simply runs on.
+ */
+function keepAliveUntil(work: Promise<unknown>): void {
+  const requestContext = (globalThis as Record<symbol, unknown>)[
+    Symbol.for('@vercel/request-context')
+  ] as { get?: () => { waitUntil?: (promise: Promise<unknown>) => void } } | undefined;
+  requestContext?.get?.()?.waitUntil?.(work);
+}
+
+/**
  * Database setup runs once per cold start. When it fails, requests still reach the app: routes
  * that need the database answer 503 on their own (and recover once it is back), while sign-out
  * can always clear the session cookie. Setup is retried at most every 15 seconds.
@@ -30,12 +43,16 @@ function ensureDatabase(): Promise<void> | null {
   databaseReady = initDatabase(undefined, undefined, { deferMaintenance: true })
     .then((status) => {
       if (status.connected) {
-        void runStartupMaintenance().catch((err) => {
-          console.error(
-            '[Vercel] Startup maintenance failed:',
-            err instanceof Error ? err.message : err
-          );
-        });
+        keepAliveUntil(
+          runStartupMaintenance()
+            .then(() => console.log('[Vercel] Startup maintenance finished'))
+            .catch((err) => {
+              console.error(
+                '[Vercel] Startup maintenance failed:',
+                err instanceof Error ? err.message : err
+              );
+            })
+        );
       }
     })
     .catch((err) => {

@@ -379,7 +379,7 @@
     "name": "Hex",
     "provider": "Hex Technologies, Inc.",
     "officialWebsite": "https://hex.tech",
-    "officialProductPage": "https://hex.tech/product",
+    "officialProductPage": "https://hex.tech",
     "primaryDomain": "data-analytics",
     "secondaryDomains": [
       "agentic-coding"
@@ -972,7 +972,7 @@
     "name": "Paperpal",
     "provider": "Cactus Communications",
     "officialWebsite": "https://paperpal.com",
-    "officialProductPage": "https://paperpal.com/researchers",
+    "officialProductPage": "https://paperpal.com",
     "primaryDomain": "reasoning-writing",
     "secondaryDomains": [
       "research-rag"
@@ -2999,7 +2999,7 @@
     "name": "Glass Health",
     "provider": "Glass Health Inc.",
     "officialWebsite": "https://glass.health",
-    "officialProductPage": "https://glass.health/ai",
+    "officialProductPage": "https://glass.health",
     "primaryDomain": "health-medical",
     "secondaryDomains": [
       "reasoning-writing"
@@ -3203,8 +3203,8 @@
     "id": "tool-casetext-cocounsel",
     "name": "CoCounsel",
     "provider": "Thomson Reuters / Casetext",
-    "officialWebsite": "https://casetext.com/cocounsel",
-    "officialProductPage": "https://casetext.com/cocounsel",
+    "officialWebsite": "https://legal.thomsonreuters.com/en/c/cocounsel",
+    "officialProductPage": "https://legal.thomsonreuters.com/en/c/cocounsel",
     "primaryDomain": "legal-compliance",
     "secondaryDomains": [
       "research-rag"
@@ -3228,7 +3228,7 @@
         "limits": "Integration with Westlaw Precision, Practical Law, enterprise security"
       }
     ],
-    "pricingSourceUrl": "https://casetext.com/pricing",
+    "pricingSourceUrl": "https://legal.thomsonreuters.com/en/c/cocounsel",
     "pricingVerifiedAt": "2026-11-15T00:00:00.000Z",
     "marketTier": 4,
     "tierReason": "Owned by global legal intelligence powerhouse Thomson Reuters ($650M acquisition), deployed across thousands of major law departments.",
@@ -3317,8 +3317,8 @@
     "id": "tool-openlaw",
     "name": "OpenLaw",
     "provider": "OpenLaw Ltd",
-    "officialWebsite": "https://openlaw.io",
-    "officialProductPage": "https://openlaw.io",
+    "officialWebsite": "https://github.com/openlawteam",
+    "officialProductPage": "https://github.com/openlawteam",
     "primaryDomain": "legal-compliance",
     "secondaryDomains": [
       "automation"
@@ -3335,7 +3335,7 @@
         "limits": "Free open-source legal repository; self-hosted and community-maintained"
       }
     ],
-    "pricingSourceUrl": "https://openlaw.io",
+    "pricingSourceUrl": "https://github.com/openlawteam",
     "pricingVerifiedAt": "2026-11-15T00:00:00.000Z",
     "marketTier": 1,
     "tierReason": "Independent open-source legal tech initiative with community-driven legal agreement automation.",
